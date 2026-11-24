@@ -144,8 +144,11 @@ export function createInnerLoopTask(deps: RoleDeps, owner: SessionServices) {
   const stoppedNow = () => (isStopped(deps.rules(), "inner") ? "the Inner Loop was stopped by the fixed layer" : undefined);
   // 人間が PR を閉じた項目は、PM の backlog で改善を待つ印が付く。それを見たら、直し続けたり同じ branch で PR を出し直したり
   // せずに戻す。
-  const closedByHuman = async (runtime: Runtime, task: { readonly input: InnerLoopInput }, context: Context) =>
-    ((await runtime.snapshot(BacklogDoc, task.input.pmConversation as ConversationId, context))?.items ?? []).find((i) => i.key === task.input.key)?.status === "waiting-harness";
+  // 項目がこの task のものでなくなっていれば、改善のあとで同じ鍵に新しい task が流れている。古い task は閉じられたものとして戻る。
+  const closedByHuman = async (runtime: Runtime, task: { readonly id: number; readonly input: InnerLoopInput }, context: Context) => {
+    const item = ((await runtime.snapshot(BacklogDoc, task.input.pmConversation as ConversationId, context))?.items ?? []).find((i) => i.key === task.input.key);
+    return item === undefined || item.taskId !== task.id || item.status === "waiting-harness";
+  };
 
   const withinBudget = (progress: Progress): string | undefined => overBudget(deps.rules(), progress);
   const taskCost = (taskId: number) => ownedCost(owner, taskId);
@@ -391,7 +394,7 @@ export function createInnerLoopTask(deps: RoleDeps, owner: SessionServices) {
             entry: { kind: "formica.task-done", data: { key: task.input.key, outcome, reason: progress.reason ?? "" } as JsonValue },
           });
           const backlog = await tx.doc(BacklogDoc, task.input.pmConversation as ConversationId);
-          const item = backlog.items.find((i) => i.key === task.input.key);
+          const item = backlog.items.find((i) => i.key === task.input.key && i.taskId === task.id);
           if (item !== undefined) {
             item.status = statusAfterTask(item, outcome, progress.stopped === true);
             item.note = summary;
@@ -411,7 +414,7 @@ export function createInnerLoopTask(deps: RoleDeps, owner: SessionServices) {
       await abortOwnedSessions(services(), task.id, "the task was stopped");
       await runtime.commit(async (tx) => {
         const backlog = await tx.doc(BacklogDoc, task.input.pmConversation as ConversationId);
-        const item = backlog.items.find((i) => i.key === task.input.key);
+        const item = backlog.items.find((i) => i.key === task.input.key && i.taskId === task.id);
         if (item !== undefined && item.status !== "waiting-harness") item.status = "dropped";
         return { status: "terminal", outcome: { status: "aborted" } };
       }, context);
@@ -426,7 +429,7 @@ export function createInnerLoopTask(deps: RoleDeps, owner: SessionServices) {
       // 報告の段そのものが進めないときは、ここで backlog に戻して終える。
       await runtime.commit(async (tx) => {
         const backlog = await tx.doc(BacklogDoc, task.input.pmConversation as ConversationId);
-        const item = backlog.items.find((i) => i.key === task.input.key);
+        const item = backlog.items.find((i) => i.key === task.input.key && i.taskId === task.id);
         if (item !== undefined) {
           item.status = statusAfterTask(item, "returned", false);
           item.note = reason;
