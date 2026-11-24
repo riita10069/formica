@@ -62,6 +62,11 @@ describe("the deploy manifests", () => {
     const subjects = (ns: string) => all.filter((d) => d.kind === "RoleBinding" && d.metadata?.namespace === ns).flatMap((d) => (d as unknown as { subjects: { name: string }[] }).subjects.map((x) => x.name));
     expect(subjects("formica-evaluation-sandbox")).toEqual(["formica-evaluation-runner"]);
     expect(subjects("formica-scorer-sandbox")).toEqual(["formica-evaluation-scorer"]);
+    // 評価の sandbox は package registry の proxy にも出られない。
+    for (const ns of ["formica-evaluation-sandbox", "formica-scorer-sandbox"]) {
+      expect(JSON.stringify(find("NetworkPolicy", "sandbox-isolation", ns)), ns).not.toContain("formica-registry-proxy");
+    }
+    expect(JSON.stringify(find("NetworkPolicy", "formica-registry-proxy", "formica-sandbox"))).not.toMatch(/formica-(evaluation|scorer)-sandbox/);
     for (const ns of ["formica-sandbox", "formica-evaluation-sandbox", "formica-scorer-sandbox"]) {
       expect((find("NetworkPolicy", "default-deny-egress", ns) as { spec: unknown } | undefined)?.spec, ns).toEqual({ podSelector: {}, policyTypes: ["Egress"], egress: [] });
     }

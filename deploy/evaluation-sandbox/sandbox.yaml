@@ -98,6 +98,8 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
+  # 評価の sandbox は package registry の proxy にも出ない。評価される候補のコードを外に出さないため。製品の toolchain は
+  # sandbox のイメージに入っているものだけを使う。
   name: sandbox-isolation
   namespace: formica-evaluation-sandbox
 spec:
@@ -119,16 +121,6 @@ spec:
           port: 53
         - protocol: TCP
           port: 53
-    - to:
-        - podSelector:
-            matchLabels:
-              app.kubernetes.io/name: formica-registry-proxy
-          namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: formica-sandbox
-      ports:
-        - protocol: TCP
-          port: 3128
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
