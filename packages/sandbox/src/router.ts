@@ -10,6 +10,8 @@ interface HeavyEntry {
   readonly env: RemoteExecutionEnv;
   readonly connection: Connection;
   lastUsed: number;
+  /** 実行中の呼び出しの数。長いビルドの途中で pause しないよう、0 でなければ sweep から外す。 */
+  inflight: number;
   /** 接続が切れたら立てる。次の呼び出しで新しい sandbox を取る。 */
   broken: boolean;
 }
@@ -51,8 +53,11 @@ export class SandboxRouter {
     return env;
   }
 
-  /** 重い sandbox。初めての key か、前の sandbox が壊れたときは provider から取り直す。 */
-  async heavy(key: string, labels: Readonly<Record<string, string>> = {}): Promise<{ env: ExecutionEnv; fresh: boolean }> {
+  /**
+   * 重い sandbox。初めての key か、前の sandbox が壊れたときは provider から取り直す。prepare は取り直したときに一度だけ、
+   * ほかの呼び出しに渡す前に流す。作業ツリーを戻している途中の空の sandbox で、ほかの呼び出しが動かないようにする。
+   */
+  async heavy(key: string, labels: Readonly<Record<string, string>> = {}, prepare?: (env: ExecutionEnv) => Promise<void>): Promise<{ env: ExecutionEnv; fresh: boolean }> {
     const existing = this.#heavy.get(key);
     if (existing !== undefined && !existing.broken) {
       existing.lastUsed = this.#now();
@@ -66,25 +71,28 @@ export class SandboxRouter {
     }
     let claiming = this.#claiming.get(key);
     if (claiming === undefined) {
-      claiming = this.#claim(key, labels);
+      claiming = this.#claim(key, labels, prepare).finally(() => this.#claiming.delete(key));
       this.#claiming.set(key, claiming);
     }
-    try {
-      const entry = await claiming;
-      return { env: this.#guard(key, entry), fresh: true };
-    } finally {
-      this.#claiming.delete(key);
-    }
+    const entry = await claiming;
+    return { env: this.#guard(key, entry), fresh: true };
   }
 
-  async #claim(key: string, labels: Readonly<Record<string, string>>): Promise<HeavyEntry> {
+  async #claim(key: string, labels: Readonly<Record<string, string>>, prepare?: (env: ExecutionEnv) => Promise<void>): Promise<HeavyEntry> {
     const handle = await this.#options.provider.claim(key, { pool: this.#options.pool, labels });
     const connection = new Connection({
       command: () => handle.daemonCommand(),
       ...(this.#options.onLog === undefined ? {} : { onLog: this.#options.onLog }),
     });
     const env = new RemoteExecutionEnv({ connection, id: `heavy:${key}`, cwd: handle.workdir });
-    const entry: HeavyEntry = { env, connection, lastUsed: this.#now(), broken: false };
+    const entry: HeavyEntry = { env, connection, lastUsed: this.#now(), inflight: 0, broken: false };
+    try {
+      if (prepare !== undefined) await prepare(this.#guard(key, entry));
+    } catch (error) {
+      connection.close();
+      throw error;
+    }
+    // 準備が済んでから登録する。それまでに来た呼び出しは、同じ claim を待つ。
     this.#heavy.set(key, entry);
     return entry;
   }
@@ -108,6 +116,10 @@ export class SandboxRouter {
       if (entry.broken) this.#options.onLog?.(`sandbox ${key} is gone; the next call claims a new one`);
     };
     const touch = () => (entry.lastUsed = this.#now());
+    const done = () => {
+      entry.inflight = Math.max(0, entry.inflight - 1);
+      touch();
+    };
     return new Proxy(entry.env, {
       get(target, property, receiver) {
         const value = Reflect.get(target, property, receiver) as unknown;
@@ -116,13 +128,17 @@ export class SandboxRouter {
           touch();
           const result = (value as (...a: unknown[]) => unknown).apply(target, args);
           if (!(result instanceof Promise)) return result;
+          // 呼び出しが終わるまでを使っている時間に数え、終わったときにも使った時刻を進める。
+          entry.inflight++;
           return result.then(
             async (settled: unknown) => {
+              done();
               const failed = settled as { ok?: boolean; error?: unknown };
               if (failed.ok === false) await check(failed.error);
               return settled;
             },
             async (error: unknown) => {
+              done();
               await check(error);
               throw error;
             },
@@ -136,7 +152,7 @@ export class SandboxRouter {
   async sweep(): Promise<readonly string[]> {
     const paused: string[] = [];
     for (const [key, entry] of this.#heavy) {
-      if (this.#now() - entry.lastUsed < this.#options.idleMs) continue;
+      if (entry.inflight > 0 || this.#now() - entry.lastUsed < this.#options.idleMs) continue;
       this.#heavy.delete(key);
       entry.connection.close();
       await this.#options.provider.pause(key);

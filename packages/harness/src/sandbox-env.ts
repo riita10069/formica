@@ -46,8 +46,7 @@ export function createEnvFactory(options: EnvFactoryOptions) {
       }
       return env;
     }
-    const { env, fresh } = await options.router.heavy(options.sessionId, options.labels);
-    if (fresh) await prepare(env, target.read, target.conversationId, options, context);
+    const { env } = await options.router.heavy(options.sessionId, options.labels, (fresh) => prepare(fresh, target.read, target.conversationId, options, context));
     return env;
   };
 }
