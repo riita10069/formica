@@ -33,6 +33,13 @@ locals {
   }
   list_holdout = { Effect = "Allow", Action = ["s3:ListBucket"], Resource = local.bucket_arn["holdout"] }
 
+  # archive の再生。同時に走るほかの再生のイベントは、消さずに見えるように返すので ChangeMessageVisibility も要る。
+  replay_archive = [
+    { Effect = "Allow", Action = "events:StartReplay", Resource = aws_cloudwatch_event_archive.formica.arn },
+    { Effect = "Allow", Action = "events:DescribeReplay", Resource = "arn:${data.aws_partition.current.partition}:events:${var.region}:${data.aws_caller_identity.current.account_id}:replay/formica-*" },
+    { Effect = "Allow", Action = ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:ChangeMessageVisibility"], Resource = aws_sqs_queue.replay.arn },
+  ]
+
   # 役割の ServiceAccount と、その役割に許す操作。
   pod_roles = {
     triage = {
@@ -58,16 +65,14 @@ locals {
     evaluation_runner = {
       service_account = "formica-evaluation-runner"
       namespace       = "formica-evaluation"
-      statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw,
-        { Effect = "Allow", Action = "events:StartReplay", Resource = aws_cloudwatch_event_archive.formica.arn },
-        { Effect = "Allow", Action = "events:DescribeReplay", Resource = "arn:${data.aws_partition.current.partition}:events:${var.region}:${data.aws_caller_identity.current.account_id}:replay/formica-*" },
-      { Effect = "Allow", Action = ["sqs:ReceiveMessage", "sqs:DeleteMessage"], Resource = aws_sqs_queue.replay.arn }]
+      statements      = concat([local.bedrock, local.kms_use, local.read_fixed, local.objects_rw], local.replay_archive)
     }
     # 評価の採点の Job。固定層のイメージで judge と QA を動かし、holdout を読んで足し、採点の置き場に書く。
     evaluation_scorer = {
       service_account = "formica-evaluation-scorer"
       namespace       = "formica-evaluation"
-      statements      = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw, local.read_holdout, local.append_holdout]
+      # 再生では、採点する側も同じ範囲を自分で archive から読み、仕事の数を決める。
+      statements = concat([local.bedrock, local.kms_use, local.read_fixed, local.objects_rw, local.read_holdout, local.append_holdout], local.replay_archive)
     }
   }
 }

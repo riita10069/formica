@@ -122,12 +122,16 @@ spec:
     # 採点する Job が受け付ける引数は、採点の一回を名指すものだけ。固定層のイメージで別の command を動かさせない。
     - expression: >-
         !variables.scorer || (has(variables.pod.containers[0].args) &&
-        variables.pod.containers[0].args.size() in [5, 7] &&
+        variables.pod.containers[0].args.size() in [5, 7, 9] &&
         variables.pod.containers[0].args[0] == 'score' && variables.pod.containers[0].args[1] == '--run' &&
         variables.pod.containers[0].args[2].matches('^[a-z0-9-]{1,40}$') && variables.pod.containers[0].args[3] == '--kind' &&
         variables.pod.containers[0].args[4] in ['benchmark', 'replay'] &&
         (variables.pod.containers[0].args.size() == 5 ||
-        (variables.pod.containers[0].args[5] == '--regression' && variables.pod.containers[0].args[6].matches('^holdout/regression/[0-9]+/$'))))
+        (variables.pod.containers[0].args.size() == 7 && variables.pod.containers[0].args[4] == 'benchmark' &&
+        variables.pod.containers[0].args[5] == '--regression' && variables.pod.containers[0].args[6].matches('^holdout/regression/[0-9]+/$')) ||
+        (variables.pod.containers[0].args.size() == 9 && variables.pod.containers[0].args[4] == 'replay' &&
+        variables.pod.containers[0].args[5] == '--from' && variables.pod.containers[0].args[6].matches('^[0-9T:.Z-]{1,40}$') &&
+        variables.pod.containers[0].args[7] == '--to' && variables.pod.containers[0].args[8].matches('^[0-9T:.Z-]{1,40}$'))))
       message: the scorer only scores one evaluation run
     - expression: "variables.scorer || (has(variables.pod.containers[0].args) && variables.pod.containers[0].args.size() > 0 && variables.pod.containers[0].args[0] in ['benchmark', 'replay', 'candidate'])"
       message: the runner only runs a benchmark or a replay
