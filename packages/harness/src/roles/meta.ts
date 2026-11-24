@@ -168,20 +168,27 @@ export function metaRole(deps: MetaDeps): RoleRuntime {
           replay: async (task, runtime, ctx) => {
             if (task.state.checkpoint.phase !== "replay") return;
             const at = task.state.checkpoint.at;
-            const change = ((await runtime.snapshot(MetaDoc, ctx))?.changes ?? []).filter((c) => c.at >= at).at(-1)!;
             const budget = deps.rules().budgets.benchmark.maxCostUsd;
             const range = { from: new Date(at - 7 * DAY).toISOString(), to: new Date(at).toISOString() };
-            // 同じ一週間のイベントを、同じ予算で新旧の formica に流し直す。
+            // 同じ一週間のイベントを、同じ予算で新旧の formica に流し直す。今の版を先に流し終えてから候補を流すので、
+            // 候補のコードが同じ時に走る今の版の再生を邪魔して、相手の点を下げることはできない。
             await deps.evaluations.startReplay(`meta-${at}-old`, { ref: "current", ...range, budget });
-            await deps.evaluations.startReplay(`meta-${at}-new`, { candidate: { sha: change.sha, bundleKey: change.bundleKey }, ...range, budget });
             await runtime.sleepUntil(runtime.now() + POLL_MS, { phase: "decide", at }, ctx);
           },
           decide: async (task, runtime, ctx) => {
             if (task.state.checkpoint.phase !== "decide") return;
             const at = task.state.checkpoint.at;
             const old = await deps.evaluations.replayResult(`meta-${at}-old`);
+            if (old === undefined) return void (await runtime.sleepUntil(runtime.now() + POLL_MS, { phase: "decide", at }, ctx));
+            if ((await runtime.memo<boolean>(`new-started-${at}`, ctx)) === undefined) {
+              const proposed = ((await runtime.snapshot(MetaDoc, ctx))?.changes ?? []).filter((c) => c.at >= at).at(-1)!;
+              const budget = deps.rules().budgets.benchmark.maxCostUsd;
+              const range = { from: new Date(at - 7 * DAY).toISOString(), to: new Date(at).toISOString() };
+              await deps.evaluations.startReplay(`meta-${at}-new`, { candidate: { sha: proposed.sha, bundleKey: proposed.bundleKey }, ...range, budget });
+              await runtime.memo(`new-started-${at}`, true, ctx);
+            }
             const neu = await deps.evaluations.replayResult(`meta-${at}-new`);
-            if (old === undefined || neu === undefined) return void (await runtime.sleepUntil(runtime.now() + POLL_MS, { phase: "decide", at }, ctx));
+            if (neu === undefined) return void (await runtime.sleepUntil(runtime.now() + POLL_MS, { phase: "decide", at }, ctx));
             const change = ((await runtime.snapshot(MetaDoc, ctx))?.changes ?? []).filter((c) => c.at >= at).at(-1)!;
             const published = (await readRemote(runtime, `publish-${at}`, ctx))?.result;
             const pr = published?.pr;

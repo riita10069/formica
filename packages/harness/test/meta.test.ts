@@ -50,11 +50,15 @@ async function runWeek(path: string, sneak?: string, move?: string) {
       return Promise.resolve();
     },
   } as unknown as SessionDirectory;
+  const order: string[] = [];
   const evaluations: Evaluations = {
     startBenchmark: () => Promise.resolve(),
     benchmarkResult: () => Promise.resolve(undefined),
-    startReplay: () => Promise.resolve(),
-    replayResult: (id) => Promise.resolve(id.endsWith("old") ? { satisfaction: 0.6, cost: 30, budget: 30, events: 40 } : { satisfaction: 0.7, cost: 29, budget: 30, events: 40 }),
+    startReplay: (id) => (order.push(`start ${id.split("-").at(-1)!}`), Promise.resolve()),
+    replayResult: (id) => {
+      order.push(`result ${id.split("-").at(-1)!}`);
+      return Promise.resolve(id.endsWith("old") ? { satisfaction: 0.6, cost: 30, budget: 30, events: 40 } : { satisfaction: 0.7, cost: 29, budget: 30, events: 40 });
+    },
   };
   const faux = fauxProvider({ provider: "faux-meta" });
   faux.setResponses([
@@ -105,7 +109,7 @@ async function runWeek(path: string, sneak?: string, move?: string) {
       clock.advance(60_000);
       await settle();
     }
-    return { publisherRequests, doc: await opened.harness.snapshot(MetaDoc, context) };
+    return { publisherRequests, order, doc: await opened.harness.snapshot(MetaDoc, context) };
   } finally {
     await opened.harness.close(context);
     await router.close(context);
@@ -114,8 +118,10 @@ async function runWeek(path: string, sneak?: string, move?: string) {
 
 describe("Harness Improvement Loop", () => {
   it("opens a pull request for its own change, replays both versions, and merges when the Rego allows", async () => {
-    const { publisherRequests, doc } = await runWeek("packages/a.ts");
+    const { publisherRequests, doc, order } = await runWeek("packages/a.ts");
     expect(publisherRequests.map((r) => r.op)).toEqual(["base", "publish", "merge"]);
+    // 今の版の再生が終わってから、候補の再生を始める。
+    expect(order.slice(0, 3)).toEqual(["start old", "result old", "start new"]);
     expect(publisherRequests[1]).toMatchObject({ repo: "acme/formica", merge: false });
     expect(doc?.decisions).toEqual([expect.objectContaining({ allow: true, reasons: [] })]);
   });
