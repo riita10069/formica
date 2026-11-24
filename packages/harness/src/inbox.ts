@@ -77,14 +77,14 @@ export class Inbox {
     }
     await this.#options.events.put(event);
     if (isReaction(event)) await this.#options.reactions.record(event);
-    if (event.type === "github.pull_request.closed" && repo !== undefined && pullRequest !== undefined) {
+    if ((event.type === "github.pull_request.closed" || event.type === "github.pull_request.reverted") && repo !== undefined && pullRequest !== undefined) {
       const owner = await correlations.find(prKey(repo, pullRequest));
       if (owner !== undefined) {
         // 人間は失敗した PR を直さずに閉じる。PM はその Issue を、改善された harness でもう一度実装する。
         await directory.send(`closed:${event.id}`, owner.sessionId, {
           kind: "submit",
-          requestId: `closed:${repo}#${pullRequest}`,
-          content: `The pull request ${repo}#${pullRequest} of task ${owner.taskId} was closed without merging. Keep its issue in the backlog as waiting for a harness improvement, and implement it again from scratch once the harness has improved.`,
+          requestId: `${event.type}:${repo}#${pullRequest}`,
+          content: `The pull request ${repo}#${pullRequest} of task ${owner.taskId} was ${event.type.endsWith("reverted") ? "reverted" : "closed without merging"}. Its issue waits for a harness improvement and is then implemented again from scratch.`,
           entry: { kind: "formica.pr-closed", data: { repo, pullRequest, taskId: owner.taskId } },
         });
       }

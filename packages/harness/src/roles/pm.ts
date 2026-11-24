@@ -279,7 +279,28 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
           doc[kind] = await tx.createTask(Wake, { kind }, { ownership: { kind: "conversation" }, conversationId: opened.root.id, background: true });
         }
       }, context);
-      return asSession(opened);
+      return asSession(opened, {
+        // 閉じられた PR と revert、harness の改善の知らせは、モデルに任せず backlog に反映する。
+        // 直す対象は製品ではなくファクトリーなので、閉じた PR の Issue は harness が良くなるまで待たせ、良くなったら最初から実装し直す。
+        onEntry: async (tx, conversationId, entry) => {
+          const backlog = await tx.doc(BacklogDoc, conversationId as never);
+          if (entry.kind === "formica.pr-closed") {
+            const taskId = Number((entry.data as { taskId?: number }).taskId);
+            const item = backlog.items.find((i) => i.taskId === taskId);
+            if (item !== undefined) {
+              item.status = "waiting-harness";
+              item.note = "Its pull request was closed or reverted; it waits for a harness improvement.";
+            }
+          } else if (entry.kind === "formica.harness-improved") {
+            for (const item of backlog.items) {
+              if (item.status !== "waiting-harness") continue;
+              item.status = "new";
+              delete item.specKey;
+              item.note = "The harness improved; implement it again from scratch.";
+            }
+          }
+        },
+      });
     },
   };
 }

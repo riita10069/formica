@@ -1,6 +1,6 @@
 import type { Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
-import type { AnyTask, Harness, SignalToken, Task } from "@earendil-works/pi-durable";
+import type { AnyTask, Harness, SignalToken, Task, Tx } from "@earendil-works/pi-durable";
 import type { PendingMessage } from "@formica/core";
 import { MailboxDoc } from "./docs.ts";
 import type { RemoteReplyInput, SessionServices } from "./remote.ts";
@@ -20,6 +20,8 @@ export interface MailboxHandlers {
    * 手順が決まった仕事にモデルの判断を挟まない。
    */
   requestTask?(input: RemoteReplyInput): { readonly task: AnyTask; readonly input: JsonValue } | undefined;
+  /** 依頼に付いた entry を、会話に入れるのと同じ commit で document に反映する。PM の backlog の決まった更新に使う。 */
+  onEntry?(tx: Tx, conversationId: number, entry: { readonly kind: string; readonly data: JsonValue }): Promise<void>;
 }
 
 /**
@@ -73,6 +75,7 @@ export async function deliverMailbox(
                   { ownership: { kind: "conversation" }, conversationId: conversationId as never, background: true },
                 );
               }
+              if (message.entry !== undefined) await handlers.onEntry?.(tx, conversationId, message.entry as { kind: string; data: JsonValue });
               const doc = await tx.doc(MailboxDoc);
               doc.processed[item.id] = marker;
               const keys = Object.keys(doc.processed);
