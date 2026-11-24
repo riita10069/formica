@@ -17,6 +17,8 @@ spec:
       remoteRef: { key: "${DATABASE_ADMIN_SECRET}", property: password }
     - secretKey: app-password
       remoteRef: { key: "${NAME}/database-roles", property: app-password }
+    - secretKey: outer-password
+      remoteRef: { key: "${NAME}/database-roles", property: outer-password }
     - secretKey: evaluation-password
       remoteRef: { key: "${NAME}/database-roles", property: evaluation-password }
     - secretKey: candidate-password
@@ -45,12 +47,13 @@ spec:
           args:
             - >-
               psql "host=${DATABASE_ENDPOINT} dbname=formica sslmode=require" -v ON_ERROR_STOP=1
-              -v app_password="$APP_PASSWORD" -v evaluation_password="$EVALUATION_PASSWORD" -v candidate_password="$CANDIDATE_PASSWORD"
+              -v app_password="$APP_PASSWORD" -v outer_password="$OUTER_PASSWORD" -v evaluation_password="$EVALUATION_PASSWORD" -v candidate_password="$CANDIDATE_PASSWORD"
               -f /etc/formica-database/setup.sql
           env:
             - { name: PGUSER, valueFrom: { secretKeyRef: { name: formica-database-admin, key: username } } }
             - { name: PGPASSWORD, valueFrom: { secretKeyRef: { name: formica-database-admin, key: password } } }
             - { name: APP_PASSWORD, valueFrom: { secretKeyRef: { name: formica-database-admin, key: app-password } } }
+            - { name: OUTER_PASSWORD, valueFrom: { secretKeyRef: { name: formica-database-admin, key: outer-password } } }
             - { name: EVALUATION_PASSWORD, valueFrom: { secretKeyRef: { name: formica-database-admin, key: evaluation-password } } }
             - { name: CANDIDATE_PASSWORD, valueFrom: { secretKeyRef: { name: formica-database-admin, key: candidate-password } } }
           volumeMounts:

@@ -47,6 +47,22 @@ describe("the deploy manifests", () => {
     }
   });
 
+  it("let only the Outer improver connect as the database user that owns the configuration versions", () => {
+    const agents = all.filter((d) => d.kind === "Agent");
+    for (const agent of agents) {
+      const spec = agent.spec as { role: string; secretNames?: string[]; env?: { name: string; value: string }[] };
+      const env = Object.fromEntries((spec.env ?? []).map((e) => [e.name, e.value]));
+      expect(env.FORMICA_CONFIGS_SCHEMA, spec.role).toBe("formica_configs");
+      if (spec.role === "outer") {
+        expect(spec.secretNames).toEqual(["formica-database-outer"]);
+        expect(env.FORMICA_CONFIGS_READERS).toBe("formica_app");
+      } else {
+        expect(spec.secretNames, spec.role).not.toContain("formica-database-outer");
+        expect(env.FORMICA_CONFIGS_READERS, spec.role).toBeUndefined();
+      }
+    }
+  });
+
   it("keep no sandbox waiting, so the sandbox nodes can scale to zero", () => {
     const pools = all.filter((d) => d.kind === "SandboxWarmPool");
     expect(pools.length).toBeGreaterThan(0);

@@ -25,6 +25,10 @@ spec:
     limits:
       memory: 1Gi
   env:
+    - name: FORMICA_CONFIGS_SCHEMA
+      value: formica_configs
+    - name: FORMICA_SHARE_SCHEMA_WITH
+      value: formica_outer
     - name: FORMICA_OBJECTS
       value: s3://${OBJECTS_BUCKET}
     - name: FORMICA_FIXED
@@ -67,6 +71,10 @@ spec:
     limits:
       memory: 1Gi
   env:
+    - name: FORMICA_CONFIGS_SCHEMA
+      value: formica_configs
+    - name: FORMICA_SHARE_SCHEMA_WITH
+      value: formica_outer
     - name: FORMICA_OBJECTS
       value: s3://${OBJECTS_BUCKET}
     - name: FORMICA_FIXED
@@ -101,6 +109,10 @@ spec:
     limits:
       memory: 1Gi
   env:
+    - name: FORMICA_CONFIGS_SCHEMA
+      value: formica_configs
+    - name: FORMICA_SHARE_SCHEMA_WITH
+      value: formica_outer
     - name: FORMICA_OBJECTS
       value: s3://${OBJECTS_BUCKET}
     - name: FORMICA_FIXED
@@ -136,6 +148,10 @@ spec:
     limits:
       memory: 1Gi
   env:
+    - name: FORMICA_CONFIGS_SCHEMA
+      value: formica_configs
+    - name: FORMICA_SHARE_SCHEMA_WITH
+      value: formica_outer
     - name: FORMICA_OBJECTS
       value: s3://${OBJECTS_BUCKET}
     - name: FORMICA_FIXED
@@ -188,6 +204,10 @@ spec:
     limits:
       memory: 1Gi
   env:
+    - name: FORMICA_CONFIGS_SCHEMA
+      value: formica_configs
+    - name: FORMICA_SHARE_SCHEMA_WITH
+      value: formica_outer
     - name: FORMICA_OBJECTS
       value: s3://${OBJECTS_BUCKET}
     - name: FORMICA_FIXED
@@ -226,6 +246,10 @@ spec:
     limits:
       memory: 1Gi
   env:
+    - name: FORMICA_CONFIGS_SCHEMA
+      value: formica_configs
+    - name: FORMICA_SHARE_SCHEMA_WITH
+      value: formica_outer
     - name: FORMICA_OBJECTS
       value: s3://${OBJECTS_BUCKET}
     - name: FORMICA_FIXED
@@ -263,6 +287,10 @@ spec:
     limits:
       memory: 1Gi
   env:
+    - name: FORMICA_CONFIGS_SCHEMA
+      value: formica_configs
+    - name: FORMICA_SHARE_SCHEMA_WITH
+      value: formica_outer
     - name: FORMICA_REPO
       value: ${FORMICA_REPO}
     - name: FORMICA_OBJECTS
@@ -303,6 +331,10 @@ spec:
     limits:
       memory: 1Gi
   env:
+    - name: FORMICA_CONFIGS_SCHEMA
+      value: formica_configs
+    - name: FORMICA_CONFIGS_READERS
+      value: formica_app
     - name: FORMICA_OBJECTS
       value: s3://${OBJECTS_BUCKET}
     - name: FORMICA_FIXED
@@ -320,7 +352,7 @@ spec:
     - name: FORMICA_SCORER_IMAGE
       value: ${IMAGE_EVALUATOR}
   secretNames:
-    - formica-database
+    - formica-database-outer
 ---
 apiVersion: formica.dev/v1alpha1
 kind: Agent
@@ -354,6 +386,10 @@ spec:
     limits:
       memory: 1Gi
   env:
+    - name: FORMICA_CONFIGS_SCHEMA
+      value: formica_configs
+    - name: FORMICA_SHARE_SCHEMA_WITH
+      value: formica_outer
     - name: FORMICA_OBJECTS
       value: s3://${OBJECTS_BUCKET}
     - name: FORMICA_FIXED
