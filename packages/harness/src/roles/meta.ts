@@ -126,6 +126,9 @@ export function metaRole(deps: MetaDeps): RoleRuntime {
         },
       });
 
+      const abandonWeek = async (at: number) => {
+        for (const id of [`meta-${at}-new`, `meta-${at}-old`]) await deps.evaluations.abandon?.(id);
+      };
       const Weekly = withRetries(defineTask<null, WeeklyState, null>({
         name: "formica.meta-weekly",
         version: 1,
@@ -191,7 +194,11 @@ export function metaRole(deps: MetaDeps): RoleRuntime {
           replay: async (task, runtime, ctx) => {
             if (task.state.checkpoint.phase !== "replay") return;
             // 停止スイッチが入ったら、PR、評価、merge のどれも始めず、次の週を待つ。
-            if (isStopped(deps.rules(), "meta")) return void (await runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), ctx));
+            if (isStopped(deps.rules(), "meta")) {
+              // 始めたその週の再生は、結果を読まないので消す。残すと候補の formica がお金を使い続け、評価の印が Outer を待たせる。
+              await abandonWeek(task.state.checkpoint.at);
+              return void (await runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), ctx));
+            }
             const at = task.state.checkpoint.at;
             // CI が通らなかった候補は、採点する Job が採ると決めても publisher が merge しない。一週間分の再生を二回払う前に
             // 止め、理由を残して次の週を待つ。CI の結果が来なかったときも同じにする。
@@ -233,7 +240,11 @@ export function metaRole(deps: MetaDeps): RoleRuntime {
           decide: async (task, runtime, ctx) => {
             if (task.state.checkpoint.phase !== "decide") return;
             // 停止スイッチが入ったら、PR、評価、merge のどれも始めず、次の週を待つ。
-            if (isStopped(deps.rules(), "meta")) return void (await runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), ctx));
+            if (isStopped(deps.rules(), "meta")) {
+              // 始めたその週の再生は、結果を読まないので消す。残すと候補の formica がお金を使い続け、評価の印が Outer を待たせる。
+              await abandonWeek(task.state.checkpoint.at);
+              return void (await runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), ctx));
+            }
             const at = task.state.checkpoint.at;
             const old = await deps.evaluations.replayResult(`meta-${at}-old`);
             if (old === undefined) return void (await runtime.sleepUntil(runtime.now() + POLL_MS, { phase: "decide", at }, ctx));
@@ -321,7 +332,11 @@ export function metaRole(deps: MetaDeps): RoleRuntime {
         abort: (_task, runtime, ctx) => runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), ctx),
       }), {
         // 毎日や毎週の task が投げても、その回だけを諦めて次の回を待つ。faulted で終わると、次の回が二度と来ない。
-        giveUp: (_task, runtime, _error, ctx) => runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), ctx),
+        giveUp: async (task, runtime, _error, ctx) => {
+          const checkpoint = task.state.checkpoint;
+          if (checkpoint.phase === "replay" || checkpoint.phase === "decide") await abandonWeek(checkpoint.at);
+          await runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), ctx);
+        },
         ...(deps.log === undefined ? {} : { log: deps.log }),
       });
 

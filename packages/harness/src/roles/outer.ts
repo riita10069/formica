@@ -148,6 +148,11 @@ export function outerRole(deps: OuterDeps): RoleRuntime {
         },
       });
 
+      const abandonDay = async (proposals: readonly { readonly at: number; readonly role: string; readonly version: number }[], at: number) => {
+        for (const p of proposals.filter((x) => x.at >= at)) {
+          for (const id of [`outer-${at}-${p.role}-baseline`, `outer-${at}-${p.role}-${p.version}`]) await deps.evaluations.abandon?.(id);
+        }
+      };
       const Daily = withRetries(defineTask<null, DailyState, null>({
         name: "formica.outer-daily",
         version: 1,
@@ -202,7 +207,11 @@ export function outerRole(deps: OuterDeps): RoleRuntime {
           bench: async (task, runtime, ctx) => {
             if (task.state.checkpoint.phase !== "bench") return;
             // 停止スイッチが入ったら、評価も版の有効化もせず、次の日を待つ。
-            if (isStopped(deps.rules(), "outer")) return void (await runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), ctx));
+            if (isStopped(deps.rules(), "outer")) {
+              // 始めたその日の評価は、結果を読まないので消す。残すと流す Job がお金を使い続け、評価の印がほかの評価を待たせる。
+              await abandonDay(((await runtime.snapshot(OuterDoc, ctx))?.proposals ?? []), task.state.checkpoint.at);
+              return void (await runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), ctx));
+            }
             const at = task.state.checkpoint.at;
             const proposals = ((await runtime.snapshot(OuterDoc, ctx))?.proposals ?? []).filter((p) => p.at >= at);
             for (const p of proposals) {
@@ -237,7 +246,11 @@ export function outerRole(deps: OuterDeps): RoleRuntime {
           decide: async (task, runtime, ctx) => {
             if (task.state.checkpoint.phase !== "decide") return;
             // 停止スイッチが入ったら、評価も版の有効化もせず、次の日を待つ。
-            if (isStopped(deps.rules(), "outer")) return void (await runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), ctx));
+            if (isStopped(deps.rules(), "outer")) {
+              // 始めたその日の評価は、結果を読まないので消す。残すと流す Job がお金を使い続け、評価の印がほかの評価を待たせる。
+              await abandonDay(((await runtime.snapshot(OuterDoc, ctx))?.proposals ?? []), task.state.checkpoint.at);
+              return void (await runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), ctx));
+            }
             const at = task.state.checkpoint.at;
             const proposals = ((await runtime.snapshot(OuterDoc, ctx))?.proposals ?? []).filter((p) => p.at >= at);
             const adopted: string[] = [];
@@ -283,7 +296,11 @@ export function outerRole(deps: OuterDeps): RoleRuntime {
         abort: (_task, runtime, ctx) => runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), ctx),
       }), {
         // 毎日や毎週の task が投げても、その回だけを諦めて次の回を待つ。faulted で終わると、次の回が二度と来ない。
-        giveUp: (_task, runtime, _error, ctx) => runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), ctx),
+        giveUp: async (task, runtime, _error, ctx) => {
+          const checkpoint = task.state.checkpoint;
+          if (checkpoint.phase === "bench" || checkpoint.phase === "decide") await abandonDay(((await runtime.snapshot(OuterDoc, ctx))?.proposals ?? []), checkpoint.at);
+          await runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), ctx);
+        },
         ...(deps.log === undefined ? {} : { log: deps.log }),
       });
 

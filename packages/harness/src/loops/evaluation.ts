@@ -48,6 +48,8 @@ export interface Evaluations {
   metaDecision(id: string): Promise<MetaDecision | "failed" | undefined>;
   /** Outer の候補の版のベンチマークを採点した Job が決めた採否。まだなら undefined。 */
   outerDecision(id: string): Promise<{ readonly allow: boolean; readonly reasons: readonly string[]; readonly role?: string; readonly version?: number } | "failed" | undefined>;
+  /** 始めた評価をやめる。Job を消して評価の印を外す。結果を読まずに次の回を待つときに呼ぶ。 */
+  abandon?(id: string): Promise<void>;
 }
 
 /** 評価の一回で使う planner と builder の設定。評価の Job は本番のデータベースを読まないので、始める側が写して渡す。 */
@@ -151,6 +153,18 @@ export class JobEvaluations implements Evaluations {
     const run = `${base}-${randomBytes(4).toString("hex")}`;
     if (!(await this.#options.objects.putIfAbsent(key, JSON.stringify({ run })))) return (JSON.parse(textOf(await this.#options.objects.get(key))!) as { run: string }).run;
     return run;
+  }
+
+  async abandon(id: string): Promise<void> {
+    const known = textOf(await this.#options.objects.get(`evaluations/ids/${JobEvaluations.idBase(id)}.json`));
+    if (known === undefined) return;
+    const run = (JSON.parse(known) as { run: string }).run;
+    // 流す Job を先に消し、候補がお金を使い続けないようにする。採点する Job は止める知らせで待つのをやめ、schema を片付ける。
+    await this.#options.jobs.stop?.(JobEvaluations.jobName(run, "run"));
+    await this.#options.jobs.stop?.(JobEvaluations.jobName(run, "score"));
+    for (const candidate of [true, false]) {
+      if (textOf(await this.#options.objects.get(`evaluations/locks/${candidate ? "candidate" : "trusted"}/${run}.json`)) !== undefined) await this.#mark(run, candidate, false);
+    }
   }
 
   async startBenchmark(id: string, variant: { role: Role; version?: number; regressionPrefix?: string; against?: string }): Promise<void> {

@@ -13,6 +13,7 @@ function setup() {
       start: (name, spec) => (started.set(name, spec), Promise.resolve()),
       state: (name) => Promise.resolve(states.get(name) ?? "running"),
       active: () => Promise.resolve([...started.entries()].filter(([name]) => !["succeeded", "failed", "gone"].includes(states.get(name) ?? "running")).map(([name, spec]) => ({ name, candidate: spec.args[0] === "candidate" }))),
+      stop: (name) => (states.set(name, "gone"), Promise.resolve()),
     },
     objects,
     configs: {
@@ -78,6 +79,18 @@ describe("JobEvaluations", () => {
     const before = new TextDecoder().decode(await objects.get(key));
     await evaluations.startReplay("meta-3-new", candidate);
     expect(new TextDecoder().decode(await objects.get(key))).toBe(before);
+  });
+
+  it("removes the jobs and the mark of an evaluation it gives up on, so the next one can start", async () => {
+    const { states, evaluations, runOf } = setup();
+    await evaluations.startReplay("meta-4-new", { candidate: { sha: "a".repeat(40), bundleKey: "bundles/meta/a.bundle", base: "b".repeat(40), against: "meta-4-old" }, from: "f", to: "t", budget: 30 });
+    await expect(evaluations.startBenchmark("outer-4-builder-baseline", { role: "builder" })).rejects.toBeInstanceOf(EvaluationBusy);
+    await evaluations.abandon("meta-4-new");
+    const run = await runOf("meta-4-new");
+    expect([states.get(`formica-${run}-run`), states.get(`formica-${run}-score`)]).toEqual(["gone", "gone"]);
+    await evaluations.startBenchmark("outer-4-builder-baseline", { role: "builder" });
+    // 始めていない評価をやめても何も起きない。
+    await evaluations.abandon("never-started");
   });
 
   it("copies the configurations the run compares, so the run never reads the production database", async () => {

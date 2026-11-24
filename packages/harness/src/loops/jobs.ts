@@ -9,6 +9,8 @@ export interface JobRunner {
   state(name: string): Promise<JobState>;
   /** まだ終わっていない評価の Job。candidate は Meta の候補の formica を流す Job かどうか。 */
   active(): Promise<readonly { readonly name: string; readonly candidate: boolean }[]>;
+  /** Job を Pod ごと消す。無ければ何もしない。 */
+  stop?(name: string): Promise<void>;
 }
 
 /**
@@ -91,6 +93,14 @@ export class KubeJobRunner implements JobRunner {
     } catch (error) {
       // 同じ名前の Job は、phase をやり直したときにもう作ってある。
       if ((error as { code?: number }).code !== 409) throw error;
+    }
+  }
+
+  async stop(name: string): Promise<void> {
+    try {
+      await this.#api.deleteNamespacedJob({ name, namespace: this.#namespace, propagationPolicy: "Background" });
+    } catch (error) {
+      if ((error as { code?: number }).code !== 404) throw error;
     }
   }
 
