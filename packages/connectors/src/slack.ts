@@ -95,6 +95,19 @@ export function normalizeSlack(eventId: string, event: Record<string, unknown>, 
       refs: { channel, thread },
     };
   }
+  // formica を名指した発言。Slack は同じ発言を message としても送るが、名指しかどうかは bot の ID を知らない正規化では
+  // 見分けられないので、別のイベントとして受ける。formica が関わったスレッドとみなせるのは、これを起点にしたものだけ。
+  if (type === "app_mention") {
+    const channel = event.channel as string;
+    return {
+      id: `slack:${eventId}`,
+      source: "slack",
+      type: "slack.app_mention",
+      occurredAt: now,
+      actor: { kind: "person", slack: event.user as string },
+      refs: { channel, thread: (event.thread_ts as string | undefined) ?? (event.ts as string) },
+    };
+  }
   if (type === "reaction_added") {
     const item = event.item as { channel?: string; ts?: string } | undefined;
     return {

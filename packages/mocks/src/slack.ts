@@ -53,6 +53,12 @@ export class MockSlack {
           : { type: "message", user: event.user, text: event.text, channel: event.channel, ts, ...(event.thread_ts === undefined ? {} : { thread_ts: event.thread_ts }) },
     };
     for (const socket of this.#sockets) socket.send(JSON.stringify({ envelope_id: envelopeId, type: "events_api", payload }));
+    // 本物の Slack と同じく、bot を名指した発言は app_mention としても届ける。
+    if (event.type !== "reaction_added" && event.text.includes(`<@${this.#options.botUserId}>`)) {
+      const mentionId = randomUUID();
+      const mention = { event_id: `Ev${mentionId.replace(/-/g, "").slice(0, 10)}`, event: { ...payload.event, type: "app_mention" } };
+      for (const socket of this.#sockets) socket.send(JSON.stringify({ envelope_id: mentionId, type: "events_api", payload: mention }));
+    }
     return ts;
   }
 

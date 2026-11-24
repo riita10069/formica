@@ -101,6 +101,10 @@ describe("mock-slack", () => {
       for (let i = 0; i < 50 && received.length === 0; i++) await new Promise((r) => setTimeout(r, 10));
       expect(received[0]).toMatchObject({ type: "slack.message", actor: { slack: "U0ALICE" }, refs: { channel: "C0DEV" } });
       expect(slack.acked).toHaveLength(1);
+      // bot を名指すと、本物の Slack と同じく app_mention も届く。
+      slack.inject({ user: "U0ALICE", text: "<@UBOT> can you look?", channel: "C0DEV" });
+      for (let i = 0; i < 50 && received.length < 3; i++) await new Promise((r) => setTimeout(r, 10));
+      expect(received.slice(1).map((e) => e.type)).toEqual(["slack.message", "slack.app_mention"]);
       await client.postMessage({ channel: "C0DEV", text: "looking into it", thread_ts: received[0]!.refs.thread! });
       expect(slack.posted[0]).toMatchObject({ channel: "C0DEV", thread_ts: received[0]!.refs.thread });
       // cluster の中では Service の名前で呼ばれるので、Socket Mode の住所も呼び手が使った Host で返す。

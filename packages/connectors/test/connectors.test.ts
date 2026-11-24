@@ -81,6 +81,11 @@ describe("normalizers", () => {
       type: "slack.thread_reply",
       refs: { channel: "C", thread: "1" },
     });
+    // formica を名指した発言は、ただの発言と見分けて受ける。
+    expect(normalizeSlack("e3", { type: "app_mention", user: "U1", text: "<@UBOT> help", channel: "C", ts: "3" }, now)).toMatchObject({
+      type: "slack.app_mention",
+      refs: { channel: "C", thread: "3" },
+    });
   });
 
   it("ties Sentry issues and CloudWatch alarms to an incident key", () => {
