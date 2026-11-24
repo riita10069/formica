@@ -50,6 +50,68 @@ export function scrub(text: string, scenarios: readonly ScenarioText[]): string 
   return out;
 }
 
+export interface StepOutcome {
+  readonly scenario: string;
+  readonly result: "passed" | "failed" | "undecided";
+  readonly reason: string;
+}
+
+/**
+ * step definition のある step を probe で確かめる。どの step も定義があり、どれも期待どおりなら passed、一つでも外れれば failed、
+ * 定義の無い step が残れば undecided。judge と、Outer Loop の採否のための回帰 scenario の判定が同じやり方を使う。
+ */
+export async function runDefinedSteps(
+  env: ExecutionEnv,
+  rig: RigManifest,
+  scenarios: readonly ScenarioText[],
+  steps: readonly StepDefinition[],
+  context: Context,
+): Promise<StepOutcome[]> {
+  const outcomes: StepOutcome[] = [];
+  for (const scenario of scenarios) {
+    let undecided = false;
+    let failure: string | undefined;
+    for (const text of scenario.steps) {
+      const definition = steps.find((s) => new RegExp(s.pattern).test(text));
+      if (definition === undefined) {
+        undecided = true;
+        continue;
+      }
+      const probe = rig.probes.find((p) => p.name === definition.probe);
+      if (probe === undefined) {
+        failure = `the rig has no probe named ${definition.probe}`;
+        break;
+      }
+      const captured = new RegExp(definition.pattern).exec(text)!.slice(1);
+      const fill = (value: string) => value.replace(/\$(\d+)/g, (_m, i: string) => captured[Number(i) - 1] ?? "");
+      const args = (definition.args ?? captured.map((_, i) => `$${i + 1}`)).map(fill);
+      const observed = await runProbe(env, probe, args, context);
+      const expect = definition.expect ?? {};
+      const exitOk = expect.exitCode === undefined ? probe.kind !== "exec" || observed.exitCode === 0 : observed.exitCode === expect.exitCode;
+      const statusOk = expect.status === undefined || observed.status === expect.status;
+      const containsOk = expect.contains === undefined || observed.output.includes(fill(expect.contains));
+      if (!(exitOk && statusOk && containsOk)) {
+        failure = `the ${probe.name} probe observed exit ${observed.exitCode}${observed.status === undefined ? "" : `, status ${observed.status}`}, output: ${tail(observed.output, 300)}`;
+        break;
+      }
+    }
+    outcomes.push({ scenario: scenario.name, result: failure !== undefined ? "failed" : undecided ? "undecided" : "passed", reason: failure ?? "" });
+  }
+  return outcomes;
+}
+
+/** holdout の置き場から scenario と step definition を読む。 */
+export async function loadScenarios(holdout: ObjectStore, prefix: string): Promise<{ scenarios: ScenarioText[]; steps: StepDefinition[] }> {
+  const scenarios: ScenarioText[] = [];
+  const steps: StepDefinition[] = [];
+  for (const key of await holdout.list(prefix)) {
+    const text = textOf(await holdout.get(key)) ?? "";
+    if (key.endsWith(".feature")) scenarios.push(...scenariosOf(text));
+    else if (key.endsWith(".steps.json")) steps.push(...(JSON.parse(text) as { steps: StepDefinition[] }).steps);
+  }
+  return { scenarios, steps };
+}
+
 interface Verdict {
   satisfied: boolean;
   reason: string;
@@ -72,14 +134,7 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
         const request = (await api.snapshot(RequestDoc, api.conversationId, ctx))?.data ?? {};
         const prefix = typeof request.scenarioPrefix === "string" ? request.scenarioPrefix : "holdout/none/";
         const rig: RigManifest = parseRigManifest(request.rig);
-        const scenarios: ScenarioText[] = [];
-        const steps: StepDefinition[] = [];
-        for (const key of await holdout.list(prefix)) {
-          const text = textOf(await holdout.get(key)) ?? "";
-          if (key.endsWith(".feature")) scenarios.push(...scenariosOf(text));
-          else if (key.endsWith(".steps.json")) steps.push(...(JSON.parse(text) as { steps: StepDefinition[] }).steps);
-        }
-        return { prefix, rig, scenarios, steps };
+        return { prefix, rig, ...(await loadScenarios(holdout, prefix)) };
       };
 
       const ensureLaunched = async (env: ExecutionEnv, rig: RigManifest, ctx: Context) => {
@@ -139,39 +194,14 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
           if (api.env === undefined) return { output: [{ type: "text", text: "No sandbox" }], isError: true };
           const { rig, scenarios, steps } = await load(api, ctx);
           await ensureLaunched(api.env, rig, ctx);
+          const outcomes = await runDefinedSteps(api.env, rig, scenarios, steps, ctx);
           const decided: Record<string, Verdict> = {};
-          const lines: string[] = [];
-          for (const scenario of scenarios) {
-            let undecided = false;
-            let failure: string | undefined;
-            for (const text of scenario.steps) {
-              const definition = steps.find((s) => new RegExp(s.pattern).test(text));
-              if (definition === undefined) {
-                undecided = true;
-                continue;
-              }
-              const probe = rig.probes.find((p) => p.name === definition.probe);
-              if (probe === undefined) {
-                failure = `the rig has no probe named ${definition.probe}`;
-                break;
-              }
-              const captured = new RegExp(definition.pattern).exec(text)!.slice(1);
-              const args = (definition.args ?? captured.map((_, i) => `$${i + 1}`)).map((a) => a.replace(/\$(\d+)/g, (_m, i: string) => captured[Number(i) - 1] ?? ""));
-              const observed = await runProbe(api.env, probe, args, ctx);
-              const expect = definition.expect ?? {};
-              const exitOk = expect.exitCode === undefined ? probe.kind !== "exec" || observed.exitCode === 0 : observed.exitCode === expect.exitCode;
-              const statusOk = expect.status === undefined || observed.status === expect.status;
-              const containsOk = expect.contains === undefined || observed.output.includes(expect.contains.replace(/\$(\d+)/g, (_m, i: string) => captured[Number(i) - 1] ?? ""));
-              if (!(exitOk && statusOk && containsOk)) {
-                failure = `the ${probe.name} probe observed exit ${observed.exitCode}${observed.status === undefined ? "" : `, status ${observed.status}`}, output: ${tail(observed.output, 300)}`;
-                break;
-              }
-            }
-            if (failure !== undefined) decided[scenario.name] = { satisfied: false, reason: failure };
-            else if (!undecided) decided[scenario.name] = { satisfied: true, reason: "every step was observed" };
-            lines.push(`${scenario.name}: ${failure !== undefined ? `failed (${failure})` : undecided ? "needs your judgement for undefined steps" : "passed"}`);
+          for (const outcome of outcomes) {
+            if (outcome.result === "failed") decided[outcome.scenario] = { satisfied: false, reason: outcome.reason };
+            else if (outcome.result === "passed") decided[outcome.scenario] = { satisfied: true, reason: "every step was observed" };
           }
           await writeVerdicts(api, scenarios, (v) => Object.assign(v, decided), ctx);
+          const lines = outcomes.map((o) => `${o.scenario}: ${o.result === "failed" ? `failed (${o.reason})` : o.result === "undecided" ? "needs your judgement for undefined steps" : "passed"}`);
           return { output: [{ type: "text", text: lines.join("\n") || "No scenarios." }] };
         },
       });
