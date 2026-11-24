@@ -55,6 +55,11 @@ export interface RoleDeps {
   readonly sessions: { readonly pm: string; readonly triage: string; readonly publisher: string };
   /** Agent の YAML で足した extension。MCP の道具など。 */
   readonly extraExtensions?: readonly Extension[];
+  /**
+   * Agent の YAML で選んだ extension の名前。選べる extension のうち、ここに無いものは入れない。
+   * guard と設定の節と返事の task は、選ばなくても必ず入れる。省けば役割の既定のすべてを入れる。
+   */
+  readonly selectedExtensions?: readonly string[];
   readonly contextWindow?: number;
   readonly now?: () => number;
   /** Harness の timer。テストで時計を進めるために差し替える。 */
@@ -70,6 +75,17 @@ export interface RoleSpec {
   readonly defaultMode: "light" | "heavy";
   readonly maxTurns?: number;
   readonly model?: ModelRef;
+}
+
+/** Agent の YAML で選べる extension。harness.md の表の道具に当たる。 */
+export const SELECTABLE_EXTENSIONS = ["coding", "lsp", "mcp", "subagent", "memory", "context", "review", "ralph", "provision"] as const;
+
+export function selectExtensions(extensions: readonly Extension[], selected: readonly string[] | undefined): Extension[] {
+  if (selected === undefined) return [...extensions];
+  return extensions.filter((extension) => {
+    const name = extension.name.replace(/^formica\./, "");
+    return !(SELECTABLE_EXTENSIONS as readonly string[]).includes(name) || selected.includes(name);
+  });
 }
 
 export interface OpenedRole {
@@ -100,7 +116,7 @@ function configExtension(config: RoleConfig): Extension {
 export async function openRole(session: SessionContext, deps: RoleDeps, spec: RoleSpec, context: Context): Promise<OpenedRole> {
   const registry = createRegistry();
   registry.install(defineExtension({ name: "formica.remote", tasks: [session.replyTask, ...(spec.tasks ?? [])] }));
-  for (const extension of [...spec.extensions, ...(deps.extraExtensions ?? [])]) registry.install(extension);
+  for (const extension of selectExtensions([...spec.extensions, ...(deps.extraExtensions ?? [])], deps.selectedExtensions)) registry.install(extension);
   let current = (await deps.configs.active(spec.role)) ?? undefined;
   let config = current?.data ?? DEFAULT_CONFIGS[spec.role];
   registry.install(configExtension(config));

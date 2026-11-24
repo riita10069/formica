@@ -68,6 +68,10 @@ export interface FormicaOptions {
   readonly log?: (message: string, fields?: Record<string, unknown>) => void;
   /** 設定の版の置き場。ベンチマークでは、比べる版に固定したものを渡す。 */
   readonly configs?: ConfigRegistry;
+  /** Agent の YAML で選んだ extension と、足した extension。 */
+  readonly selectedExtensions?: readonly string[];
+  readonly extraExtensions?: RoleDeps["extraExtensions"];
+  readonly contextWindow?: number;
   /** Outer Loop と Harness Improvement Loop の採用条件と、ベンチマークと再生の Job。 */
   readonly loops?: { readonly adoption: Adoption; readonly evaluations: Evaluations; readonly formicaRepo: string };
 }
@@ -158,6 +162,9 @@ export async function startFormica(options: FormicaOptions): Promise<Formica> {
     ...(options.github === undefined ? {} : { github: options.github }),
     ...(options.git === undefined ? {} : { git: options.git }),
     ...(options.slack === undefined ? {} : { slack: options.slack }),
+    ...(options.selectedExtensions === undefined ? {} : { selectedExtensions: options.selectedExtensions }),
+    ...(options.extraExtensions === undefined ? {} : { extraExtensions: options.extraExtensions }),
+    ...(options.contextWindow === undefined ? {} : { contextWindow: options.contextWindow }),
     ...(options.now === undefined ? {} : { now: options.now }),
     ...(options.log === undefined ? {} : { log: options.log }),
   };
