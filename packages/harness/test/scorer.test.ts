@@ -22,7 +22,8 @@ describe("the work a replay should produce", () => {
       // 会話は数えない。
       { ...base, id: "e", source: "slack", type: "slack.message", actor: { kind: "person", slack: "UALICE" }, refs: { channel: "C1", thread: "1.1" } },
     ];
-    expect(expectedWork(events, policy)).toEqual([{ repo: "acme/shop", key: "acme/shop#1" }, { key: "sentry:42" }]);
+    expect(expectedWork(events, policy).map(({ event: _event, ...w }) => w)).toEqual([{ repo: "acme/shop", key: "acme/shop#1" }, { key: "sentry:42" }]);
+    expect(expectedWork(events, policy).map((w) => w.event.id)).toEqual(["a", "d"]);
   });
 
   it("places each task's scenarios under its repository so the judge can find the fixed rig", () => {

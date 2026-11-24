@@ -5,9 +5,17 @@ import { promisify } from "node:util";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Models } from "@earendil-works/pi-ai";
 import type { ModelRef } from "@earendil-works/pi-durable";
-import { CANDIDATE_KINDS, parseRigManifest, textOf, type FixedLayerRules, type FormicaEvent, type ObjectStore } from "@formica/core";
-import { parseTaskPrefix, taskPrefix } from "../holdout.ts";
+import type { JsonValue } from "@earendil-works/chord/json";
+import { MemoryStorage } from "@earendil-works/pi-durable";
+import { CANDIDATE_KINDS, parseRigManifest, textOf, type FixedLayerRules, type FormicaEvent, type MailboxMessage, type ObjectStore, type SessionDirectory } from "@formica/core";
+import { viewForAgent } from "@formica/policy";
+import { parseTaskPrefix, scoringPrefix } from "../holdout.ts";
+import { deliverMailbox } from "../mailbox.ts";
+import { createRemoteReplyTask } from "../remote.ts";
+import type { RoleDeps } from "../roles/common.ts";
+import { qaRole } from "../roles/qa.ts";
 import { candidateKey } from "../roles/triage.ts";
+import { SnapshotConfigs } from "./evaluation.ts";
 import type { Adoption, AdoptionDecision } from "./adoption.ts";
 
 const run = promisify(execFile);
@@ -58,6 +66,8 @@ export interface ScoreOptions {
    * spec や backlog には頼らない。
    */
   readonly replayed?: () => Promise<readonly FormicaEvent[]>;
+  /** 再生したイベントの本文の置き場。採点に使う scenario を、信頼できる送信者の文章から書くのに使う。 */
+  readonly eventBodies?: ObjectStore;
   /** formica を流す側の報告。まだ終わっていなければ undefined。 */
   readonly report: () => Promise<RunnerReport | undefined>;
   readonly sandboxes?: SandboxProvider;
@@ -83,17 +93,37 @@ export function caseKeys(cases: readonly BenchmarkCase[]): string[] {
  */
 export async function runScorer(options: ScoreOptions): Promise<Score> {
   const cases = JSON.parse(textOf(await options.fixed.get("benchmark/cases.json")) ?? "[]") as BenchmarkCase[];
+  // ベンチマークは固定の case ごとに、再生は再生したイベントから生まれるはずの仕事ごとに数える。どちらも評価される側の
+  // spec や backlog には頼らないので、易しい仕事に替えたり、仕事を減らしたりしても点は上がらない。
+  const replayed = options.kind === "replay" ? await (options.replayed?.() ?? Promise.resolve([])) : [];
+  const allowlisted = options.rules().allowlist.repos;
+  const work =
+    options.kind === "benchmark"
+      ? caseKeys(cases).map((key, i) => ({ repo: cases[i]!.repo, key, event: undefined as FormicaEvent | undefined }))
+      : expectedWork(replayed, options.policy()).map((w) => ({
+          // 障害の仕事はリポジトリを持たないので、allowlist のリポジトリが一つならそこの仕事とみなす。決まらなければ 0 点になる。
+          repo: w.repo ?? (allowlisted.length === 1 ? allowlisted[0] : undefined),
+          key: w.key,
+          event: w.event,
+        }));
+  const sandboxes = options.sandboxes ?? new LocalDaemonProvider();
+  // 採点にだけ使う scenario を、評価される側が書けない置き場に先に置く。ベンチマークは固定層の case の scenario を、
+  // 再生は再生したイベントの信頼できる文章から、この process の QA に書かせる。
   if (options.kind === "benchmark") {
-    // 固定の scenario を、case の task の holdout の置き場に置く。QA が足すものとは別に、毎回同じ基準で採点する。
-    // holdout は上書きできないので、無いときだけ書く。
-    const keys = caseKeys(cases);
     for (const [index, c] of cases.entries()) {
+      const w = work[index]!;
       for (const key of await options.fixed.list(`${c.scenarios}/`)) {
-        await options.holdout.putIfAbsent(`${taskPrefix(c.repo, keys[index]!)}fixed-${key.slice(c.scenarios.length + 1)}`, (await options.fixed.get(key)) ?? "");
+        await options.holdout.putIfAbsent(`${scoringPrefix(w.repo!, w.key)}${key.slice(c.scenarios.length + 1)}`, (await options.fixed.get(key)) ?? "");
       }
     }
+  } else {
+    await writeScoringScenarios(options, work, sandboxes);
   }
-  const sandboxes = options.sandboxes ?? new LocalDaemonProvider();
+  const names = new Map<string, string[]>();
+  for (const w of work) {
+    if (w.repo === undefined) continue;
+    names.set(`${w.repo}/${w.key}`, (await loadScenarios(options.holdout, scoringPrefix(w.repo, w.key))).scenarios.map((sc) => sc.name));
+  }
   const formica = await startFormica({
     pool: options.pool,
     schema: options.schema,
@@ -124,37 +154,102 @@ export async function runScorer(options: ScoreOptions): Promise<Score> {
     await formica.stop();
   }
   if (report === undefined) throw new Error("the run did not finish");
-  const verdicts = await judged(options.verdicts);
-  // ベンチマークは固定の case ごとに、再生は再生したイベントから生まれるはずの仕事ごとに数える。どちらも評価される側の
-  // spec や backlog には頼らないので、易しい仕事に替えたり、仕事を減らしたりしても点は上がらない。
-  const replayed = options.kind === "replay" ? await (options.replayed?.() ?? Promise.resolve([])) : [];
-  const work = options.kind === "benchmark" ? caseKeys(cases).map((key, i) => ({ repo: cases[i]!.repo, key })) : expectedWork(replayed, options.policy());
-  const total = work.reduce((sum, w) => sum + scoreOf(verdicts, w), 0);
+  const observed = await judged(options.verdicts);
+  const total = work.reduce((sum, w) => sum + (w.repo === undefined ? 0 : scoreOf(names.get(`${w.repo}/${w.key}`) ?? [], observed.get(`${w.repo}/${w.key}`))), 0);
   const tasks = work.length;
   const regression = options.regression === undefined ? { passed: 0, total: 0 } : await checkRegressions(options, cases, report, sandboxes);
   return { satisfaction: tasks === 0 ? 0 : total / tasks, tasks, regression, ...(options.kind === "replay" ? { events: replayed.length } : {}) };
 }
 
-/** judge が残した判定を、リポジトリと task の key ごとにまとめ、最後の採点の satisfaction を返す。 */
-async function judged(verdicts: ObjectStore): Promise<Map<string, { repo: string; key: string; satisfaction: number }>> {
-  const latest = new Map<string, { repo: string; key: string; at: number; satisfaction: number }>();
+/**
+ * 再生の仕事ごとに、採点にだけ使う scenario をこの process の QA に書かせる。QA に渡すのは、評価される側の PM が書いた spec ではなく、
+ * 再生したイベントを信頼ポリシーで見せたままの文章と、固定層の vision と rig の probe。QA の会話はこの process のメモリの上にだけ置き、
+ * 評価される側が書けるデータベースには置かない。
+ */
+async function writeScoringScenarios(
+  options: ScoreOptions,
+  work: readonly { readonly repo?: string | undefined; readonly key: string; readonly event?: FormicaEvent | undefined }[],
+  sandboxes: SandboxProvider,
+): Promise<void> {
+  const router = new SandboxRouter({ provider: sandboxes, pool: "node", idleMs: 60_000 });
+  const vision = textOf(await options.fixed.get("vision.md")) ?? "";
+  const replies: MailboxMessage[] = [];
+  const directory = {
+    create: () => Promise.resolve(),
+    send: (_id: string, _sessionId: string, message: MailboxMessage) => (replies.push(message), Promise.resolve()),
+  } as unknown as SessionDirectory;
+  const deps: RoleDeps = {
+    models: options.models,
+    model: options.model,
+    rules: options.rules,
+    policy: options.policy,
+    objects: options.objects,
+    holdout: options.holdout,
+    fixed: options.fixed,
+    router,
+    configs: new SnapshotConfigs({}),
+    sessions: { pm: "pm", triage: "triage", publisher: "publisher" },
+  };
+  try {
+    for (const [index, w] of work.entries()) {
+      if (w.repo === undefined || w.event === undefined) continue;
+      const rig = textOf(await options.fixed.get(`rigs/${w.repo.replace("/", "__")}.json`));
+      if (rig === undefined) continue;
+      const body = w.event.bodyRef === undefined ? undefined : textOf(await options.eventBodies?.get(w.event.bodyRef));
+      const view = viewForAgent(options.policy(), w.event, body);
+      const sessionId = `scoring-qa-${index}`;
+      const services = { sessionId, directory };
+      const replyTask = createRemoteReplyTask(services);
+      const opened = await qaRole(deps).open({ sessionId, storage: new MemoryStorage() as never, services, replyTask, onWake: () => undefined }, BACKGROUND_CONTEXT);
+      try {
+        const probes = (JSON.parse(rig) as { probes?: { name: string }[] }).probes?.map((p) => p.name).join(", ") ?? "";
+        const message: MailboxMessage = {
+          kind: "submit",
+          requestId: `scoring:${index}`,
+          content: `Write acceptance scenarios and step definitions for this spec.\n\nRig probes: ${probes}\n\n# Vision\n${vision}\n\n# Spec\n${view.text}`,
+          replyTo: { sessionId: "scorer", taskId: 0, key: `scoring-${index}` },
+          entry: { kind: "formica.request", data: { scenarioPrefix: scoringPrefix(w.repo, w.key), rig: JSON.parse(rig) as JsonValue } },
+        };
+        const before = replies.length;
+        await deliverMailbox(
+          opened.harness,
+          { sessionId, directory: { ...directory, pending: () => Promise.resolve([{ id: `scoring-${index}`, sessionId, message }]), ack: () => Promise.resolve(), fail: () => Promise.resolve(false) } },
+          replyTask,
+          { conversationFor: (ctx) => opened.conversationFor(ctx), abort: () => Promise.resolve(), report: () => undefined },
+          BACKGROUND_CONTEXT,
+        );
+        for (let i = 0; i < (options.rounds ?? 100_000) && replies.length === before; i++) {
+          opened.harness.resume();
+          await new Promise((resolve) => setTimeout(resolve, options.pollMs ?? 10));
+        }
+      } finally {
+        await opened.harness.close(BACKGROUND_CONTEXT);
+      }
+    }
+  } finally {
+    await router.close(BACKGROUND_CONTEXT);
+  }
+}
+
+/** judge が残した採点の観察を、リポジトリと task の key ごとにまとめ、最後のものを返す。 */
+async function judged(verdicts: ObjectStore): Promise<Map<string, Record<string, boolean>>> {
+  const latest = new Map<string, { at: number; scoring: Record<string, boolean> }>();
   for (const name of await verdicts.list("")) {
-    const record = JSON.parse(textOf(await verdicts.get(name)) ?? "{}") as { prefix?: string; satisfaction?: number; at?: number };
+    const record = JSON.parse(textOf(await verdicts.get(name)) ?? "{}") as { prefix?: string; scoring?: Record<string, boolean>; at?: number };
     const task = parseTaskPrefix(record.prefix ?? "");
     if (task === undefined) continue;
     const at = Number(record.at ?? 0);
-    const satisfaction = Math.min(1, Math.max(0, Number(record.satisfaction ?? 0) || 0));
     const id = `${task.repo}/${task.key}`;
     const seen = latest.get(id);
-    if (seen === undefined || at >= seen.at) latest.set(id, { ...task, at, satisfaction });
+    if (seen === undefined || at >= seen.at) latest.set(id, { at, scoring: record.scoring ?? {} });
   }
-  return new Map([...latest].map(([id, v]) => [id, { repo: v.repo, key: v.key, satisfaction: v.satisfaction }]));
+  return new Map([...latest].map(([id, v]) => [id, v.scoring]));
 }
 
-/** 一つの仕事の点。リポジトリが分かれば、そのリポジトリの task だけを見る。分からない障害は、どのリポジトリの task でもよい。 */
-function scoreOf(verdicts: Map<string, { repo: string; key: string; satisfaction: number }>, work: { repo?: string; key: string }): number {
-  if (work.repo !== undefined) return verdicts.get(`${work.repo}/${work.key}`)?.satisfaction ?? 0;
-  return Math.max(0, ...[...verdicts.values()].filter((v) => v.key === work.key).map((v) => v.satisfaction));
+/** 一つの仕事の点。採点にだけ使う scenario のうち、step definition で観察して通ったものの割合。scenario が無ければ 0。 */
+function scoreOf(names: readonly string[], observed: Record<string, boolean> | undefined): number {
+  if (names.length === 0) return 0;
+  return names.filter((n) => observed?.[n] === true).length / names.length;
 }
 
 /** 仕事を生むイベントの種類。Issue と、Sentry と alarm の障害。Slack の会話は数が揃わないので数えない。 */
@@ -164,15 +259,16 @@ const WORK_TYPES = [/^github\.issues\.(opened|labeled|reopened)$/, /^sentry\./, 
  * 再生したイベントから、formica が受け持つはずの仕事を決める。信頼ポリシーで候補を作れる送信元のイベントだけを、
  * triage と同じ鍵でまとめる。評価される側が何を backlog に積んだかには頼らない。
  */
-export function expectedWork(events: readonly FormicaEvent[], policy: TrustPolicy): { repo?: string; key: string }[] {
-  const work = new Map<string, { repo?: string; key: string }>();
+export function expectedWork(events: readonly FormicaEvent[], policy: TrustPolicy): { repo?: string; key: string; event: FormicaEvent }[] {
+  const work = new Map<string, { repo?: string; key: string; event: FormicaEvent }>();
   for (const event of events) {
     if (!WORK_TYPES.some((t) => t.test(event.type))) continue;
     const labelers = (event.labels ?? []).map((l) => l.by);
     if (!CANDIDATE_KINDS.some((kind) => policy.authorizeCandidate(event.actor, kind, labelers).allowed)) continue;
     const key = candidateKey([event], undefined);
     const repo = event.refs.repo;
-    work.set(`${repo ?? "*"}:${key}`, { ...(repo === undefined ? {} : { repo }), key });
+    const id = `${repo ?? "*"}:${key}`;
+    if (!work.has(id)) work.set(id, { ...(repo === undefined ? {} : { repo }), key, event });
   }
   return [...work.values()];
 }

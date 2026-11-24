@@ -244,6 +244,7 @@ async function main(): Promise<void> {
         holdout: new PrefixedObjectStore(holdout, `evaluations/${id}/`),
         verdicts: new PrefixedObjectStore(objects, `evaluations/scores/${id}/verdicts/`),
         kind: flag(argv, "kind") === "replay" ? "replay" : "benchmark",
+        eventBodies: objects,
         ...(regression === undefined ? {} : { regression: { holdout, prefix: regression } }),
         // 再生では、採点する側も同じ範囲を自分で archive から読み、そこから仕事の数を決める。
         replayed: async () => {
