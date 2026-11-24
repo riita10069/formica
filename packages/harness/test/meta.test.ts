@@ -39,10 +39,12 @@ async function runWeek(path: string, sneak?: string, move?: string, stopOnPublis
   await sh(seed.env, "git init -q . && mkdir -p packages fixed-layer/schema && echo a > packages/a.ts && echo s > fixed-layer/schema/x && git add . && git -c user.name=x -c user.email=x@x commit -qm base", context);
   const base = await snapshotWorktree(seed.env, objects, { workdir: seed.env.cwd, prefix: "base" }, context);
   const publisherRequests: Record<string, unknown>[] = [];
+  const toPm: MailboxMessage[] = [];
   const relay: { deliver?: (m: MailboxMessage) => Promise<void> } = {};
   const directory = {
     create: () => Promise.resolve(),
-    send: (_id: string, _sessionId: string, message: MailboxMessage) => {
+    send: (_id: string, sessionId: string, message: MailboxMessage) => {
+      if (sessionId === "pm") toPm.push(message);
       if (message.kind === "submit" && message.replyTo !== undefined) {
         const data = message.entry?.data as Record<string, unknown>;
         publisherRequests.push(data);
@@ -128,7 +130,7 @@ async function runWeek(path: string, sneak?: string, move?: string, stopOnPublis
       clock.advance(60_000);
       await settle();
     }
-    return { publisherRequests, order, doc: await opened.harness.snapshot(MetaDoc, context) };
+    return { publisherRequests, order, toPm, doc: await opened.harness.snapshot(MetaDoc, context) };
   } finally {
     await opened.harness.close(context);
     await router.close(context);
@@ -137,8 +139,11 @@ async function runWeek(path: string, sneak?: string, move?: string, stopOnPublis
 
 describe("Harness Improvement Loop", () => {
   it("opens a pull request for its own change, replays both versions, and merges when the Rego allows", async () => {
-    const { publisherRequests, doc, order } = await runWeek("packages/a.ts");
+    const { publisherRequests, doc, order, toPm } = await runWeek("packages/a.ts");
     expect(publisherRequests.map((r) => r.op)).toEqual(["base", "publish", "merge"]);
+    // merge したら、閉じた PR の Issue を改善された harness で作り直させる。
+    expect(toPm).toHaveLength(1);
+    expect(toPm[0]).toMatchObject({ kind: "submit", entry: { kind: "formica.harness-improved" } });
     // 今の版の再生が終わってから、候補の再生を始める。
     expect(order.slice(0, 3)).toEqual(["start old", "result old", "start new"]);
     expect(publisherRequests[1]).toMatchObject({ repo: "acme/formica", merge: false });

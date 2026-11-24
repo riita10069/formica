@@ -1,7 +1,8 @@
 import type { Context } from "@earendil-works/chord/context";
 import { defineDoc, defineExtension, defineTask, defineTool, SubmissionSettled } from "@earendil-works/pi-durable";
-import { arr, obj, str } from "@earendil-works/pi-schema";
+import { arr, int, obj, opt, str } from "@earendil-works/pi-schema";
 import { isStopped, parseRigManifest, textOf, type Role } from "@formica/core";
+import { viewForAgent } from "@formica/policy";
 import { snapshotWorktree } from "@formica/sandbox";
 import { sh } from "../checks.ts";
 import { RequestDoc } from "../docs.ts";
@@ -70,6 +71,23 @@ export function metaRole(deps: MetaDeps): RoleRuntime {
             for (const v of await deps.configs.history(role, 20)) lines.push(`${role} v${v.version}${v.active ? " (active)" : ""}: ${v.reason}`);
           }
           return { output: text(lines.join("\n") || "No versions yet.") };
+        },
+      });
+      // 閉じた PR のレビューと外からの反応。tenets のとおり Harness Improvement Loop の入力にもする。文章は信頼する送信者の分だけ。
+      const reactions = defineTool({
+        name: "list_recent_reactions",
+        description:
+          "List the reactions of the last week, such as closed pull requests and their reviews, a page at a time. Text appears only for trusted senders; others show as counts and IDs.",
+        parameters: obj({ page: opt(int({ minimum: 0 })) }),
+        replay: "safe",
+        execute: async (args) => {
+          if (deps.events === undefined) return { output: text("Reactions are not available here."), isError: true };
+          const page = args.page ?? 0;
+          const since = new Date((deps.now ?? Date.now)() - 7 * 24 * 60 * 60 * 1000).toISOString();
+          const found = await deps.events.since(since, 200, page * 200);
+          const views = await Promise.all(found.map(async (event) => viewForAgent(deps.policy(), event, event.bodyRef === undefined ? undefined : textOf(await deps.objects.get(event.bodyRef))).text));
+          const more = found.length === 200 ? `\n\nThere are more reactions; call list_recent_reactions with page ${page + 1}.` : "";
+          return { output: text((views.join("\n\n") || "No reactions.") + more) };
         },
       });
       const innerTrend = defineTool({
@@ -248,7 +266,19 @@ export function metaRole(deps: MetaDeps): RoleRuntime {
             }
             await runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), ctx);
           },
-          merged: async (_task, runtime, ctx) => {
+          merged: async (task, runtime, ctx) => {
+            if (task.state.checkpoint.phase !== "merged") return;
+            const { at } = task.state.checkpoint;
+            const reply = await readRemote(runtime, `merge-${at}`, ctx);
+            // merge したら、改善を待っていた Issue を、改善された harness でもう一度実装させる。Outer の改善と同じ知らせを使う。
+            if (reply?.status === "done" && reply.result?.merged === true) {
+              await session.services.directory.send(`improved:meta:${at}`, deps.sessions.pm, {
+                kind: "submit",
+                requestId: `improved:meta:${at}`,
+                content: "The harness improved: a change to formica itself was merged. Items waiting for a harness improvement can be implemented again from scratch.",
+                entry: { kind: "formica.harness-improved", data: { adopted: ["formica"], at } },
+              });
+            }
             await runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), ctx);
           },
         },
@@ -271,7 +301,7 @@ export function metaRole(deps: MetaDeps): RoleRuntime {
             CodingExtension,
             ProvisionExtension,
             createReviewExtension(deps.smallModel === undefined ? {} : { model: deps.smallModel }),
-            defineExtension({ name: "formica.meta", tools: [configHistory, innerTrend, proposeChange] }),
+            defineExtension({ name: "formica.meta", tools: [configHistory, innerTrend, reactions, proposeChange] }),
             createContextExtension({ contextWindow: deps.contextWindow ?? 200_000 }),
           ],
           maxTurns: 200,
