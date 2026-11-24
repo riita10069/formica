@@ -1,0 +1,86 @@
+import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
+import { createModels } from "@earendil-works/pi-ai/models";
+import { fauxProvider } from "@earendil-works/pi-ai/providers/faux";
+import { defineExtension, MemoryStorage } from "@earendil-works/pi-durable";
+import { MemoryObjectStore, type Role, type SessionDirectory } from "@formica/core";
+import { loadPolicyFiles, TrustPolicy } from "@formica/policy";
+import { LocalDaemonProvider, SandboxRouter } from "@formica/sandbox";
+import { describe, expect, it } from "vitest";
+import { exampleRules } from "../../core/test/rules.ts";
+import { TOOL_CATALOG } from "../src/catalog.ts";
+import { createRemoteReplyTask } from "../src/remote.ts";
+import { builderRole } from "../src/roles/builder.ts";
+import { selectExtensions, type RoleDeps } from "../src/roles/common.ts";
+import { judgeRole } from "../src/roles/judge.ts";
+import { metaRole } from "../src/roles/meta.ts";
+import { outerRole } from "../src/roles/outer.ts";
+import { plannerRole } from "../src/roles/planner.ts";
+import { pmRole } from "../src/roles/pm.ts";
+import { qaRole } from "../src/roles/qa.ts";
+import { triageRole } from "../src/roles/triage.ts";
+import type { RoleRuntime } from "../src/worker.ts";
+
+describe("roles", () => {
+  it("offer only tools that are in the catalog and that the trust policy allows for the role", async () => {
+    const files = await loadPolicyFiles();
+    const policy = TrustPolicy.load({ policies: files.examplePolicies, schema: files.schema, rules: exampleRules, tools: TOOL_CATALOG });
+    const faux = fauxProvider({ provider: "faux-roles" });
+    const models = createModels();
+    models.setProvider(faux.provider);
+    const router = new SandboxRouter({ provider: new LocalDaemonProvider(), pool: "node", idleMs: 1000 });
+    const store = { put: () => Promise.resolve(), get: () => Promise.resolve(undefined), record: () => Promise.resolve(), since: () => Promise.resolve([]), expect: () => Promise.resolve(), find: () => Promise.resolve(undefined) };
+    const deps: RoleDeps = {
+      models,
+      model: { provider: "faux-roles", modelId: faux.getModel().id },
+      rules: () => exampleRules,
+      policy: () => policy,
+      objects: new MemoryObjectStore(),
+      holdout: new MemoryObjectStore(),
+      fixed: new MemoryObjectStore(),
+      router,
+      configs: { active: () => Promise.resolve(undefined), history: () => Promise.resolve([]) } as never,
+      memory: { retain: () => Promise.resolve(), recall: () => Promise.resolve([]) },
+      events: store,
+      sessions: { pm: "pm", triage: "triage", publisher: "publisher" },
+    };
+    const loops = {
+      adoption: { decide: () => Promise.resolve({ allow: false, reasons: [] }) },
+      evaluations: {} as never,
+      innerResults: () => Promise.resolve([]),
+      formicaRepo: "acme/formica",
+    };
+    const roles: [Role, RoleRuntime][] = [
+      ["triage", triageRole(deps)],
+      ["pm", pmRole(deps)],
+      ["qa", qaRole(deps)],
+      ["planner", plannerRole(deps)],
+      ["builder", builderRole(deps)],
+      ["judge", judgeRole(deps)],
+      ["outer", outerRole({ ...deps, ...loops })],
+      ["meta", metaRole({ ...deps, ...loops })],
+    ];
+    const directory = { create: () => Promise.resolve(), send: () => Promise.resolve() } as unknown as SessionDirectory;
+    try {
+      for (const [role, runtime] of roles) {
+        const services = { sessionId: role, directory };
+        const opened = await runtime.open({ sessionId: role, storage: new MemoryStorage() as never, services, replyTask: createRemoteReplyTask(services), onWake: () => undefined }, context);
+        const root = await opened.harness.root(context);
+        const tools = (await root.agent(context)).tools.map((t) => t.name);
+        expect(tools.length).toBeGreaterThan(0);
+        for (const tool of tools) {
+          expect(TOOL_CATALOG.some((d) => d.name === tool), `${role} offers ${tool}, which is not in the catalog`).toBe(true);
+          expect(policy.authorizeTool({ role, tool, loop: role === "outer" ? "outer" : role === "meta" ? "meta" : "inner", stopped: false }).allowed, `${role} may not call ${tool}`).toBe(true);
+        }
+        await opened.harness.close(context);
+      }
+    } finally {
+      await router.close(context);
+    }
+  });
+
+  it("keep guard and role tools when the Agent YAML selects only some extensions", () => {
+    const extensions = [defineExtension({ name: "formica.coding" }), defineExtension({ name: "formica.lsp" }), defineExtension({ name: "formica.planner" })];
+    expect(selectExtensions(extensions, ["coding"]).map((e) => e.name)).toEqual(["formica.coding", "formica.planner"]);
+    expect(selectExtensions(extensions, undefined)).toHaveLength(3);
+  });
+});
