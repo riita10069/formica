@@ -1,0 +1,36 @@
+output "cluster_name" {
+  description = "EKS の cluster の名前。"
+  value       = aws_eks_cluster.this.name
+}
+
+output "buckets" {
+  description = "objects、fixed、holdout の bucket の名前。"
+  value       = { for k, v in aws_s3_bucket.this : k => v.bucket }
+}
+
+output "event_bus" {
+  description = "formica のバスと、inbox と再生の queue。"
+  value = {
+    bus          = aws_cloudwatch_event_bus.formica.name
+    archive      = aws_cloudwatch_event_archive.formica.arn
+    inbox_queue  = aws_sqs_queue.inbox.url
+    replay_bus   = aws_cloudwatch_event_bus.replay.arn
+    replay_queue = aws_sqs_queue.replay.url
+    alarm_queue  = aws_sqs_queue.alarms.url
+  }
+}
+
+output "database_endpoint" {
+  description = "Aurora の writer の endpoint。VPC の中からだけ届く。"
+  value       = aws_rds_cluster.this.endpoint
+}
+
+output "fixed_layer_apply_role" {
+  description = "固定層に書き込める唯一の role。"
+  value       = aws_iam_role.fixed_layer_apply.arn
+}
+
+output "public_webhook_url" {
+  description = "enable_public_webhooks が true のときだけの、公開の webhook の URL。"
+  value       = var.enable_public_webhooks ? aws_apigatewayv2_api.webhook[0].api_endpoint : null
+}
