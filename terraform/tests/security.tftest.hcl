@@ -253,6 +253,13 @@ run "only_the_connector_writes_event_bodies" {
     ])
     error_message = "the scorer must be able to clear a run's place once it has scored it"
   }
+  assert {
+    condition = anytrue([
+      for st in jsondecode(aws_s3_bucket_policy.objects.policy).Statement :
+      try(st.Sid, "") == "OnlyStartersWriteMarks" && contains(st.Resource, "${aws_s3_bucket.this["objects"].arn}/evaluations/locks/*") && length(st.Condition.ArnNotEquals["aws:PrincipalArn"]) == 2
+    ])
+    error_message = "only Outer and Meta may write the evaluation ids and marks the scorer counts spending from"
+  }
 }
 
 run "vpc_endpoints_and_dns_reach_only_what_formica_uses" {
