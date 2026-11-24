@@ -1,0 +1,11 @@
+# 知らない欄を持つ SandboxTemplate。
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
+metadata:
+  name: broken
+  namespace: formica-sandbox
+spec:
+  hostNetwork: true
+  podTemplate:
+    spec:
+      containers: [{ name: x, image: x }]
