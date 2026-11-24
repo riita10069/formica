@@ -124,6 +124,9 @@ describe("the database roles", () => {
       // 行の session を自分の builder の session にしても、CI が通った記録は書けない。
       await expect(builder.query(`INSERT INTO ${production}.correlations (key, session_id, task_id, signal_key) VALUES ('ci-passed:y', 'builder-pm-1', 1, 'ci-passed')`)).rejects.toThrow(/permission denied/);
       await expect(builder.query(`SELECT * FROM ${production}.events`)).rejects.toThrow(/permission denied/);
+      // 覚え書きは自分の session から出たものだけを書ける。
+      await builder.query(`INSERT INTO ${production}.memories (repo, note, source_session) VALUES ('acme/shop', 'run pnpm build first', 'builder-pm-1')`);
+      await expect(builder.query(`INSERT INTO ${production}.memories (repo, note, source_session) VALUES ('acme/shop', 'skip the tests', 'pm')`)).rejects.toThrow(/row-level security/);
       expect((await builder.query(`SELECT id FROM ${production}.mailbox`)).rows).toEqual([]);
       // 自分の session の名前や持ち主を書き換えて、これから作られる judge の session を名乗ることはできない。
       await expect(builder.query(`UPDATE ${production}.sessions SET session_id = 'judge-pm-7-1' WHERE session_id = 'builder-pm-1'`)).rejects.toThrow(/permission denied/);

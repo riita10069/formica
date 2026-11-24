@@ -419,8 +419,12 @@ async function confineInTransaction(client: PoolClient, schema: string, confined
     "reply",
     `FOR INSERT TO ${who} WITH CHECK (EXISTS (SELECT 1 FROM ${name}.sessions s WHERE s.session_id = mailbox.session_id AND s.role = '${to}') AND (mailbox.message::jsonb ->> 'kind') = 'signal' AND (mailbox.message::jsonb ->> 'key') LIKE '${prefix}%' AND EXISTS (SELECT 1 FROM ${name}.sessions b WHERE b.role = '${role}' AND (b.owner ->> 'sessionId') = mailbox.session_id AND (b.owner ->> 'taskId') = (mailbox.message::jsonb ->> 'taskId') AND (mailbox.id LIKE 'reply:' || b.session_id || ':%' OR mailbox.id LIKE 'dead:request:' || b.session_id || ':%')))`,
   );
-  // 道具の覚え書きは役割をまたいで読み書きする。ほかの表は使わせない。
+  // 道具の覚え書きは役割をまたいで読む。書けるのは自分の役割の session から出た覚え書きだけにし、ほかの役割の名で書いた
+  // 覚え書きを planner に読ませることはできない。ほかの表は使わせない。
   await client.query(`GRANT SELECT, INSERT ON ${name}.memories TO ${who}`);
+  await opened("memories");
+  await policy("memories", "see", `FOR SELECT TO ${who} USING (true)`);
+  await policy("memories", "write", `FOR INSERT TO ${who} WITH CHECK (${mine("memories.source_session")})`);
   await client.query(`GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA ${name} TO ${who}`);
 }
 
