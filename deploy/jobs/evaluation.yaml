@@ -88,7 +88,7 @@ metadata:
 rules:
   - apiGroups: [batch]
     resources: [jobs]
-    verbs: [get, create]
+    verbs: [get, list, create]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -139,6 +139,12 @@ spec:
         (v.secret.secretName == 'formica-database-candidate') ==
         (!variables.scorer && has(variables.pod.containers[0].args) && variables.pod.containers[0].args.size() > 0 && variables.pod.containers[0].args[0] == 'candidate'))
       message: the Meta candidate connects as the candidate database user, and only it does
+    # 候補の Job の印は、ほかの評価と同じ時に流さないための目印になるので、引数と食い違わせない。
+    - expression: >-
+        has(object.metadata.labels) && 'formica.dev/candidate' in object.metadata.labels &&
+        object.metadata.labels['formica.dev/candidate'] ==
+        ((!variables.scorer && has(variables.pod.containers[0].args) && variables.pod.containers[0].args.size() > 0 && variables.pod.containers[0].args[0] == 'candidate') ? 'true' : 'false')
+      message: the candidate label matches what the job runs
     - expression: "(!has(variables.pod.hostNetwork) || !variables.pod.hostNetwork) && (!has(variables.pod.hostPID) || !variables.pod.hostPID) && (!has(variables.pod.hostIPC) || !variables.pod.hostIPC)"
       message: evaluation jobs never share the host's network or processes
     - expression: "!has(variables.pod.containers[0].command)"

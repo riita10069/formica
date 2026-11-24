@@ -189,6 +189,12 @@ func TestEvaluationJobsKeepTheirFixedShape(t *testing.T) {
 			candidate.Spec.Template.Spec.Volumes[i].Secret.SecretName = "formica-database-candidate" //nolint:gosec // Secret の名前で、秘密そのものではない
 		}
 	}
+	hidden := candidate.DeepCopy()
+	hidden.Name = "hidden-candidate"
+	if err := c.Create(ctx, hidden); err == nil || !strings.Contains(err.Error(), "candidate label") {
+		t.Errorf("a candidate without the candidate label must be refused: %v", err)
+	}
+	candidate.Labels["formica.dev/candidate"] = "true"
 	if err := c.Create(ctx, candidate); err != nil {
 		t.Errorf("a candidate on the candidate database user must be allowed: %v", err)
 	}
