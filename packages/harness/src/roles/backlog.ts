@@ -77,7 +77,11 @@ export function renderSpec(title: string, spec: Spec): string {
 export function leaksScenarios(spec: Spec): string | undefined {
   const all = [...spec.userStories, ...spec.requirements, ...spec.successCriteria].join("\n");
   if (/acceptance scenario/i.test(all)) return "Specs must not contain acceptance scenarios; QA writes them.";
-  if (/^\s*(given|when|then)\b/im.test(all)) return "Specs must not contain Given/When/Then steps; QA writes them.";
+  // 箇条書きの記号や番号、引用、強調を落としてから行頭を見る。「- Given」「1. Given」「> **Given**」も step の書き出し。
+  const lines = all.split(/\r?\n/).map((line) => line.replace(/^[\s>*_`#|-]*(\(?\d+[.)]\s*)?[\s*_`]*/, ""));
+  if (lines.some((line) => /^(given|when|then|and|but|scenario( outline)?|scenario template|examples|feature|background)\b\s*:?/i.test(line))) {
+    return "Specs must not contain Gherkin steps or scenarios; QA writes them.";
+  }
   return undefined;
 }
 

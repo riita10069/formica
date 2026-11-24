@@ -50,7 +50,12 @@ describe("spec template", () => {
     expect(text).toContain("SC-001");
     expect(text).not.toMatch(/Acceptance Scenarios/);
     expect(leaksScenarios(spec)).toBeUndefined();
-    expect(leaksScenarios({ ...spec, requirements: ["Given a product\nWhen I search"] })).toMatch(/Given/);
+    expect(leaksScenarios({ ...spec, requirements: ["Given a product\nWhen I search"] })).toMatch(/Gherkin/);
+    // 箇条書きや番号、引用、強調の後ろに書いた step も、Scenario や And の行も拒む。
+    for (const line of ["- Given a product", "1. Given a product", "2) Then it prints", "> **When** I search", "Scenario: search", "  And it prints the name", "* But not the others", "Examples:"]) {
+      expect(leaksScenarios({ ...spec, successCriteria: [line] }), line).toBeDefined();
+    }
+    expect(leaksScenarios({ ...spec, requirements: ["Searching is given priority over browsing."] })).toBeUndefined();
   });
 });
 
