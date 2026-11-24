@@ -95,6 +95,14 @@ describe("the deploy manifests", () => {
     expect(find("ValidatingAdmissionPolicyBinding", "formica-evaluation-jobs")).toBeDefined();
   });
 
+  it("deliver MCP tokens from Secrets Manager to the MCP proxy only", () => {
+    const secret = find("ExternalSecret", "formica-mcp") as { spec: { dataFrom: { extract: { key: string } }[] } } | undefined;
+    expect(secret?.spec.dataFrom).toEqual([{ extract: { key: "formica/mcp" } }]);
+    const users = all.filter((d) => ["Deployment", "Job", "SandboxTemplate"].includes(d.kind ?? "") && JSON.stringify(d).includes('"formica-mcp"'));
+    expect(users.map((d) => d.metadata?.name)).toEqual(["formica-mcp-proxy"]);
+    for (const agent of all.filter((d) => d.kind === "Agent")) expect((agent.spec as { secretNames?: string[] }).secretNames ?? []).not.toContain("formica-mcp");
+  });
+
   it("give the GitHub token only to the publisher", () => {
     for (const agent of all.filter((d) => d.kind === "Agent")) {
       const spec = agent.spec as { role: string; secretNames?: string[] };

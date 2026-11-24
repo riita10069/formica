@@ -85,7 +85,6 @@ spec:
           secret:
             secretName: formica-mcp
             defaultMode: 0400
-            optional: true
         - name: tmp
           emptyDir: {}
 ---

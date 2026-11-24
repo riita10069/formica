@@ -5,6 +5,7 @@ locals {
     github   = "formica の GitHub App のトークン。property token に置く。publisher にだけつながる。"
     slack    = "Slack の bot token と app-level token。property bot-token と app-token に置く。"
     webhooks = "GitHub の webhook の秘密と Sentry の client secret。property github と sentry に置く。"
+    mcp      = "認証情報が要る MCP サーバーのトークン。property の名前を mcp-proxy.json の tokenSecret にする。MCP の proxy にだけつながる。"
     mocks    = "mock だけが読む値。property github-token、github-webhook-secret、sentry-client-secret、slack-bot-token、slack-app-token、graph-token、admin-token に置く。"
   }
 }
