@@ -355,6 +355,16 @@ run "the_holdout_only_grows_and_only_the_judge_reads_it" {
     error_message = "only the judge and the fixed scorer may read the holdout"
   }
   assert {
+    condition = anytrue([
+      for st in jsondecode(aws_s3_bucket_policy.holdout.policy).Statement :
+      try(st.Sid, "") == "OnlyTheScorerReadsEvaluations" && st.Effect == "Deny" && st.Action == "s3:GetObject" &&
+      st.Resource == "${aws_s3_bucket.this["holdout"].arn}/evaluations/*" &&
+      !contains(st.Condition.ArnNotEquals["aws:PrincipalArn"], aws_iam_role.pod["judge"].arn) &&
+      contains(st.Condition.ArnNotEquals["aws:PrincipalArn"], aws_iam_role.pod["evaluation_scorer"].arn)
+    ])
+    error_message = "the benchmark scenarios copied into an evaluation's holdout must be readable by the scorer only"
+  }
+  assert {
     condition = alltrue([
       for st in jsondecode(aws_iam_role_policy.pod["qa"].policy).Statement :
       !contains(flatten([st.Action]), "s3:PutObject") || try(st.Condition.StringEquals["s3:if-none-match"], "") == "*"
