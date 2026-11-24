@@ -11,6 +11,10 @@ function setup() {
   const evaluations = new JobEvaluations({
     jobs: { start: (name, spec) => (started.set(name, spec), Promise.resolve()), state: (name) => Promise.resolve(states.get(name) ?? "running") },
     objects,
+    configs: {
+      active: (role: string) => Promise.resolve(role === "builder" ? { role: "builder", version: 1, data: { instructions: "one", skills: [], tools: {} }, author: "outer", reason: "", active: true } : undefined),
+      history: () => Promise.resolve([{ role: "builder", version: 2, data: { instructions: "two", skills: [], tools: {} }, author: "outer", reason: "", active: false }]),
+    } as never,
     runnerImage: "registry/formica/harness:main",
     scorerImage: "registry/formica/fixed/evaluator:v1",
     runnerServiceAccount: "formica-evaluation-runner",
@@ -29,6 +33,16 @@ describe("JobEvaluations", () => {
     expect(run.args.slice(0, 6)).toEqual(["candidate", "--bundle", "bundles/meta/a.bundle", "--sha", "a".repeat(40), "--"]);
     expect(run.args).toContain("replay");
     expect(score).toEqual({ image: "registry/formica/fixed/evaluator:v1", serviceAccountName: "formica-evaluation-scorer", args: ["score", "--run", "meta-1-new", "--kind", "replay", "--from", "f", "--to", "t"] });
+  });
+
+  it("copies the configurations the run compares, so the run never reads the production database", async () => {
+    const { objects, evaluations } = setup();
+    await evaluations.startBenchmark("outer-2-builder-2", { role: "builder", version: 2 });
+    const snapshot = JSON.parse(new TextDecoder().decode(await objects.get("evaluations/runs/outer-2-builder-2/configs.json"))) as Record<string, { version: number }>;
+    expect(snapshot.builder?.version).toBe(2);
+    await evaluations.startReplay("meta-2-old", { ref: "current", from: "f", to: "t", budget: 30 });
+    const current = JSON.parse(new TextDecoder().decode(await objects.get("evaluations/runs/meta-2-old/configs.json"))) as Record<string, { version: number }>;
+    expect(current.builder?.version).toBe(1);
   });
 
   it("takes satisfaction from the scorer and only the cost from the run", async () => {

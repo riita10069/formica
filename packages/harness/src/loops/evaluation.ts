@@ -1,5 +1,5 @@
-import type { ObjectStore, Role } from "@formica/core";
-import { textOf } from "@formica/core";
+import type { ConfigRegistry, ConfigVersion, ObjectStore, Role } from "@formica/core";
+import { OUTER_WRITABLE, textOf } from "@formica/core";
 import type { JobRunner, JobState } from "./jobs.ts";
 import type { RunnerReport, Score } from "./scorer.ts";
 
@@ -30,8 +30,51 @@ export interface Evaluations {
   replayResult(id: string): Promise<ReplayResult | "failed" | undefined>;
 }
 
+/** 評価の一回で使う planner と builder の設定。評価の Job は本番のデータベースを読まないので、始める側が写して渡す。 */
+export type ConfigSnapshot = Partial<Record<Role, ConfigVersion>>;
+
+export async function snapshotConfigs(configs: ConfigRegistry, pin?: { readonly role: Role; readonly version?: number }): Promise<ConfigSnapshot> {
+  const out: ConfigSnapshot = {};
+  for (const role of OUTER_WRITABLE) {
+    const chosen =
+      pin !== undefined && pin.role === role && pin.version !== undefined
+        ? (await configs.history(role, 1000)).find((v) => v.version === pin.version)
+        : await configs.active(role);
+    if (chosen !== undefined) out[role] = chosen;
+  }
+  return out;
+}
+
+/** 写した設定を読むだけの置き場。評価の Job は版を足すことも有効にすることもできない。 */
+export class SnapshotConfigs implements ConfigRegistry {
+  readonly #snapshot: ConfigSnapshot;
+
+  constructor(snapshot: ConfigSnapshot) {
+    this.#snapshot = snapshot;
+  }
+
+  active(role: Role): Promise<ConfigVersion | undefined> {
+    return Promise.resolve(this.#snapshot[role]);
+  }
+
+  propose(): Promise<number> {
+    return Promise.reject(new Error("evaluations never add versions"));
+  }
+
+  activate(): Promise<void> {
+    return Promise.reject(new Error("evaluations never activate versions"));
+  }
+
+  history(role: Role): Promise<readonly ConfigVersion[]> {
+    const one = this.#snapshot[role];
+    return Promise.resolve(one === undefined ? [] : [one]);
+  }
+}
+
 export interface JobEvaluationsOptions {
   readonly jobs: JobRunner;
+  /** 本番の設定の置き場。始めるときに planner と builder の設定を写し、評価の Job に渡す。 */
+  readonly configs: ConfigRegistry;
   readonly objects: ObjectStore;
   /** 流す側のイメージ。今の main の harness。 */
   readonly runnerImage: string;
@@ -64,7 +107,9 @@ export class JobEvaluations implements Evaluations {
 
   async startBenchmark(id: string, variant: { role: Role; version?: number; regressionPrefix?: string }): Promise<void> {
     const run = JobEvaluations.runId(id);
-    await this.#start(id, ["benchmark", "--run", run, "--role", variant.role, ...(variant.version === undefined ? [] : ["--version", String(variant.version)])], [
+    await this.#writeConfigs(run, await snapshotConfigs(this.#options.configs, variant));
+    // 比べる版は configs.json に写すので、流す Job の引数は評価の一回の名前だけにする。
+    await this.#start(id, ["benchmark", "--run", run], [
       "score",
       "--run",
       run,
@@ -82,6 +127,7 @@ export class JobEvaluations implements Evaluations {
 
   async startReplay(id: string, variant: ReplayTarget & { from: string; to: string; budget: number }): Promise<void> {
     const run = JobEvaluations.runId(id);
+    await this.#writeConfigs(run, await snapshotConfigs(this.#options.configs));
     const replay = ["replay", "--run", run, "--from", variant.from, "--to", variant.to, "--budget", String(variant.budget)];
     // 提案した commit は、今のイメージの依存を借りて、ソースだけを commit のものに替えて流す。
     const runner = "candidate" in variant ? ["candidate", "--bundle", variant.candidate.bundleKey, "--sha", variant.candidate.sha, "--", ...replay] : replay;
@@ -92,6 +138,10 @@ export class JobEvaluations implements Evaluations {
     const done = await this.#done(id);
     if (done === undefined || done === "failed") return done;
     return { satisfaction: done.score.satisfaction, cost: done.report.cost, budget: done.report.budget ?? 0, events: done.report.events ?? 0 };
+  }
+
+  async #writeConfigs(run: string, snapshot: ConfigSnapshot): Promise<void> {
+    await this.#options.objects.put(`evaluations/runs/${run}/configs.json`, JSON.stringify(snapshot));
   }
 
   async #start(id: string, runner: readonly string[], scorer: readonly string[]): Promise<void> {

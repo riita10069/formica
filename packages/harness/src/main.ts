@@ -16,9 +16,9 @@ import { createPool, PostgresConfigRegistry } from "@formica/storage-postgres";
 import { TOOL_CATALOG } from "./catalog.ts";
 import { flag, parseAgentConfig, parseProcessConfig, parseServeConfig, parseStoreLocation, type ProcessConfig, type StoreLocation } from "./config.ts";
 import { OpaAdoption } from "./loops/adoption.ts";
-import { pinned, runBenchmark, runReplay } from "./loops/benchmark.ts";
+import { runBenchmark, runReplay } from "./loops/benchmark.ts";
 import { readSession } from "./loops/costs.ts";
-import { JobEvaluations } from "./loops/evaluation.ts";
+import { JobEvaluations, SnapshotConfigs, type ConfigSnapshot } from "./loops/evaluation.ts";
 import { KubeJobRunner } from "./loops/jobs.ts";
 import { prepareCandidate } from "./loops/candidate.ts";
 import { runScorer, type RunnerReport } from "./loops/scorer.ts";
@@ -105,6 +105,13 @@ async function runMock(name: string, secrets: FileSecretSource, host: string, po
     throw new Error(`Unknown mock ${name}`);
   }
   log("mock started", { name, host, port });
+}
+
+/** 評価の一回で使う設定。始めた側が評価の置き場に写したものを読む。 */
+async function runConfigs(run: ObjectStore): Promise<SnapshotConfigs> {
+  const text = textOf(await run.get("configs.json"));
+  if (text === undefined) throw new Error("the evaluation has no configs.json");
+  return new SnapshotConfigs(JSON.parse(text) as ConfigSnapshot);
 }
 
 /** 重い sandbox の provider。本番では Agent Sandbox で、手元ではこの process の中の daemon。 */
@@ -246,10 +253,8 @@ async function main(): Promise<void> {
       await objects.put(`evaluations/scores/${id}/score.json`, JSON.stringify(score));
     } else if (config.command === "benchmark") {
       // 流す側。judge と QA を持たず、holdout を読めない ServiceAccount で動く。
-      const role = (flag(argv, "role") ?? "builder") as Role;
-      const version = flag(argv, "version");
-      const configs = new PostgresConfigRegistry(pool, config.schema);
-      const report = await runBenchmark({ ...common, objects: run, configs: pinned(configs, role, version === undefined ? undefined : Number(version)) });
+      // 流す側は本番の schema を読まない。始めた側が写した planner と builder の設定だけを使う。
+      const report = await runBenchmark({ ...common, objects: run, configs: await runConfigs(run) });
       await run.put("report.json", JSON.stringify(report));
     } else {
       const target = await bus(config);
@@ -260,7 +265,7 @@ async function main(): Promise<void> {
         events: target.replay({ from: flag(argv, "from") ?? "", to: flag(argv, "to") ?? "" }),
         budget: Number(flag(argv, "budget") ?? "0"),
         eventBodies: objects,
-        configs: new PostgresConfigRegistry(pool, config.schema),
+        configs: await runConfigs(run),
       });
       await run.put("report.json", JSON.stringify(report));
     }
@@ -325,6 +330,7 @@ async function main(): Promise<void> {
             evaluations: new JobEvaluations({
               jobs: new KubeJobRunner(config.jobs.namespace),
               objects,
+              configs: new PostgresConfigRegistry(pool, config.schema),
               runnerImage: config.jobs.image,
               scorerImage: config.jobs.scorerImage,
               runnerServiceAccount: config.jobs.serviceAccount,
