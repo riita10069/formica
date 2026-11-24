@@ -44,6 +44,8 @@ export interface RoleDeps {
   readonly configs: ConfigRegistry;
   readonly memory?: MemoryStore;
   readonly holdout?: ObjectStore;
+  /** 固定層。vision、constitution、rig を読む。どのループの role からも書けない場所に置く。 */
+  readonly fixed?: ObjectStore;
   readonly events?: EventStore & CorrelationStore & ReactionStore;
   readonly github?: GitHubClient;
   readonly git?: { readonly baseUrl: string; readonly token: () => Promise<string> };

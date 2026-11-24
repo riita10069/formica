@@ -126,6 +126,8 @@ export interface RemoteRequest {
   /** 返事を待つ signal の key。一つの task の中で依頼ごとに変える。 */
   readonly key: string;
   readonly handoff?: string;
+  /** 依頼に付けるデータ。受け手の会話の RequestDoc に置かれ、モデルの文章には混ざらない。 */
+  readonly data?: Record<string, JsonValue>;
 }
 
 /**
@@ -148,6 +150,7 @@ export async function sendRemote(
     content: request.content,
     replyTo: { sessionId: services.sessionId, taskId, key: request.key },
     ...(request.handoff === undefined ? {} : { handoff: request.handoff }),
+    ...(request.data === undefined ? {} : { entry: { kind: "formica.request", data: request.data } }),
   });
 }
 

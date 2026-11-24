@@ -7,10 +7,10 @@ import { createContextExtension } from "../extensions/context.ts";
 import type { RoleRuntime } from "../worker.ts";
 import { asSession, openRole, type RoleDeps } from "./common.ts";
 
-export interface PlanItem {
-  readonly title: string;
-  readonly detail: string;
-}
+export type PlanItem = {
+  title: string;
+  detail: string;
+};
 
 /**
  * planner の役割。spec を実装の手順に分ける。軽い sandbox で仕様とコードを読むだけで、書く道具は持たない。
