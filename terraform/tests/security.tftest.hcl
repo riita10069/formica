@@ -473,7 +473,7 @@ run "network_policies_are_enforced_and_nodes_hide_imds" {
     error_message = "nodes require IMDSv2 with a hop limit of 1 so pods cannot take the node role"
   }
   assert {
-    condition     = aws_eks_node_group.sandbox.launch_template[0].id == aws_launch_template.node["sandbox"].id && aws_eks_node_group.system.launch_template[0].id == aws_launch_template.node["system"].id
+    condition     = alltrue([for g in aws_eks_node_group.sandbox : g.launch_template[0].id == aws_launch_template.node["sandbox"].id]) && aws_eks_node_group.system.launch_template[0].id == aws_launch_template.node["system"].id
     error_message = "every node group uses the hardened launch template"
   }
   assert {
@@ -503,7 +503,7 @@ run "unused_capacity_scales_to_zero" {
   command = apply
 
   assert {
-    condition     = aws_eks_node_group.sandbox.scaling_config[0].min_size == 0
+    condition     = alltrue([for g in aws_eks_node_group.sandbox : g.scaling_config[0].min_size == 0]) && alltrue([for g in aws_eks_node_group.sandbox : length(g.subnet_ids) == 1]) && length(aws_eks_node_group.sandbox) == length(aws_subnet.private)
     error_message = "the heavy sandbox nodes must be able to scale to zero"
   }
   assert {

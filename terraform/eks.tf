@@ -116,12 +116,14 @@ resource "aws_eks_node_group" "system" {
 }
 
 # 重い sandbox を動かす node。Nitro Sandbox に対応した instance type に限り、sandbox の Pod だけが載るよう taint を付ける。
-# 使わないときは 0 まで縮めて計算資源を手放す。
+# 使わないときは 0 まで縮めて計算資源を手放す。作業領域の EBS は最初に載った AZ に固定されるので、pause した sandbox を
+# 0 から戻すときに Cluster Autoscaler がその AZ の node を増やせるよう、node group を AZ ごとに分ける。
 resource "aws_eks_node_group" "sandbox" {
+  for_each        = { for i in range(length(aws_subnet.private)) : "az${i}" => i }
   cluster_name    = aws_eks_cluster.this.name
-  node_group_name = "sandbox"
+  node_group_name = "sandbox-${each.key}"
   node_role_arn   = aws_iam_role.node.arn
-  subnet_ids      = aws_subnet.private[*].id
+  subnet_ids      = [aws_subnet.private[each.value].id]
   instance_types  = var.sandbox_instance_types
   ami_type        = "AL2023_x86_64_STANDARD"
 
@@ -215,16 +217,20 @@ resource "aws_eks_addon" "ebs" {
 
 # Cluster Autoscaler は、node が一つも無い node group の label と taint を ASG の tag から知る。
 # これが無いと、sandbox の Pod が来ても 0 の node group を増やしてよいか判断できない。
-resource "aws_autoscaling_group_tag" "sandbox_template" {
-  for_each = {
+locals {
+  sandbox_template_tags = {
     "k8s.io/cluster-autoscaler/node-template/label/formica.dev/pool"    = "sandbox"
     "k8s.io/cluster-autoscaler/node-template/taint/formica.dev/sandbox" = "true:NoSchedule"
   }
-  autoscaling_group_name = aws_eks_node_group.sandbox.resources[0].autoscaling_groups[0].name
+}
+
+resource "aws_autoscaling_group_tag" "sandbox_template" {
+  for_each               = { for pair in setproduct(keys(aws_eks_node_group.sandbox), keys(local.sandbox_template_tags)) : "${pair[0]} ${pair[1]}" => { group = pair[0], key = pair[1] } }
+  autoscaling_group_name = aws_eks_node_group.sandbox[each.value.group].resources[0].autoscaling_groups[0].name
 
   tag {
-    key                 = each.key
-    value               = each.value
+    key                 = each.value.key
+    value               = local.sandbox_template_tags[each.value.key]
     propagate_at_launch = false
   }
 }
