@@ -154,7 +154,7 @@ spec:
     # 採点する Job が受け付ける引数は、採点の一回を名指すものだけ。固定層のイメージで別の command を動かさせない。
     - expression: >-
         !variables.scorer || (has(variables.pod.containers[0].args) &&
-        variables.pod.containers[0].args.size() in [5, 7, 9, 13, 15, 21] &&
+        variables.pod.containers[0].args.size() in [5, 7, 11, 13, 15, 21] &&
         variables.pod.containers[0].args[0] == 'score' && variables.pod.containers[0].args[1] == '--run' &&
         variables.pod.containers[0].args[2].matches('^[a-z0-9-]{1,40}$') && variables.pod.containers[0].args[3] == '--kind' &&
         variables.pod.containers[0].args[4] in ['benchmark', 'replay'] &&
@@ -164,16 +164,16 @@ spec:
         (variables.pod.containers[0].args.size() == 13 && variables.pod.containers[0].args[4] == 'benchmark' && variables.pod.containers[0].args[5] == '--adopt' && variables.pod.containers[0].args[6] == 'outer' && variables.pod.containers[0].args[7] == '--against' && variables.pod.containers[0].args[8].matches('^[a-z0-9-]{1,40}$') && variables.pod.containers[0].args[9] == '--role' && variables.pod.containers[0].args[10] in ['planner', 'builder'] && variables.pod.containers[0].args[11] == '--version' && variables.pod.containers[0].args[12].matches('^[0-9]{1,9}$')) ||
         (variables.pod.containers[0].args.size() == 15 && variables.pod.containers[0].args[4] == 'benchmark' &&
         variables.pod.containers[0].args[5] == '--regression' && variables.pod.containers[0].args[6].matches('^holdout/regression/[0-9]+/$') && variables.pod.containers[0].args[7] == '--adopt' && variables.pod.containers[0].args[8] == 'outer' && variables.pod.containers[0].args[9] == '--against' && variables.pod.containers[0].args[10].matches('^[a-z0-9-]{1,40}$') && variables.pod.containers[0].args[11] == '--role' && variables.pod.containers[0].args[12] in ['planner', 'builder'] && variables.pod.containers[0].args[13] == '--version' && variables.pod.containers[0].args[14].matches('^[0-9]{1,9}$')) ||
-        (variables.pod.containers[0].args.size() >= 9 && variables.pod.containers[0].args[4] == 'replay' &&
+        (variables.pod.containers[0].args.size() >= 11 && variables.pod.containers[0].args[4] == 'replay' &&
         variables.pod.containers[0].args[5] == '--from' && variables.pod.containers[0].args[6].matches('^[0-9T:.Z-]{1,40}$') &&
         variables.pod.containers[0].args[7] == '--to' && variables.pod.containers[0].args[8].matches('^[0-9T:.Z-]{1,40}$') &&
-        (variables.pod.containers[0].args.size() == 9 ||
-        (variables.pod.containers[0].args[9] == '--adopt' && variables.pod.containers[0].args[10] == 'meta' &&
-        variables.pod.containers[0].args[11] == '--against' && variables.pod.containers[0].args[12].matches('^[a-z0-9-]{1,40}$') &&
-        variables.pod.containers[0].args[13] == '--bundle' && variables.pod.containers[0].args[14].matches('^bundles/[A-Za-z0-9._/-]{1,200}$') &&
-        variables.pod.containers[0].args[15] == '--sha' && variables.pod.containers[0].args[16].matches('^[0-9a-f]{40}$') &&
-        variables.pod.containers[0].args[17] == '--base' && variables.pod.containers[0].args[18].matches('^[0-9a-f]{40}$') &&
-        variables.pod.containers[0].args[19] == '--budget' && variables.pod.containers[0].args[20].matches('^[0-9]{1,9}(\\.[0-9]{1,6})?$'))))))
+        variables.pod.containers[0].args[9] == '--budget' && variables.pod.containers[0].args[10].matches('^[0-9]{1,9}(\\.[0-9]{1,6})?$') &&
+        (variables.pod.containers[0].args.size() == 11 ||
+        (variables.pod.containers[0].args[11] == '--adopt' && variables.pod.containers[0].args[12] == 'meta' &&
+        variables.pod.containers[0].args[13] == '--against' && variables.pod.containers[0].args[14].matches('^[a-z0-9-]{1,40}$') &&
+        variables.pod.containers[0].args[15] == '--bundle' && variables.pod.containers[0].args[16].matches('^bundles/[A-Za-z0-9._/-]{1,200}$') &&
+        variables.pod.containers[0].args[17] == '--sha' && variables.pod.containers[0].args[18].matches('^[0-9a-f]{40}$') &&
+        variables.pod.containers[0].args[19] == '--base' && variables.pod.containers[0].args[20].matches('^[0-9a-f]{40}$'))))))
       message: the scorer only scores one evaluation run
     - expression: "variables.scorer || (has(variables.pod.containers[0].args) && variables.pod.containers[0].args.size() > 0 && variables.pod.containers[0].args[0] in ['benchmark', 'replay', 'candidate'])"
       message: the runner only runs a benchmark or a replay

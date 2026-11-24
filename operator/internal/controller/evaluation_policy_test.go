@@ -106,8 +106,8 @@ func TestEvaluationJobsKeepTheirFixedShape(t *testing.T) {
 	}
 	sha := strings.Repeat("a", 40)
 	adopting := evaluationJob(t, "adopting")
-	adopting.Spec.Template.Spec.Containers[0].Args = []string{"score", "--run", "meta-1-new", "--kind", "replay", "--from", "2026-11-17T00:00:00.000Z", "--to", "2026-11-24T00:00:00.000Z",
-		"--adopt", "meta", "--against", "meta-1-old", "--bundle", "bundles/meta/a.bundle", "--sha", sha, "--base", strings.Repeat("b", 40), "--budget", "30"}
+	adopting.Spec.Template.Spec.Containers[0].Args = []string{"score", "--run", "meta-1-new", "--kind", "replay", "--from", "2026-11-17T00:00:00.000Z", "--to", "2026-11-24T00:00:00.000Z", "--budget", "30",
+		"--adopt", "meta", "--against", "meta-1-old", "--bundle", "bundles/meta/a.bundle", "--sha", sha, "--base", strings.Repeat("b", 40)}
 	if err := c.Create(ctx, adopting); err != nil {
 		t.Fatalf("the scorer that decides a Meta change must be allowed: %v", err)
 	}
@@ -125,7 +125,7 @@ func TestEvaluationJobsKeepTheirFixedShape(t *testing.T) {
 	}
 	forged := evaluationJob(t, "forged-base")
 	forged.Spec.Template.Spec.Containers[0].Args = append([]string{}, adopting.Spec.Template.Spec.Containers[0].Args...)
-	forged.Spec.Template.Spec.Containers[0].Args[18] = "HEAD"
+	forged.Spec.Template.Spec.Containers[0].Args[20] = "HEAD"
 	if err := c.Create(ctx, forged); err == nil || !strings.Contains(err.Error(), "the scorer only scores one evaluation run") {
 		t.Errorf("a scorer with a base that is not a SHA must be refused: %v", err)
 	}

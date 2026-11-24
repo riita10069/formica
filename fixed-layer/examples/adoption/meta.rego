@@ -14,6 +14,14 @@ deny contains "the two replays did not use the same budget" if {
 	input.old.budget != input.new.budget
 }
 
+deny contains "the two replays did not cover the same events" if {
+	object.get(input.old, "from", "") != object.get(input.new, "from", "")
+}
+
+deny contains "the two replays did not cover the same events" if {
+	object.get(input.old, "to", "") != object.get(input.new, "to", "")
+}
+
 deny contains "the new formica spent more than the budget" if {
 	input.new.cost > input.new.budget
 }

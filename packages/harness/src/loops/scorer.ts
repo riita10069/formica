@@ -41,6 +41,10 @@ export interface Score {
   readonly tasks: number;
   /** 再生で、採点する側が自分で archive から読んだイベントの数。 */
   readonly events?: number;
+  /** 再生で、始めた側が引数で渡した予算と範囲。新旧が同じ条件で流れたかを、採否で照らす。 */
+  readonly budget?: number;
+  readonly from?: string;
+  readonly to?: string;
   readonly regression: { readonly passed: number; readonly total: number };
 }
 
@@ -70,6 +74,8 @@ export interface ScoreOptions {
   readonly eventBodies?: ObjectStore;
   /** formica を流す側の報告。まだ終わっていなければ undefined。 */
   readonly report: () => Promise<RunnerReport | undefined>;
+  /** 再生の条件。点と一緒に記録する。 */
+  readonly replayConditions?: { readonly budget: number; readonly from: string; readonly to: string };
   readonly sandboxes?: SandboxProvider;
   readonly rounds?: number;
   readonly pollMs?: number;
@@ -161,7 +167,12 @@ export async function runScorer(options: ScoreOptions): Promise<Score> {
   const total = work.reduce((sum, w) => sum + (w.repo === undefined ? 0 : scoreOf(names.get(`${w.repo}/${w.key}`) ?? [], observed.get(`${w.repo}/${w.key}`))), 0);
   const tasks = work.length;
   const regression = options.regression === undefined ? { passed: 0, total: 0 } : await checkRegressions(options, cases, report, sandboxes);
-  return { satisfaction: tasks === 0 ? 0 : total / tasks, tasks, regression, ...(options.kind === "replay" ? { events: replayed.length } : {}) };
+  return {
+    satisfaction: tasks === 0 ? 0 : total / tasks,
+    tasks,
+    regression,
+    ...(options.kind === "replay" ? { events: replayed.length, ...(options.replayConditions ?? {}) } : {}),
+  };
 }
 
 /**
@@ -310,8 +321,6 @@ export interface MetaChange {
   readonly sha: string;
   /** 候補の土台の commit。変更した path は、ここからの差分で数える。 */
   readonly base: string;
-  /** 新旧に同じく与えた予算。始めた側が決め、引数で渡す。 */
-  readonly budget: number;
 }
 
 /** 候補の bundle から、土台からの変更した path を git で数える。rename は両方の path として数える。 */
@@ -350,9 +359,9 @@ export async function decideMeta(options: {
     const score = await read<Score>(`evaluations/scores/${id}/score.json`);
     const report = await read<RunnerReport>(`evaluations/runs/${id}/report.json`);
     return score === undefined || report === undefined
-      ? { satisfaction: 0, cost: Number.MAX_SAFE_INTEGER, budget: 0, events: 0 }
-      : // 予算は引数で受け、イベントの数は採点する側が自分で数えた値を使う。流す側の報告から取るのはお金だけ。
-        { satisfaction: score.satisfaction, cost: report.cost, budget: options.change.budget, events: score.events ?? 0 };
+      ? { satisfaction: 0, cost: Number.MAX_SAFE_INTEGER, budget: 0, events: 0, from: "", to: "" }
+      : // 予算と範囲とイベントの数は、それぞれの採点する Job が記録した値を使う。流す側の報告から取るのはお金だけ。
+        { satisfaction: score.satisfaction, cost: report.cost, budget: score.budget ?? 0, events: score.events ?? 0, from: score.from ?? "", to: score.to ?? "" };
   };
   const paths = await changedPaths(options.objects, options.change, options.workDir);
   const decision = await options.adoption.decide("meta", {

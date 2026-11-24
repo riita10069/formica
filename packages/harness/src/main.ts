@@ -272,6 +272,7 @@ async function main(): Promise<void> {
           holdout: new PrefixedObjectStore(holdout, `evaluations/${id}/`),
           verdicts: new PrefixedObjectStore(objects, `evaluations/scores/${id}/verdicts/`),
           kind: flag(argv, "kind") === "replay" ? "replay" : "benchmark",
+          ...(flag(argv, "kind") === "replay" ? { replayConditions: { budget: Number(flag(argv, "budget")), from: flag(argv, "from") ?? "", to: flag(argv, "to") ?? "" } } : {}),
           eventBodies: objects,
           ...(regression === undefined ? {} : { regression: { holdout, prefix: regression } }),
           // 再生では、採点する側も同じ範囲を自分で archive から読み、そこから仕事の数を決める。
@@ -325,15 +326,12 @@ async function main(): Promise<void> {
           const bundleKey = flag(argv, "bundle");
           const sha = flag(argv, "sha");
           const base = flag(argv, "base");
-          const budget = Number(flag(argv, "budget"));
-          if (against === undefined || bundleKey === undefined || sha === undefined || base === undefined || !Number.isFinite(budget)) {
-            throw new Error("--adopt meta needs --against, --bundle, --sha, --base and --budget");
-          }
+          if (against === undefined || bundleKey === undefined || sha === undefined || base === undefined) throw new Error("--adopt meta needs --against, --bundle, --sha and --base");
           await decideMeta({
             objects,
             adoption: new OpaAdoption({ policies: async () => ({ "meta.rego": textOf(await fixed.get("adoption/meta.rego")) ?? "" }), log: new PrefixedObjectStore(objects, `evaluations/scores/${id}/`) }),
             run: id,
-            change: { against, bundleKey, sha, base, budget },
+            change: { against, bundleKey, sha, base },
             workDir: process.env.TMPDIR ?? "/tmp",
           });
         }

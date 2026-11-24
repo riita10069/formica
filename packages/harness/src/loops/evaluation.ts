@@ -179,10 +179,11 @@ export class JobEvaluations implements Evaluations {
     const replay = ["replay", "--run", run, "--from", variant.from, "--to", variant.to, "--budget", String(variant.budget)];
     // 提案した commit は、今のイメージの依存を借りて、ソースだけを commit のものに替えて流す。
     const runner = "candidate" in variant ? ["candidate", "--bundle", variant.candidate.bundleKey, "--sha", variant.candidate.sha, "--", ...replay] : replay;
-    const scorer = ["score", "--run", run, "--kind", "replay", "--from", variant.from, "--to", variant.to];
+    // 予算と範囲は、今の版でも候補でも採点する Job の引数で渡し、点と一緒に記録させる。採否はこの記録で新旧を照らす。
+    const scorer = ["score", "--run", run, "--kind", "replay", "--from", variant.from, "--to", variant.to, "--budget", String(variant.budget)];
     if ("candidate" in variant) {
       const c = variant.candidate;
-      scorer.push("--adopt", "meta", "--against", await this.#run(c.against), "--bundle", c.bundleKey, "--sha", c.sha, "--base", c.base, "--budget", String(variant.budget));
+      scorer.push("--adopt", "meta", "--against", await this.#run(c.against), "--bundle", c.bundleKey, "--sha", c.sha, "--base", c.base);
     }
     await this.#start(id, runner, scorer);
   }

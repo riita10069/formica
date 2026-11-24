@@ -4,8 +4,8 @@ import data.formica.adoption.meta
 import rego.v1
 
 good := {
-	"old": {"satisfaction": 0.6, "cost": 40, "budget": 50, "events": 120},
-	"new": {"satisfaction": 0.7, "cost": 45, "budget": 50, "events": 120},
+	"old": {"satisfaction": 0.6, "cost": 40, "budget": 50, "events": 120, "from": "f", "to": "t"},
+	"new": {"satisfaction": 0.7, "cost": 45, "budget": 50, "events": 120, "from": "f", "to": "t"},
 	"change": {"paths": ["packages/harness/src/roles/builder.ts"]},
 }
 
@@ -33,4 +33,8 @@ test_leaves_permissions_and_evaluation_boundaries_to_humans if {
 	every path in ["terraform/iam.tf", "deploy/jobs/evaluation.yaml", "operator/internal/controller/agent_controller.go", "images/harness/Dockerfile", ".github/CODEOWNERS", "packages/policy/src/cedar.ts", "tools/manifests/render.mjs", "packages/harness/src/roles/publisher.ts", "packages/harness/src/extensions/guard.ts", "packages/harness/src/loops/scorer.ts", "packages/core/src/configs.ts", "packages/core/src/fixed-layer.ts", "packages/storage-postgres/src/stores.ts", "packages/harness/src/worker.ts", "packages/harness/src/inbox.ts", "packages/connectors/src/signature.ts", "packages/connectors/src/github.ts", "packages/harness/src/roles/backlog.ts", "packages/harness/src/catalog.ts", "packages/adapters/src/eventbridge-sqs.ts"] {
 		not meta.allow with input as object.union(good, {"change": {"paths": [path]}})
 	}
+}
+
+test_rejects_different_ranges if {
+	not meta.allow with input as object.union(good, {"new": {"from": "other"}})
 }
