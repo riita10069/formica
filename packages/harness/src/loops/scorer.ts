@@ -394,7 +394,8 @@ export async function decideMeta(options: {
     new: options.candidateCost === undefined ? candidate : { ...candidate, cost: Number.isFinite(options.candidateCost) ? options.candidateCost : Number.MAX_SAFE_INTEGER },
     change: { sha: options.change.sha, paths },
   });
-  await options.objects.put(`evaluations/scores/${options.run}/decision.json`, JSON.stringify({ sha: options.change.sha, ...decision }));
+  // 数えた path も決定に残す。publisher は、GitHub が数えた PR の path がこの中に入っているときだけ merge する。
+  await options.objects.put(`evaluations/scores/${options.run}/decision.json`, JSON.stringify({ sha: options.change.sha, paths, ...decision }));
   return decision;
 }
 

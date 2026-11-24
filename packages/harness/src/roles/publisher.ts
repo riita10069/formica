@@ -40,13 +40,18 @@ export async function ciConclusion(
 const DECISION_KEY = /^evaluations\/scores\/[a-z0-9-]{1,40}\/decision\.json$/;
 
 /** Meta の候補を merge してよいか。採点する Job の決定がこの commit を採るとなっていれば undefined を返す。 */
-export async function mergeRefusal(objects: ObjectStore, decisionKey: string, sha: string): Promise<string | undefined> {
+export async function mergeRefusal(objects: ObjectStore, decisionKey: string, sha: string, files: readonly string[]): Promise<string | undefined> {
   if (!DECISION_KEY.test(decisionKey)) return `${decisionKey} is not where the scorer writes its decisions`;
   const text = textOf(await objects.get(decisionKey));
   if (text === undefined) return "the scorer has not decided";
-  const decision = JSON.parse(text) as { sha?: string; allow?: boolean };
+  const decision = JSON.parse(text) as { sha?: string; allow?: boolean; paths?: string[] };
   if (decision.sha !== sha) return `the scorer decided about ${String(decision.sha)}, not ${sha}`;
   if (decision.allow !== true) return "the scorer did not adopt the change";
+  // 採点する Job が数えた path は、Meta が渡した土台からの差分。土台をずらすと数える path が減るので、GitHub が数えた PR の
+  // path がすべて、採点する Job が見た path に入っているときだけ merge する。
+  const seen = new Set(decision.paths ?? []);
+  const unseen = files.filter((f) => !seen.has(f));
+  if (unseen.length > 0) return `the pull request changes ${unseen.slice(0, 5).join(", ")}, which the scorer did not see`;
   return undefined;
 }
 
@@ -181,7 +186,7 @@ export function publisherRole(deps: RoleDeps): RoleRuntime {
               // CI が通った commit でなければ merge しない。依頼した側の判断には頼らない。
               if ((await events.find(ciPassedKey(request.repo, request.sha))) === undefined) throw new Error(`CI has not passed for ${request.sha}; refusing to merge`);
               // 採否は Meta ではなく、固定層の採点する Job が決める。その決定がこの commit を採るとなっていなければ merge しない。
-              const refusal = await mergeRefusal(deps.objects, request.decisionKey, request.sha);
+              const refusal = await mergeRefusal(deps.objects, request.decisionKey, request.sha, await github.pullRequestFiles(request.repo, request.pr));
               if (refusal !== undefined) throw new Error(refusal);
               const current = await github.getPullRequest(request.repo, request.pr);
               const mergedSha = current.merged ? "" : (await github.mergePullRequest(request.repo, request.pr, request.sha)).sha;

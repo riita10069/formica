@@ -70,15 +70,19 @@ describe("merging a Meta change", () => {
     const objects = new MemoryObjectStore();
     const sha = "a".repeat(40);
     const key = "evaluations/scores/meta-1-new/decision.json";
-    expect(await mergeRefusal(objects, key, sha)).toBe("the scorer has not decided");
+    expect(await mergeRefusal(objects, key, sha, [])).toBe("the scorer has not decided");
     await objects.put(key, JSON.stringify({ sha, allow: false, reasons: ["x"] }));
-    expect(await mergeRefusal(objects, key, sha)).toBe("the scorer did not adopt the change");
+    expect(await mergeRefusal(objects, key, sha, [])).toBe("the scorer did not adopt the change");
     await objects.put(key, JSON.stringify({ sha: "b".repeat(40), allow: true, reasons: [] }));
-    expect(await mergeRefusal(objects, key, sha)).toContain("not");
+    expect(await mergeRefusal(objects, key, sha, [])).toContain("not");
     await objects.put(key, JSON.stringify({ sha, allow: true, reasons: [] }));
-    expect(await mergeRefusal(objects, key, sha)).toBeUndefined();
+    expect(await mergeRefusal(objects, key, sha, [])).toBeUndefined();
+    // 土台をずらして数えさせた path に無いファイルを PR が変えていれば、merge しない。
+    await objects.put(key, JSON.stringify({ sha, allow: true, reasons: [], paths: ["packages/harness/src/roles/builder.ts"] }));
+    expect(await mergeRefusal(objects, key, sha, ["packages/harness/src/roles/builder.ts"])).toBeUndefined();
+    expect(await mergeRefusal(objects, key, sha, ["packages/harness/src/roles/builder.ts", "terraform/iam.tf"])).toContain("terraform/iam.tf");
     await objects.put("evaluations/runs/meta-1-new/decision.json", JSON.stringify({ sha, allow: true }));
-    expect(await mergeRefusal(objects, "evaluations/runs/meta-1-new/decision.json", sha)).toContain("is not where");
+    expect(await mergeRefusal(objects, "evaluations/runs/meta-1-new/decision.json", sha, [])).toContain("is not where");
   });
 });
 
