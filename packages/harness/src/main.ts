@@ -21,6 +21,8 @@ import { JobEvaluations } from "./loops/evaluation.ts";
 import { KubeJobRunner } from "./loops/jobs.ts";
 import { startFormica } from "./runtime.ts";
 import { createMcpExtension } from "./extensions/mcp.ts";
+import { proxyFetch, startMcpProxy, TokenReviewVerifier, type ProxiedServer } from "./mcp-proxy.ts";
+import { MockGitHub, MockOutlook, MockSentry, MockSlack } from "@formica/mocks";
 import { StreamableHttpTransport } from "@earendil-works/pi-mcp";
 
 const log = (message: string, fields?: Record<string, unknown>) =>
@@ -67,10 +69,52 @@ function bus(config: ProcessConfig): Promise<Bus> | undefined {
   return undefined;
 }
 
+/**
+ * mock を一つ動かす。どの mock も formica が使う API の範囲だけを本物と同じ形で返し、ClusterIP の Service の外には出さない。
+ * トークンは Secret から読み、空のトークンでは誰も通さない。
+ */
+async function runMock(name: string, secrets: FileSecretSource, host: string, port: number): Promise<void> {
+  const secret = (key: string) => secrets.get(key).catch(() => "");
+  if (name === "github") {
+    const github = new MockGitHub({
+      token: await secret("github-token"),
+      adminToken: await secret("mock-admin-token"),
+      webhookSecret: await secret("github-webhook-secret"),
+      appLogin: process.env.FORMICA_APP_LOGIN ?? "formica[bot]",
+      ...(process.env.FORMICA_WEBHOOK_URL === undefined ? {} : { webhookUrl: `${process.env.FORMICA_WEBHOOK_URL}/webhooks/github` }),
+    });
+    for (const seed of (process.env.FORMICA_MOCK_REPOS ?? "").split(",").filter((s) => s !== "")) {
+      const [repo, dir] = seed.split("=");
+      if (repo !== undefined && dir !== undefined) github.createRepo(repo, dir);
+    }
+    await github.listen(port, host);
+  } else if (name === "slack") {
+    await new MockSlack({ botToken: await secret("slack-bot-token"), appToken: await secret("slack-app-token"), adminToken: await secret("mock-admin-token"), botUserId: process.env.FORMICA_SLACK_BOT_USER ?? "UFORMICA" }).listen(port, host);
+  } else if (name === "sentry") {
+    await new MockSentry({
+      clientSecret: await secret("sentry-client-secret"),
+      adminToken: await secret("mock-admin-token"),
+      ...(process.env.FORMICA_WEBHOOK_URL === undefined ? {} : { webhookUrl: `${process.env.FORMICA_WEBHOOK_URL}/webhooks/sentry` }),
+    }).listen(port, host);
+  } else if (name === "outlook") {
+    await new MockOutlook({ token: await secret("graph-token"), adminToken: await secret("mock-admin-token") }).listen(port, host);
+  } else {
+    throw new Error(`Unknown mock ${name}`);
+  }
+  log("mock started", { name, host, port });
+}
+
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
   const config = parseProcessConfig(argv, process.env);
   const secrets = new FileSecretSource(config.secretsDir);
+  if (config.command === "mock") return runMock(argv[1] ?? "", secrets, config.bindHost, config.port);
+  if (config.command === "mcp-proxy") {
+    const servers = JSON.parse(readFileSync(process.env.FORMICA_MCP_PROXY_FILE ?? "/etc/formica/mcp-proxy.json", "utf8")) as ProxiedServer[];
+    await startMcpProxy({ servers, secrets, verifier: new TokenReviewVerifier(), port: config.port, host: config.bindHost, log });
+    log("mcp proxy started", { servers: servers.map((s) => s.name) });
+    return;
+  }
   const objects = store(config.objects);
   const fixed = store(config.fixed);
   const pool = createPool({ connectionString: config.databaseUrl, max: 20 });
@@ -111,7 +155,12 @@ async function main(): Promise<void> {
   const mcp =
     agent.mcp === undefined || agent.mcp.length === 0
       ? undefined
-      : await createMcpExtension({ servers: agent.mcp, connectHarness: (server) => new StreamableHttpTransport({ url: server.url }) });
+      : await createMcpExtension({
+          servers: agent.mcp,
+          // proxy には projected ServiceAccount token で名乗る。harness は upstream のトークンを持たない。
+          connectHarness: (server) =>
+            new StreamableHttpTransport({ url: server.url, fetch: proxyFetch(process.env.FORMICA_MCP_TOKEN_FILE ?? "/var/run/secrets/formica/mcp-token", (path) => readFileSync(path, "utf8")) }),
+        });
   // MCP の道具も、一覧に足して Cedar の判定に載せる。
   const layer = await fixedLayer(fixed, [...TOOL_CATALOG, ...(mcp?.descriptors ?? [])]);
 
