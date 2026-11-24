@@ -4,8 +4,15 @@ import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { obj, opt, str } from "@earendil-works/pi-schema";
 import { parseRigManifest, type ObjectStore } from "@formica/core";
 import { restoreWorktree, type SandboxRouter } from "@formica/sandbox";
+import { execFile } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
 import { sh } from "./checks.ts";
 import { RequestDoc, SandboxDoc, WorktreeDoc } from "./docs.ts";
+
+const run = promisify(execFile);
 
 export interface EnvFactoryOptions {
   readonly router: SandboxRouter;
@@ -23,9 +30,22 @@ export interface EnvFactoryOptions {
  * 重い sandbox の key は session にするので、同じ task の builder の run は同じ sandbox を使い、judge は別の sandbox を使う。
  */
 export function createEnvFactory(options: EnvFactoryOptions) {
+  const seeded = new Set<string>();
   return async (target: EnvTarget, context: Context): Promise<ExecutionEnv> => {
     const mode = (await target.read.snapshot(SandboxDoc, target.conversationId, context))?.mode ?? options.defaultMode;
-    if (mode === "light") return options.router.light(`${options.sessionId}:${target.conversationId}`);
+    if (mode === "light") {
+      const key = `${options.sessionId}:${target.conversationId}`;
+      const env = options.router.light(key);
+      if (!seeded.has(key)) {
+        const request = (await target.read.snapshot(RequestDoc, target.conversationId, context))?.data ?? {};
+        const base = request.base as { sha?: string; bundleKey?: string } | undefined;
+        if (base?.sha !== undefined && base.bundleKey !== undefined) {
+          await seedLight(env, options.objects, { sha: base.sha, bundleKey: base.bundleKey }, context);
+          seeded.add(key);
+        }
+      }
+      return env;
+    }
     const { env, fresh } = await options.router.heavy(options.sessionId, options.labels);
     if (fresh) await prepare(env, target.read, target.conversationId, options, context);
     return env;
@@ -55,6 +75,40 @@ async function prepare(
   for (const command of parseRigManifest(request.rig).setup) {
     const result = await sh(env, command, context);
     if (result.exitCode !== 0) throw new Error(`rig setup failed: ${command}\n${result.output.slice(-2000)}`);
+  }
+}
+
+/**
+ * 軽い sandbox に、土台の commit のファイルを置く。just-bash には git が無いので、harness の側で bundle から取り出して
+ * メモリの上に書く。bundle を読むだけで、リポジトリの中のプログラムは動かさない。
+ */
+export async function seedLight(
+  env: ExecutionEnv,
+  objects: ObjectStore,
+  snapshot: { readonly sha: string; readonly bundleKey: string },
+  context: Context,
+): Promise<number> {
+  const bundle = await objects.get(snapshot.bundleKey);
+  if (bundle === undefined) throw new Error(`Worktree bundle ${snapshot.bundleKey} is missing`);
+  const dir = await mkdtemp(join(tmpdir(), "formica-seed-"));
+  try {
+    await writeFile(join(dir, "repo.bundle"), bundle);
+    // hook も filter も動かさないよう、設定を空にして取り出す。
+    const git = (...args: string[]) =>
+      run("git", ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args], { cwd: dir, env: { PATH: process.env.PATH ?? "", HOME: dir } });
+    await git("init", "-q", "work");
+    await run("git", ["-C", join(dir, "work"), "fetch", "-q", join(dir, "repo.bundle"), snapshot.sha], { env: { PATH: process.env.PATH ?? "", HOME: dir } });
+    const listed = await run("git", ["-C", join(dir, "work"), "ls-tree", "-r", "-z", "--name-only", snapshot.sha], { maxBuffer: 64 * 1024 * 1024 });
+    let count = 0;
+    for (const path of listed.stdout.split("\0").filter((p) => p !== "")) {
+      const blob = await run("git", ["-C", join(dir, "work"), "show", `${snapshot.sha}:${path}`], { encoding: "buffer", maxBuffer: 16 * 1024 * 1024 });
+      const written = await env.writeFile(path, new Uint8Array(blob.stdout), context);
+      if (!written.ok) throw written.error;
+      count++;
+    }
+    return count;
+  } finally {
+    await rm(dir, { recursive: true, force: true });
   }
 }
 
