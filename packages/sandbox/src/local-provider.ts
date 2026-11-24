@@ -37,6 +37,11 @@ export class LocalDaemonProvider implements SandboxProvider {
     return Promise.resolve();
   }
 
+  /** まだ手放していない sandbox の key。 */
+  get held(): readonly string[] {
+    return [...this.#sandboxes.keys()];
+  }
+
   isPaused(key: string): boolean {
     return this.#sandboxes.get(key)?.paused ?? false;
   }

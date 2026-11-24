@@ -51,6 +51,7 @@ describe("Inner Loop on the mocks", () => {
     const models = createModels();
     models.setProvider(faux.provider);
 
+    const sandboxes = new LocalDaemonProvider();
     const formica = await startFormica({
       pool,
       schema,
@@ -63,7 +64,7 @@ describe("Inner Loop on the mocks", () => {
       objects,
       holdout,
       fixed,
-      sandboxes: new LocalDaemonProvider(),
+      sandboxes,
       sandboxPool: "node",
       github: new GitHubClient({ baseUrl: githubUrl, token: () => Promise.resolve("ghs_formica") }),
       git: { baseUrl: githubUrl, token: () => Promise.resolve("ghs_formica") },
@@ -95,6 +96,13 @@ describe("Inner Loop on the mocks", () => {
       if (process.env.FORMICA_E2E_DEBUG !== undefined) console.log(JSON.stringify(log.calls), JSON.stringify(items), github.deliveries.length);
       expect(items).toHaveLength(1);
       expect(items[0]).toMatchObject({ key: "acme/shop#1", status: "done" });
+      // 終わった task は、依頼した session を閉じ、sandbox と作業領域をすべて手放す。
+      for (let i = 0; i < 500 && sandboxes.held.length > 0; i++) {
+        await formica.tick(context);
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      expect(sandboxes.held).toEqual([]);
+      expect(sandboxes.claims.length).toBeGreaterThan(0);
       // 検索が main に merge されている。
       expect(github.fileOnBranch("acme/shop", "main", "cli.js")).toContain('command === "search"');
       expect(github.recorded.map((r) => r.action)).toEqual(["pull_request.create", "pull_request.merge"]);
