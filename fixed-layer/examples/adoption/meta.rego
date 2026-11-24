@@ -51,13 +51,18 @@ protected := [
 	"packages/harness/src/mcp-proxy.ts",
 	"packages/harness/src/main.ts",
 	"packages/harness/src/runtime.ts",
-	"packages/core/src/configs.ts",
-	"packages/storage-postgres/src/configs.ts",
 	# 停止スイッチと allowlist、信頼しない送信者の本文を隠すところ、候補を作れる送信元の確かめ、webhook の署名、バスと再生の分け方。
-	"packages/core/src/fixed-layer.ts",
 	"packages/harness/src/inbox.ts",
 	"packages/harness/src/roles/triage.ts",
 	"packages/adapters/",
+	# merge の関門と役割の process が使う、記録と mailbox と共通の型のコード。
+	"packages/storage-postgres/",
+	"packages/core/src/",
+	"packages/harness/src/worker.ts",
+	"packages/harness/src/remote.ts",
+	"packages/harness/src/mailbox.ts",
+	"packages/harness/src/docs.ts",
+	"packages/harness/src/signals.ts",
 	# イベントの送り手と、ラベルを付けた人を決め、GitHub のトークンを使うコード。
 	"packages/connectors/",
 	"packages/harness/src/roles/backlog.ts",
