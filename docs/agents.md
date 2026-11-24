@@ -8,6 +8,7 @@ formica のエージェントは、どれも Pi Durable の会話として動き
 | planner | task ごと | spec を実装の手順に分ける | Outer Loop |
 | builder | task ごと | sandbox で実装し、ビルドとテストを回す | Outer Loop |
 | judge | task ごと | 新しい sandbox で scenario を流し、satisfaction を出す | なし。固定層 |
+| publisher | task ごと | builder の作業ツリーを push して PR を出し、CI を待って merge する。手順が決まっているのでモデルを呼ばない | なし |
 | Outer の改善役 | 毎日 | 反応と session ログから planner と builder の設定を直す | Harness Improvement Loop |
 | Meta の改善役 | 毎週 | formica のコードを直す PR を出す | Harness Improvement Loop。自分自身も含む |
 
@@ -42,4 +43,6 @@ PM は vision を読んで次に作る機能を決め、triage から来た候�
 
 PM に scenario を読ませないのは、PM が scenario の中身を spec に書くと builder に伝わってしまうからです。PM を当面どのループからも書き換えないのは、PM がどの機能を選んだかは satisfaction に表れず、KPI の変化が見えるまで週単位の時間がかかるからです。PM を Harness Improvement Loop の対象に入れるのは、その採用条件を固定層に決めてからにします。
 
-Pi Durable の上では、PM は所有者のいない会話として動き続けます。毎朝の計画は sleepUntil で待つ task が起こし、task の完了は SubmissionSettled の signal で、triage からの候補は requestId 付きの submit で届きます。backlog は PM の会話の document にして history を rewindable にし、いつどの順番で積んだかを Outer と Meta があとから読めるようにします。一つの task が planner、builder、judge の会話を所有するので、task を止めれば配下の会話と sandbox がまとめて止まります。
+Pi Durable の上では、PM は所有者のいない会話として動き続けます。毎朝の計画は sleepUntil で待つ task が起こし、triage からの候補と Inner Loop の task の完了は requestId 付きの submit で届くので、同じ知らせが二度入ることはありません。backlog は PM の会話の document にして history を rewindable にし、いつどの順番で積んだかを Outer と Meta があとから読めるようにします。
+
+役割ごとに Deployment を分けるので、PM の Inner Loop の task と planner、builder、judge、publisher の会話は別の session にあります。Pi Durable の SubmissionSettled は一つの session の中でしか届かないため、session をまたぐ依頼と返事は Aurora の mailbox に書きます。依頼を受けた側は自分の会話に submit し、その SubmissionSettled を待ってから、依頼した task に RemoteSettled の signal を mailbox で返します。待つ側の task は signal を待って眠るので、返事が来るまで Pod も sandbox も持ちません。Inner Loop の task は自分が依頼した session を覚えていて、task を止めれば配下の会話と sandbox がまとめて止まります。
