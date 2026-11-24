@@ -1,29 +1,35 @@
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { getOrThrow } from "@earendil-works/pi-durable/env";
 import { MemoryObjectStore } from "@formica/core";
-import { JustBashEnv, LocalDaemonProvider, SandboxRouter, snapshotWorktree } from "@formica/sandbox";
-import { describe, expect, it } from "vitest";
+import { LocalDaemonProvider, SandboxRouter, snapshotWorktree } from "@formica/sandbox";
+import { afterEach, describe, expect, it } from "vitest";
 import { sh } from "../src/checks.ts";
-import { seedLight } from "../src/sandbox-env.ts";
+import { RequestDoc } from "../src/docs.ts";
+import { createEnvFactory } from "../src/sandbox-env.ts";
 
-describe("seedLight", () => {
-  it("puts the files of the base commit into the light sandbox without running anything from the repository", async () => {
+const routers: SandboxRouter[] = [];
+afterEach(async () => {
+  for (const r of routers.splice(0)) await r.close(context);
+});
+
+describe("createEnvFactory", () => {
+  it("restores the request's base into a sandbox a child conversation claims first, reading the root's request", async () => {
     const objects = new MemoryObjectStore();
     const router = new SandboxRouter({ provider: new LocalDaemonProvider(), pool: "node", idleMs: 60_000 });
-    try {
-      const { env } = await router.heavy("seed");
-      await sh(
-        env,
-        "git init -q . && mkdir -p src .git/hooks && printf 'exit 1' > .git/hooks/post-checkout && echo 'export const a = 1;' > src/a.ts && echo readme > README.md && git add . && git -c user.name=x -c user.email=x@x commit -qm base",
-        context,
-      );
-      const snapshot = await snapshotWorktree(env, objects, { workdir: env.cwd, prefix: "base" }, context);
-      const light = new JustBashEnv();
-      expect(await seedLight(light, objects, snapshot, context)).toBe(2);
-      expect(getOrThrow(await light.readTextFile("src/a.ts", context))).toBe("export const a = 1;\n");
-      expect(getOrThrow(await light.exists(".git", context))).toBe(false);
-    } finally {
-      await router.close(context);
-    }
+    routers.push(router);
+    const seed = await router.heavy(`seed-${Math.random()}`);
+    await sh(seed.env, "git init -q . && echo base > app.txt && git add . && git -c user.name=x -c user.email=x@x commit -qm base", context);
+    const base = await snapshotWorktree(seed.env, objects, { workdir: seed.env.cwd, prefix: "base" }, context);
+    // 依頼は根の会話 1 にだけあり、子の会話 2 には何も無い。
+    const request = { data: { base: { sha: base.sha, bundleKey: base.bundleKey } } };
+    const read = {
+      snapshot: (token: unknown, id: number) => Promise.resolve(token === RequestDoc && id === 1 ? request : undefined),
+      snapshotAsOf: () => Promise.resolve(undefined),
+    };
+    const env = await createEnvFactory({ router, objects, sessionId: `builder-${Math.random()}`, defaultMode: "heavy", root: () => 1 as never })(
+      { conversationId: 2 as never, read: read as never },
+      context,
+    );
+    expect(getOrThrow(await env.exists("app.txt", context))).toBe(true);
   });
 });

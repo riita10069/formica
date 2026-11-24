@@ -22,6 +22,26 @@ export interface EnvFactoryOptions {
   readonly defaultMode: "light" | "heavy";
   readonly labels?: Readonly<Record<string, string>>;
   readonly log?: (message: string) => void;
+  /**
+   * session の根の会話。依頼と作業ツリーの記録は根の会話にあるので、子の会話が初めて sandbox を取ったときも根から読む。
+   * Harness を開いてから根が決まるので、関数で渡す。
+   */
+  readonly root?: () => EnvTarget["conversationId"] | undefined;
+}
+
+/** 会話の doc を読み、無いか空なら session の根の会話から読む。 */
+async function readOwnOrRoot<T extends object>(
+  read: DocumentReader,
+  token: typeof RequestDoc | typeof WorktreeDoc,
+  conversationId: EnvTarget["conversationId"],
+  options: EnvFactoryOptions,
+  context: Context,
+): Promise<T | undefined> {
+  const own = (await read.snapshot(token as never, conversationId, context)) as T | undefined;
+  const empty = own === undefined || ("sha" in own ? own.sha === "" : "data" in own && Object.keys(own.data as object).length === 0);
+  if (!empty) return own;
+  const root = options.root?.();
+  return root === undefined || root === conversationId ? undefined : ((await read.snapshot(token as never, root, context)) as T | undefined);
 }
 
 /**
@@ -37,7 +57,7 @@ export function createEnvFactory(options: EnvFactoryOptions) {
       const key = `${options.sessionId}:${target.conversationId}`;
       const env = options.router.light(key);
       if (!seeded.has(key)) {
-        const request = (await target.read.snapshot(RequestDoc, target.conversationId, context))?.data ?? {};
+        const request = (await readOwnOrRoot<{ data: Record<string, unknown> }>(target.read, RequestDoc, target.conversationId, options, context))?.data ?? {};
         const base = request.base as { sha?: string; bundleKey?: string } | undefined;
         if (base?.sha !== undefined && base.bundleKey !== undefined) {
           await seedLight(env, options.objects, { sha: base.sha, bundleKey: base.bundleKey }, context);
@@ -58,8 +78,8 @@ async function prepare(
   options: EnvFactoryOptions,
   context: Context,
 ): Promise<void> {
-  const worktree = await read.snapshot(WorktreeDoc, conversationId, context);
-  const request = (await read.snapshot(RequestDoc, conversationId, context))?.data ?? {};
+  const worktree = await readOwnOrRoot<{ sha: string; bundleKey: string }>(read, WorktreeDoc, conversationId, options, context);
+  const request = (await readOwnOrRoot<{ data: Record<string, unknown> }>(read, RequestDoc, conversationId, options, context))?.data ?? {};
   const base = request.base as { sha?: string; bundleKey?: string } | undefined;
   const snapshot =
     worktree !== undefined && worktree.sha !== ""

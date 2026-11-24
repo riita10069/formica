@@ -156,6 +156,7 @@ export async function openRole(session: SessionContext, deps: RoleDeps, spec: Ro
   let config = fixedPrompt === undefined ? (current?.data ?? DEFAULT_CONFIGS[spec.role]) : { ...DEFAULT_CONFIGS[spec.role], instructions: fixedPrompt };
   registry.install(configExtension(config));
   registry.install(createGuardExtension({ role: spec.role, loop: spec.loop, policy: deps.policy, rules: deps.rules }));
+  const rootRef: { id?: Conversation["id"] } = {};
   const harness = await Harness.open(
     session.storage,
     {
@@ -168,6 +169,7 @@ export async function openRole(session: SessionContext, deps: RoleDeps, spec: Ro
         sessionId: session.sessionId,
         defaultMode: spec.defaultMode,
         labels: { "formica.dev/role": spec.role },
+        root: () => rootRef.id as never,
         ...(deps.log === undefined ? {} : { log: (m: string) => deps.log?.(m, { sessionId: session.sessionId }) }),
       }),
       settings: HARNESS_SETTINGS,
@@ -179,6 +181,7 @@ export async function openRole(session: SessionContext, deps: RoleDeps, spec: Ro
   const root = await harness.root(context, {
     agent: { model: spec.model ?? deps.model, ...(spec.maxTurns === undefined ? {} : { maxTurns: spec.maxTurns }) },
   });
+  rootRef.id = root.id;
   let checkedAt = 0;
   return {
     harness,
