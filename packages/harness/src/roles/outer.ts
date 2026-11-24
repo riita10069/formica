@@ -229,7 +229,9 @@ export function outerRole(deps: OuterDeps): RoleRuntime {
             const adopted: string[] = [];
             for (const p of proposals) {
               const judged = await deps.evaluations.outerDecision(`outer-${at}-${p.role}-${p.version}`);
-              if (judged === undefined) {
+              // 比べた今の版のベンチマークも、終わったことを見届ける。見届けると評価の印が外れ、Meta の候補を止めなくなる。
+              const baseline = await deps.evaluations.benchmarkResult(`outer-${at}-${p.role}-baseline`);
+              if (judged === undefined || baseline === undefined) {
                 // まだ終わっていない。眠ってから見直す。
                 await runtime.sleepUntil(runtime.now() + POLL_MS, { phase: "decide", at }, ctx);
                 return;
