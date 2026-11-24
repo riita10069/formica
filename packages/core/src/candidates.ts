@@ -20,6 +20,8 @@ export interface TaskCandidate {
   readonly thread?: { readonly channel: string; readonly ts: string };
   /** Sentry の issue や alarm の障害から作った候補なら、その障害。終わった項目を再発として開き直すのは、これがあるときだけ。 */
   readonly incident?: string;
+  /** 候補のイベントが指す障害のすべて。Sentry と alarm を一つにまとめた候補なら両方。どれかが再発したら開き直す。 */
+  readonly incidents?: readonly string[];
 }
 
 export const isCandidateKind = (value: string): value is CandidateKind =>

@@ -9,9 +9,16 @@ import { asSession, openRole, type RoleDeps } from "./common.ts";
 
 const text = (value: string) => [{ type: "text" as const, text: value }];
 
+const incidentOf = (events: readonly FormicaEvent[]): string | undefined =>
+  events
+    .map((e) => e.refs.incident)
+    .filter((i): i is string => i !== undefined)
+    .sort()[0];
+
 /** 同じ障害のイベントは同じ鍵にする。Sentry の issue と alarm は incident、Issue はリポジトリと番号。 */
 export function candidateKey(events: readonly FormicaEvent[], proposed: string | undefined): string {
-  const incident = events.find((e) => e.refs.incident !== undefined)?.refs.incident;
+  // モデルが並べた順に左右されないよう、障害の鍵は並べ替えて最初のものにする。同じ組のイベントは、どう並べても同じ鍵になる。
+  const incident = incidentOf(events);
   if (incident !== undefined) return incident;
   // Issue の参照があれば、モデルの決めた鍵より先に使う。同じ Issue の仕事は、だれが数えても同じ鍵になる。
   const withIssue = events.find((e) => e.refs.repo !== undefined && e.refs.issue !== undefined);
@@ -39,7 +46,7 @@ export function buildCandidate(
   const withIssue = allowed.find((e) => e.refs.repo !== undefined && e.refs.issue !== undefined);
   const repo = withIssue?.refs.repo ?? allowed.find((e) => e.refs.repo !== undefined)?.refs.repo;
   const issue = withIssue?.refs.issue;
-  const incident = allowed.find((e) => e.refs.incident !== undefined)?.refs.incident;
+  const incident = incidentOf(allowed);
   const thread = allowed.find((e) => e.source === "slack" && e.refs.channel !== undefined && e.refs.thread !== undefined);
   return {
     key: candidateKey(allowed, args.key),
@@ -50,7 +57,7 @@ export function buildCandidate(
     ...(repo === undefined ? {} : { repo }),
     ...(issue === undefined ? {} : { issue }),
     ...(thread === undefined ? {} : { thread: { channel: thread.refs.channel!, ts: thread.refs.thread! } }),
-    ...(incident === undefined ? {} : { incident }),
+    ...(incident === undefined ? {} : { incident, incidents: [...new Set(allowed.map((e) => e.refs.incident).filter((i): i is string => i !== undefined))].sort() }),
   };
 }
 

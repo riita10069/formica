@@ -12,6 +12,8 @@ export type BacklogItem = {
   repo?: string;
   issue?: number;
   thread?: { channel: string; ts: string };
+  /** 項目のもとになった障害。どれかがまた起きたら、再発として開き直す。 */
+  incidents?: string[];
   specKey?: string;
   /** 触る範囲。重なる task は順に流す。 */
   touches: string[];
@@ -148,9 +150,11 @@ export function applyBacklogEntry(items: BacklogItem[], entry: { readonly kind: 
   } else if (entry.kind === "formica.candidate") {
     // 直して終わった項目と同じ障害の候補がまた来たら、再発として開き直す。モデルの判断には任せない。
     // 開き直すのは障害から作った候補だけ。終わった Issue への新しいコメントのような候補では、終わった仕事をやり直さない。
-    const data = entry.data as { key?: string; incident?: string } | undefined;
-    const item = items.find((i) => i.key === data?.key);
-    if (item?.status === "done" && data?.incident !== undefined && data.incident === data.key) {
+    // 同じ障害のどれかが起きたら開き直す。Sentry と alarm をまとめた項目は、どちらか片方だけの再発でも開き直す。
+    const data = entry.data as { key?: string; incident?: string; incidents?: string[] } | undefined;
+    const incidents = data?.incidents ?? (data?.incident === undefined ? [] : [data.incident]);
+    const item = items.find((i) => i.status === "done" && (i.key === data?.key || incidents.some((x) => i.incidents?.includes(x) === true || i.key === x)));
+    if (item !== undefined && incidents.length > 0) {
       item.status = "new";
       delete item.specKey;
       item.note = "It happened again after it was done.";
@@ -179,7 +183,7 @@ export function statusChangeRefusal(item: BacklogItem, status: BacklogStatus): s
 }
 
 /** triage が送った候補の参照。PM が項目を積むとき、Issue とスレッドはモデルの引数ではなくここから取る。 */
-export type CandidateRefs = { repo?: string; issue?: number; thread?: { channel: string; ts: string } };
+export type CandidateRefs = { repo?: string; issue?: number; thread?: { channel: string; ts: string }; incidents?: string[] };
 
 export const CandidateDoc = defineDoc<{ refs: Record<string, CandidateRefs> }>({
   kind: "formica.pm-candidates",
@@ -199,6 +203,7 @@ export function rememberCandidate(refs: Record<string, CandidateRefs>, entry: { 
     ...(data.repo === undefined ? {} : { repo: data.repo }),
     ...(data.issue === undefined ? {} : { issue: data.issue }),
     ...(data.thread === undefined ? {} : { thread: { channel: data.thread.channel, ts: data.thread.ts } }),
+    ...(data.incidents === undefined ? {} : { incidents: [...data.incidents] }),
     ...known,
   };
 }

@@ -105,6 +105,10 @@ describe("the backlog after a pull request is closed", () => {
     applyBacklogEntry(items, { kind: "formica.candidate", data: { key: "sentry:1", incident: "sentry:1" } });
     expect(items[0]).toMatchObject({ status: "new", note: "It happened again after it was done." });
     expect(items[0]!.specKey).toBeUndefined();
+    // Sentry と alarm をまとめた項目は、どちらか片方だけがまた起きても開き直す。
+    const pair = [{ ...item(), key: "alarm:api-5xx", incidents: ["alarm:api-5xx", "sentry:1"], status: "done" as const }];
+    applyBacklogEntry(pair, { kind: "formica.candidate", data: { key: "sentry:1", incident: "sentry:1", incidents: ["sentry:1"] } });
+    expect(pair[0]).toMatchObject({ status: "new" });
     // 障害ではない候補、たとえば終わった Issue への新しいコメントでは、終わった仕事を開き直さない。
     const issue = [{ ...item(), status: "done" as const }];
     applyBacklogEntry(issue, { kind: "formica.candidate", data: { key: "acme/shop#1" } });

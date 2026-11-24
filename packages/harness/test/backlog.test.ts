@@ -65,6 +65,9 @@ describe("candidate keys", () => {
     const slack = { ...base, source: "slack" as const, type: "slack.app_mention" };
     expect(candidateKey([{ ...slack, id: "5", refs: { channel: "C", thread: "1.0" } }], "acme/shop#4")).toBe("slack:C:1.0");
     expect(candidateKey([{ ...base, id: "6", refs: {} }], "sentry:9")).toBe("proposed:sentry:9");
+    // Sentry と alarm の組は、モデルがどう並べても同じ鍵になる。
+    const pair = [{ ...base, id: "7", refs: { incident: "sentry:9" } }, { ...base, id: "8", refs: { incident: "alarm:api-5xx" } }];
+    expect(candidateKey(pair, undefined)).toBe(candidateKey([...pair].reverse(), undefined));
   });
 
   it("takes the repository and the issue from the same event when several events come together", () => {
@@ -78,7 +81,7 @@ describe("candidate keys", () => {
       ],
       { kind: "fix", title: "t", summary: "s" },
     );
-    expect(candidate).toMatchObject({ key: "sentry:3", repo: "acme/shop", issue: 7, incident: "sentry:3" });
+    expect(candidate).toMatchObject({ key: "sentry:3", repo: "acme/shop", issue: 7, incident: "sentry:3", incidents: ["sentry:3"] });
   });
 });
 
@@ -121,7 +124,7 @@ describe("buildCandidate", () => {
     const at = "2026-11-24T00:00:00Z";
     const sentry = { id: "s", source: "sentry" as const, type: "sentry.issue.created", occurredAt: at, actor: { kind: "system" as const, name: "sentry" as const }, refs: { incident: "sentry:9" } };
     const candidate = buildCandidate([sentry], { kind: "fix", title: "t", summary: "s" });
-    expect(candidate).toEqual({ key: "sentry:9", kind: "fix", title: "t", summary: "s", sourceEvents: [{ id: "s", source: "sentry" }], incident: "sentry:9" });
+    expect(candidate).toEqual({ key: "sentry:9", kind: "fix", title: "t", summary: "s", sourceEvents: [{ id: "s", source: "sentry" }], incident: "sentry:9", incidents: ["sentry:9"] });
     expect(candidate.issue).toBeUndefined();
   });
 });
