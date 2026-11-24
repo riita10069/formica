@@ -92,6 +92,13 @@ spec:
         - podSelector:
             matchLabels:
               app.kubernetes.io/name: formica-sandbox
+        # 評価の Job の sandbox も、同じ proxy からだけ package を取る。
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: formica-evaluation-sandbox
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: formica-sandbox
       ports:
         - { protocol: TCP, port: 3128 }
   egress:

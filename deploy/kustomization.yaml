@@ -11,6 +11,7 @@ resources:
   - sandbox/template.yaml
   - sandbox/network-policy.yaml
   - sandbox/rbac.yaml
+  - evaluation-sandbox/sandbox.yaml
   - registry-proxy/proxy.yaml
   - secrets/external-secrets.yaml
   - keda/trigger-authentication.yaml
