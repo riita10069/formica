@@ -45,6 +45,9 @@ describe("SandboxRouter", () => {
     await router.release("planner-1");
     expect(router.light("planner-1:1")).not.toBe(a);
     expect(router.light("planner-2:1")).toBe(other);
+    // session を手放すだけのときも、軽い sandbox は手元から消える。
+    router.dropLight("planner-2");
+    expect(router.light("planner-2:1")).not.toBe(other);
     await router.close(context);
   });
 

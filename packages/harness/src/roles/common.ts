@@ -112,6 +112,8 @@ export interface OpenedRole {
   readonly registry: Registry;
   readonly config: () => RoleConfig;
   refresh(context: Context): Promise<void>;
+  /** session を手放すときの既定の後片付け。この Pod が持つ軽い sandbox を消す。重い sandbox は眠らせるだけで残す。 */
+  close(context: Context): Promise<void>;
 }
 
 const CONFIG_POLL_MS = 15_000;
@@ -183,6 +185,10 @@ export async function openRole(session: SessionContext, deps: RoleDeps, spec: Ro
     root,
     registry,
     config: () => config,
+    close() {
+      deps.router.dropLight(session.sessionId);
+      return Promise.resolve();
+    },
     async refresh() {
       // 固定層の prompt で動く役割は、Outer Loop の設定の版を読まない。
       if (fixedPrompt !== undefined) return;
@@ -206,6 +212,7 @@ export function asSession(opened: OpenedRole, extra: Partial<OpenedSession> = {}
     conversationFor: () => Promise.resolve(opened.root.id),
     abort: (_reason, context) => opened.root.abort(context, { background: true }),
     refresh: (context) => opened.refresh(context),
+    close: (context) => opened.close(context),
     ...extra,
   };
 }

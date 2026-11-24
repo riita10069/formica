@@ -161,10 +161,18 @@ export class SandboxRouter {
     return paused;
   }
 
-  /** task が終わったとき、その task の sandbox をすべて消す。軽い sandbox は会話ごとに key の後ろに会話の ID を付けて作るので、それも消す。 */
-  async release(key: string): Promise<void> {
+  /**
+   * session の軽い sandbox を手元から消す。軽い sandbox は Pod のメモリにしか無いので、session を手放したあとも持ち続けると、
+   * 開いては閉じる session の分だけ Pod のメモリが増え続ける。次に開いた Pod は依頼の土台から作り直す。
+   */
+  dropLight(key: string): void {
     this.#light.delete(key);
     for (const light of [...this.#light.keys()]) if (light.startsWith(`${key}:`)) this.#light.delete(light);
+  }
+
+  /** task が終わったとき、その task の sandbox をすべて消す。軽い sandbox は会話ごとに key の後ろに会話の ID を付けて作るので、それも消す。 */
+  async release(key: string): Promise<void> {
+    this.dropLight(key);
     const entry = this.#heavy.get(key);
     this.#heavy.delete(key);
     entry?.connection.close();
