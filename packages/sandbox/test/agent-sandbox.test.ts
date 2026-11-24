@@ -1,0 +1,85 @@
+import { describe, expect, it } from "vitest";
+import { AgentSandboxProvider, claimName, type KubeObject, type KubeObjects } from "../src/index.ts";
+
+/** Agent Sandbox の controller の代わりに、claim に Sandbox を割り当てて Ready にする偽の API。 */
+class FakeKube implements KubeObjects {
+  readonly objects = new Map<string, KubeObject & { body?: Record<string, unknown> }>();
+  readonly patches: { name: string; patch: object }[] = [];
+
+  create(group: string, plural: string, body: object): Promise<void> {
+    const metadata = (body as { metadata: { name: string } }).metadata;
+    this.objects.set(`${plural}/${metadata.name}`, body as KubeObject);
+    if (plural === "sandboxclaims") {
+      const sandbox = `${metadata.name}-sbx`;
+      this.objects.set(`${plural}/${metadata.name}`, { ...(body as KubeObject), status: { sandbox: { name: sandbox } } });
+      this.objects.set(`sandboxes/${sandbox}`, {
+        metadata: { name: sandbox, annotations: { "agents.x-k8s.io/pod-name": `${sandbox}-pod` } },
+        spec: { operatingMode: "Running" },
+        status: { conditions: [{ type: "Ready", status: "True" }] },
+      });
+    }
+    return Promise.resolve();
+  }
+
+  get(_group: string, plural: string, name: string): Promise<KubeObject | undefined> {
+    return Promise.resolve(this.objects.get(`${plural}/${name}`));
+  }
+
+  mergePatch(_group: string, plural: string, name: string, patch: object): Promise<void> {
+    this.patches.push({ name, patch });
+    const current = this.objects.get(`${plural}/${name}`)!;
+    const spec = { ...current.spec, ...(patch as { spec: object }).spec };
+    this.objects.set(`${plural}/${name}`, { ...current, spec });
+    return Promise.resolve();
+  }
+
+  delete(_group: string, plural: string, name: string): Promise<void> {
+    this.objects.delete(`${plural}/${name}`);
+    return Promise.resolve();
+  }
+}
+
+const provider = (api: FakeKube) =>
+  new AgentSandboxProvider({
+    api,
+    namespace: "formica-sandbox",
+    daemonPath: "/usr/local/bin/sandboxd",
+    workdir: "/workspace",
+    container: "sandbox",
+    pollMs: 1,
+  });
+
+describe("AgentSandboxProvider", () => {
+  it("claims from the warm pool, keeps the volume on shutdown, and reaches sandboxd through exec", async () => {
+    const api = new FakeKube();
+    const handle = await provider(api).claim("session-1:7", { pool: "node-toolchain", labels: { "formica.dev/role": "builder" } });
+    const claim = api.objects.get(`sandboxclaims/${claimName("session-1:7")}`) as unknown as {
+      metadata: { labels: Record<string, string> };
+      spec: { warmPoolRef: { name: string }; lifecycle: { shutdownPolicy: string } };
+    };
+    expect(claim.spec.warmPoolRef.name).toBe("node-toolchain");
+    expect(claim.spec.lifecycle.shutdownPolicy).toBe("Retain");
+    expect(claim.metadata.labels["formica.dev/role"]).toBe("builder");
+    const command = await handle.daemonCommand();
+    expect(command.slice(2)).toEqual(["formica-sandbox", `${claimName("session-1:7")}-sbx-pod`, "sandbox", "--", "/usr/local/bin/sandboxd"]);
+    expect(handle.workdir).toBe("/workspace");
+  });
+
+  it("suspends a sandbox to release compute and resumes it on the next claim", async () => {
+    const api = new FakeKube();
+    const sandboxes = provider(api);
+    await sandboxes.claim("k", { pool: "p" });
+    await sandboxes.pause("k");
+    const sandbox = `${claimName("k")}-sbx`;
+    expect(api.objects.get(`sandboxes/${sandbox}`)?.spec?.operatingMode).toBe("Suspended");
+    await sandboxes.claim("k", { pool: "p" });
+    expect(api.objects.get(`sandboxes/${sandbox}`)?.spec?.operatingMode).toBe("Running");
+    await sandboxes.release("k");
+    expect(api.objects.has(`sandboxclaims/${claimName("k")}`)).toBe(false);
+  });
+
+  it("derives DNS-safe, stable names from any key", () => {
+    expect(claimName("a:b/c d")).toMatch(/^formica-[0-9a-f]{24}$/);
+    expect(claimName("same")).toBe(claimName("same"));
+  });
+});
