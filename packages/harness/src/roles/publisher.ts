@@ -200,6 +200,9 @@ export function publisherRole(deps: RoleDeps): RoleRuntime {
               allow(policy.authorizeOutput({ role: "publisher", action: "github_push", repo: request.repo }), "the push");
               const bundle = await deps.objects.get(request.bundleKey);
               if (bundle === undefined) throw new Error(`bundle ${request.bundleKey} is missing`);
+              // CI は push で始まるので、CI の結果を取りこぼさないよう、push の前に commit の SHA で待ち合わせを登録する。
+              // 待ち合わせの無い CI の結果は、inbox が捨てる。
+              await events.expect(ciKey(request.repo, request.sha), { sessionId: session.sessionId, taskId: task.id, signalKey: `ci-${request.sha.slice(0, 12)}` });
               const dir = await mkdtemp(join(tmpdir(), "formica-push-"));
               try {
                 const env = await gitEnv(dir);
@@ -211,8 +214,6 @@ export function publisherRole(deps: RoleDeps): RoleRuntime {
               } finally {
                 await rm(dir, { recursive: true, force: true });
               }
-              // CI の結果を取りこぼさないよう、PR を作る前に commit の SHA で待ち合わせを登録する。
-              await events.expect(ciKey(request.repo, request.sha), { sessionId: session.sessionId, taskId: task.id, signalKey: `ci-${request.sha.slice(0, 12)}` });
               next = { phase: "pr" };
             }
             await runtime.commit(() => ({ status: "running", checkpoint: next }), ctx);
