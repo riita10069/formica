@@ -258,7 +258,8 @@ export class JobEvaluations implements Evaluations {
     }
     if (states.includes("failed")) return "failed";
     // 消えた Job は、終わったあとに消えたもの。結果の置き場に点と報告があれば終わっていて、無ければ失敗とみなす。
-    const report = textOf(await this.#options.objects.get(`evaluations/runs/${run}/report.json`));
+    // 流す Job の役割が書ける置き場ではなく、採点する Job が写した報告を読む。
+    const report = textOf(await this.#options.objects.get(`evaluations/scores/${run}/report.json`));
     const score = textOf(await this.#options.objects.get(`evaluations/scores/${run}/score.json`));
     if (report === undefined || score === undefined) return "failed";
     return { report: JSON.parse(report) as RunnerReport, score: JSON.parse(score) as Score };

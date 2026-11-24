@@ -282,6 +282,7 @@ async function main(): Promise<void> {
         const holdout = store(config.holdout);
         // 候補を流す Job が動いていた時間の始まり。採点する Job が先に始まり、流す Job はそのあとに始まる。
         const scoringFrom = Date.now();
+        let finished: RunnerReport | undefined;
         const regression = flag(argv, "regression");
         const score = await runScorer({
           ...common,
@@ -324,10 +325,14 @@ async function main(): Promise<void> {
           },
           report: async () => {
             const text = textOf(await run.get("report.json"));
-            return text === undefined ? undefined : (JSON.parse(text) as RunnerReport);
+            finished = text === undefined ? undefined : (JSON.parse(text) as RunnerReport);
+            return finished;
           },
           pollMs: 2_000,
         });
+        // 流す Job の報告は、流す Job の役割が書ける置き場にあり、あとで流れる候補が書き換えられる。終わった時点の報告を、
+        // 採点する Job だけが書ける置き場に写し、採否はそこから読む。
+        await objects.put(`evaluations/scores/${id}/report.json`, JSON.stringify(finished));
         await objects.put(`evaluations/scores/${id}/score.json`, JSON.stringify(score));
         if (flag(argv, "adopt") === "outer") {
           // Outer の候補の版の採否も、この固定層のイメージの Job が決める。

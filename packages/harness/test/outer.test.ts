@@ -102,7 +102,7 @@ describe("Outer Loop", () => {
         const against = run.replace(/-[0-9]+$/, "-baseline");
         for (const [key, score, cost] of [[run, { satisfaction: 0.85, tasks: 1, regression: { passed: 1, total: 1 } }, 9], [against, { satisfaction: 0.8, tasks: 1, regression: { passed: 0, total: 1 } }, 10]] as const) {
           await objects.put(`evaluations/scores/${key}/score.json`, JSON.stringify(score));
-          await objects.put(`evaluations/runs/${key}/report.json`, JSON.stringify({ cost, mains: [] }));
+          await objects.put(`evaluations/scores/${key}/report.json`, JSON.stringify({ cost, mains: [] }));
         }
         return { role: "builder", version: 1, ...(await decideOuter({ objects, adoption, run, change: { against, role: "builder", version: 1 }, pollMs: 1, deadlineMs: 10 })) };
       },

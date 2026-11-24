@@ -68,7 +68,7 @@ async function runWeek(path: string, sneak?: string, move?: string, stopOnPublis
       order.push(`start ${id.split("-").at(-1)!}`);
       const run = JobEvaluations.runId(id);
       const old = id.endsWith("old");
-      await objects.put(`evaluations/runs/${run}/report.json`, JSON.stringify({ cost: old ? 30 : 29, budget: 30, events: 40, mains: [] }));
+      await objects.put(`evaluations/scores/${run}/report.json`, JSON.stringify({ cost: old ? 30 : 29, budget: 30, events: 40, mains: [] }));
       await objects.put(`evaluations/scores/${run}/score.json`, JSON.stringify({ satisfaction: old ? 0.6 : 0.7, tasks: 1, events: 40, budget: 30, from: "f", to: "t", regression: { passed: 0, total: 0 } }));
       if ("candidate" in variant) candidate = variant.candidate;
     },

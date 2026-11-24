@@ -373,7 +373,7 @@ export async function decideMeta(options: {
   };
   const side = async (id: string) => {
     const score = await read<Score>(`evaluations/scores/${id}/score.json`);
-    const report = await read<RunnerReport>(`evaluations/runs/${id}/report.json`);
+    const report = await read<RunnerReport>(`evaluations/scores/${id}/report.json`);
     return score === undefined || report === undefined
       ? { satisfaction: 0, cost: Number.MAX_SAFE_INTEGER, budget: 0, events: 0, from: "", to: "" }
       : // 予算と範囲とイベントの数は、それぞれの採点する Job が記録した値を使う。流す側の報告から取るのはお金だけ。
@@ -420,7 +420,7 @@ export async function decideOuter(options: {
     await new Promise((resolve) => setTimeout(resolve, options.pollMs ?? 10_000));
   }
   const candidate = await read<Score>(`evaluations/scores/${options.run}/score.json`);
-  const cost = async (id: string) => (await read<RunnerReport>(`evaluations/runs/${id}/report.json`))?.cost ?? Number.MAX_SAFE_INTEGER;
+  const cost = async (id: string) => (await read<RunnerReport>(`evaluations/scores/${id}/report.json`))?.cost ?? Number.MAX_SAFE_INTEGER;
   const decision = await options.adoption.decide("outer", {
     role: options.change.role,
     version: options.change.version,

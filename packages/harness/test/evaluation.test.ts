@@ -88,7 +88,7 @@ describe("JobEvaluations", () => {
     expect(await evaluations.benchmarkResult("outer-1-builder-2")).toBeUndefined();
     states.set(`formica-${run}-run`, "succeeded");
     states.set(`formica-${run}-score`, "succeeded");
-    await objects.put(`evaluations/runs/${run}/report.json`, JSON.stringify({ cost: 4, mains: [], satisfaction: 1 }));
+    await objects.put(`evaluations/scores/${run}/report.json`, JSON.stringify({ cost: 4, mains: [], satisfaction: 1 }));
     await objects.put(`evaluations/scores/${run}/score.json`, JSON.stringify({ satisfaction: 0.5, tasks: 2, regression: { passed: 1, total: 1 } }));
     expect(await evaluations.benchmarkResult("outer-1-builder-2")).toEqual({ satisfaction: 0.5, cost: 4, regression: { passed: 1, total: 1 } });
     // 終わった Job が ttlSecondsAfterFinished で消えたあとも、結果は置き場から読める。
