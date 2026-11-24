@@ -47,6 +47,7 @@ resource "aws_lambda_function" "webhook" {
       FORMICA_OBJECTS_BUCKET    = aws_s3_bucket.this["objects"].bucket
       FORMICA_WEBHOOK_SECRET_ID = aws_secretsmanager_secret.this["webhooks"].name
       FORMICA_SELF_GITHUB       = var.github_app_login
+      FORMICA_DROP_TYPES        = "github.pull_request.synchronize"
     }
   }
 

@@ -70,7 +70,9 @@ function setup(): { connector: Connector; secrets: SecretSource } {
       return value;
     },
   };
-  connector = new Connector({ bus, objects, rules: { selfGitHub: (process.env.FORMICA_SELF_GITHUB ?? "").split(",").filter(Boolean), selfSlack: [], dropTypes: [] } });
+  // 間引きの規則はクラスタの中の connector と同じものを Terraform から受ける。
+  const list = (name: string) => (process.env[name] ?? "").split(",").filter(Boolean);
+  connector = new Connector({ bus, objects, rules: { selfGitHub: list("FORMICA_SELF_GITHUB"), selfSlack: [], dropTypes: list("FORMICA_DROP_TYPES") } });
   return { connector, secrets };
 }
 
