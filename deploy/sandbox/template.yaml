@@ -23,6 +23,10 @@ spec:
         app.kubernetes.io/name: formica-sandbox
     spec:
       runtimeClassName: isolated-sandbox
+      # Nitro Sandbox に対応した sandbox の node にだけ載せる。node の taint を許すのは sandbox の Pod だけ。
+      nodeSelector: { formica.dev/pool: sandbox }
+      tolerations:
+        - { key: formica.dev/sandbox, operator: Equal, value: "true", effect: NoSchedule }
       serviceAccountName: formica-sandbox
       automountServiceAccountToken: false
       enableServiceLinks: false
