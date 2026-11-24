@@ -183,9 +183,11 @@ export function metaRole(deps: MetaDeps): RoleRuntime {
             const neu = await deps.evaluations.replayResult(`meta-${at}-new`);
             if (old === undefined || neu === undefined) return void (await runtime.sleepUntil(runtime.now() + POLL_MS, { phase: "decide", at }, ctx));
             const change = ((await runtime.snapshot(MetaDoc, ctx))?.changes ?? []).filter((c) => c.at >= at).at(-1)!;
-            const pr = (await readRemote(runtime, `publish-${at}`, ctx))?.result?.pr;
+            const published = (await readRemote(runtime, `publish-${at}`, ctx))?.result;
+            const pr = published?.pr;
+            const ci = published?.ci;
             const failed = { satisfaction: 0, cost: Number.MAX_SAFE_INTEGER, budget: 0, events: 0 };
-            const decision = await deps.adoption.decide("meta", { old: old === "failed" ? failed : old, new: neu === "failed" ? failed : neu, change: { sha: change.sha, paths: change.paths } });
+            const decision = await deps.adoption.decide("meta", { old: old === "failed" ? failed : old, new: neu === "failed" ? failed : neu, change: { sha: change.sha, paths: change.paths, ci: typeof ci === "string" ? ci : "missing" } });
             await runtime.commit(async (tx) => {
               (await tx.doc(MetaDoc)).decisions.push({ at, sha: change.sha, allow: decision.allow, reasons: [...decision.reasons] });
               return undefined;

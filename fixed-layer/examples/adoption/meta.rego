@@ -22,6 +22,11 @@ deny contains sprintf("the new formica did not raise satisfaction (%v against %v
 	input.new.satisfaction <= input.old.satisfaction
 }
 
+# PR の CI が通っていなければ採らない。agents.md のとおり、merge は CI を待ってからにする。
+deny contains sprintf("the pull request's CI did not pass (%v)", [object.get(input.change, "ci", "missing")]) if {
+	object.get(input.change, "ci", "missing") != "success"
+}
+
 deny contains "the replay covered no events" if {
 	input.new.events == 0
 }

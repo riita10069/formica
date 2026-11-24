@@ -23,7 +23,7 @@ describe("OpaAdoption", () => {
     const bad = await adoption.decide("meta", {
       old: { satisfaction: 0.7, cost: 40, budget: 50, events: 10 },
       new: { satisfaction: 0.7, cost: 60, budget: 50, events: 10 },
-      change: { paths: ["fixed-layer/schema/formica.cedarschema"] },
+      change: { paths: ["fixed-layer/schema/formica.cedarschema"], ci: "success" },
     });
     expect(bad.allow).toBe(false);
     expect(bad.reasons).toHaveLength(3);
