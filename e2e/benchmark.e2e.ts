@@ -1,3 +1,4 @@
+import { writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxProvider } from "@earendil-works/pi-ai/providers/faux";
@@ -47,6 +48,9 @@ describe("benchmark and replay on the mocks", () => {
     expect(result.satisfaction).toBe(1);
     expect(result.regression).toEqual({ passed: 1, total: 1 });
     expect(result.cost).toBeGreaterThanOrEqual(0);
+    // 検査の script は、この結果を Inspect AI の task に渡して score にする。
+    const out = process.env.FORMICA_BENCHMARK_RESULT;
+    if (out !== undefined && out !== "") await writeFile(out, `${JSON.stringify(result)}\n`);
   });
 
   it("replays an archived issue event on a fresh formica within the budget", async () => {
