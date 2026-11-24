@@ -334,10 +334,12 @@ export function createInnerLoopTask(deps: RoleDeps, owner: SessionServices) {
             consultation: false,
           });
           if (decision.allowed) {
+            // 送る前に印を残す。送ったあと印を残す前に落ちても、やり直しで同じ返信を二度出さない。落ちたときに返信が
+            // 一つ欠けることはあるが、task の結果は PM の backlog に残る。
             const posted = await runtime.memo<boolean>("slack-report", context);
             if (posted !== true) {
-              await deps.slack.postMessage({ channel: task.input.thread.channel, thread_ts: task.input.thread.ts, text: summary });
               await runtime.memo("slack-report", true, context);
+              await deps.slack.postMessage({ channel: task.input.thread.channel, thread_ts: task.input.thread.ts, text: summary });
             }
           }
         }
