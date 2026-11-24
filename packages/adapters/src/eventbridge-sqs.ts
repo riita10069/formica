@@ -10,7 +10,7 @@ import {
   ReceiveMessageCommand,
   type SQSClient,
 } from "@aws-sdk/client-sqs";
-import type { Bus, Delivery, FormicaEvent } from "@formica/core";
+import type { Bus, Delivery, FormicaEvent, ReplayOptions } from "@formica/core";
 
 /** SDK の client のうち、send だけを使う。テストでは偽物を渡し、AWS を呼ばずに確かめる。 */
 type Sender<C> = { send: C extends { send: infer S } ? S : never };
@@ -93,19 +93,23 @@ export class EventBridgeSqsBus implements Bus {
    * archive を formica のバスに再生し、再生だけを拾うルールの queue から読み出す。新旧の再生が同時に走っても混ざらないよう、
    * 自分の再生の名前のものだけを取り、ほかの再生のものはすぐ見えるように返す。COMPLETED のあとも、queue がしばらく空になるまで読む。
    */
-  async *replay(range: { readonly from: string; readonly to: string }): AsyncIterable<FormicaEvent> {
+  async *replay(range: { readonly from: string; readonly to: string }, options: ReplayOptions = {}): AsyncIterable<FormicaEvent> {
     const replay = this.#options.replay;
     if (replay === undefined) throw new Error("replay is not configured");
-    const name = `formica-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    await this.#options.eventBridge.send(
-      new StartReplayCommand({
-        ReplayName: name,
-        EventSourceArn: replay.archiveArn,
-        EventStartTime: new Date(range.from),
-        EventEndTime: new Date(range.to),
-        Destination: { Arn: replay.busArn, FilterArns: [replay.ruleArn] },
-      }),
-    );
+    const name = options.join ?? `formica-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    if (options.join === undefined) {
+      // 一つの再生を、自分の rule と、同じ流れを受け取るほかの rule に同時に当てる。
+      await this.#options.eventBridge.send(
+        new StartReplayCommand({
+          ReplayName: name,
+          EventSourceArn: replay.archiveArn,
+          EventStartTime: new Date(range.from),
+          EventEndTime: new Date(range.to),
+          Destination: { Arn: replay.busArn, FilterArns: [replay.ruleArn, ...(options.alsoTo ?? [])] },
+        }),
+      );
+      await options.onStart?.(name);
+    }
     const collected = new Map<string, FormicaEvent>();
     let state = "STARTING";
     let quiet = 0;

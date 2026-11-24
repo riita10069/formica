@@ -1,4 +1,4 @@
-export type { Bus, Delivery } from "./bus.ts";
+export type { Bus, Delivery, ReplayOptions } from "./bus.ts";
 export { CANDIDATE_KINDS, isCandidateKind, type CandidateKind, type TaskCandidate } from "./candidates.ts";
 export {
   ROLES,

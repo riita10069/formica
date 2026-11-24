@@ -44,6 +44,20 @@ describe("EventBridgeSqsBus", () => {
     expect(sqs.sent[0]!.input).toMatchObject({ WaitTimeSeconds: 20, MaxNumberOfMessages: 5 });
   });
 
+  it("joins a replay another process started, without starting one, and can hand one replay to several rules", async () => {
+    let state = 0;
+    const eventBridge = fakeClient((name) => (name === "DescribeReplayCommand" ? { State: ++state > 1 ? "COMPLETED" : "RUNNING" } : {}));
+    const sqs = fakeClient((name) => (name === "ReceiveMessageCommand" ? { Messages: [] } : {}));
+    const bus = new EventBridgeSqsBus({ eventBridge, sqs, eventBusName: "formica", queueUrl: "q", replay: { archiveArn: "arn:archive", busArn: "arn:bus", ruleArn: "arn:mine", queueUrl: "rq" }, replayQuietPolls: 1 });
+    for await (const _ of bus.replay({ from: "a", to: "b" }, { join: "formica-started-elsewhere" })) void _;
+    expect(eventBridge.sent.map((s) => s.name)).not.toContain("StartReplayCommand");
+    const started: string[] = [];
+    state = 0;
+    for await (const _ of bus.replay({ from: "a", to: "b" }, { alsoTo: ["arn:other"], onStart: (name) => (started.push(name), Promise.resolve()) })) void _;
+    expect(eventBridge.sent.find((s) => s.name === "StartReplayCommand")?.input).toMatchObject({ Destination: { FilterArns: ["arn:mine", "arn:other"] } });
+    expect(started).toHaveLength(1);
+  });
+
   it("replays the archive in the order things happened", async () => {
     let state = 0;
     let mine = "";
@@ -81,6 +95,7 @@ describe("EventBridgeSqsBus", () => {
     expect(ids).toEqual(["early", "late"]);
     expect(eventBridge.sent[0]).toMatchObject({ name: "StartReplayCommand", input: { EventSourceArn: "arn:archive", Destination: { Arn: "arn:formica-bus", FilterArns: ["arn:replay-rule"] } } });
     // ほかの再生のものは消さずに、すぐ見えるように返す。
+    expect(eventBridge.sent.filter((s) => s.name === "StartReplayCommand")).toHaveLength(1);
     expect(sqs.sent.filter((s) => s.name === "ChangeMessageVisibilityCommand").map((s) => (s.input as { ReceiptHandle: string }).ReceiptHandle)).toEqual(["c"]);
   });
 });
