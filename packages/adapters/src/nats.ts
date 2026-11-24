@@ -1,4 +1,4 @@
-import type { Bus, Delivery, FormicaEvent } from "@formica/core";
+import type { Bus, Delivery, FormicaEvent, ReplayOptions } from "@formica/core";
 import { AckPolicy, connect, DeliverPolicy, type JetStreamClient, type JetStreamManager, type NatsConnection } from "nats";
 
 /**
@@ -55,8 +55,16 @@ export class NatsJetStreamBus implements Bus {
     return out;
   }
 
-  async *replay(range: { readonly from: string; readonly to: string }): AsyncIterable<FormicaEvent> {
-    const name = `replay-${Date.now()}`;
+  /**
+   * stream から範囲のイベントを読み直す。JetStream では読み手ごとに consumer を作れば同じ流れをそれぞれが読めるので、
+   * 再生の名前には範囲そのものを入れ、join した側はその範囲を自分で読む。名前に入った範囲と、自分が頼んだ範囲が食い違えば
+   * 読まない。alsoTo の受け手も同じ名前で join すれば同じ流れを読めるので、ここで送り分けはしない。
+   */
+  async *replay(range: { readonly from: string; readonly to: string }, options: ReplayOptions = {}): AsyncIterable<FormicaEvent> {
+    const named = `nats-replay-${Buffer.from(JSON.stringify({ from: range.from, to: range.to })).toString("base64url")}`;
+    if (options.join !== undefined && options.join !== named) throw new Error(`The replay ${options.join} is not of ${range.from}..${range.to}`);
+    if (options.join === undefined) await options.onStart?.(named);
+    const name = `replay-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     await this.#jsm.consumers.add(this.#stream, {
       name,
       ack_policy: AckPolicy.None,
@@ -71,9 +79,10 @@ export class NatsJetStreamBus implements Bus {
         let seen = 0;
         for await (const message of batch) {
           seen++;
+          // stream は届いた順なので、起きた時刻が範囲の後のイベントの後ろにも、範囲の中のイベントが来うる。途中で止めずに
+          // 最後まで読み、範囲の中のものだけを返す。
           const event = JSON.parse(message.string()) as FormicaEvent;
-          if (event.occurredAt > range.to) return;
-          if (event.occurredAt >= range.from) yield event;
+          if (event.occurredAt >= range.from && event.occurredAt <= range.to) yield event;
         }
         if (seen === 0) return;
       }

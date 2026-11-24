@@ -177,13 +177,25 @@ describe("NatsJetStreamBus", () => {
       const again = await bus.receive(10, 1000);
       expect(again.map((d) => d.event.id)).toEqual(["n2"]);
       await again[0]!.ack();
+      // 遅れて届いた、範囲の中のイベントも読む。範囲の後のイベントの後ろにあっても、そこで止めない。
+      await bus.publish(event("n0", "2026-11-23T23:00:00Z"));
+      const range = { from: "2000-01-01T00:00:00Z", to: "2026-11-24T00:30:00Z" };
+      let started = "";
       const replayed: string[] = [];
-      for await (const e of bus.replay({ from: "2000-01-01T00:00:00Z", to: "2026-11-24T00:30:00Z" })) replayed.push(e.id);
-      expect(replayed).toEqual(["n1"]);
+      for await (const e of bus.replay(range, { onStart: (name) => ((started = name), Promise.resolve()) })) replayed.push(e.id);
+      expect(replayed).toEqual(["n1", "n0"]);
+      // 始めた側が知らせた名前で join すると、同じ範囲を読む。範囲の違う名前では読まない。
+      const joined: string[] = [];
+      for await (const e of bus.replay(range, { join: started })) joined.push(e.id);
+      expect(joined).toEqual(replayed);
+      await expect(async () => {
+        for await (const _ of bus.replay({ ...range, to: "2026-11-25T00:00:00Z" }, { join: started })) void _;
+      }).rejects.toThrow(/not of/);
     } finally {
       await bus.close();
     }
-  });
+    // 再生は空の batch が来るまで読むので、一回ごとに待つ時間がかかる。
+  }, 30_000);
 });
 
 describe("SqsAlarmSource", () => {
