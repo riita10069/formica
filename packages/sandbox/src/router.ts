@@ -1,0 +1,163 @@
+import type { Context } from "@earendil-works/chord/context";
+import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
+import { Connection, isConnectionLost, RemoteExecutionEnv } from "@earendil-works/pi-env";
+import { JustBashEnv } from "./just-bash-env.ts";
+import type { SandboxProvider } from "./provider.ts";
+
+export type SandboxMode = "light" | "heavy";
+
+interface HeavyEntry {
+  readonly env: RemoteExecutionEnv;
+  readonly connection: Connection;
+  lastUsed: number;
+  /** 接続が切れたら立てる。次の呼び出しで新しい sandbox を取る。 */
+  broken: boolean;
+}
+
+export interface RouterOptions {
+  readonly provider: SandboxProvider;
+  readonly pool: string;
+  /** これより長く使われていない重い sandbox は pause して、計算資源を手放す。 */
+  readonly idleMs: number;
+  readonly now?: () => number;
+  readonly onLog?: (text: string) => void;
+}
+
+/**
+ * ツール呼び出しを、軽い sandbox と重い sandbox のどちらかに振り分ける。Pi Durable の env 関数は
+ * 呼び出しのたびに会話の ID を受け取るので、会話ごとに決めた mode で振り分ける。
+ * sandbox が壊れても harness は止めない。その呼び出しはツールのエラーとしてモデルに返り、次の呼び出しで新しい sandbox を取る。
+ */
+export class SandboxRouter {
+  readonly #options: RouterOptions;
+  readonly #light = new Map<string, JustBashEnv>();
+  readonly #heavy = new Map<string, HeavyEntry>();
+  readonly #claiming = new Map<string, Promise<HeavyEntry>>();
+
+  constructor(options: RouterOptions) {
+    this.#options = options;
+  }
+
+  #now(): number {
+    return (this.#options.now ?? Date.now)();
+  }
+
+  light(key: string, cwd = "/work"): ExecutionEnv {
+    let env = this.#light.get(key);
+    if (env === undefined) {
+      env = new JustBashEnv({ id: `light:${key}`, cwd });
+      this.#light.set(key, env);
+    }
+    return env;
+  }
+
+  /** 重い sandbox。初めての key か、前の sandbox が壊れたときは provider から取り直す。 */
+  async heavy(key: string, labels: Readonly<Record<string, string>> = {}): Promise<{ env: ExecutionEnv; fresh: boolean }> {
+    const existing = this.#heavy.get(key);
+    if (existing !== undefined && !existing.broken) {
+      existing.lastUsed = this.#now();
+      return { env: this.#guard(key, existing), fresh: false };
+    }
+    if (existing?.broken === true) {
+      this.#heavy.delete(key);
+      existing.connection.close();
+      // 壊れた sandbox は作業領域ごと捨て、新しい sandbox を git bundle から戻す。
+      await this.#options.provider.release(key);
+    }
+    let claiming = this.#claiming.get(key);
+    if (claiming === undefined) {
+      claiming = this.#claim(key, labels);
+      this.#claiming.set(key, claiming);
+    }
+    try {
+      const entry = await claiming;
+      return { env: this.#guard(key, entry), fresh: true };
+    } finally {
+      this.#claiming.delete(key);
+    }
+  }
+
+  async #claim(key: string, labels: Readonly<Record<string, string>>): Promise<HeavyEntry> {
+    const handle = await this.#options.provider.claim(key, { pool: this.#options.pool, labels });
+    const connection = new Connection({
+      command: () => handle.daemonCommand(),
+      ...(this.#options.onLog === undefined ? {} : { onLog: this.#options.onLog }),
+    });
+    const env = new RemoteExecutionEnv({ connection, id: `heavy:${key}`, cwd: handle.workdir });
+    const entry: HeavyEntry = { env, connection, lastUsed: this.#now(), broken: false };
+    this.#heavy.set(key, entry);
+    return entry;
+  }
+
+  /**
+   * ツールの結果が誤りなら、sandbox がまだ生きているかを daemon に聞いて確かめる。daemon が起動しない、
+   * あるいは答えないなら、その sandbox は壊れたものとして扱う。誤りの種類だけでは、起動の失敗と命令の失敗を見分けられないため。
+   */
+  #guard(key: string, entry: HeavyEntry): ExecutionEnv {
+    const check = async (failure: unknown): Promise<void> => {
+      if (entry.broken) return;
+      if (isConnectionLost(failure)) {
+        entry.broken = true;
+      } else {
+        try {
+          await entry.connection.info(AbortSignal.timeout(5_000));
+        } catch {
+          entry.broken = true;
+        }
+      }
+      if (entry.broken) this.#options.onLog?.(`sandbox ${key} is gone; the next call claims a new one`);
+    };
+    const touch = () => (entry.lastUsed = this.#now());
+    return new Proxy(entry.env, {
+      get(target, property, receiver) {
+        const value = Reflect.get(target, property, receiver) as unknown;
+        if (typeof value !== "function") return value;
+        return (...args: unknown[]) => {
+          touch();
+          const result = (value as (...a: unknown[]) => unknown).apply(target, args);
+          if (!(result instanceof Promise)) return result;
+          return result.then(
+            async (settled: unknown) => {
+              const failed = settled as { ok?: boolean; error?: unknown };
+              if (failed.ok === false) await check(failed.error);
+              return settled;
+            },
+            async (error: unknown) => {
+              await check(error);
+              throw error;
+            },
+          );
+        };
+      },
+    });
+  }
+
+  /** 使われていない重い sandbox を pause する。worker が定期的に呼ぶ。 */
+  async sweep(): Promise<readonly string[]> {
+    const paused: string[] = [];
+    for (const [key, entry] of this.#heavy) {
+      if (this.#now() - entry.lastUsed < this.#options.idleMs) continue;
+      this.#heavy.delete(key);
+      entry.connection.close();
+      await this.#options.provider.pause(key);
+      paused.push(key);
+    }
+    return paused;
+  }
+
+  /** task が終わったとき、その task の sandbox をすべて消す。 */
+  async release(key: string): Promise<void> {
+    this.#light.delete(key);
+    const entry = this.#heavy.get(key);
+    this.#heavy.delete(key);
+    entry?.connection.close();
+    await this.#options.provider.release(key);
+  }
+
+  close(_context: Context): Promise<void> {
+    for (const entry of this.#heavy.values()) entry.connection.close();
+    this.#heavy.clear();
+    this.#light.clear();
+    return Promise.resolve();
+  }
+}
