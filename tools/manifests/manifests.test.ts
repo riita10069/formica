@@ -72,6 +72,29 @@ describe("the deploy manifests", () => {
     }
   });
 
+  it("run judge and QA on the fixed evaluator image, which only the apply role can push", () => {
+    for (const agent of all.filter((d) => d.kind === "Agent")) {
+      const spec = agent.spec as { role: string; image: string };
+      expect(spec.image, spec.role).toBe(["judge", "qa"].includes(spec.role) ? "${IMAGE_EVALUATOR}" : "${IMAGE_HARNESS}");
+    }
+  });
+
+  it("let the improvement loops start evaluation jobs only in their own namespace, as the runner and the fixed scorer", () => {
+    const env = (role: string) => Object.fromEntries(((all.find((d) => d.kind === "Agent" && (d.spec as { role: string }).role === role)!.spec as { env: { name: string; value: string }[] }).env).map((e) => [e.name, e.value]));
+    for (const role of ["outer", "meta"]) {
+      expect(env(role)).toMatchObject({
+        FORMICA_JOB_NAMESPACE: "formica-evaluation",
+        FORMICA_JOB_SERVICE_ACCOUNT: "formica-evaluation-runner",
+        FORMICA_SCORER_SERVICE_ACCOUNT: "formica-evaluation-scorer",
+        FORMICA_SCORER_IMAGE: "${IMAGE_EVALUATOR}",
+      });
+    }
+    const launcher = all.find((d) => d.kind === "RoleBinding" && d.metadata?.name === "formica-evaluation-launcher")!;
+    expect(launcher.metadata?.namespace).toBe("formica-evaluation");
+    expect(all.filter((d) => d.kind === "Role" && JSON.stringify(d).includes('"jobs"')).map((d) => d.metadata?.namespace)).toEqual(["formica-evaluation"]);
+    expect(find("ValidatingAdmissionPolicyBinding", "formica-evaluation-jobs")).toBeDefined();
+  });
+
   it("give the GitHub token only to the publisher", () => {
     for (const agent of all.filter((d) => d.kind === "Agent")) {
       const spec = agent.spec as { role: string; secretNames?: string[] };
