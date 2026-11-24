@@ -70,7 +70,8 @@ spec:
     - secretKey: database-url
       remoteRef: { key: "${NAME}/database-evaluation", property: url }
 ---
-# Meta の候補を流す Job の接続。formica_candidate は、採点する Job が許したその一回の schema にしか触れない。
+# 流す Job の接続。formica_candidate は、採点する Job が許したその一回の schema の、judge と QA のほかの記録にしか触れない。
+# 流す Job では Meta が自動で merge できる builder のコードが動くので、今の版を流すときもこの利用者でつなぐ。
 apiVersion: external-secrets.io/v1
 kind: ExternalSecret
 metadata:
@@ -137,12 +138,11 @@ spec:
       message: evaluation jobs take their settings from the formica-evaluation ConfigMap only
     - expression: "!has(variables.pod.volumes) || variables.pod.volumes.all(v, has(v.emptyDir) || (has(v.configMap) && v.configMap.name == 'formica-evaluation') || (has(v.secret) && v.secret.secretName in ['formica-database', 'formica-database-candidate']))"
       message: evaluation jobs mount the evaluation ConfigMap, the database Secret and scratch space only
-    # Meta の候補を流す Job は、候補だけの利用者でつなぐ。ほかの Job は候補の利用者を使わない。
+    # 流す Job は、今の版でも候補でも、採点する Job の judge と QA の記録を読めない利用者でつなぐ。採点する Job はその利用者を使わない。
     - expression: >-
         variables.pod.volumes.filter(v, has(v.secret)).all(v,
-        (v.secret.secretName == 'formica-database-candidate') ==
-        (!variables.scorer && has(variables.pod.containers[0].args) && variables.pod.containers[0].args.size() > 0 && variables.pod.containers[0].args[0] == 'candidate'))
-      message: the Meta candidate connects as the candidate database user, and only it does
+        (v.secret.secretName == 'formica-database-candidate') == !variables.scorer)
+      message: the runner connects as the database user that cannot read the scorer's judge and QA, and the scorer does not
     # 候補の Job の印は、ほかの評価と同じ時に流さないための目印になるので、引数と食い違わせない。
     - expression: >-
         has(object.metadata.labels) && 'formica.dev/candidate' in object.metadata.labels &&

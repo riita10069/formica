@@ -176,6 +176,15 @@ func TestEvaluationJobsKeepTheirFixedShape(t *testing.T) {
 	runner.Spec.Template.Spec.ServiceAccountName = "formica-evaluation-runner"
 	runner.Spec.Template.Spec.Containers[0].Image = harnessRepository + ":0123456789abcdef0123456789abcdef01234567"
 	runner.Spec.Template.Spec.Containers[0].Args = []string{"benchmark", "--run", "x", "--role", "builder"}
+	// 今の版を流す Job も、採点する Job の judge と QA の記録を読めない利用者でつなぐ。
+	if err := c.Create(ctx, runner.DeepCopy()); err == nil || !strings.Contains(err.Error(), "cannot read the scorer's judge and QA") {
+		t.Errorf("a runner on the scorer's database user must be refused: %v", err)
+	}
+	for i := range runner.Spec.Template.Spec.Volumes {
+		if runner.Spec.Template.Spec.Volumes[i].Secret != nil {
+			runner.Spec.Template.Spec.Volumes[i].Secret.SecretName = "formica-database-candidate" //nolint:gosec // Secret の名前で、秘密そのものではない
+		}
+	}
 	if err := c.Create(ctx, runner); err != nil {
 		t.Errorf("the runner on the harness image must be allowed: %v", err)
 	}
@@ -184,7 +193,7 @@ func TestEvaluationJobsKeepTheirFixedShape(t *testing.T) {
 	candidate.Spec.Template.Spec.ServiceAccountName = "formica-evaluation-runner"
 	candidate.Spec.Template.Spec.Containers[0].Image = harnessRepository + ":0123456789abcdef0123456789abcdef01234567"
 	candidate.Spec.Template.Spec.Containers[0].Args = []string{"candidate", "--bundle", "bundles/meta/a.bundle", "--sha", strings.Repeat("a", 40), "--", "replay", "--run", "x"}
-	if err := c.Create(ctx, candidate.DeepCopy()); err == nil || !strings.Contains(err.Error(), "candidate database user") {
+	if err := c.Create(ctx, candidate.DeepCopy()); err == nil || !strings.Contains(err.Error(), "cannot read the scorer's judge and QA") {
 		t.Errorf("a candidate on the evaluation database user must be refused: %v", err)
 	}
 	for i := range candidate.Spec.Template.Spec.Volumes {

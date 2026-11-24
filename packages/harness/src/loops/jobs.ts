@@ -65,7 +65,9 @@ export function jobManifest(name: string, spec: JobSpec): k8s.V1Job {
           ],
           volumes: [
             { name: "config", configMap: { name: EVALUATION_CONFIG_MAP, items: [{ key: "agent.json", path: "agent.json" }] } },
-            { name: "secrets", secret: { secretName: spec.args[0] === "candidate" ? CANDIDATE_DATABASE_SECRET : EVALUATION_DATABASE_SECRET, defaultMode: 0o400 } },
+            // 流す Job は、今の版でも候補でも、採点する Job の judge と QA の記録を読めない利用者でつなぐ。流す Job では builder の
+            // コードが動き、そのコードは Meta が自動で merge できる。
+            { name: "secrets", secret: { secretName: spec.args[0] === "score" ? EVALUATION_DATABASE_SECRET : CANDIDATE_DATABASE_SECRET, defaultMode: 0o400 } },
             { name: "tmp", emptyDir: {} },
           ],
         },

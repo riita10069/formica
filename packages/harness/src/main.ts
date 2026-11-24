@@ -253,7 +253,8 @@ async function main(): Promise<void> {
         if (config.command === "score") {
           await createSchemaExclusively(client, schema);
           // Meta の候補は、候補だけの利用者で、この schema の表にだけ触れる。
-          if (flag(argv, "adopt") === "meta") await grantCandidate(client, schema);
+          // 流す Job は、今の版でも候補でも、judge と QA の記録を読めない利用者で、この schema の表にだけ触れる。
+          await grantCandidate(client, schema);
         }
         else await waitForSchema(client, schema);
       } finally {

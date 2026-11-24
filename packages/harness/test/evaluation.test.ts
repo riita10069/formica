@@ -117,8 +117,10 @@ describe("jobManifest", () => {
     expect(pod.containers[0]!.envFrom).toEqual([{ configMapRef: { name: "formica-evaluation" } }]);
     expect(pod.volumes!.map((v) => Object.keys(v).filter((k) => k !== "name")[0])).toEqual(["configMap", "secret", "emptyDir"]);
     expect(pod.containers[0]!.securityContext).toMatchObject({ readOnlyRootFilesystem: true, allowPrivilegeEscalation: false });
-    expect(pod.volumes![1]!.secret!.secretName).toBe("formica-database");
-    // Meta の候補は、候補だけのデータベースの利用者でつなぐ。
+    // 流す Job は、今の版でも候補でも、採点する Job の judge と QA の記録を読めない利用者でつなぐ。
+    expect(pod.volumes![1]!.secret!.secretName).toBe("formica-database-candidate");
+    const scorer = jobManifest("formica-x-score", { image: "i", args: ["score", "--run", "x", "--kind", "benchmark"], serviceAccountName: "formica-evaluation-scorer" }).spec!.template.spec!;
+    expect(scorer.volumes![1]!.secret!.secretName).toBe("formica-database");
     const candidate = jobManifest("formica-x-run", { image: "i", args: ["candidate", "--bundle", "b", "--sha", "s", "--", "replay"], serviceAccountName: "formica-evaluation-runner" }).spec!.template.spec!;
     expect(candidate.volumes![1]!.secret!.secretName).toBe("formica-database-candidate");
   });
