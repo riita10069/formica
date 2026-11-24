@@ -1,0 +1,46 @@
+# formica のイメージの置き場。tag は書き換えられないようにして、rolling update が同じ名前の別のイメージを掴まないようにする。
+resource "aws_ecr_repository" "this" {
+  for_each             = toset(["harness", "sandbox", "operator"])
+  name                 = "${var.name}/${each.value}"
+  image_tag_mutability = "IMMUTABLE"
+
+  image_scanning_configuration {
+    scan_on_push = true
+  }
+
+  encryption_configuration {
+    encryption_type = "KMS"
+    kms_key         = aws_kms_key.this.arn
+  }
+}
+
+# judge と QA のイメージは固定層に属する。書き込めるのは固定層の apply role だけ。
+resource "aws_ecr_repository" "fixed" {
+  for_each             = toset(["judge"])
+  name                 = "${var.name}/fixed/${each.value}"
+  image_tag_mutability = "IMMUTABLE"
+
+  image_scanning_configuration {
+    scan_on_push = true
+  }
+
+  encryption_configuration {
+    encryption_type = "KMS"
+    kms_key         = aws_kms_key.this.arn
+  }
+}
+
+resource "aws_ecr_repository_policy" "fixed" {
+  for_each   = aws_ecr_repository.fixed
+  repository = each.value.name
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Sid       = "OnlyTheApplyRolePushes"
+      Effect    = "Deny"
+      Principal = "*"
+      Action    = ["ecr:PutImage", "ecr:InitiateLayerUpload", "ecr:UploadLayerPart", "ecr:CompleteLayerUpload", "ecr:DeleteRepository", "ecr:BatchDeleteImage", "ecr:SetRepositoryPolicy"]
+      Condition = { ArnNotEquals = { "aws:PrincipalArn" = aws_iam_role.fixed_layer_apply.arn } }
+    }]
+  })
+}
