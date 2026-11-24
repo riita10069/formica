@@ -98,7 +98,7 @@ describe("EventBridgeSqsBus", () => {
     expect(eventBridge.sent[0]).toMatchObject({ name: "StartReplayCommand", input: { EventSourceArn: "arn:archive", Destination: { Arn: "arn:formica-bus", FilterArns: ["arn:replay-rule"] } } });
     // ほかの再生のものは消さずに、すぐ見えるように返す。
     expect(eventBridge.sent.filter((s) => s.name === "StartReplayCommand")).toHaveLength(1);
-    expect(sqs.sent.filter((s) => s.name === "ChangeMessageVisibilityCommand").map((s) => (s.input as { ReceiptHandle: string }).ReceiptHandle)).toEqual(["c"]);
+    expect(sqs.sent.filter((s) => s.name === "ChangeMessageVisibilityCommand").map((s) => s.input)).toEqual([expect.objectContaining({ ReceiptHandle: "c", VisibilityTimeout: 0 })]);
   });
 });
 

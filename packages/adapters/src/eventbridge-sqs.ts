@@ -69,7 +69,7 @@ export class EventBridgeSqsBus implements Bus {
     return this.#drain(this.#options.queueUrl, max, waitMs);
   }
 
-  async #drain(queueUrl: string, max: number, waitMs: number): Promise<(Delivery & { replayName?: string })[]> {
+  async #drain(queueUrl: string, max: number, waitMs: number): Promise<(Delivery & { replayName?: string; release(): Promise<void> })[]> {
     const { sqs } = this.#options;
     const result = await sqs.send(
       new ReceiveMessageCommand({
@@ -90,6 +90,10 @@ export class EventBridgeSqsBus implements Bus {
         const received = Number(message.Attributes?.ApproximateReceiveCount ?? "1");
         const delay = Math.min(900, 30 * 2 ** Math.max(0, received - 1));
         await sqs.send(new ChangeMessageVisibilityCommand({ QueueUrl: queueUrl, ReceiptHandle: message.ReceiptHandle, VisibilityTimeout: delay }));
+      },
+      // 自分のものではないメッセージを、待たせずにすぐ見えるように返す。失敗ではないので間を延ばさない。
+      release: async () => {
+        await sqs.send(new ChangeMessageVisibilityCommand({ QueueUrl: queueUrl, ReceiptHandle: message.ReceiptHandle, VisibilityTimeout: 0 }));
       },
     }));
   }
@@ -122,7 +126,8 @@ export class EventBridgeSqsBus implements Bus {
       let mine = 0;
       for (const delivery of await this.#drain(replay.queueUrl, 10, 1000)) {
         if (delivery.replayName !== name) {
-          await delivery.retry();
+          // ほかの再生のイベントは、すぐ相手が読めるように返す。待たせると、相手は読み終えたと思って取りこぼす。
+          await delivery.release();
           continue;
         }
         collected.set(delivery.event.id, delivery.event);
