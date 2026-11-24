@@ -25,10 +25,19 @@ describe("the database roles", () => {
       client.release();
     }
     const production = `formica_roles_${Date.now()}`;
+    // 本番の schema と設定の版の schema は、roles.sql と同じく管理者が持ち主を決めて作る。役割の利用者は schema を作れない。
+    const setup = await admin.connect();
+    try {
+      await setup.query(`CREATE SCHEMA ${production} AUTHORIZATION formica_app`);
+      await setup.query(`CREATE SCHEMA ${production}_configs AUTHORIZATION formica_outer`);
+    } finally {
+      setup.release();
+    }
     const appClient = as("formica_app", app);
     await appClient.connect();
     try {
       await migrate(appClient as never, production);
+      await expect(appClient.query(`CREATE SCHEMA ${production}_planted`)).rejects.toThrow(/permission denied/);
     } finally {
       await appClient.end();
     }

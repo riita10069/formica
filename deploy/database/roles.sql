@@ -15,14 +15,19 @@ BEGIN
     END IF;
     EXECUTE format('ALTER ROLE %I NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS LOGIN PASSWORD %L', name,
       current_setting(CASE name WHEN 'formica_app' THEN 'formica.app_password' WHEN 'formica_outer' THEN 'formica.outer_password' WHEN 'formica_evaluation' THEN 'formica.evaluation_password' ELSE 'formica.candidate_password' END));
-    IF name = 'formica_candidate' THEN
+    -- schema を作れるのは、評価の一回ごとに schema を作る formica_evaluation だけ。本番の schema と設定の版の schema は、
+    -- 下でそれぞれの持ち主に作っておく。どの Pod が先に起きても、持ち主が変わらないようにする。
+    IF name = 'formica_evaluation' THEN
+      EXECUTE format('GRANT CONNECT, CREATE ON DATABASE %I TO %I', current_database(), name);
+    ELSE
       EXECUTE format('GRANT CONNECT ON DATABASE %I TO %I', current_database(), name);
       EXECUTE format('REVOKE CREATE ON DATABASE %I FROM %I', current_database(), name);
-    ELSE
-      EXECUTE format('GRANT CONNECT, CREATE ON DATABASE %I TO %I', current_database(), name);
     END IF;
   END LOOP;
   -- public の schema には誰も書けないようにし、利用者どうしが schema の外で混ざらないようにする。
   EXECUTE 'REVOKE CREATE ON SCHEMA public FROM PUBLIC';
+  -- 本番の schema は formica_app が、設定の版の schema は formica_outer が持つ。
+  EXECUTE 'CREATE SCHEMA IF NOT EXISTS formica AUTHORIZATION formica_app';
+  EXECUTE 'CREATE SCHEMA IF NOT EXISTS formica_configs AUTHORIZATION formica_outer';
 END
 $$;

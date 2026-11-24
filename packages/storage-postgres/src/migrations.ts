@@ -310,7 +310,9 @@ export async function migrateConfigs(client: PoolClient, schema: string, readers
   await client.query("BEGIN");
   try {
     await client.query("SELECT pg_advisory_xact_lock(hashtextextended('formica-configs:' || $1, 0))", [schema]);
-    await client.query(`CREATE SCHEMA IF NOT EXISTS ${name}`);
+    // 本番では roles.sql が持ち主を決めて schema を作っておく。在るときは作ろうとしない。作る権限が無くても動けるようにする。
+    const exists = await client.query("SELECT 1 FROM pg_namespace WHERE nspname = $1", [schema]);
+    if ((exists.rowCount ?? 0) === 0) await client.query(`CREATE SCHEMA ${name}`);
     await client.query(`CREATE TABLE IF NOT EXISTS ${name}.config_versions (
       role text NOT NULL CHECK (role IN ('planner', 'builder')),
       version integer NOT NULL,
