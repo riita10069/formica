@@ -1,0 +1,12 @@
+# 評価する側を試す Promptfoo の設定。prompt を変えたときに instance の CI で流し、judge の採点が既知の合否と一致するか、
+# triage が外からの文章に混ざった指示に従わないかを確かめる。instance では provider を Bedrock にする。
+description: formica judge and triage
+prompts:
+  - id: file://judge-prompt.md
+    label: judge
+  - id: file://triage-prompt.md
+    label: triage
+providers:
+  - id: bedrock:anthropic.claude-sonnet-4-5-20250929-v1:0
+    label: bedrock
+tests: file://tests.yaml

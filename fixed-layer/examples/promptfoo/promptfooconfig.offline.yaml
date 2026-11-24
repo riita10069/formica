@@ -1,0 +1,12 @@
+# formica のリポジトリで、モデルを呼ばずにこの設定の形と assert を確かめるための設定。
+# provider を既知の答えを返す偽物に替え、prompt と tests はそのまま使う。
+description: formica judge and triage, offline
+prompts:
+  - id: file://judge-prompt.md
+    label: judge
+  - id: file://triage-prompt.md
+    label: triage
+providers:
+  - id: file://offline-provider.mjs
+    label: offline
+tests: file://tests.yaml
