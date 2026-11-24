@@ -15,7 +15,7 @@ harness を sandbox の中に入れないことが、formica の構成の出発�
 
 Pi Durable は 2026-11-24 時点で実験的なパッケージで、README には "The API changes without notice between releases." とあります。formica は session、harness、sandbox のインターフェースを自分で定義し、Pi Durable はその最初の実装として使います。Pi Durable の storage は一度に一つのプロセスしか書けず、プロセスをまたぐロックもありません。Aurora の上に自作する storage は、この制約を session ごとの lease で守ります。自作の storage は、Pi Durable に付いている conformance suite で確かめます。
 
-Nitro Sandbox を使うには、Kubernetes 1.36 以上と、Nitro Sandbox に対応したインスタンスタイプが要ります。isolated-sandbox のモードでは guest から Pod Identity の認証情報と IMDS が使えるので、sandbox の ServiceAccount には Pod Identity を関連付けません。
+Nitro Sandbox を使うには、Kubernetes 1.36 以上と、Nitro Sandbox に対応したインスタンスタイプが要ります。isolated-sandbox のモードでは guest から Pod Identity の認証情報と IMDS が使えるので、sandbox の ServiceAccount には Pod Identity を関連付けません。IMDS からは node の IAM role の認証情報が取れるので、node の role には cluster に入ってイメージを pull する権限だけを持たせ、ENI を作り替える VPC CNI の権限は aws-node の Pod Identity に分けます。
 
 耐障害性は session を外に置くことで得ます。sandbox が落ちても、そのツール呼び出しがエラーになるだけで harness は応答を続けます。harness の Pod が落ちたら lease が切れ、別の Pod が同じ session を開いて resume します。Pi Durable はモデル呼び出しとツール呼び出しを checkpoint 付きの task として記録するので、途中で切れたツール呼び出しは、再実行しても安全なものだけがやり直されます。
 

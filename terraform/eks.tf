@@ -67,10 +67,23 @@ resource "aws_iam_role" "node" {
   })
 }
 
+# node の role には、cluster に入ってイメージを pull するのに要る権限だけを持たせる。ENI を作り替える CNI の権限は、
+# aws-node の Pod Identity に分ける。Nitro Sandbox の guest は IMDS に届くことがあるので、sandbox の node の role から
+# 取れる権限で VPC の network を作り替えられないようにする。
 resource "aws_iam_role_policy_attachment" "node" {
-  for_each   = toset(["AmazonEKSWorkerNodePolicy", "AmazonEKS_CNI_Policy", "AmazonEC2ContainerRegistryReadOnly"])
+  for_each   = toset(["AmazonEKSWorkerNodePolicy", "AmazonEC2ContainerRegistryPullOnly"])
   role       = aws_iam_role.node.name
   policy_arn = "arn:${data.aws_partition.current.partition}:iam::aws:policy/${each.value}"
+}
+
+resource "aws_iam_role" "vpc_cni" {
+  name               = "${var.name}-vpc-cni"
+  assume_role_policy = data.aws_iam_policy_document.pod_identity.json
+}
+
+resource "aws_iam_role_policy_attachment" "vpc_cni" {
+  role       = aws_iam_role.vpc_cni.name
+  policy_arn = "arn:${data.aws_partition.current.partition}:iam::aws:policy/AmazonEKS_CNI_Policy"
 }
 
 # harness、operator、mock を動かす node。
@@ -157,10 +170,16 @@ resource "aws_eks_addon" "vpc_cni" {
   addon_name           = "vpc-cni"
   configuration_values = jsonencode({ enableNetworkPolicy = "true" })
 
-  depends_on = [aws_eks_node_group.system]
+  pod_identity_association {
+    role_arn        = aws_iam_role.vpc_cni.arn
+    service_account = "aws-node"
+  }
+
+  depends_on = [aws_eks_node_group.system, aws_eks_addon.this]
 }
 
-# node の IMDS は IMDSv2 だけにし、hop limit を 1 にする。Pod や sandbox の guest から node の IAM role の認証情報を取らせない。
+# node の IMDS は IMDSv2 だけにし、hop limit を 1 にする。Pod から node の IAM role の認証情報を取らせない。sandbox の guest は
+# hop limit を越えて届くことがあるので、届いても node の role に VPC を作り替える権限が無いようにしてある。
 # formica の Pod は Pod Identity で認証情報を得るので、IMDS を使わない。
 resource "aws_launch_template" "node" {
   for_each = toset(["system", "sandbox"])

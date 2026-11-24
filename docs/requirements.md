@@ -34,7 +34,7 @@ docs の文書に書いた要件を一行に一つずつ書き出し、実装し
 | A24 | Nitro Sandbox のために Kubernetes 1.36 以上を求める | terraform/variables.tf | terraform/tests/security.tftest.hcl の nitro_sandbox_needs_kubernetes_1_36 | 済 |
 | A25 | harness の道具は Oh My Pi の水準の道具を Pi Durable の extension として作り直す | packages/harness/src/extensions | packages/harness/test/coding.test.ts、packages/harness/test/lsp.test.ts、packages/harness/test/subagent.test.ts | 済 |
 | A26 | manifest のバケット、queue、イメージ、リージョンは Terraform の出力と instance の設定から差し込み、決め打ちにしない | tools/manifests/render.mjs、deploy/instance.example.json、terraform/outputs.tf | tools/manifests/render.test.ts、tools/check.sh の kubeconform の段 | 済 |
-| A27 | NetworkPolicy を VPC CNI で効かせ、node の IMDS は IMDSv2 だけで hop limit を 1 にする | terraform/eks.tf | terraform/tests/security.tftest.hcl の network_policies_are_enforced_and_nodes_hide_imds | 済 |
+| A27 | NetworkPolicy を VPC CNI で効かせ、node の IMDS は IMDSv2 だけで hop limit を 1 にし、node の role には VPC を作り替える権限を持たせない | terraform/eks.tf | terraform/tests/security.tftest.hcl の network_policies_are_enforced_and_nodes_hide_imds | 済 |
 | A28 | 新しい重い sandbox は作業ツリーを戻し終えてから渡し、実行中の呼び出しがある sandbox は pause しない | packages/sandbox/src/router.ts、packages/harness/src/sandbox-env.ts | packages/sandbox/test/router.test.ts | 済 |
 | A29 | sandboxd への exec が切れたら、ツール呼び出しはエラーで返る | packages/sandbox/src/exec-bridge-core.ts、packages/sandbox/src/exec-bridge.ts | packages/sandbox/test/exec-bridge.test.ts | 済 |
 | G1 | 権限は役割ごとに分けた Deployment と IAM role で守り、役割を同じ Pod に同居させない | operator/internal/controller/agent_controller.go、terraform/iam.tf、deploy/agents/agents.yaml | tools/manifests/manifests.test.ts、terraform/tests/security.tftest.hcl | 済 |

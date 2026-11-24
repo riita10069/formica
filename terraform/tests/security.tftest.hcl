@@ -476,6 +476,10 @@ run "network_policies_are_enforced_and_nodes_hide_imds" {
     condition     = aws_eks_node_group.sandbox.launch_template[0].id == aws_launch_template.node["sandbox"].id && aws_eks_node_group.system.launch_template[0].id == aws_launch_template.node["system"].id
     error_message = "every node group uses the hardened launch template"
   }
+  assert {
+    condition     = !contains([for a in aws_iam_role_policy_attachment.node : a.policy_arn], "arn:aws:iam::aws:policy/AmazonEKS_CNI_Policy") && one([for p in aws_eks_addon.vpc_cni.pod_identity_association : p.service_account]) == "aws-node"
+    error_message = "the node role, which a sandbox guest may reach through IMDS, must not be able to rewire the VPC; aws-node gets the CNI policy through Pod Identity"
+  }
 }
 
 run "replays_stay_out_of_the_live_inbox" {
