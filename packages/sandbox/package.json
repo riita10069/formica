@@ -1,0 +1,17 @@
+{
+  "name": "@formica/sandbox",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@earendil-works/chord": "1.6.0",
+    "@earendil-works/pi-durable": "1.6.0",
+    "@earendil-works/pi-env": "1.6.0",
+    "@formica/core": "workspace:*",
+    "just-bash": "3.6.1"
+  }
+}
