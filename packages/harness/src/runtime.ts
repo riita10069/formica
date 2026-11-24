@@ -68,6 +68,8 @@ export interface FormicaOptions {
   readonly configsSchema?: string;
   /** この process が設定の版の schema の持ち主なら、読ませる利用者。Outer の改善役の process だけが渡す。 */
   readonly configsReaders?: readonly string[];
+  /** 本番の schema の migration を流すか。持ち主ではない Outer の改善役の process は流さず、持ち主が流し終えた表を使う。 */
+  readonly migrate?: boolean;
   /** 本番の schema の持ち主が、表を使わせるほかの利用者。Outer の改善役の利用者に session の表を使わせる。 */
   readonly shareWith?: readonly string[];
   /** Agent の YAML で選んだ extension と、足した extension。 */
@@ -129,7 +131,7 @@ async function runtimeFor(
 export async function startFormica(options: FormicaOptions): Promise<Formica> {
   const client = await options.pool.connect();
   try {
-    await migrate(client, options.schema);
+    if (options.migrate !== false) await migrate(client, options.schema);
     if (options.shareWith !== undefined && options.shareWith.length > 0) await shareSchema(client, options.schema, options.shareWith);
     if (options.configsSchema !== undefined && options.configsReaders !== undefined) await migrateConfigs(client, options.configsSchema, options.configsReaders);
   } finally {

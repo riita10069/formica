@@ -335,6 +335,8 @@ spec:
       value: formica_configs
     - name: FORMICA_CONFIGS_READERS
       value: formica_app
+    - name: FORMICA_MIGRATE
+      value: "false"
     - name: FORMICA_OBJECTS
       value: s3://${OBJECTS_BUCKET}
     - name: FORMICA_FIXED

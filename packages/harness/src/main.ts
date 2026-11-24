@@ -441,6 +441,7 @@ async function main(): Promise<void> {
     schema: config.schema,
     ...(process.env.FORMICA_CONFIGS_SCHEMA === undefined ? {} : { configsSchema: process.env.FORMICA_CONFIGS_SCHEMA }),
     ...(process.env.FORMICA_CONFIGS_READERS === undefined ? {} : { configsReaders: process.env.FORMICA_CONFIGS_READERS.split(",").filter(Boolean) }),
+    ...(process.env.FORMICA_MIGRATE === "false" ? { migrate: false } : {}),
     ...(process.env.FORMICA_SHARE_SCHEMA_WITH === undefined ? {} : { shareWith: process.env.FORMICA_SHARE_SCHEMA_WITH.split(",").filter(Boolean) }),
     holder: config.holder,
     roles,
