@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FormicaEvent } from "@formica/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { DirectoryObjectStore, EventBridgeSqsBus, NatsJetStreamBus, S3ObjectStore } from "../src/index.ts";
+import { DirectoryObjectStore, EventBridgeSqsBus, NatsJetStreamBus, S3ObjectStore, SqsAlarmSource } from "../src/index.ts";
 
 const event = (id: string, occurredAt: string): FormicaEvent => ({
   id,
@@ -183,5 +183,20 @@ describe("NatsJetStreamBus", () => {
     } finally {
       await bus.close();
     }
+  });
+});
+
+describe("SqsAlarmSource", () => {
+  it("hands over the queue's messages and deletes one only when it is done", async () => {
+    const sent: string[] = [];
+    const sqs = {
+      send: (command: { constructor: { name: string }; input: { ReceiptHandle?: string } }) => {
+        sent.push(`${command.constructor.name}${command.input.ReceiptHandle === undefined ? "" : `:${command.input.ReceiptHandle}`}`);
+        return Promise.resolve(command.constructor.name === "ReceiveMessageCommand" ? { Messages: [{ Body: "{}", ReceiptHandle: "r1" }, { Body: "{}", ReceiptHandle: "r2" }] } : {});
+      },
+    } as never;
+    const [first] = await new SqsAlarmSource({ sqs, queueUrl: "q" }).receive(0);
+    await first!.done();
+    expect(sent).toEqual(["ReceiveMessageCommand", "DeleteMessageCommand:r1"]);
   });
 });

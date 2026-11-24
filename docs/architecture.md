@@ -33,7 +33,7 @@ AWS の製品は、EKS を動かす基盤そのものか、formica の側に差�
 | EventBridge と SQS | formica の bus インターフェースの裏に置く | NATS JetStream |
 | Secrets Manager | External Secrets Operator 越しに使う | External Secrets Operator が対応するほかの保管先 |
 | Amazon Bedrock | pi-ai の provider 越しに使う | pi-ai が対応するほかの provider |
-| CloudWatch | alarm の状態変化を EventBridge に流す | Prometheus と Alertmanager |
+| CloudWatch | alarm の状態変化を EventBridge から SQS に流し、connector が alarm の受け口のインターフェースから読む | Prometheus と Alertmanager |
 
 2026-11-24 までに決めたことは次のとおりです。
 

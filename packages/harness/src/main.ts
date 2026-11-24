@@ -7,7 +7,7 @@ import { amazonBedrockProvider } from "@earendil-works/pi-ai/providers/amazon-be
 import { EventBridgeClient } from "@aws-sdk/client-eventbridge";
 import { S3Client } from "@aws-sdk/client-s3";
 import { SQSClient } from "@aws-sdk/client-sqs";
-import { DirectoryObjectStore, EventBridgeSqsBus, NatsJetStreamBus, S3ObjectStore } from "@formica/adapters";
+import { DirectoryObjectStore, EventBridgeSqsBus, NatsJetStreamBus, S3ObjectStore, SqsAlarmSource } from "@formica/adapters";
 import { AlarmQueuePoller, Connector, GitHubClient, OutlookDeltaPoller, SlackClient, SlackSocketMode, slackBody, startWebhookServer } from "@formica/connectors";
 import { FileSecretSource, parseFixedLayerRules, PrefixedObjectStore, textOf, type Bus, type FormicaEvent, type FixedLayerRules, type ObjectStore, type Role } from "@formica/core";
 import { loadPolicyFiles, TrustPolicy, type ToolDescriptor } from "@formica/policy";
@@ -193,7 +193,7 @@ async function main(): Promise<void> {
     const alarms = process.env.FORMICA_ALARM_QUEUE_URL;
     if (alarms !== undefined && alarms !== "") {
       // CloudWatch の alarm は本物を使う。既定のバスから届いた状態変化を、形をそろえて formica のバスに入れる。
-      const poller = new AlarmQueuePoller({ sqs: new SQSClient({}), queueUrl: alarms, connector });
+      const poller = new AlarmQueuePoller({ source: new SqsAlarmSource({ sqs: new SQSClient({}), queueUrl: alarms }), connector });
       void (async () => {
         while (!stop.signal.aborted) await poller.poll().catch((error: unknown) => log("alarm poll failed", { error: String(error) }));
       })();
