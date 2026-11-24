@@ -1,0 +1,63 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseAllDocuments } from "yaml";
+import { describe, expect, it } from "vitest";
+
+type Doc = { kind?: string; metadata?: { name?: string; namespace?: string }; spec?: Record<string, unknown> } & Record<string, unknown>;
+
+const deploy = fileURLToPath(new URL("../../deploy/", import.meta.url));
+
+function documents(dir = deploy): Doc[] {
+  const out: Doc[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...documents(path));
+    else if (entry.name.endsWith(".yaml")) for (const d of parseAllDocuments(readFileSync(path, "utf8"))) out.push(d.toJS() as Doc);
+  }
+  return out.filter((d) => d !== null && typeof d === "object");
+}
+
+const all = documents();
+const find = (kind: string, name: string) => all.find((d) => d.kind === kind && d.metadata?.name === name);
+
+describe("the deploy manifests", () => {
+  it("open no door to the outside of the cluster", () => {
+    for (const doc of all.filter((d) => d.kind === "Service")) {
+      expect([undefined, "ClusterIP"], doc.metadata?.name).toContain(doc.spec?.type);
+    }
+    expect(all.filter((d) => d.kind === "Ingress" || d.kind === "Gateway" || d.kind === "HTTPRoute")).toEqual([]);
+    // CRD は Pod の schema を丸ごと持つので hostPort の欄の定義を含む。見るのは formica が置く workload だけ。
+    for (const doc of all.filter((d) => d.kind !== "CustomResourceDefinition")) {
+      expect(JSON.stringify(doc), doc.metadata?.name).not.toMatch(/"hostNetwork":true|"hostPort"/);
+    }
+  });
+
+  it("run heavy sandboxes in Nitro Sandbox without any credential", () => {
+    const template = find("SandboxTemplate", "node-toolchain") as { spec: { podTemplate: { spec: Record<string, unknown> } } };
+    const pod = template.spec.podTemplate.spec;
+    expect(pod.runtimeClassName).toBe("isolated-sandbox");
+    expect(pod.automountServiceAccountToken).toBe(false);
+    expect(find("ServiceAccount", "formica-sandbox")?.automountServiceAccountToken).toBe(false);
+    expect(JSON.stringify(pod)).not.toMatch(/secretKeyRef|"secret":|projected/);
+  });
+
+  it("let sandboxes reach only DNS and the package registry proxy", () => {
+    const policy = find("NetworkPolicy", "sandbox-isolation") as { spec: { ingress: unknown[]; egress: { to: { podSelector?: { matchLabels: Record<string, string> } }[] }[] } };
+    expect(policy.spec.ingress).toEqual([]);
+    const targets = policy.spec.egress.flatMap((rule) => rule.to.map((to) => to.podSelector?.matchLabels));
+    expect(targets).toEqual([{ "k8s-app": "kube-dns" }, { "app.kubernetes.io/name": "formica-registry-proxy" }]);
+  });
+
+  it("define every role as an Agent the operator turns into a harness", () => {
+    const roles = all.filter((d) => d.kind === "Agent").map((d) => (d.spec as { role: string }).role).sort();
+    expect(roles).toEqual(["builder", "judge", "meta", "outer", "planner", "pm", "publisher", "qa", "triage"]);
+  });
+
+  it("give the GitHub token only to the publisher", () => {
+    for (const agent of all.filter((d) => d.kind === "Agent")) {
+      const spec = agent.spec as { role: string; secretNames?: string[] };
+      if (spec.role !== "publisher") expect(spec.secretNames ?? [], spec.role).not.toContain("formica-github");
+    }
+  });
+});
