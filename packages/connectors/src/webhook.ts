@@ -16,13 +16,23 @@ export interface WebhookResponse {
   readonly body: string;
 }
 
-/** 本文として渡す GitHub の文章。Issue と PR の本文、コメント、レビュー。 */
-function githubBody(payload: Record<string, unknown>): string | undefined {
-  const pick = (value: unknown) => (value as { title?: string; body?: string | null } | undefined);
-  const comment = pick(payload.comment)?.body;
-  const review = pick(payload.review)?.body;
+/**
+ * 本文として渡す GitHub の文章。Issue と PR の題と本文、コメント、レビュー。信頼はイベントの actor で決まるので、actor が
+ * 書いた部分だけを渡す。信頼する人が、信頼しない人の Issue にコメントしたときに、その Issue の題や本文を信頼する人の
+ * 言葉として運ばない。書き手の分からない部分も渡さない。
+ */
+export function githubBody(payload: Record<string, unknown>, actor: string | undefined): string | undefined {
+  if (actor === undefined) return undefined;
+  type Part = { title?: string; body?: string | null; user?: { login?: string } } | undefined;
+  const pick = (value: unknown) => value as Part;
+  const by = (part: Part) => part?.user?.login === actor;
+  const comment = pick(payload.comment);
+  const review = pick(payload.review);
   const issue = pick(payload.issue) ?? pick(payload.pull_request);
-  const parts = [issue?.title, comment ?? review ?? issue?.body].filter((p): p is string => typeof p === "string" && p !== "");
+  const said = comment ?? review;
+  const parts = [by(issue) ? issue?.title : undefined, said !== undefined ? (by(said) ? said.body : undefined) : by(issue) ? issue?.body : undefined].filter(
+    (p): p is string => typeof p === "string" && p !== "",
+  );
   return parts.length === 0 ? undefined : parts.join("\n\n");
 }
 
@@ -46,7 +56,8 @@ export async function handleWebhook(
     const payload = JSON.parse(request.body) as Record<string, unknown>;
     const event = normalizeGitHub(name, delivery, payload, now);
     if (event === undefined) return { status: 202, body: "ignored" };
-    return { status: 202, body: await deps.connector.ingest(event, githubBody(payload)) };
+    const actor = event.actor.kind === "person" ? event.actor.github : event.actor.kind === "system" ? event.actor.login : undefined;
+    return { status: 202, body: await deps.connector.ingest(event, githubBody(payload, actor)) };
   }
   if (request.path === "/webhooks/sentry") {
     const secret = await deps.secrets.get("sentry-client-secret").catch(() => "");

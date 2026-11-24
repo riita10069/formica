@@ -6,4 +6,4 @@ export { OutlookDeltaPoller } from "./outlook.ts";
 export { normalizeSentry, sentryBody } from "./sentry.ts";
 export { signGitHub, signSentry, verifyGitHubSignature, verifySentrySignature } from "./signature.ts";
 export { normalizeSlack, slackBody, SlackClient, SlackSocketMode } from "./slack.ts";
-export { handleWebhook, startWebhookServer, type WebhookRequest, type WebhookResponse } from "./webhook.ts";
+export { githubBody, handleWebhook, startWebhookServer, type WebhookRequest, type WebhookResponse } from "./webhook.ts";
