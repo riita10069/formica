@@ -179,7 +179,9 @@ export function publisherRole(deps: RoleDeps): RoleRuntime {
               // 自分の PR か元の Issue かは、依頼の申告ではなく、publisher が PR を作ったときの記録から決める。
               const targets = await commentTargets(events, request.repo, request.issue);
               allow(policy.authorizeOutput({ role: "publisher", action: "github_comment", repo: request.repo, ...targets }), "the comment");
-              await github.createIssueComment(request.repo, request.issue, request.body);
+              // 書いたあと checkpoint を進める前に落ちると、この phase はやり直される。本文に task の印を入れ、もう書いてあれば
+              // 二度目は書かない。印は誰でも書けるので、App が書いたものだけを数える。
+              await commentOnce(github, request.repo, request.issue, request.body, publishMark(services.sessionId, task.id));
               next = { phase: "done", reply: { status: "done" } };
             } else if (request.op === "merge") {
               allow(policy.authorizeOutput({ role: "publisher", action: "github_merge_pr", repo: request.repo }), "the merge");
@@ -195,7 +197,8 @@ export function publisherRole(deps: RoleDeps): RoleRuntime {
               next = { phase: "done", reply: { status: "done", result: { pr: request.pr, merged: true, mergedSha } } };
             } else if (request.op === "issue") {
               allow(policy.authorizeOutput({ role: "publisher", action: "github_create_issue", repo: request.repo }), "opening the issue");
-              const created = await github.createIssue(request.repo, { title: request.title, body: request.body });
+              // コメントと同じく、やり直したときは本文の印でいま立てた Issue を探し、二つ目を立てない。
+              const created = await openIssueOnce(github, request.repo, { title: request.title, body: request.body }, publishMark(services.sessionId, task.id));
               next = { phase: "done", reply: { status: "done", result: { issue: created.number } } };
             } else {
               if (!request.branch.startsWith("formica/")) throw new Error("formica only pushes branches under formica/");
@@ -303,4 +306,21 @@ export function publisherRole(deps: RoleDeps): RoleRuntime {
       };
     },
   };
+}
+
+/** publisher の一つの task が GitHub に書くものの印。やり直したときに、もう書いたものを見つける。 */
+export const publishMark = (sessionId: string, taskId: number | string) => `<!-- formica-publish:${sessionId}:${taskId} -->`;
+
+type IssueWriter = Pick<GitHubClient, "issueComments" | "createIssueComment" | "recentIssues" | "createIssue">;
+
+/** 印の付いたコメントを App がもう書いていれば、二度目は書かない。印は誰でも書けるので、App が書いたものだけを数える。 */
+export async function commentOnce(github: IssueWriter, repo: string, issue: number, body: string, mark: string): Promise<void> {
+  const written = (await github.issueComments(repo, issue)).some((c) => c.bot && c.body.includes(mark));
+  if (!written) await github.createIssueComment(repo, issue, `${body}\n\n${mark}`);
+}
+
+/** 印の付いた Issue を App がもう立てていれば、それを返す。 */
+export async function openIssueOnce(github: IssueWriter, repo: string, issue: { title: string; body: string }, mark: string): Promise<{ number: number }> {
+  const found = (await github.recentIssues(repo)).find((i) => i.user?.type === "Bot" && (i.body ?? "").includes(mark));
+  return found ?? (await github.createIssue(repo, { title: issue.title, body: `${issue.body}\n\n${mark}` }));
 }

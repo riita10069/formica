@@ -276,6 +276,14 @@ export class MockGitHub {
         void this.#webhook("pull_request", { action: "closed", pull_request: { number: pr.number, merged: true, title: pr.title, body: pr.body }, sender: app, repository: this.#repoPayload(repo) });
         return { status: 200, body: { merged: true, sha: merged } };
       }))
+      .on("GET", "/repos/:owner/:repo/issues/:number/comments", write((request, p) => {
+        const comments = this.#issue(`${p.owner}/${p.repo}`, Number(p.number)).comments;
+        return { status: 200, body: request.query.get("page") === "1" ? comments.map((c) => ({ id: c.id, body: c.body, user: c.user })) : [] };
+      }))
+      .on("GET", "/repos/:owner/:repo/issues", write((_r, p) => ({
+        status: 200,
+        body: [...(this.#issues.get(`${p.owner}/${p.repo}`) ?? [])].reverse().slice(0, 100).map((i) => ({ number: i.number, body: i.body, user: i.user })),
+      })))
       .on("POST", "/repos/:owner/:repo/issues/:number/comments", write((request, p) => {
         const repo = `${p.owner}/${p.repo}`;
         const { body } = request.json<{ body: string }>();

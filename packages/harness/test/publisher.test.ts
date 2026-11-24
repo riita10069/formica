@@ -24,7 +24,7 @@ import { TOOL_CATALOG } from "../src/catalog.ts";
 import { sh } from "../src/checks.ts";
 import { Inbox } from "../src/inbox.ts";
 import { createRemoteReplyTask, type RemoteReply, type RemoteReplyInput } from "../src/remote.ts";
-import { ciConclusion, ciPassedKey, commentTargets, mergeRefusal, publisherRole, publishMerges, stoppedFor } from "../src/roles/publisher.ts";
+import { ciConclusion, ciPassedKey, commentOnce, commentTargets, mergeRefusal, openIssueOnce, publishMark, publisherRole, publishMerges, stoppedFor } from "../src/roles/publisher.ts";
 import { CiFinished } from "../src/signals.ts";
 import type { OpenedSession } from "../src/worker.ts";
 
@@ -38,6 +38,28 @@ describe("the stop switch in the publisher", () => {
     expect(stoppedFor(stop({ inner: true }), "acme/formica", "acme/formica")).toBeUndefined();
     expect(stoppedFor(stop({ meta: true }), "acme/formica", "acme/formica")).toContain("Harness Improvement");
     expect(stoppedFor(stop({ all: true }), "acme/shop", "acme/formica")).toBeDefined();
+  });
+});
+
+describe("writing to GitHub again after a crash", () => {
+  it("finds the comment or issue the App already wrote for the task instead of writing a second one", async () => {
+    const comments: { id: number; body: string; bot: boolean }[] = [];
+    const issues: { number: number; body: string; user: { type: string } }[] = [];
+    const github = {
+      issueComments: () => Promise.resolve(comments),
+      createIssueComment: (_r: string, _i: number, body: string) => (comments.push({ id: comments.length + 1, body, bot: true }), Promise.resolve({ id: comments.length })),
+      recentIssues: () => Promise.resolve([...issues].reverse()),
+      createIssue: (_r: string, issue: { body: string }) => (issues.push({ number: issues.length + 1, body: issue.body, user: { type: "Bot" } }), Promise.resolve({ number: issues.length, html_url: "" })),
+    };
+    const mark = publishMark("publisher", 7);
+    // 人が印を真似て書いても、App のコメントとは数えない。
+    comments.push({ id: 99, body: `copied ${mark}`, bot: false });
+    await commentOnce(github as never, "acme/shop", 1, "done", mark);
+    await commentOnce(github as never, "acme/shop", 1, "done", mark);
+    expect(comments.filter((c) => c.bot)).toHaveLength(1);
+    const first = await openIssueOnce(github as never, "acme/shop", { title: "t", body: "b" }, mark);
+    const again = await openIssueOnce(github as never, "acme/shop", { title: "t", body: "b" }, mark);
+    expect([first.number, again.number, issues.length]).toEqual([1, 1, 1]);
   });
 });
 

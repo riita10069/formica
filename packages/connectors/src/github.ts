@@ -77,6 +77,22 @@ export class GitHubClient {
     return this.#request<{ id: number }>("POST", `/repos/${repo}/issues/${issue}/comments`, { body });
   }
 
+  /** Issue と PR のコメント。やり直したときに、もう書いたコメントを本文の印で探すのに使う。 */
+  async issueComments(repo: string, issue: number): Promise<{ id: number; body: string; bot: boolean }[]> {
+    const out: { id: number; body: string; bot: boolean }[] = [];
+    for (let page = 1; page <= 30; page++) {
+      const comments = await this.#request<{ id: number; body?: string; user?: { type?: string } | null }[]>("GET", `/repos/${repo}/issues/${issue}/comments?per_page=100&page=${page}`);
+      out.push(...comments.map((c) => ({ id: c.id, body: c.body ?? "", bot: c.user?.type === "Bot" })));
+      if (comments.length < 100) return out;
+    }
+    throw new Error(`${repo}#${issue} has too many comments to check`);
+  }
+
+  /** 新しい順の Issue の一頁。やり直したときに、いま立てたばかりの Issue を本文の印で探すのに使う。 */
+  recentIssues(repo: string) {
+    return this.#request<{ number: number; body?: string | null; user?: { type?: string } | null }[]>("GET", `/repos/${repo}/issues?state=all&sort=created&direction=desc&per_page=100`);
+  }
+
   createIssue(repo: string, issue: { title: string; body: string }) {
     return this.#request<{ number: number; html_url: string }>("POST", `/repos/${repo}/issues`, issue);
   }
