@@ -33,6 +33,17 @@ import type { OpenedSession, SessionContext } from "../worker.ts";
 import { DEFAULT_CONFIGS } from "./prompts.ts";
 
 /** 役割の実装が使う部品。役割ごとの Pod には、その役割に要るものだけを渡す。 */
+/**
+ * どの役割の harness にも同じく渡す設定。失敗した run の後ろに入力を溜めたままにせず、モデルの呼び出しの失敗は
+ * Pi Durable の retry に任せる。acp-kernel で畳むので、Pi Durable の compaction は context があふれそうなときの
+ * 最後の手段にだけ使い、余白は小さく、背景での compaction はしない。
+ */
+export const HARNESS_SETTINGS = {
+  afterFailedRun: "continue",
+  retry: { maxRetries: 3 },
+  compaction: { enabled: true, reserveTokens: 8_192, backgroundTokens: 0 },
+} as const;
+
 export interface RoleDeps {
   readonly models: Models;
   readonly model: ModelRef;
@@ -135,13 +146,7 @@ export async function openRole(session: SessionContext, deps: RoleDeps, spec: Ro
         labels: { "formica.dev/role": spec.role },
         ...(deps.log === undefined ? {} : { log: (m: string) => deps.log?.(m, { sessionId: session.sessionId }) }),
       }),
-      settings: {
-        // 失敗した run の後ろに入力を溜めたままにしない。Ralph の止まらない仕組みの一部。
-        afterFailedRun: "continue",
-        retry: { maxRetries: 3 },
-        // acp-kernel で畳むので、Pi Durable の compaction は context があふれそうなときの最後の手段にだけ使う。
-        compaction: { enabled: true, reserveTokens: 8_192, backgroundTokens: 0 },
-      },
+      settings: HARNESS_SETTINGS,
       ...(deps.now === undefined ? {} : { now: deps.now }),
       ...(deps.setTimer === undefined ? {} : { setTimer: deps.setTimer }),
     },

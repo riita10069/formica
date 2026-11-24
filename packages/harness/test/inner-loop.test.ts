@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { exampleRules } from "../../core/test/rules.ts";
 import { applyBacklogEntry, type BacklogItem } from "../src/roles/backlog.ts";
+import { HARNESS_SETTINGS } from "../src/roles/common.ts";
 import { overBudget } from "../src/roles/inner-loop.ts";
 import { scrub } from "../src/roles/judge.ts";
 
@@ -51,5 +52,13 @@ describe("the backlog after a pull request is closed", () => {
     applyBacklogEntry(items, { kind: "formica.pr-closed", data: { taskId: 99 } });
     applyBacklogEntry(items, { kind: "formica.harness-improved" });
     expect(items[0]).toMatchObject({ status: "running", specKey: "specs/1.md" });
+  });
+});
+
+describe("the harness settings every role shares", () => {
+  it("continues after a failed run and keeps compaction as the last resort behind acp-kernel", () => {
+    expect(HARNESS_SETTINGS.afterFailedRun).toBe("continue");
+    expect(HARNESS_SETTINGS.retry.maxRetries).toBeGreaterThan(0);
+    expect(HARNESS_SETTINGS.compaction).toEqual({ enabled: true, reserveTokens: 8_192, backgroundTokens: 0 });
   });
 });
