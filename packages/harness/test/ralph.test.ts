@@ -1,0 +1,84 @@
+import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
+import { getOrThrow } from "@earendil-works/pi-durable/env";
+import { MemoryObjectStore } from "@formica/core";
+import { LocalDaemonProvider, SandboxRouter, snapshotWorktree } from "@formica/sandbox";
+import { afterEach, describe, expect, it } from "vitest";
+import { sh } from "../src/checks.ts";
+import { RequestDoc, ResultDoc, SandboxDoc, WorktreeDoc } from "../src/docs.ts";
+import { CodingExtension } from "../src/extensions/coding.ts";
+import { createRalphExtension } from "../src/extensions/ralph.ts";
+import { createReviewExtension } from "../src/extensions/review.ts";
+import { createEnvFactory } from "../src/sandbox-env.ts";
+import { fauxAssistantMessage, fauxToolCall, harnessWith } from "./helpers.ts";
+
+const routers: SandboxRouter[] = [];
+afterEach(async () => {
+  for (const r of routers.splice(0)) await r.close(context);
+});
+
+const rig = {
+  name: "tiny",
+  pool: "node",
+  setup: [],
+  checks: [{ name: "test", command: "grep -qx right app.txt" }],
+  probes: [],
+};
+
+/** 土台のリポジトリを作って bundle にし、builder の session に依頼が届いた状態を作る。 */
+async function builder(maxContinues: number) {
+  const objects = new MemoryObjectStore();
+  const sessionId = `builder-${Math.random().toString(36).slice(2)}`;
+  const router = new SandboxRouter({ provider: new LocalDaemonProvider(), pool: "node", idleMs: 60_000 });
+  routers.push(router);
+  const seed = await router.heavy(`seed-${sessionId}`);
+  await sh(seed.env, "git init -q . && echo start > app.txt && git add . && git -c user.name=x -c user.email=x@x commit -qm base", context);
+  const base = await snapshotWorktree(seed.env, objects, { workdir: seed.env.cwd, prefix: "base" }, context);
+  const h = await harnessWith({
+    extensions: [CodingExtension, createReviewExtension(), createRalphExtension({ objects, sessionId, maxContinues })],
+    extra: { env: createEnvFactory({ router, objects, sessionId, defaultMode: "heavy" }) },
+  });
+  await h.root.commit(async (tx) => {
+    (await tx.doc(SandboxDoc, h.root.id)).mode = "heavy";
+    (await tx.doc(RequestDoc, h.root.id)).data = { rig, base: { sha: base.sha, bundleKey: base.bundleKey }, item: { title: "make it right" } };
+  }, context);
+  return { h, router, sessionId, base };
+}
+
+const write = (content: string) =>
+  fauxAssistantMessage(fauxToolCall("write", { path: "app.txt", content: `${content}\n` }), { stopReason: "toolUse" });
+const review = fauxAssistantMessage(fauxToolCall("review", {}), { stopReason: "toolUse" });
+
+describe("ralph extension", () => {
+  it("sends the builder back until the checks pass and the review is done, then commits and tags", async () => {
+    const { h, router, sessionId } = await builder(5);
+    try {
+      h.faux.setResponses([write("wrong"), fauxAssistantMessage("done"), write("right"), review, fauxAssistantMessage("[]"), fauxAssistantMessage("done")]);
+      await (await h.root.submit({ type: "input", content: "make app.txt say right" }, context)).wait(context);
+      await h.root.waitForIdle(context);
+      const result = (await h.harness.snapshot(ResultDoc, h.root.id, context))?.value;
+      expect(result).toMatchObject({ status: "done", tag: "ralph-1" });
+      const worktree = await h.harness.snapshot(WorktreeDoc, h.root.id, context);
+      expect(worktree?.sha).toBe(result?.sha);
+      const { env } = await router.heavy(sessionId);
+      expect((await sh(env, "git log --format=%s -1 && git tag", context)).output).toBe("ralph: make it right\nralph-1\n");
+      expect(h.faux.getPendingResponseCount()).toBe(0);
+    } finally {
+      await h.close();
+    }
+  });
+
+  it("stops after the continue limit and resets the tree to the last passing commit", async () => {
+    const { h, router, sessionId, base } = await builder(1);
+    try {
+      h.faux.setResponses([write("wrong"), fauxAssistantMessage("done"), write("still wrong"), fauxAssistantMessage("done")]);
+      await (await h.root.submit({ type: "input", content: "make app.txt say right" }, context)).wait(context);
+      await h.root.waitForIdle(context);
+      const result = (await h.harness.snapshot(ResultDoc, h.root.id, context))?.value;
+      expect(result).toMatchObject({ status: "failed", resetTo: base.sha });
+      const { env } = await router.heavy(sessionId);
+      expect(getOrThrow(await env.readTextFile("app.txt", context))).toBe("start\n");
+    } finally {
+      await h.close();
+    }
+  });
+});
