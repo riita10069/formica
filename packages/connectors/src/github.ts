@@ -54,6 +54,14 @@ export class GitHubClient {
     });
   }
 
+  /** commit の check suite。GitHub Actions は workflow ごとに一つ作るので、CI の結果は全部を見て決める。 */
+  checkSuites(repo: string, sha: string) {
+    return this.#request<{ check_suites: { app: { slug: string } | null; status: string; conclusion: string | null }[] }>(
+      "GET",
+      `/repos/${repo}/commits/${sha}/check-suites?per_page=100`,
+    );
+  }
+
   createIssueComment(repo: string, issue: number, body: string) {
     return this.#request<{ id: number }>("POST", `/repos/${repo}/issues/${issue}/comments`, { body });
   }

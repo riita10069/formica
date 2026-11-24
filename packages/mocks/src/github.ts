@@ -56,6 +56,8 @@ export class MockGitHub {
   #server: Server | undefined;
   #nextComment = 1;
   #ciConclusion = new Map<string, "success" | "failure">();
+  #ciWorkflows = new Map<string, number>();
+  readonly #suites = new Map<string, { app: { slug: string }; status: string; conclusion: string | null }[]>();
 
   constructor(options: MockGitHubOptions) {
     this.#options = options;
@@ -85,6 +87,11 @@ export class MockGitHub {
   /** 次に開く PR の CI の結果を決める。既定は success。 */
   setCiConclusion(repo: string, conclusion: "success" | "failure"): void {
     this.#ciConclusion.set(repo, conclusion);
+  }
+
+  /** CI の workflow の数。GitHub Actions は workflow ごとに check suite を作る。 */
+  setCiWorkflows(repo: string, workflows: number): void {
+    this.#ciWorkflows.set(repo, workflows);
   }
 
   fileOnBranch(repo: string, branch: string, path: string): string {
@@ -190,14 +197,22 @@ export class MockGitHub {
     });
   }
 
+  /** 本物の GitHub Actions と同じく、workflow ごとに check suite を作り、順に終える。最後の workflow が結果を決める。 */
   async #ci(repo: string, number: number, sha: string): Promise<void> {
-    await new Promise((resolve) => setTimeout(resolve, this.#options.ciDelayMs ?? 50));
-    await this.#webhook("check_suite", {
-      action: "completed",
-      check_suite: { conclusion: this.#ciConclusion.get(repo) ?? "success", head_sha: sha, pull_requests: [{ number }], app: { slug: "github-actions" } },
-      repository: this.#repoPayload(repo),
-      sender: { login: "github-actions[bot]", type: "Bot" },
-    });
+    const workflows = this.#ciWorkflows.get(repo) ?? 1;
+    const suites = Array.from({ length: workflows }, () => ({ app: { slug: "github-actions" }, status: "in_progress", conclusion: null as string | null }));
+    this.#suites.set(`${repo}@${sha}`, suites);
+    for (const [index, suite] of suites.entries()) {
+      await new Promise((resolve) => setTimeout(resolve, this.#options.ciDelayMs ?? 50));
+      suite.status = "completed";
+      suite.conclusion = index === suites.length - 1 ? (this.#ciConclusion.get(repo) ?? "success") : "success";
+      await this.#webhook("check_suite", {
+        action: "completed",
+        check_suite: { conclusion: suite.conclusion, head_sha: sha, pull_requests: [{ number }], app: { slug: "github-actions" } },
+        repository: this.#repoPayload(repo),
+        sender: { login: "github-actions[bot]", type: "Bot" },
+      });
+    }
   }
 
   // ---- HTTP ----
@@ -235,6 +250,9 @@ export class MockGitHub {
         const head = request.query.get("head")?.split(":").at(-1);
         const open = this.issues(repo).filter((i) => i.pull_request !== undefined && i.state === "open" && (head === undefined || i.pull_request.head === head));
         return { status: 200, body: open.map((i) => ({ number: i.number, html_url: `http://mock-github/${repo}/pull/${i.number}`, head: { sha: i.pull_request!.head_sha } })) };
+      }))
+      .on("GET", "/repos/:owner/:repo/commits/:sha/check-suites", write((_r, p) => {
+        return { status: 200, body: { check_suites: this.#suites.get(`${p.owner}/${p.repo}@${p.sha}`) ?? [] } };
       }))
       .on("GET", "/repos/:owner/:repo/pulls/:number", write((_r, p) => {
         const pr = this.#issue(`${p.owner}/${p.repo}`, Number(p.number));

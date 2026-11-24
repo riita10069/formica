@@ -24,7 +24,7 @@ import { TOOL_CATALOG } from "../src/catalog.ts";
 import { sh } from "../src/checks.ts";
 import { Inbox } from "../src/inbox.ts";
 import { createRemoteReplyTask, type RemoteReply, type RemoteReplyInput } from "../src/remote.ts";
-import { ciPassedKey, commentTargets, mergeRefusal, publisherRole, publishMerges, stoppedFor } from "../src/roles/publisher.ts";
+import { ciConclusion, ciPassedKey, commentTargets, mergeRefusal, publisherRole, publishMerges, stoppedFor } from "../src/roles/publisher.ts";
 import { CiFinished } from "../src/signals.ts";
 import type { OpenedSession } from "../src/worker.ts";
 
@@ -46,6 +46,22 @@ describe("merging after a publish", () => {
     expect(publishMerges({ repo: "acme/shop" }, "acme/formica")).toBe(true);
     expect(publishMerges({ repo: "acme/shop", merge: false }, "acme/formica")).toBe(false);
     expect(publishMerges({ repo: "acme/formica" }, "acme/formica")).toBe(false);
+  });
+});
+
+describe("the CI result of a commit", () => {
+  it("waits for every suite of the CI apps and passes only when all of them pass", async () => {
+    const suites = (...list: [string, string, string | null][]) => ({
+      checkSuites: () => Promise.resolve({ check_suites: list.map(([slug, status, conclusion]) => ({ app: { slug }, status, conclusion })) }),
+    });
+    const apps = ["github-actions"];
+    // workflow ごとの suite の一つが通っただけでは決めない。
+    expect(await ciConclusion(suites(["github-actions", "completed", "success"], ["github-actions", "in_progress", null]), "r", "s", apps)).toBe("pending");
+    expect(await ciConclusion(suites(["github-actions", "completed", "success"], ["github-actions", "completed", "failure"]), "r", "s", apps)).toBe("failure");
+    expect(await ciConclusion(suites(["github-actions", "completed", "success"], ["github-actions", "completed", "skipped"], ["github-actions", "completed", "neutral"]), "r", "s", apps)).toBe("success");
+    // CI と決めていない App の suite は数えない。CI の suite がまだ一つも無ければ待つ。
+    expect(await ciConclusion(suites(["some-bot", "completed", "success"]), "r", "s", apps)).toBe("pending");
+    expect(await ciConclusion(suites(["github-actions", "completed", "success"], ["some-bot", "completed", "failure"]), "r", "s", apps)).toBe("success");
   });
 });
 

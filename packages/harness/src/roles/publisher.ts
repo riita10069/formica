@@ -7,6 +7,7 @@ import type { Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import { defineTask, Harness, createRegistry, defineExtension } from "@earendil-works/pi-durable";
 import { isStopped, textOf, type CorrelationStore, type FixedLayerRules, type ObjectStore } from "@formica/core";
+import type { GitHubClient } from "@formica/connectors";
 import { ciKey, originKey, prKey } from "../inbox.ts";
 import { replyToRemote, type RemoteReply, type RemoteReplyInput } from "../remote.ts";
 import { CiFinished } from "../signals.ts";
@@ -15,6 +16,23 @@ import type { RoleDeps } from "./common.ts";
 
 const run = promisify(execFile);
 const HOUR = 60 * 60 * 1000;
+const MINUTE = 60 * 1000;
+
+/**
+ * commit の CI の結果を、決めた App の check suite すべてから決める。一つでも終わっていなければ pending、どれかが
+ * success、skipped、neutral のほかで終われば failure、全部が通れば success。決めた App の suite が一つも無ければ pending。
+ */
+export async function ciConclusion(
+  github: Pick<GitHubClient, "checkSuites">,
+  repo: string,
+  sha: string,
+  apps: readonly string[],
+): Promise<"success" | "failure" | "cancelled" | "pending"> {
+  const suites = (await github.checkSuites(repo, sha)).check_suites.filter((s) => s.app !== null && apps.includes(s.app.slug));
+  if (suites.length === 0 || suites.some((s) => s.status !== "completed")) return "pending";
+  if (suites.some((s) => s.conclusion === "cancelled")) return "cancelled";
+  return suites.every((s) => s.conclusion === "success" || s.conclusion === "skipped" || s.conclusion === "neutral") ? "success" : "failure";
+}
 
 /** 採点する Job の採否の置き場は、点の置き場の decision.json だけ。ほかの場所を指させない。 */
 const DECISION_KEY = /^evaluations\/scores\/[a-z0-9-]{1,40}\/decision\.json$/;
@@ -77,7 +95,7 @@ export type PublishRequest =
 type State =
   | { phase: "start" }
   | { phase: "pr" }
-  | { phase: "merge"; pr: number; signalKey: string }
+  | { phase: "merge"; pr: number; signalKey: string; deadline?: number }
   | { phase: "done"; reply: RemoteReply };
 
 /**
@@ -214,9 +232,19 @@ export function publisherRole(deps: RoleDeps): RoleRuntime {
             if (task.state.status !== "running" || task.state.checkpoint.phase !== "merge") return;
             const { pr, signalKey } = task.state.checkpoint;
             const request = task.input.entry?.data as unknown as Extract<PublishRequest, { op: "publish" }>;
-            const state = await runtime.readSignal(CiFinished, signalKey, ctx);
+            const signalled = await runtime.readSignal(CiFinished, signalKey, ctx);
+            const deadline = task.state.checkpoint.deadline ?? runtime.now() + 2 * HOUR;
+            // 一つの suite の知らせで決めない。GitHub Actions は workflow ごとに suite を作るので、決めた App の suite が
+            // すべて終わるまで待ち、全部の結果で決める。
+            const state =
+              signalled !== undefined && "value" in signalled ? { value: { conclusion: await ciConclusion(github, request.repo, request.sha, deps.rules().ci.apps) } } : signalled;
+            if (state !== undefined && "value" in state && state.value.conclusion === "pending") {
+              if (runtime.now() < deadline) {
+                return void (await runtime.sleepUntil(runtime.now() + MINUTE, { phase: "merge", pr, signalKey, deadline }, ctx));
+              }
+            }
             let reply: RemoteReply;
-            if (state === undefined || !("value" in state)) {
+            if (state === undefined || !("value" in state) || state.value.conclusion === "pending") {
               reply = { status: "unanswered", reason: "CI did not report in time", result: { pr } };
             } else if (state.value.conclusion !== "success" || !publishMerges(request, formicaRepo) || stoppedFor(deps.rules(), request.repo, formicaRepo) !== undefined) {
               // formica 自身のリポジトリへの変更は、ここでは merge しない。採点する Job の決定を照らす merge の操作だけが merge する。

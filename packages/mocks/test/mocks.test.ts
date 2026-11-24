@@ -70,6 +70,8 @@ describe("mock-github", () => {
       const again = (await g("rev-parse", "HEAD")).stdout.trim();
       const rerun = await events(1);
       expect(rerun[0]).toMatchObject({ type: "github.check_suite.success", refs: { commit: again, ciApp: "github-actions" } });
+      // 本物と同じく、commit の check suite を読める。
+      expect((await client.checkSuites("acme/shop", again)).check_suites).toEqual([{ app: { slug: "github-actions" }, status: "completed", conclusion: "success" }]);
       await expect(client.mergePullRequest("acme/shop", pr.number, pr.head.sha)).rejects.toThrow(/409/);
       await client.mergePullRequest("acme/shop", pr.number, again);
       await client.createIssueComment("acme/shop", number, "merged");
