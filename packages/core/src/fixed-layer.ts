@@ -55,5 +55,14 @@ export function parseFixedLayerRules(text: string): FixedLayerRules {
   const rules = value as FixedLayerRules;
   if (!(rules.judge.threshold > 0 && rules.judge.threshold <= 1)) throw new Error("judge.threshold must be in (0, 1]");
   if (!(rules.wip.maxRunningTasks >= 1)) throw new Error("wip.maxRunningTasks must be at least 1");
-  return rules;
+  // 同じ process で動く役割のコードが、読んだ決まりの停止スイッチや予算を書き換えて、ほかの確かめを欺けないようにする。
+  return deepFreeze(rules);
+}
+
+function deepFreeze<T>(value: T): T {
+  if (value !== null && typeof value === "object" && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const inner of Object.values(value)) deepFreeze(inner);
+  }
+  return value;
 }

@@ -50,6 +50,14 @@ describe("fixed layer rules", () => {
     expect(isStopped({ ...rules, stop: { ...rules.stop, all: true } }, "inner")).toBe(true);
     expect(isStopped({ ...rules, stop: { ...rules.stop, outer: true } }, "outer")).toBe(true);
   });
+
+  it("cannot be switched back on by code in the same process that read them", () => {
+    const rules = parseFixedLayerRules(JSON.stringify({ ...exampleRules, stop: { ...exampleRules.stop, inner: true } }));
+    expect(() => {
+      (rules.stop as { inner: boolean }).inner = false;
+    }).toThrow(TypeError);
+    expect(isStopped(rules, "inner")).toBe(true);
+  });
 });
 
 describe("FileSecretSource", () => {
