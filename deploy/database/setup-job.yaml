@@ -19,6 +19,8 @@ spec:
       remoteRef: { key: formica/database-roles, property: app-password }
     - secretKey: evaluation-password
       remoteRef: { key: formica/database-roles, property: evaluation-password }
+    - secretKey: candidate-password
+      remoteRef: { key: formica/database-roles, property: candidate-password }
 ---
 apiVersion: batch/v1
 kind: Job
@@ -43,13 +45,14 @@ spec:
           args:
             - >-
               psql "host=${DATABASE_ENDPOINT} dbname=formica sslmode=require" -v ON_ERROR_STOP=1
-              -v app_password="$APP_PASSWORD" -v evaluation_password="$EVALUATION_PASSWORD"
+              -v app_password="$APP_PASSWORD" -v evaluation_password="$EVALUATION_PASSWORD" -v candidate_password="$CANDIDATE_PASSWORD"
               -f /etc/formica-database/setup.sql
           env:
             - { name: PGUSER, valueFrom: { secretKeyRef: { name: formica-database-admin, key: username } } }
             - { name: PGPASSWORD, valueFrom: { secretKeyRef: { name: formica-database-admin, key: password } } }
             - { name: APP_PASSWORD, valueFrom: { secretKeyRef: { name: formica-database-admin, key: app-password } } }
             - { name: EVALUATION_PASSWORD, valueFrom: { secretKeyRef: { name: formica-database-admin, key: evaluation-password } } }
+            - { name: CANDIDATE_PASSWORD, valueFrom: { secretKeyRef: { name: formica-database-admin, key: candidate-password } } }
           volumeMounts:
             - { name: sql, mountPath: /etc/formica-database, readOnly: true }
           resources:

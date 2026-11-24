@@ -196,9 +196,12 @@ export async function migrate(client: PoolClient, schema: string): Promise<void>
   await client.query("BEGIN");
   try {
     await client.query("SELECT pg_advisory_xact_lock(hashtextextended('formica-migrations:' || $1, 0))", [schema]);
-    await client.query(`CREATE SCHEMA IF NOT EXISTS ${quoteIdent(schema)}`);
+    // schema を作る権限の無い利用者でも、作り終えた schema の上では動けるよう、在るときは作ろうとしない。
+    const exists = await client.query("SELECT 1 FROM pg_namespace WHERE nspname = $1", [schema]);
+    if ((exists.rowCount ?? 0) === 0) await client.query(`CREATE SCHEMA ${quoteIdent(schema)}`);
     await client.query(`SET LOCAL search_path TO ${quoteIdent(schema)}`);
-    await client.query("CREATE TABLE IF NOT EXISTS schema_migrations (version integer PRIMARY KEY)");
+    const table = await client.query("SELECT 1 FROM information_schema.tables WHERE table_schema = $1 AND table_name = 'schema_migrations'", [schema]);
+    if ((table.rowCount ?? 0) === 0) await client.query("CREATE TABLE schema_migrations (version integer PRIMARY KEY)");
     const applied = await client.query<{ version: number }>("SELECT version FROM schema_migrations");
     const done = new Set(applied.rows.map((row) => row.version));
     for (const migration of MIGRATIONS) {
@@ -237,4 +240,13 @@ export async function waitForSchema(client: PoolClient, schema: string, timeoutM
     if (Date.now() > deadline) throw new Error(`the schema ${schema} was not created in time`);
     await new Promise((resolve) => setTimeout(resolve, pollMs));
   }
+}
+
+/** Meta の候補の利用者に、この一回の schema の表だけを使わせる。schema を作ることも、ほかの schema に触れることもできない。 */
+export async function grantCandidate(client: PoolClient, schema: string, user = "formica_candidate"): Promise<void> {
+  const name = quoteIdent(schema);
+  const who = quoteIdent(user);
+  await client.query(`GRANT USAGE ON SCHEMA ${name} TO ${who}`);
+  await client.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA ${name} TO ${who}`);
+  await client.query(`GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA ${name} TO ${who}`);
 }

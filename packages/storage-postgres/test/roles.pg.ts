@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterAll, describe, expect, inject, it } from "vitest";
-import { createPool, createSchemaExclusively, migrate, waitForSchema } from "../src/index.ts";
+import { createPool, createSchemaExclusively, grantCandidate, migrate, waitForSchema } from "../src/index.ts";
 
 const admin = createPool({ connectionString: inject("pgUrl") });
 afterAll(() => admin.end());
@@ -17,7 +17,7 @@ describe("the database roles", () => {
     const evaluation = randomUUID();
     const client = await admin.connect();
     try {
-      await client.query(`SET formica.app_password = '${app}'; SET formica.evaluation_password = '${evaluation}'`);
+      await client.query(`SET formica.app_password = '${app}'; SET formica.evaluation_password = '${evaluation}'; SET formica.candidate_password = 'c'`);
       await client.query(sql);
       // 二度流しても同じになる。
       await client.query(sql);
@@ -62,6 +62,40 @@ describe("an evaluation's schema", () => {
       await waiting;
     } finally {
       client.release();
+    }
+  });
+});
+
+describe("the Meta candidate's database user", () => {
+  it("works only in the one schema the scorer granted, and cannot create or reach any other", async () => {
+    const ours = `formica_eval_${randomUUID().replace(/-/g, "_")}`;
+    const others = `formica_eval_${randomUUID().replace(/-/g, "_")}`;
+    const client = await admin.connect();
+    try {
+      await client.query(`SET formica.app_password = 'a'; SET formica.evaluation_password = 'e'; SET formica.candidate_password = 'c'`);
+      await client.query(readFileSync(new URL("../../../deploy/database/roles.sql", import.meta.url), "utf8"));
+    } finally {
+      client.release();
+    }
+    const evaluator = as("formica_evaluation", "e");
+    await evaluator.connect();
+    try {
+      await createSchemaExclusively(evaluator as never, ours);
+      await grantCandidate(evaluator as never, ours);
+      await createSchemaExclusively(evaluator as never, others);
+    } finally {
+      await evaluator.end();
+    }
+    const candidate = as("formica_candidate", "c");
+    await candidate.connect();
+    try {
+      // 流す側は、採点する側が作った schema の上で、作り直さずに動く。
+      await migrate(candidate as never, ours);
+      await candidate.query(`INSERT INTO ${ours}.mailbox (id, session_id, message) VALUES ('m', 's', '{}')`);
+      await expect(candidate.query(`SELECT * FROM ${others}.mailbox`)).rejects.toThrow(/permission denied/);
+      await expect(candidate.query(`CREATE SCHEMA formica_eval_planted`)).rejects.toThrow(/permission denied/);
+    } finally {
+      await candidate.end();
     }
   });
 });

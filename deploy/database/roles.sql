@@ -1,18 +1,25 @@
 -- formica のデータベースの利用者を、本番の役割と評価の Job とで分ける。Aurora の管理者で一度だけ流し、何度流しても同じになる。
 -- 本番の schema は formica_app が作って持つ。formica_evaluation は自分が作る評価の schema だけを持ち、本番の schema には
 -- 触れない。評価される formica のコードが、本番の設定の表や mailbox に書けないようにするため。
--- パスワードは、流す側が formica.app_password と formica.evaluation_password の設定で渡す。
+-- formica_candidate は Meta の候補の formica を流す Job だけが使い、schema を作れず、採点する Job が許した schema にしか触れない。
+-- 同じ時に走るほかの評価の schema を、評価される候補のコードが読み書きできないようにするため。
+-- パスワードは、流す側が formica.app_password、formica.evaluation_password、formica.candidate_password の設定で渡す。
 DO $$
 DECLARE
   name text;
 BEGIN
-  FOREACH name IN ARRAY ARRAY['formica_app', 'formica_evaluation'] LOOP
+  FOREACH name IN ARRAY ARRAY['formica_app', 'formica_evaluation', 'formica_candidate'] LOOP
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = name) THEN
       EXECUTE format('CREATE ROLE %I LOGIN', name);
     END IF;
     EXECUTE format('ALTER ROLE %I NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS LOGIN PASSWORD %L', name,
-      current_setting(CASE name WHEN 'formica_app' THEN 'formica.app_password' ELSE 'formica.evaluation_password' END));
-    EXECUTE format('GRANT CONNECT, CREATE ON DATABASE %I TO %I', current_database(), name);
+      current_setting(CASE name WHEN 'formica_app' THEN 'formica.app_password' WHEN 'formica_evaluation' THEN 'formica.evaluation_password' ELSE 'formica.candidate_password' END));
+    IF name = 'formica_candidate' THEN
+      EXECUTE format('GRANT CONNECT ON DATABASE %I TO %I', current_database(), name);
+      EXECUTE format('REVOKE CREATE ON DATABASE %I FROM %I', current_database(), name);
+    ELSE
+      EXECUTE format('GRANT CONNECT, CREATE ON DATABASE %I TO %I', current_database(), name);
+    END IF;
   END LOOP;
   -- public の schema には誰も書けないようにし、利用者どうしが schema の外で混ざらないようにする。
   EXECUTE 'REVOKE CREATE ON SCHEMA public FROM PUBLIC';

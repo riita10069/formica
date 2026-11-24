@@ -12,7 +12,7 @@ import { AlarmQueuePoller, Connector, GitHubClient, OutlookDeltaPoller, SlackCli
 import { FileSecretSource, parseFixedLayerRules, PrefixedObjectStore, textOf, type Bus, type FormicaEvent, type FixedLayerRules, type ObjectStore, type Role } from "@formica/core";
 import { loadPolicyFiles, TrustPolicy, type ToolDescriptor } from "@formica/policy";
 import { AgentSandboxProvider, kubeObjects, LocalDaemonProvider, type SandboxProvider } from "@formica/sandbox";
-import { createPool, createSchemaExclusively, PostgresConfigRegistry, waitForSchema } from "@formica/storage-postgres";
+import { createPool, createSchemaExclusively, grantCandidate, PostgresConfigRegistry, waitForSchema } from "@formica/storage-postgres";
 import { TOOL_CATALOG } from "./catalog.ts";
 import { flag, parseAgentConfig, parseProcessConfig, parseServeConfig, parseStoreLocation, type ProcessConfig, type StoreLocation } from "./config.ts";
 import { OpaAdoption } from "./loops/adoption.ts";
@@ -227,7 +227,11 @@ async function main(): Promise<void> {
     {
       const client = await pool.connect();
       try {
-        if (config.command === "score") await createSchemaExclusively(client, schema);
+        if (config.command === "score") {
+          await createSchemaExclusively(client, schema);
+          // Meta の候補は、候補だけの利用者で、この schema の表にだけ触れる。
+          if (flag(argv, "adopt") === "meta") await grantCandidate(client, schema);
+        }
         else await waitForSchema(client, schema);
       } finally {
         client.release();
