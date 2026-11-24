@@ -335,6 +335,71 @@ export async function migrateConfigs(client: PoolClient, schema: string, readers
   }
 }
 
+/**
+ * 本番の schema の表を、一つの役割の利用者に、その役割の session の行だけで使わせる。Meta が自動で merge できるコードは
+ * その役割の process でだけ動くが、同じ利用者で全部の表に書けると、publisher に merge を頼んだり、judge の返事を偽ったり、
+ * CI が通った記録を書いたりできる。その役割の session の記録と、依頼した task への決まった鍵の返事だけを許す。
+ * 表の持ち主の formica_app は縛られない。表の行の単位の決まりを有効にするので、Outer の改善役の利用者にもすべてを許す。
+ */
+export async function confineRole(
+  client: PoolClient,
+  schema: string,
+  confined: { readonly user: string; readonly role: string; readonly replies: { readonly to: string; readonly keyPrefix: string } },
+  others: readonly string[] = [],
+): Promise<void> {
+  const name = quoteIdent(schema);
+  const who = quoteIdent(confined.user);
+  const role = confined.role.replace(/'/g, "''");
+  const mine = (column: string) => `EXISTS (SELECT 1 FROM ${name}.sessions s WHERE s.session_id = ${column} AND s.role = '${role}')`;
+  const known = await client.query("SELECT 1 FROM pg_roles WHERE rolname = $1", [confined.user]);
+  if ((known.rowCount ?? 0) === 0) return;
+  await client.query("BEGIN");
+  try {
+    await client.query("SELECT pg_advisory_xact_lock(hashtextextended('formica-confine:' || $1 || ':' || $2, 0))", [schema, confined.user]);
+    await client.query(`GRANT USAGE ON SCHEMA ${name} TO ${who}`);
+    const policy = async (table: string, suffix: string, body: string) => {
+      await client.query(`DROP POLICY IF EXISTS ${quoteIdent(`${confined.user}_${suffix}`)} ON ${name}.${table}`);
+      await client.query(`CREATE POLICY ${quoteIdent(`${confined.user}_${suffix}`)} ON ${name}.${table} ${body}`);
+    };
+    const opened = async (table: string) => {
+      await client.query(`ALTER TABLE ${name}.${table} ENABLE ROW LEVEL SECURITY`);
+      for (const other of others) {
+        const known = await client.query("SELECT 1 FROM pg_roles WHERE rolname = $1", [other]);
+        if ((known.rowCount ?? 0) === 0) continue;
+        await client.query(`DROP POLICY IF EXISTS ${quoteIdent(`${other}_all`)} ON ${name}.${table}`);
+        await client.query(`CREATE POLICY ${quoteIdent(`${other}_all`)} ON ${name}.${table} TO ${quoteIdent(other)} USING (true) WITH CHECK (true)`);
+      }
+    };
+    for (const table of SESSION_TABLES) {
+      await client.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON ${name}.${table} TO ${who}`);
+      await opened(table);
+      await policy(table, "own", `TO ${who} USING (${mine(`${table}.session_id`)}) WITH CHECK (${mine(`${table}.session_id`)})`);
+    }
+    await client.query(`GRANT SELECT, UPDATE ON ${name}.sessions TO ${who}`);
+    await opened("sessions");
+    await policy("sessions", "see", `FOR SELECT TO ${who} USING (true)`);
+    await policy("sessions", "wake", `FOR UPDATE TO ${who} USING (role = '${role}') WITH CHECK (role = '${role}')`);
+    await client.query(`GRANT SELECT, INSERT, UPDATE ON ${name}.mailbox TO ${who}`);
+    await opened("mailbox");
+    await policy("mailbox", "read", `FOR SELECT TO ${who} USING (${mine("mailbox.session_id")})`);
+    await policy("mailbox", "ack", `FOR UPDATE TO ${who} USING (${mine("mailbox.session_id")}) WITH CHECK (${mine("mailbox.session_id")})`);
+    const to = confined.replies.to.replace(/'/g, "''");
+    const prefix = confined.replies.keyPrefix.replace(/'/g, "''").replace(/[%_]/g, "\\$&");
+    await policy(
+      "mailbox",
+      "reply",
+      `FOR INSERT TO ${who} WITH CHECK (EXISTS (SELECT 1 FROM ${name}.sessions s WHERE s.session_id = mailbox.session_id AND s.role = '${to}') AND (mailbox.message::jsonb ->> 'kind') = 'signal' AND (mailbox.message::jsonb ->> 'key') LIKE '${prefix}%')`,
+    );
+    // 道具の覚え書きは役割をまたいで読み書きする。ほかの表は使わせない。
+    await client.query(`GRANT SELECT, INSERT ON ${name}.memories TO ${who}`);
+    await client.query(`GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA ${name} TO ${who}`);
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  }
+}
+
 /** 本番の schema の持ち主が、その表をほかの利用者にも使わせる。Outer の改善役は自分の利用者で本番の session の表を使う。 */
 export async function shareSchema(client: PoolClient, schema: string, users: readonly string[]): Promise<void> {
   const name = quoteIdent(schema);

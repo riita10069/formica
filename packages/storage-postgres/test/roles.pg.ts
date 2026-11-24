@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterAll, describe, expect, inject, it } from "vitest";
-import { createPool, createSchemaExclusively, dropEvaluationSchema, grantCandidate, migrate, migrateConfigs, shareSchema, waitForSchema } from "../src/index.ts";
+import { createPool, createSchemaExclusively, dropEvaluationSchema, confineRole, grantCandidate, migrate, migrateConfigs, shareSchema, waitForSchema } from "../src/index.ts";
 
 const admin = createPool({ connectionString: inject("pgUrl") });
 afterAll(() => admin.end());
@@ -17,7 +17,7 @@ describe("the database roles", () => {
     const evaluation = randomUUID();
     const client = await admin.connect();
     try {
-      await client.query(`SET formica.app_password = '${app}'; SET formica.outer_password = 'o'; SET formica.evaluation_password = '${evaluation}'; SET formica.candidate_password = 'c'`);
+      await client.query(`SET formica.app_password = '${app}'; SET formica.outer_password = 'o'; SET formica.builder_password = 'b'; SET formica.evaluation_password = '${evaluation}'; SET formica.candidate_password = 'c'`);
       await client.query(sql);
       // 二度流しても同じになる。
       await client.query(sql);
@@ -71,6 +71,30 @@ describe("the database roles", () => {
     } finally {
       await owner.end();
     }
+    // builder の利用者は、builder の session の行と、PM の task への build の返事だけを書ける。publisher への依頼、judge の
+    // 返事の偽り、CI が通った記録は書けない。
+    const confiner = as("formica_app", app);
+    await confiner.connect();
+    try {
+      await confiner.query(`INSERT INTO ${production}.sessions (session_id, role, status) VALUES ('pm', 'pm', 'open'), ('publisher', 'publisher', 'open'), ('builder-pm-1', 'builder', 'open') ON CONFLICT DO NOTHING`);
+      await confineRole(confiner as never, production, { user: "formica_builder", role: "builder", replies: { to: "pm", keyPrefix: "build-" } }, ["formica_outer"]);
+    } finally {
+      await confiner.end();
+    }
+    const builder = as("formica_builder", "b");
+    await builder.connect();
+    try {
+      await builder.query(`INSERT INTO ${production}.leases (session_id, holder, token, expires_at) VALUES ('builder-pm-1', 'pod', 1, now())`);
+      await builder.query(`INSERT INTO ${production}.mailbox (id, session_id, message) VALUES ('r1', 'pm', '{"kind":"signal","taskId":1,"signal":"formica.remote-settled","key":"build-1","value":{}}')`);
+      await expect(builder.query(`INSERT INTO ${production}.mailbox (id, session_id, message) VALUES ('r2', 'pm', '{"kind":"signal","taskId":1,"signal":"formica.remote-settled","key":"judge-1","value":{}}')`)).rejects.toThrow(/row-level security/);
+      await expect(builder.query(`INSERT INTO ${production}.mailbox (id, session_id, message) VALUES ('p1', 'publisher', '{"kind":"submit","requestId":"x","content":"merge"}')`)).rejects.toThrow(/row-level security/);
+      await expect(builder.query(`INSERT INTO ${production}.leases (session_id, holder, token, expires_at) VALUES ('pm', 'pod', 1, now())`)).rejects.toThrow(/row-level security/);
+      await expect(builder.query(`INSERT INTO ${production}.correlations (key, session_id, task_id, signal_key) VALUES ('ci-passed:x', 'publisher', 1, 'ci-passed')`)).rejects.toThrow(/row-level security/);
+      await expect(builder.query(`SELECT * FROM ${production}.events`)).rejects.toThrow(/permission denied/);
+      expect((await builder.query(`SELECT id FROM ${production}.mailbox`)).rows).toEqual([]);
+    } finally {
+      await builder.end();
+    }
     // Outer の改善役は、本番の session の表を使えるが、本番の schema の設定の版の表は使わない。
     const outerAgain = as("formica_outer", "o");
     await outerAgain.connect();
@@ -110,7 +134,7 @@ describe("the Meta candidate's database user", () => {
     const others = `formica_eval_${randomUUID().replace(/-/g, "_")}`;
     const client = await admin.connect();
     try {
-      await client.query(`SET formica.app_password = 'a'; SET formica.outer_password = 'o'; SET formica.evaluation_password = 'e'; SET formica.candidate_password = 'c'`);
+      await client.query(`SET formica.app_password = 'a'; SET formica.outer_password = 'o'; SET formica.builder_password = 'b'; SET formica.evaluation_password = 'e'; SET formica.candidate_password = 'c'`);
       await client.query(readFileSync(new URL("../../../deploy/database/roles.sql", import.meta.url), "utf8"));
     } finally {
       client.release();
