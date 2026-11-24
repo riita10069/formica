@@ -1,16 +1,69 @@
-# ベンチマークと再生の Job の ServiceAccount と、Job を作れる役割。Job の Pod は Pod Identity で Bedrock を呼ぶ。
+# ベンチマークと再生の Job。一回の評価は、流す Job と採点する Job の二つで、どちらもこの namespace にだけ作れる。
+# 流す Job は今の harness のイメージか提案した commit の formica を、holdout を読めない formica-evaluation-runner で動かす。
+# 採点する Job は固定層のイメージを、holdout を読める formica-evaluation-scorer で動かし、judge と QA を受け持って点を数える。
+# Outer と Meta の改善役ができるのは、この namespace で Job を作って状態を読むことだけ。Job の形は下の admission の policy が確かめる。
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: formica-evaluation
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
 apiVersion: v1
 kind: ServiceAccount
 metadata:
+  name: formica-evaluation-runner
+  namespace: formica-evaluation
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: formica-evaluation-scorer
+  namespace: formica-evaluation
+---
+# 評価の Job の設定。秘密は入れない。agent.json はモデルの選び方だけを持つ。
+apiVersion: v1
+kind: ConfigMap
+metadata:
   name: formica-evaluation
-  namespace: formica
-automountServiceAccountToken: false
+  namespace: formica-evaluation
+data:
+  FORMICA_OBJECTS: "s3://${OBJECTS_BUCKET}"
+  FORMICA_FIXED: "s3://${FIXED_BUCKET}"
+  FORMICA_HOLDOUT: "s3://${HOLDOUT_BUCKET}"
+  FORMICA_BUS: eventbridge
+  FORMICA_EVENT_BUS: "${EVENT_BUS}"
+  FORMICA_INBOX_QUEUE_URL: "${INBOX_QUEUE_URL}"
+  FORMICA_REPLAY_ARCHIVE_ARN: "${REPLAY_ARCHIVE_ARN}"
+  FORMICA_REPLAY_BUS_ARN: "${REPLAY_BUS_ARN}"
+  FORMICA_REPLAY_QUEUE_URL: "${REPLAY_QUEUE_URL}"
+  FORMICA_SANDBOX: agent-sandbox
+  FORMICA_SANDBOX_NAMESPACE: formica-sandbox
+  FORMICA_SECRETS_DIR: /var/run/formica/secrets
+  DATABASE_URL_FILE: /var/run/formica/secrets/database-url
+  FORMICA_AGENT_FILE: /etc/formica/agent.json
+  HOME: /tmp
+  agent.json: |
+    {"role": "builder", "model": {"provider": "amazon-bedrock", "modelId": "global.anthropic.claude-sonnet-4-5-20250929-v1:0"}}
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: formica-database
+  namespace: formica-evaluation
+spec:
+  refreshInterval: 1h
+  secretStoreRef: { kind: ClusterSecretStore, name: formica }
+  target: { name: formica-database }
+  data:
+    - secretKey: database-url
+      remoteRef: { key: formica/database, property: url }
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: formica-evaluation-launcher
-  namespace: formica
+  namespace: formica-evaluation
 rules:
   - apiGroups: [batch]
     resources: [jobs]
@@ -20,7 +73,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: formica-evaluation-launcher
-  namespace: formica
+  namespace: formica-evaluation
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
@@ -28,3 +81,73 @@ roleRef:
 subjects:
   - { kind: ServiceAccount, name: formica-outer, namespace: formica }
   - { kind: ServiceAccount, name: formica-meta, namespace: formica }
+---
+# 評価の Job の形を固定する。ServiceAccount は二つのどちらかで、採点する Job は固定層のイメージだけ、流す Job は harness のイメージだけ。
+# 環境変数と volume は KubeJobRunner が付ける決まった形だけを許し、ほかの Secret や host の path は付けられない。
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: formica-evaluation-jobs
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [batch]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [jobs]
+  variables:
+    - name: pod
+      expression: object.spec.template.spec
+    - name: scorer
+      expression: variables.pod.serviceAccountName == 'formica-evaluation-scorer'
+  validations:
+    - expression: variables.pod.serviceAccountName in ['formica-evaluation-runner', 'formica-evaluation-scorer']
+      message: evaluation jobs run as the runner or the scorer only
+    - expression: "variables.pod.containers.size() == 1 && !has(variables.pod.initContainers) && !has(variables.pod.ephemeralContainers)"
+      message: evaluation jobs have exactly one container
+    - expression: "variables.scorer ? variables.pod.containers[0].image.startsWith('${IMAGE_EVALUATOR_REPOSITORY}:') : variables.pod.containers[0].image.startsWith('${IMAGE_HARNESS_REPOSITORY}:')"
+      message: the scorer runs the fixed evaluator image and the runner runs the harness image
+    - expression: "!has(variables.pod.containers[0].env) && has(variables.pod.containers[0].envFrom) && variables.pod.containers[0].envFrom.all(e, has(e.configMapRef) && e.configMapRef.name == 'formica-evaluation')"
+      message: evaluation jobs take their settings from the formica-evaluation ConfigMap only
+    - expression: "!has(variables.pod.volumes) || variables.pod.volumes.all(v, has(v.emptyDir) || (has(v.configMap) && v.configMap.name == 'formica-evaluation') || (has(v.secret) && v.secret.secretName == 'formica-database'))"
+      message: evaluation jobs mount the evaluation ConfigMap, the database Secret and scratch space only
+    - expression: "!has(variables.pod.hostNetwork) || !variables.pod.hostNetwork"
+      message: evaluation jobs never use the host network
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: formica-evaluation-jobs
+spec:
+  policyName: formica-evaluation-jobs
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: formica-evaluation
+---
+# 評価の Job も、重い sandbox を Agent Sandbox から取る。製品のコードを評価の Pod の中で動かさないため。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: formica-sandbox-user-evaluation
+  namespace: formica-sandbox
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: formica-sandbox-user
+subjects:
+  - { kind: ServiceAccount, name: formica-evaluation-runner, namespace: formica-evaluation }
+  - { kind: ServiceAccount, name: formica-evaluation-scorer, namespace: formica-evaluation }
+---
+# 評価の namespace には、外から届く口を作らない。
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: deny-ingress
+  namespace: formica-evaluation
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress: []
