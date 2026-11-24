@@ -45,3 +45,42 @@ spec:
         - key: kubernetes.io/metadata.name
           operator: In
           values: [formica-sandbox, formica-judge-sandbox, formica-meta-sandbox, formica-evaluation-sandbox, formica-scorer-sandbox]
+---
+# SandboxClaim を作るとき、formica の役割が書けるのは雛形の warm pool の名前と、Sandbox を残す lifecycle だけ。claim には
+# env、Pod の metadata、volumeClaimTemplates も書けるので、Meta が自動で merge できる builder のコードが、巨大な EBS を何個も
+# 求めたり、dataSource でほかの task の作業領域を複製したりできないようにする。
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: formica-sandbox-claims
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [extensions.agents.x-k8s.io]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE]
+        resources: [sandboxclaims]
+  matchConditions:
+    - name: formica-service-accounts
+      expression: request.userInfo.username.startsWith('system:serviceaccount:formica')
+  validations:
+    - expression: >-
+        object.spec.all(k, k in ['warmPoolRef', 'lifecycle']) &&
+        has(object.spec.warmPoolRef) && object.spec.warmPoolRef.all(k, k == 'name') && object.spec.warmPoolRef.name == 'node' &&
+        (!has(object.spec.lifecycle) || (object.spec.lifecycle.all(k, k == 'shutdownPolicy') && object.spec.lifecycle.shutdownPolicy == 'Retain'))
+      message: formica claims a sandbox from the node warm pool only, as the template shapes it
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: formica-sandbox-claims
+spec:
+  policyName: formica-sandbox-claims
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: In
+          values: [formica-sandbox, formica-judge-sandbox, formica-meta-sandbox, formica-evaluation-sandbox, formica-scorer-sandbox]

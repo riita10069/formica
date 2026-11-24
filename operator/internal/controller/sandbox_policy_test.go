@@ -30,7 +30,10 @@ func TestSandboxUpdatesAreOnlySuspendAndResume(t *testing.T) {
 		t.Fatal("KUBEBUILDER_ASSETS must point at a directory with kube-apiserver and etcd")
 	}
 	env := &envtest.Environment{
-		CRDInstallOptions:     envtest.CRDInstallOptions{Paths: []string{filepath.Join("..", "..", "..", "deploy", "crds", "third-party", "agents.x-k8s.io_sandboxes.yaml")}},
+		CRDInstallOptions: envtest.CRDInstallOptions{Paths: []string{
+			filepath.Join("..", "..", "..", "deploy", "crds", "third-party", "agents.x-k8s.io_sandboxes.yaml"),
+			filepath.Join("..", "..", "..", "deploy", "crds", "third-party", "extensions.agents.x-k8s.io_sandboxclaims.yaml"),
+		}},
 		ErrorIfCRDPathMissing: true,
 	}
 	config, err := env.Start()
@@ -67,7 +70,10 @@ func TestSandboxUpdatesAreOnlySuspendAndResume(t *testing.T) {
 	builder := "system:serviceaccount:formica:formica-builder"
 	if err := admin.Create(ctx, &rbacv1.Role{
 		ObjectMeta: metav1.ObjectMeta{Name: "sandbox-user", Namespace: "formica-sandbox"},
-		Rules:      []rbacv1.PolicyRule{{APIGroups: []string{"agents.x-k8s.io"}, Resources: []string{"sandboxes"}, Verbs: []string{"get", "patch"}}},
+		Rules: []rbacv1.PolicyRule{
+			{APIGroups: []string{"agents.x-k8s.io"}, Resources: []string{"sandboxes"}, Verbs: []string{"get", "patch"}},
+			{APIGroups: []string{"extensions.agents.x-k8s.io"}, Resources: []string{"sandboxclaims"}, Verbs: []string{"create"}},
+		},
 	}); err != nil {
 		t.Fatalf("role: %v", err)
 	}
@@ -140,6 +146,30 @@ func TestSandboxUpdatesAreOnlySuspendAndResume(t *testing.T) {
 	} {
 		if err := patch(body); err == nil || !strings.Contains(err.Error(), message) {
 			t.Errorf("expected %s to be refused with %q, got %v", body, message, err)
+		}
+	}
+	// claim は雛形の warm pool と、Sandbox を残す lifecycle だけで作れる。volume や env を足した claim は拒む。
+	claim := func(name string, spec map[string]any) *unstructured.Unstructured {
+		return &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": "extensions.agents.x-k8s.io/v1beta1",
+			"kind":       "SandboxClaim",
+			"metadata":   map[string]any{"name": name, "namespace": "formica-sandbox"},
+			"spec":       spec,
+		}}
+	}
+	plain := map[string]any{"warmPoolRef": map[string]any{"name": "node"}, "lifecycle": map[string]any{"shutdownPolicy": "Retain"}}
+	if err := impersonated.Create(ctx, claim("plain", plain)); err != nil {
+		t.Errorf("a claim shaped like the template must be allowed: %v", err)
+	}
+	for name, spec := range map[string]map[string]any{
+		"other-pool": {"warmPoolRef": map[string]any{"name": "big"}},
+		"volumes": {"warmPoolRef": map[string]any{"name": "node"}, "volumeClaimTemplates": []any{map[string]any{
+			"metadata": map[string]any{"name": "huge"},
+			"spec":     map[string]any{"accessModes": []any{"ReadWriteOnce"}, "resources": map[string]any{"requests": map[string]any{"storage": "16Ti"}}},
+		}}},
+	} {
+		if err := impersonated.Create(ctx, claim(name, spec)); err == nil || !strings.Contains(err.Error(), "node warm pool only") {
+			t.Errorf("expected the claim %s to be refused, got %v", name, err)
 		}
 	}
 	// agent-sandbox の controller のような formica の外の利用者には効かない。
