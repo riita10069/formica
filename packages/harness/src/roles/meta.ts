@@ -151,6 +151,8 @@ export function metaRole(deps: MetaDeps): RoleRuntime {
           },
           publish: async (task, runtime, ctx) => {
             if (task.state.checkpoint.phase !== "publish") return;
+            // 停止スイッチが入ったら、PR、評価、merge のどれも始めず、次の週を待つ。
+            if (isStopped(deps.rules(), "meta")) return void (await runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), ctx));
             const at = task.state.checkpoint.at;
             const change = ((await runtime.snapshot(MetaDoc, ctx))?.changes ?? []).filter((c) => c.at >= at).at(-1);
             if (change === undefined) return void (await runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), ctx));
@@ -166,6 +168,8 @@ export function metaRole(deps: MetaDeps): RoleRuntime {
           },
           replay: async (task, runtime, ctx) => {
             if (task.state.checkpoint.phase !== "replay") return;
+            // 停止スイッチが入ったら、PR、評価、merge のどれも始めず、次の週を待つ。
+            if (isStopped(deps.rules(), "meta")) return void (await runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), ctx));
             const at = task.state.checkpoint.at;
             const budget = deps.rules().budgets.benchmark.maxCostUsd;
             const range = { from: new Date(at - 7 * DAY).toISOString(), to: new Date(at).toISOString() };
@@ -176,6 +180,8 @@ export function metaRole(deps: MetaDeps): RoleRuntime {
           },
           decide: async (task, runtime, ctx) => {
             if (task.state.checkpoint.phase !== "decide") return;
+            // 停止スイッチが入ったら、PR、評価、merge のどれも始めず、次の週を待つ。
+            if (isStopped(deps.rules(), "meta")) return void (await runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), ctx));
             const at = task.state.checkpoint.at;
             const old = await deps.evaluations.replayResult(`meta-${at}-old`);
             if (old === undefined) return void (await runtime.sleepUntil(runtime.now() + POLL_MS, { phase: "decide", at }, ctx));

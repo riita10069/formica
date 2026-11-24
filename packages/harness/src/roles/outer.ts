@@ -178,6 +178,8 @@ export function outerRole(deps: OuterDeps): RoleRuntime {
           },
           bench: async (task, runtime, ctx) => {
             if (task.state.checkpoint.phase !== "bench") return;
+            // 停止スイッチが入ったら、評価も版の有効化もせず、次の日を待つ。
+            if (isStopped(deps.rules(), "outer")) return void (await runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), ctx));
             const at = task.state.checkpoint.at;
             const proposals = ((await runtime.snapshot(OuterDoc, ctx))?.proposals ?? []).filter((p) => p.at >= at);
             for (const p of proposals) {
@@ -191,6 +193,8 @@ export function outerRole(deps: OuterDeps): RoleRuntime {
           },
           decide: async (task, runtime, ctx) => {
             if (task.state.checkpoint.phase !== "decide") return;
+            // 停止スイッチが入ったら、評価も版の有効化もせず、次の日を待つ。
+            if (isStopped(deps.rules(), "outer")) return void (await runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), ctx));
             const at = task.state.checkpoint.at;
             const proposals = ((await runtime.snapshot(OuterDoc, ctx))?.proposals ?? []).filter((p) => p.at >= at);
             const adopted: string[] = [];

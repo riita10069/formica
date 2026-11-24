@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 import type { Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import { defineTask, Harness, createRegistry, defineExtension } from "@earendil-works/pi-durable";
-import { textOf, type CorrelationStore, type ObjectStore } from "@formica/core";
+import { isStopped, textOf, type CorrelationStore, type FixedLayerRules, type ObjectStore } from "@formica/core";
 import { ciKey, originKey, prKey } from "../inbox.ts";
 import { replyToRemote, type RemoteReply, type RemoteReplyInput } from "../remote.ts";
 import { CiFinished } from "../signals.ts";
@@ -36,6 +36,12 @@ export async function mergeRefusal(objects: ObjectStore, decisionKey: string, sh
  */
 export function publishMerges(request: { readonly repo: string; readonly merge?: boolean }, formicaRepo: string): boolean {
   return request.merge !== false && request.repo !== formicaRepo;
+}
+
+/** publisher の操作を止めている停止スイッチ。止まっていなければ undefined。 */
+export function stoppedFor(rules: FixedLayerRules, repo: string, formicaRepo: string): string | undefined {
+  const loop = repo === formicaRepo ? "meta" : "inner";
+  return isStopped(rules, loop) ? `the ${loop === "meta" ? "Harness Improvement" : "Inner"} Loop was stopped by the fixed layer` : undefined;
 }
 
 /** CI が通った commit の記録の鍵。publisher だけが書き、merge の前に確かめる。 */
@@ -119,6 +125,13 @@ export function publisherRole(deps: RoleDeps): RoleRuntime {
             const request = task.input.entry?.data as unknown as PublishRequest;
             const policy = deps.policy();
             let next: State;
+            // publisher は guard を通らない task なので、停止スイッチを自分で確かめる。formica 自身のリポジトリへの操作は
+            // Harness Improvement Loop の、それ以外は Inner Loop のスイッチで止まる。
+            const stopped = stoppedFor(deps.rules(), request.repo, formicaRepo);
+            if (stopped !== undefined) {
+              await runtime.commit(() => ({ status: "running", checkpoint: { phase: "done", reply: { status: "unanswered", reason: stopped } } }), ctx);
+              return;
+            }
             if (request.op === "base") {
               const dir = await mkdtemp(join(tmpdir(), "formica-base-"));
               try {
@@ -205,7 +218,7 @@ export function publisherRole(deps: RoleDeps): RoleRuntime {
             let reply: RemoteReply;
             if (state === undefined || !("value" in state)) {
               reply = { status: "unanswered", reason: "CI did not report in time", result: { pr } };
-            } else if (state.value.conclusion !== "success" || !publishMerges(request, formicaRepo)) {
+            } else if (state.value.conclusion !== "success" || !publishMerges(request, formicaRepo) || stoppedFor(deps.rules(), request.repo, formicaRepo) !== undefined) {
               // formica 自身のリポジトリへの変更は、ここでは merge しない。採点する Job の決定を照らす merge の操作だけが merge する。
               // あとで merge を頼まれたときに確かめられるよう、CI が通った commit を記録する。
               if (state.value.conclusion === "success") await events.expect(ciPassedKey(request.repo, request.sha), { sessionId: services.sessionId, taskId: task.id, signalKey: "ci-passed" });

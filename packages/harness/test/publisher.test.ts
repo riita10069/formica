@@ -24,11 +24,22 @@ import { TOOL_CATALOG } from "../src/catalog.ts";
 import { sh } from "../src/checks.ts";
 import { Inbox } from "../src/inbox.ts";
 import { createRemoteReplyTask, type RemoteReply, type RemoteReplyInput } from "../src/remote.ts";
-import { ciPassedKey, commentTargets, mergeRefusal, publisherRole, publishMerges } from "../src/roles/publisher.ts";
+import { ciPassedKey, commentTargets, mergeRefusal, publisherRole, publishMerges, stoppedFor } from "../src/roles/publisher.ts";
 import { CiFinished } from "../src/signals.ts";
 import type { OpenedSession } from "../src/worker.ts";
 
 const port = (server: Server) => (server.address() as { port: number }).port;
+
+describe("the stop switch in the publisher", () => {
+  it("stops product work with the Inner Loop's switch and formica's own repository with the Harness Improvement Loop's", () => {
+    const stop = (s: Partial<typeof exampleRules.stop>) => ({ ...exampleRules, stop: { all: false, inner: false, outer: false, meta: false, ...s } });
+    expect(stoppedFor(stop({}), "acme/shop", "acme/formica")).toBeUndefined();
+    expect(stoppedFor(stop({ inner: true }), "acme/shop", "acme/formica")).toContain("Inner");
+    expect(stoppedFor(stop({ inner: true }), "acme/formica", "acme/formica")).toBeUndefined();
+    expect(stoppedFor(stop({ meta: true }), "acme/formica", "acme/formica")).toContain("Harness Improvement");
+    expect(stoppedFor(stop({ all: true }), "acme/shop", "acme/formica")).toBeDefined();
+  });
+});
 
 describe("merging after a publish", () => {
   it("never merges formica's own repository on its own, only product repositories", () => {
