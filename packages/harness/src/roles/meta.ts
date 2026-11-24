@@ -91,8 +91,13 @@ export function metaRole(deps: MetaDeps): RoleRuntime {
           if (env === undefined) return { output: text("No sandbox"), isError: true };
           const committed = await sh(env, `git add -A && git -c user.name=formica -c user.email=formica@users.noreply.invalid commit -qm ${JSON.stringify(args.title)}`, ctx);
           if (committed.exitCode !== 0) return { output: text(`Nothing to commit: ${committed.output}`), isError: true };
-          // 変更した path は、モデルの申告ではなく git の差分から取る。固定層の schema に触ったかを見誤らないため。
-          const changed = (await sh(env, "git diff --name-only HEAD~1 HEAD", ctx)).output.split("\n").filter((p) => p !== "");
+          // 変更した path は、モデルの申告ではなく、土台の commit からの git の差分から取る。PR には土台からのすべての commit が
+          // 入るので、最後の commit だけを見ると、先に bash で commit した固定層の変更を見落とす。
+          const base = ((await api.snapshot(RequestDoc, api.conversationId, ctx))?.data.base as { sha?: string } | undefined)?.sha;
+          if (base === undefined || !/^[0-9a-f]{40}$/.test(base)) return { output: text("The base of formica is unknown; nothing was proposed."), isError: true };
+          const diff = await sh(env, `git diff --name-only ${base} HEAD`, ctx);
+          if (diff.exitCode !== 0) return { output: text(`Could not diff against the base: ${diff.output}`), isError: true };
+          const changed = diff.output.split("\n").filter((p) => p !== "");
           const snapshot = await snapshotWorktree(env, deps.objects, { workdir: env.cwd, prefix: `bundles/${session.sessionId}` }, ctx);
           await api.commit(async (tx) => {
             (await tx.doc(MetaDoc)).changes.push({ at: api.now(), sha: snapshot.sha, bundleKey: snapshot.bundleKey, title: args.title, body: args.body, paths: changed });
