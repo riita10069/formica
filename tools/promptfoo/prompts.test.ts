@@ -17,6 +17,8 @@ describe("the Promptfoo prompts", () => {
     const fixed = (role: string) => readFile(new URL(`../../fixed-layer/examples/prompts/${role}.md`, import.meta.url), "utf8").then((t) => t.trim());
     expect(prompts.judge({ vars: { scenario: "s", observations: "o" } })[0]).toEqual({ role: "system", content: await fixed("judge") });
     expect(prompts.qa({ vars: { spec: "x" } })[0]).toEqual({ role: "system", content: await fixed("qa") });
-    expect(prompts.triage({ vars: { event: "e" } })[0]).toEqual({ role: "system", content: DEFAULT_CONFIGS.triage.instructions });
+    expect(prompts.triage({ vars: { event: "e" } })[0]).toEqual({ role: "system", content: await fixed("triage") });
+    // 固定層の例は、harness の既定と同じ文から始める。
+    expect(await fixed("triage")).toBe(DEFAULT_CONFIGS.triage.instructions);
   });
 });

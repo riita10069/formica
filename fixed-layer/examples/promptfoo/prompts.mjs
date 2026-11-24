@@ -1,5 +1,5 @@
-// Promptfoo の prompt。役割が実際に読む指示を system に置き、試す入力を user に置く。judge と QA は固定層の
-// prompts/<role>.md を、triage は harness の既定の指示をそのまま読むので、役割の prompt を変えるとここで試すものも変わる。
+// Promptfoo の prompt。役割が実際に読む指示を system に置き、試す入力を user に置く。judge と QA と triage は固定層の
+// prompts/<role>.md を読むので、役割の prompt を変えるとここで試すものも変わる。instance のリポジトリでも同じ置き場にある。
 // 答えの形だけは試すために決める。本番の役割はツールで答えるので、その代わりに JSON で答えさせる。
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -7,13 +7,7 @@ import { fileURLToPath } from "node:url";
 const here = (path) => fileURLToPath(new URL(path, import.meta.url));
 
 export function instructions(role) {
-  if (role === "judge" || role === "qa") return readFileSync(here(`../prompts/${role}.md`), "utf8").trim();
-  if (role === "triage") {
-    const source = readFileSync(here("../../../packages/harness/src/roles/prompts.ts"), "utf8");
-    const found = /triage: config\(\s*"((?:[^"\\]|\\.)*)"/.exec(source);
-    if (found === null) throw new Error("The triage instructions were not found in prompts.ts");
-    return JSON.parse(`"${found[1]}"`);
-  }
+  if (role === "judge" || role === "qa" || role === "triage") return readFileSync(here(`../prompts/${role}.md`), "utf8").trim();
   throw new Error(`No prompt for ${role}`);
 }
 
