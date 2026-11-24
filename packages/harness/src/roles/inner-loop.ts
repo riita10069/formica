@@ -1,0 +1,356 @@
+import type { Context } from "@earendil-works/chord/context";
+import type { JsonValue } from "@earendil-works/chord/json";
+import { defineDoc, defineTask, type ConversationId, type TaskRuntime } from "@earendil-works/pi-durable";
+import { isStopped, textOf, type CandidateKind, type RigManifest } from "@formica/core";
+import { abortOwnedSessions, readRemote, sendRemote, type RemoteRequest, type SessionServices } from "../remote.ts";
+import { RemoteSettled } from "../signals.ts";
+import { BacklogDoc } from "./backlog.ts";
+import type { RoleDeps } from "./common.ts";
+import type { PlanItem } from "./planner.ts";
+
+export type InnerLoopInput = {
+  key: string;
+  kind: CandidateKind;
+  title: string;
+  repo: string;
+  issue?: number;
+  thread?: { channel: string; ts: string };
+  specKey: string;
+  rig: RigManifest;
+  attempt: number;
+  pmConversation: number;
+};
+
+type Snapshot = { sha: string; bundleKey: string };
+
+/**
+ * 進み具合。phase のほかに、plan の位置、builder の回数、judge の回数、使ったお金、最後に通った作業ツリーを持つ。
+ * どれも checkpoint に入るので、PM の Pod が落ちても続きから再開する。
+ */
+type Progress = {
+  index: number;
+  builds: number;
+  failures: number;
+  rounds: number;
+  cost: number;
+  base?: Snapshot;
+  last?: Snapshot;
+  scenarioPrefix?: string;
+  satisfaction?: number;
+  pr?: number;
+  report?: string;
+  outcome?: "merged" | "reported" | "returned";
+  reason?: string;
+};
+
+type State =
+  | ({ phase: "base" } & Progress)
+  | ({ phase: "qa" } & Progress)
+  | ({ phase: "plan" } & Progress)
+  | ({ phase: "build" } & Progress)
+  | ({ phase: "built" } & Progress)
+  | ({ phase: "judge" } & Progress)
+  | ({ phase: "judged" } & Progress)
+  | ({ phase: "publish" } & Progress)
+  | ({ phase: "published" } & Progress)
+  | ({ phase: "report" } & Progress);
+
+/** task の plan。task の document に置き、judge の講評は ここに項目として足す。 */
+export const PlanDoc = defineDoc<{ items: PlanItem[] }>({
+  kind: "formica.plan",
+  version: 1,
+  scope: "task",
+  initial: () => ({ items: [] }),
+  checkpointWhen: () => false,
+});
+
+export type InnerLoopResult = { outcome: "merged" | "reported" | "returned"; reason?: string; pr?: number; satisfaction?: number };
+
+/** 連続してこれだけ build が通らなければ、plan が古くなったとみなして PM に戻す。 */
+const MAX_CONSECUTIVE_FAILURES = 3;
+
+/**
+ * Inner Loop の task。PM の spec を planner が手順に分け、builder が一件ずつ sandbox で実装し、judge が新しい sandbox で
+ * scenario を流し、閾値を超えたら publisher が merge する。judge は講評だけを返し、scenario の文面は渡さない。
+ * 各段は別の役割の session に依頼し、返事の signal で眠るので、待つ間は Pod も sandbox も持たない。この task が持つ session は、
+ * task を止めればまとめて止まる。止める条件は task の予算と回数の上限だけで、超えたら PM に戻す。
+ */
+export function createInnerLoopTask(deps: RoleDeps, owner: SessionServices) {
+  const services = () => owner;
+  const session = (role: string, taskId: number, suffix = "") => `${role}-${owner.sessionId}-${taskId}${suffix}`;
+
+  type Runtime = TaskRuntime<InnerLoopInput, State, InnerLoopResult, object>;
+  const ask = async (runtime: Runtime, taskId: number, request: Omit<RemoteRequest, "key"> & { key: string }, next: State, context: Context) => {
+    await sendRemote(services(), taskId, request);
+    await runtime.commit(() => ({ status: "sleeping", signals: [RemoteSettled.key(request.key)], checkpoint: next }), context);
+  };
+  const go = (runtime: Runtime, next: State, context: Context) => runtime.commit(() => ({ status: "running", checkpoint: next }), context);
+  const giveBack = (runtime: Runtime, progress: Progress, reason: string, context: Context) =>
+    go(runtime, { ...progress, phase: "report", outcome: "returned", reason }, context);
+
+  const withinBudget = (progress: Progress): string | undefined => {
+    const budget = deps.rules().budgets.task;
+    if (progress.cost > budget.maxCostUsd) return `the task spent ${progress.cost.toFixed(2)} USD, over its budget of ${budget.maxCostUsd} USD`;
+    if (progress.builds >= budget.maxBuilderRuns) return `the builder ran ${progress.builds} times, the limit is ${budget.maxBuilderRuns}`;
+    if (progress.rounds > budget.maxJudgeRounds) return `the judge was asked ${progress.rounds} times, the limit is ${budget.maxJudgeRounds}`;
+    if (isStopped(deps.rules(), "inner")) return "the Inner Loop was stopped by the fixed layer";
+    return undefined;
+  };
+
+  const spec = async (key: string) => textOf(await deps.objects.get(key)) ?? "";
+
+  return defineTask<InnerLoopInput, State, InnerLoopResult>({
+    name: "formica.inner-loop",
+    version: 1,
+    initial: () => ({ phase: "base", index: 0, builds: 0, failures: 0, rounds: 0, cost: 0 }),
+    phases: {
+      base: async (task, runtime, context) => {
+        const { phase: _phase, ...progress } = task.state.checkpoint;
+        await ask(
+          runtime,
+          task.id,
+          {
+            role: "publisher",
+            sessionId: session("publisher", task.id),
+            requestId: `base:${task.id}`,
+            key: "base",
+            content: `Fetch the base of ${task.input.repo}`,
+            data: { op: "base", repo: task.input.repo, branch: "main" },
+          },
+          { ...progress, phase: "qa" },
+          context,
+        );
+      },
+      qa: async (task, runtime, context) => {
+        const { phase: _phase, ...progress } = task.state.checkpoint;
+        const base = (await readRemote(runtime, "base", context))?.result as Snapshot | undefined;
+        if (base?.sha === undefined) return giveBack(runtime, progress, "the base of the repository could not be fetched", context);
+        const prefix = `holdout/tasks/${task.input.key}/`;
+        const vision = textOf(await deps.fixed?.get("vision.md")) ?? "";
+        // QA は spec と vision から scenario を書く。PM は scenario を読まず、builder も planner も holdout を読めない。
+        await ask(
+          runtime,
+          task.id,
+          {
+            role: "qa",
+            sessionId: session("qa", task.id),
+            requestId: `qa:${task.id}`,
+            key: "qa",
+            content: `Write acceptance scenarios and step definitions for this spec.\n\nRig probes: ${task.input.rig.probes.map((p) => p.name).join(", ")}\n\n# Vision\n${vision}\n\n# Spec\n${await spec(task.input.specKey)}`,
+            data: { scenarioPrefix: prefix, rig: task.input.rig as never },
+          },
+          { ...progress, phase: "plan", base, scenarioPrefix: prefix },
+          context,
+        );
+      },
+      plan: async (task, runtime, context) => {
+        const { phase: _phase, ...progress } = task.state.checkpoint;
+        const qa = await readRemote(runtime, "qa", context);
+        if (Number(qa?.result?.scenarios ?? 0) === 0) return giveBack(runtime, progress, "QA wrote no scenarios", context);
+        const constitution = textOf(await deps.fixed?.get("constitution.md")) ?? "";
+        await ask(
+          runtime,
+          task.id,
+          {
+            role: "planner",
+            sessionId: session("planner", task.id),
+            requestId: `plan:${task.id}`,
+            key: "plan",
+            content: `Plan this ${task.input.kind} for ${task.input.repo}.\n\n# Constitution\n${constitution}\n\n# Spec\n${await spec(task.input.specKey)}`,
+            data: { base: progress.base as never, repo: task.input.repo },
+          },
+          { ...progress, phase: "build" },
+          context,
+        );
+      },
+      build: async (task, runtime, context) => {
+        const { phase: _phase, ...progress } = task.state.checkpoint;
+        let items = (await runtime.snapshot(PlanDoc, task.id, context))?.items ?? [];
+        if (items.length === 0) {
+          const planKey = (await readRemote(runtime, "plan", context))?.result?.planKey;
+          const loaded = typeof planKey === "string" ? (JSON.parse(textOf(await deps.objects.get(planKey)) ?? "[]") as PlanItem[]) : [];
+          if (loaded.length === 0) return giveBack(runtime, progress, "the planner wrote no plan", context);
+          await runtime.commit(async (tx) => {
+            (await tx.doc(PlanDoc, task.id)).items = loaded;
+            return undefined;
+          }, context);
+          items = loaded;
+        }
+        const refusal = withinBudget(progress);
+        if (refusal !== undefined) return giveBack(runtime, progress, refusal, context);
+        if (progress.index >= items.length) return go(runtime, { ...progress, phase: "judge" }, context);
+        const item = items[progress.index]!;
+        const done = items.slice(0, progress.index).map((i) => `- done: ${i.title}`).join("\n");
+        const rest = items.slice(progress.index + 1).map((i) => `- later: ${i.title}`).join("\n");
+        // Ralph の一件ごとの run は、前の run の覚え書きだけを持つ新しい context で始める。
+        const handoff = `You are implementing ${task.input.title} in ${task.input.repo}, one plan item per run.\n${done}\n${rest}\nUse recall for what earlier runs learned.`;
+        await ask(
+          runtime,
+          task.id,
+          {
+            role: "builder",
+            sessionId: session("builder", task.id),
+            requestId: `build:${task.id}:${progress.builds}`,
+            key: `build-${progress.builds}`,
+            handoff,
+            content: `Implement this plan item, then finish.\n\n## ${item.title}\n\n${item.detail}`,
+            data: { rig: task.input.rig as never, base: progress.base as never, item: item as never, repo: task.input.repo },
+          },
+          { ...progress, phase: "built" },
+          context,
+        );
+      },
+      built: async (task, runtime, context) => {
+        const { phase: _phase, ...progress } = task.state.checkpoint;
+        const reply = await readRemote(runtime, `build-${progress.builds}`, context);
+        const result = reply?.result ?? {};
+        const next: Progress = { ...progress, builds: progress.builds + 1, cost: Math.max(progress.cost, Number(result.cost ?? 0)) };
+        if (result.status === "done" && typeof result.sha === "string" && typeof result.bundleKey === "string") {
+          return go(runtime, { ...next, phase: "build", index: next.index + 1, failures: 0, last: { sha: result.sha, bundleKey: result.bundleKey } }, context);
+        }
+        const failures = next.failures + 1;
+        // 何回続けても plan が進まなければ、PM が plan を作り直すか task を分け直す。
+        if (failures >= MAX_CONSECUTIVE_FAILURES) return giveBack(runtime, next, `the plan stopped making progress at item ${next.index + 1}`, context);
+        return go(runtime, { ...next, phase: "build", failures }, context);
+      },
+      judge: async (task, runtime, context) => {
+        const { phase: _phase, ...progress } = task.state.checkpoint;
+        const build = progress.last ?? progress.base;
+        if (build === undefined) return giveBack(runtime, progress, "nothing was built", context);
+        if (task.input.kind === "investigation") return go(runtime, { ...progress, phase: "report", outcome: "reported" }, context);
+        const round = progress.rounds + 1;
+        // judge は毎回新しい session と新しい sandbox で採点する。
+        await ask(
+          runtime,
+          task.id,
+          {
+            role: "judge",
+            sessionId: session("judge", task.id, `-${round}`),
+            requestId: `judge:${task.id}:${round}`,
+            key: `judge-${round}`,
+            content: "Evaluate this build against the scenarios.",
+            data: { rig: task.input.rig as never, base: build as never, scenarioPrefix: progress.scenarioPrefix ?? "" },
+          },
+          { ...progress, phase: "judged", rounds: round },
+          context,
+        );
+      },
+      judged: async (task, runtime, context) => {
+        const { phase: _phase, ...progress } = task.state.checkpoint;
+        const result = (await readRemote(runtime, `judge-${progress.rounds}`, context))?.result ?? {};
+        const satisfaction = Number(result.satisfaction ?? 0);
+        if (satisfaction >= deps.rules().judge.threshold) return go(runtime, { ...progress, phase: "publish", satisfaction }, context);
+        if (progress.rounds >= deps.rules().budgets.task.maxJudgeRounds) {
+          return giveBack(runtime, { ...progress, satisfaction }, `satisfaction stayed at ${satisfaction.toFixed(2)} after ${progress.rounds} rounds`, context);
+        }
+        // 届かなければ講評を plan に足して戻る。講評には scenario の文面が入っていない。
+        const critique = typeof result.critique === "string" && result.critique !== "" ? result.critique : "The build did not satisfy the acceptance scenarios.";
+        await runtime.commit(async (tx) => {
+          (await tx.doc(PlanDoc, task.id)).items.push({ title: `Address the judge's critique (round ${progress.rounds})`, detail: critique });
+          return { status: "running", checkpoint: { ...progress, phase: "build", satisfaction } };
+        }, context);
+      },
+      publish: async (task, runtime, context) => {
+        const { phase: _phase, ...progress } = task.state.checkpoint;
+        const build = progress.last!;
+        await ask(
+          runtime,
+          task.id,
+          {
+            role: "publisher",
+            sessionId: session("publisher", task.id),
+            requestId: `publish:${task.id}:${progress.rounds}`,
+            key: `publish-${progress.rounds}`,
+            content: "Publish the build",
+            data: {
+              op: "publish",
+              repo: task.input.repo,
+              bundleKey: build.bundleKey,
+              sha: build.sha,
+              branch: `formica/${task.input.key.replace(/[^\w.-]+/g, "-")}`,
+              title: task.input.title,
+              body: `Satisfaction ${(progress.satisfaction ?? 0).toFixed(2)} on the acceptance scenarios.`,
+              ...(task.input.issue === undefined ? {} : { issue: task.input.issue }),
+            },
+          },
+          { ...progress, phase: "published" },
+          context,
+        );
+      },
+      published: async (task, runtime, context) => {
+        const { phase: _phase, ...progress } = task.state.checkpoint;
+        const result = (await readRemote(runtime, `publish-${progress.rounds}`, context))?.result ?? {};
+        const pr = typeof result.pr === "number" ? result.pr : undefined;
+        if (result.merged === true) return go(runtime, { ...progress, phase: "report", outcome: "merged", ...(pr === undefined ? {} : { pr }) }, context);
+        if (result.ci === "failure" && progress.rounds < deps.rules().budgets.task.maxJudgeRounds) {
+          await runtime.commit(async (tx) => {
+            (await tx.doc(PlanDoc, task.id)).items.push({ title: "Make CI pass", detail: `CI failed on pull request #${pr ?? "?"}. Run the checks and fix the failures.` });
+            return { status: "running", checkpoint: { ...progress, phase: "build", ...(pr === undefined ? {} : { pr }) } };
+          }, context);
+          return;
+        }
+        return giveBack(runtime, { ...progress, ...(pr === undefined ? {} : { pr }) }, "the pull request could not be merged", context);
+      },
+      report: async (task, runtime, context) => {
+        const { phase: _phase, ...progress } = task.state.checkpoint;
+        const outcome = progress.outcome ?? "returned";
+        const summary =
+          outcome === "merged"
+            ? `Merged ${task.input.repo}#${progress.pr ?? "?"} for ${task.input.title} (satisfaction ${(progress.satisfaction ?? 0).toFixed(2)}).`
+            : outcome === "reported"
+              ? `Finished the investigation ${task.input.title}.`
+              : `Returned ${task.input.title} to the PM: ${progress.reason ?? "unknown reason"}.`;
+        if (task.input.thread !== undefined && deps.slack !== undefined) {
+          const decision = deps.policy().authorizeOutput({
+            role: "pm",
+            action: "slack_post",
+            channel: task.input.thread.channel,
+            involvedThread: true,
+            weeklyProgress: false,
+            consultation: false,
+          });
+          if (decision.allowed) {
+            const posted = await runtime.memo<boolean>("slack-report", context);
+            if (posted !== true) {
+              await deps.slack.postMessage({ channel: task.input.thread.channel, thread_ts: task.input.thread.ts, text: summary });
+              await runtime.memo("slack-report", true, context);
+            }
+          }
+        }
+        const pm = await runtime.conversation(task.input.pmConversation as ConversationId, context);
+        await runtime.commit(async (tx) => {
+          // task の完了で PM を起こす。同じ requestId なので、やり直しても一度しか入らない。
+          await pm?.submit(tx, {
+            type: "input",
+            content: `Task ${task.input.key} ended: ${summary}`,
+            requestId: `done:${task.id}`,
+            entry: { kind: "formica.task-done", data: { key: task.input.key, outcome, reason: progress.reason ?? "" } as JsonValue },
+          });
+          const backlog = await tx.doc(BacklogDoc, task.input.pmConversation as ConversationId);
+          const item = backlog.items.find((i) => i.key === task.input.key);
+          if (item !== undefined) {
+            item.status = outcome === "returned" ? "failed" : "done";
+            item.note = summary;
+          }
+          return {
+            status: "terminal",
+            outcome: {
+              status: "completed",
+              result: { outcome, ...(progress.reason === undefined ? {} : { reason: progress.reason }), ...(progress.pr === undefined ? {} : { pr: progress.pr }), ...(progress.satisfaction === undefined ? {} : { satisfaction: progress.satisfaction }) },
+            },
+          };
+        }, context);
+      },
+    },
+    abort: async (task, runtime, context) => {
+      // task を止めれば、配下の planner、builder、judge の会話と sandbox がまとめて止まる。
+      await abortOwnedSessions(services(), task.id, "the task was stopped");
+      await runtime.commit(async (tx) => {
+        const backlog = await tx.doc(BacklogDoc, task.input.pmConversation as ConversationId);
+        const item = backlog.items.find((i) => i.key === task.input.key);
+        if (item !== undefined) item.status = "dropped";
+        return { status: "terminal", outcome: { status: "aborted" } };
+      }, context);
+    },
+  });
+}
