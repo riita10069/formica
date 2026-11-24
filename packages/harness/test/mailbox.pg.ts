@@ -47,4 +47,25 @@ describe("deliverMailbox", () => {
     expect(await directory.pending(sessionId, 10)).toEqual([]);
     await harness.close(context);
   });
+
+  it("keeps an abort until it is delivered, however often it fails", async () => {
+    const directory = new PostgresSessionDirectory(pool, schema);
+    const sessionId = `pm-${randomUUID()}`;
+    await directory.create({ sessionId, role: "pm" });
+    await directory.send(`abort-${sessionId}`, sessionId, { kind: "abort", reason: "stop" });
+    const harness = await Harness.open(new MemoryStorage(), { models: createModels(), registry: createRegistry() }, context);
+    const root = await harness.root(context);
+    const services = { sessionId, directory };
+    let failing = true;
+    const handlers = {
+      conversationFor: () => Promise.resolve(root.id as number),
+      abort: () => (failing ? Promise.reject(new Error("the store is down")) : Promise.resolve()),
+      report: () => undefined,
+    };
+    for (let i = 0; i < 10; i++) await deliverMailbox(harness, services, createRemoteReplyTask(services), handlers, context);
+    expect((await directory.pending(sessionId, 10)).map((p) => p.id)).toEqual([`abort-${sessionId}`]);
+    failing = false;
+    expect(await deliverMailbox(harness, services, createRemoteReplyTask(services), handlers, context)).toEqual({ delivered: 1, aborted: true });
+    await harness.close(context);
+  });
 });

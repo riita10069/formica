@@ -104,7 +104,9 @@ export async function deliverMailbox(
     } catch (error) {
       handlers.report(error, item);
       // 処理できなかった指示は残し、次の巡回でもう一度試す。後ろの指示が先に入らないよう、ここで止める。
-      // 決まった回数を超えたら dead letter に移し、後ろの指示を塞がない。
+      // 決まった回数を超えたら dead letter に移し、後ろの指示を塞がない。止める知らせだけは捨てると止まらない session が
+      // 残り続けるので、回数を数えず、届くまで試し続ける。
+      if (message.kind === "abort") break;
       if (await services.directory.fail(item.id, String(error))) continue;
       break;
     }
