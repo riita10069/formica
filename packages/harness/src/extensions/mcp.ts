@@ -12,6 +12,7 @@ import {
 } from "@earendil-works/pi-mcp";
 import { obj, opt, str, unsafe } from "@earendil-works/pi-schema";
 import type { ToolDescriptor } from "@formica/policy";
+import { trackUse } from "@formica/sandbox";
 
 /**
  * MCP サーバーの置き場所。認証情報が要らないものは sandbox の中で動かし、要るものは harness 側の proxy の後ろに置く。
@@ -64,12 +65,26 @@ export async function createMcpExtension(
     }
   }
 
-  const sandboxClients = new Map<string, Promise<McpClient>>();
+  // client は daemon への接続ごとに覚える。壊れた sandbox を取り直すと env の id は同じで接続が新しくなるので、id で覚えると
+  // 死んだ process の client を使い続ける。
+  const sandboxClients = new WeakMap<Connection, Map<string, Promise<McpClient>>>();
+  const opened = new Set<Promise<McpClient>>();
+  const forget = (connection: Connection, server: string, client: Promise<McpClient>) => {
+    const byServer = sandboxClients.get(connection);
+    if (byServer?.get(server) === client) byServer.delete(server);
+    opened.delete(client);
+    void client.then((c) => c.close()).catch(() => undefined);
+  };
   const sandboxClient = (env: ExecutionEnv, server: Extract<McpServerConfig, { location: "sandbox" }>) => {
     const connection = (env as ExecutionEnv & { connection?: Connection }).connection;
     if (connection === undefined) throw new Error("This MCP server runs in the heavy sandbox; call provision first");
-    const key = `${env.id}:${server.name}`;
-    let client = sandboxClients.get(key);
+    let byServer = sandboxClients.get(connection);
+    if (byServer === undefined) {
+      byServer = new Map();
+      sandboxClients.set(connection, byServer);
+    }
+    const key = server.name;
+    let client = byServer.get(key);
     if (client === undefined) {
       client = (async () => {
         const created = new McpClient({ name: "formica", version: "1.0.0" });
@@ -79,10 +94,12 @@ export async function createMcpExtension(
         return created;
       })();
       // つなげなかったときは覚えず、次の呼び出しでつなぎ直す。
-      client.catch(() => sandboxClients.delete(key));
-      sandboxClients.set(key, client);
+      const created = client;
+      created.catch(() => forget(connection, key, created));
+      byServer.set(key, created);
+      opened.add(created);
     }
-    return client;
+    return { client, drop: () => forget(connection, key, client) };
   };
 
   for (const server of options.servers) {
@@ -97,17 +114,23 @@ export async function createMcpExtension(
         parameters: obj({ tool: opt(str()), arguments: opt(unsafe<JsonObject>()) }),
         execute: async (args, api, context: Context) => {
           if (api.env === undefined) return { output: text("No sandbox is available"), isError: true };
+          let cached: ReturnType<typeof sandboxClient> | undefined;
           try {
-            const client = await sandboxClient(api.env, server);
-            if (args.tool === undefined) {
-              const listed = await client.listTools();
-              return { output: text(listed.map((t) => `${t.name}: ${t.description ?? ""}\n${JSON.stringify(t.inputSchema)}`).join("\n\n")) };
-            }
-            const result = await client.callTool(args.tool, (args.arguments ?? {}), {
-              signal: context.abortSignal,
+            cached = sandboxClient(api.env, server);
+            const { client } = cached;
+            // サーバーとの話は env の関数を通らないので、話している間を sandbox を使っている時間に数える。
+            return await trackUse(api.env, async () => {
+              const ready = await client;
+              if (args.tool === undefined) {
+                const listed = await ready.listTools();
+                return { output: text(listed.map((t) => `${t.name}: ${t.description ?? ""}\n${JSON.stringify(t.inputSchema)}`).join("\n\n")) };
+              }
+              const result = await ready.callTool(args.tool, args.arguments ?? {}, { signal: context.abortSignal });
+              return { output: toLlmContent(result), isError: result.isError === true };
             });
-            return { output: toLlmContent(result), isError: result.isError === true };
           } catch (error) {
+            // 呼び出しが投げたのは、サーバーの process か接続が壊れたとき。覚えた client を捨て、次はつなぎ直す。
+            cached?.drop();
             return { output: text((error as Error).message), isError: true };
           }
         },
@@ -120,7 +143,7 @@ export async function createMcpExtension(
     descriptors,
     async close() {
       for (const client of clients) await client.close();
-      for (const client of sandboxClients.values()) await (await client.catch(() => undefined))?.close();
+      for (const client of opened) await (await client.catch(() => undefined))?.close();
     },
   };
 }

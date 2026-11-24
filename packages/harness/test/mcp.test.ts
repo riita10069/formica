@@ -42,4 +42,27 @@ describe("mcp extension", () => {
       await router.close(context);
     }
   });
+
+  it("connects again to a sandbox server after the sandbox was replaced, instead of reusing the dead client", async () => {
+    const router = new SandboxRouter({ provider: new LocalDaemonProvider(), pool: "node", idleMs: 60_000 });
+    const key = `mcp-${Math.random()}`;
+    let { env } = await router.heavy(key);
+    const mcp = await createMcpExtension({
+      servers: [{ name: "docs", location: "sandbox", command: [process.execPath, fake], group: "coding" }],
+      connectHarness: () => new StdioTransport({ command: process.execPath, args: [fake] }),
+    });
+    const h = await harnessWith({ extensions: [mcp.extension], env: () => env });
+    const call = { name: "mcp__docs__call", args: { tool: "echo", arguments: { text: "again" } } };
+    try {
+      expect((await h.call([call])).results[0]).toEqual({ text: "echo: again", isError: false });
+      // 同じ key の sandbox を取り直すと、env の id は同じで、daemon への接続が新しくなる。
+      await router.release(key);
+      ({ env } = await router.heavy(key));
+      expect((await h.call([call])).results[0]).toEqual({ text: "echo: again", isError: false });
+    } finally {
+      await h.close();
+      await mcp.close();
+      await router.close(context);
+    }
+  });
 });
