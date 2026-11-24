@@ -7,6 +7,15 @@ import { createPool, migrate } from "@formica/storage-postgres";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { abortOwnedSessions, readRemote, sendRemote, Worker, type RoleRuntime, type SessionServices } from "../src/index.ts";
 import { RemoteSettled } from "../src/signals.ts";
+import { fileURLToPath } from "node:url";
+import { DirectoryObjectStore } from "@formica/adapters";
+import { MemoryObjectStore } from "@formica/core";
+import { loadPolicyFiles, TrustPolicy } from "@formica/policy";
+import { LocalDaemonProvider, SandboxRouter } from "@formica/sandbox";
+import { exampleRules } from "../../core/test/rules.ts";
+import { TOOL_CATALOG } from "../src/catalog.ts";
+import { builderRole } from "../src/roles/builder.ts";
+import type { RoleDeps } from "../src/roles/common.ts";
 
 const pool = createPool({ connectionString: inject("pgUrl"), max: 30 });
 const schema = "formica_worker_test";
@@ -142,6 +151,44 @@ describe("Worker", () => {
     await until(async () => (await Promise.all(owned.map((id) => planner.directory.get(id)))).every((info) => info?.status === "closed"), [planner]);
     await until(() => Promise.resolve(owned.every((id) => !planner.openSessions.includes(id))), [planner]);
     await planner.stop();
+  });
+
+  it("releases the builder's sandbox when the task that owns the builder is stopped", async () => {
+    const files = await loadPolicyFiles();
+    const policy = TrustPolicy.load({ policies: files.examplePolicies, schema: files.schema, rules: exampleRules, tools: TOOL_CATALOG });
+    const provider = new LocalDaemonProvider();
+    const router = new SandboxRouter({ provider, pool: "node", idleMs: 60_000 });
+    const none = { put: () => Promise.resolve(), get: () => Promise.resolve(undefined), record: () => Promise.resolve(), since: () => Promise.resolve([]), expect: () => Promise.resolve(), find: () => Promise.resolve(undefined) };
+    const deps: RoleDeps = {
+      models,
+      model,
+      rules: () => exampleRules,
+      policy: () => policy,
+      objects: new MemoryObjectStore(),
+      fixed: new DirectoryObjectStore(fileURLToPath(new URL("../../../fixed-layer/examples/", import.meta.url))),
+      router,
+      configs: { active: () => Promise.resolve(undefined), history: () => Promise.resolve([]) } as never,
+      memory: { retain: () => Promise.resolve(), recall: () => Promise.resolve([]) },
+      events: none,
+      sessions: { pm: "pm", triage: "triage", publisher: "publisher" },
+    };
+    const pmSession = `pm-${randomUUID()}`;
+    const builderSession = `builder-${randomUUID()}`;
+    const builders = new Worker({ pool, schema, role: builderRole(deps), holder: "builder-pod", idleGraceMs: 60_000 });
+    const svc: SessionServices = { sessionId: pmSession, directory: builders.directory };
+    await builders.directory.create({ sessionId: pmSession, role: "pm" });
+    faux.setResponses(Array.from({ length: 20 }, () => fauxAssistantMessage("working on it")));
+    await sendRemote(svc, 9, { role: "builder", sessionId: builderSession, requestId: `build:${builderSession}`, content: "build it", key: builderSession });
+    await until(() => Promise.resolve(builders.openSessions.includes(builderSession)), [builders]);
+    // builder が重い sandbox を使っている状態にする。
+    await router.heavy(builderSession);
+    expect(provider.held).toContain(builderSession);
+    await abortOwnedSessions(svc, 9, "the task was stopped");
+    await until(async () => (await builders.directory.get(builderSession))?.status === "closed", [builders]);
+    // 止められた task の builder の sandbox は、眠らせるのではなく消す。
+    expect(provider.held).not.toContain(builderSession);
+    await builders.stop();
+    await router.close(context);
   });
 
   it("finishes a task that was waiting in the middle on another pod after the first pod died", async () => {

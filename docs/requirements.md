@@ -57,7 +57,7 @@ docs の文書に書いた要件を一行に一つずつ書き出し、実装し
 | G18 | triage の候補と task の完了は requestId 付きの submit で届き、同じ知らせは一度しか入らない | packages/harness/src/roles/triage.ts、packages/harness/src/mailbox.ts、packages/storage-postgres/src/directory.ts | packages/harness/test/mailbox.pg.ts、packages/storage-postgres/test/directory.pg.ts | 済 |
 | G19 | backlog は PM の会話の document にして history を rewindable にする | packages/harness/src/roles/backlog.ts の BacklogDoc | packages/harness/test/backlog.test.ts | 済 |
 | G20 | session をまたぐ依頼と返事は mailbox と RemoteSettled の signal で返し、待つ間は Pod も sandbox も持たない | packages/harness/src/remote.ts、packages/harness/src/mailbox.ts | packages/harness/test/worker.pg.ts | 済 |
-| G21 | task を止めれば、配下の会話と sandbox がまとめて止まる | packages/harness/src/remote.ts の abortOwnedSessions、packages/harness/src/worker.ts | packages/harness/test/worker.pg.ts | 済 |
+| G21 | task を止めれば、配下の会話と sandbox がまとめて止まる | packages/harness/src/remote.ts の abortOwnedSessions、packages/harness/src/worker.ts、packages/harness/src/roles/builder.ts | packages/harness/test/worker.pg.ts | 済 |
 | L1 | Inner Loop は PM の spec から planner、builder、judge、merge までを流す | packages/harness/src/roles/inner-loop.ts | e2e/inner-loop.e2e.ts | 済 |
 | L2 | judge は講評だけを返し、scenario の文面は builder に渡さない | packages/harness/src/roles/judge.ts の scrub | packages/harness/test/inner-loop.test.ts | 済 |
 | L3 | Outer Loop は planner と builder の prompt、skill、tool の設定をデータとして書き換え、registry を差し替えて再起動せずに反映する | packages/harness/src/roles/outer.ts、packages/storage-postgres/src/configs.ts | packages/harness/test/outer.test.ts、packages/storage-postgres/test/configs.pg.ts | 済 |
