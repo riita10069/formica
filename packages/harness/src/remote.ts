@@ -10,6 +10,7 @@ import {
 } from "@earendil-works/pi-durable";
 import type { MailboxMessage, Role, SessionDirectory } from "@formica/core";
 import { RequestDoc, ResultDoc } from "./docs.ts";
+import { withRetries } from "./phases.ts";
 import { RemoteSettled } from "./signals.ts";
 
 export interface RemoteReplyInput {
@@ -70,7 +71,7 @@ export async function replyToRemote(
 export function createRemoteReplyTask(services: SessionServices) {
   const reply = (input: RemoteReplyInput, taskId: number, value: RemoteReply) =>
     replyToRemote(services, input.replyTo, taskId, value);
-  return defineTask<RemoteReplyInput, ReplyState, null>({
+  return withRetries(defineTask<RemoteReplyInput, ReplyState, null>({
     name: "formica.remote-reply",
     version: 1,
     initial: () => ({ phase: "submit" }),
@@ -115,6 +116,12 @@ export function createRemoteReplyTask(services: SessionServices) {
     abort: async (task, runtime, context) => {
       await reply(task.input, task.id, { status: "aborted", reason: "aborted" });
       await runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), context);
+    },
+  }), {
+    // 依頼を会話に入れられないまま何度も失敗したら、依頼した task に答えられなかったと返して終える。
+    giveUp: async (task, runtime, error, context) => {
+      await reply(task.input, task.id, { status: "unanswered", reason: `the request failed: ${String(error).slice(0, 500)}` });
+      await runtime.commit(() => ({ status: "terminal", outcome: { status: "completed", result: null } }), context);
     },
   });
 }
