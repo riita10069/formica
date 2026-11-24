@@ -30,7 +30,7 @@ test_leaves_fixed_layer_schema_changes_to_humans if {
 }
 
 test_leaves_permissions_and_evaluation_boundaries_to_humans if {
-	every path in ["terraform/iam.tf", "deploy/jobs/evaluation.yaml", "operator/internal/controller/agent_controller.go", "images/harness/Dockerfile", ".github/CODEOWNERS", "packages/policy/src/cedar.ts", "tools/manifests/render.mjs", "packages/harness/src/roles/publisher.ts", "packages/harness/src/extensions/guard.ts", "packages/harness/src/loops/scorer.ts", "packages/core/src/configs.ts", "packages/core/src/fixed-layer.ts", "packages/harness/src/inbox.ts", "packages/connectors/src/signature.ts", "packages/adapters/src/eventbridge-sqs.ts"] {
+	every path in ["terraform/iam.tf", "deploy/jobs/evaluation.yaml", "operator/internal/controller/agent_controller.go", "images/harness/Dockerfile", ".github/CODEOWNERS", "packages/policy/src/cedar.ts", "tools/manifests/render.mjs", "packages/harness/src/roles/publisher.ts", "packages/harness/src/extensions/guard.ts", "packages/harness/src/loops/scorer.ts", "packages/core/src/configs.ts", "packages/core/src/fixed-layer.ts", "packages/harness/src/inbox.ts", "packages/connectors/src/signature.ts", "packages/connectors/src/github.ts", "packages/harness/src/roles/backlog.ts", "packages/harness/src/catalog.ts", "packages/adapters/src/eventbridge-sqs.ts"] {
 		not meta.allow with input as object.union(good, {"change": {"paths": [path]}})
 	}
 }

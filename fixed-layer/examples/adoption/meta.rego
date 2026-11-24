@@ -57,11 +57,11 @@ protected := [
 	"packages/core/src/fixed-layer.ts",
 	"packages/harness/src/inbox.ts",
 	"packages/harness/src/roles/triage.ts",
-	"packages/connectors/src/signature.ts",
-	"packages/connectors/src/webhook.ts",
-	"packages/connectors/src/lambda.ts",
-	"packages/connectors/src/connector.ts",
 	"packages/adapters/",
+	# イベントの送り手と、ラベルを付けた人を決め、GitHub のトークンを使うコード。
+	"packages/connectors/",
+	"packages/harness/src/roles/backlog.ts",
+	"packages/harness/src/catalog.ts",
 ]
 
 deny contains sprintf("the change touches %v and needs a Code Owner", [path]) if {
