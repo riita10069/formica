@@ -38,6 +38,8 @@ describe("JobEvaluations", () => {
       evaluations.startReplay("meta-1-new", { candidate: { sha: "a".repeat(40), bundleKey: "bundles/meta/a.bundle", base: "b".repeat(40), against: "meta-1-old" }, from: "f", to: "t", budget: 30 }),
     ).rejects.toBeInstanceOf(EvaluationBusy);
     for (const name of started.keys()) states.set(name, "succeeded");
+    // 今の版の結果を読むと、その評価の印が外れる。
+    await evaluations.replayResult("meta-1-old");
     await evaluations.startReplay("meta-1-new", { candidate: { sha: "a".repeat(40), bundleKey: "bundles/meta/a.bundle", base: "b".repeat(40), against: "meta-1-old" }, from: "f", to: "t", budget: 30 });
     const id = await runOf("meta-1-new");
     expect(id).toMatch(/^meta-1-new-[0-9a-f]{8}-[0-9a-f]{8}$/);
@@ -50,6 +52,21 @@ describe("JobEvaluations", () => {
     await expect(evaluations.startBenchmark("outer-9-builder-baseline", { role: "builder" })).rejects.toBeInstanceOf(EvaluationBusy);
     expect(score).toEqual({ image: "registry/formica/fixed/evaluator:v1", serviceAccountName: "formica-evaluation-scorer", args: ["score", "--run", id, "--kind", "replay", "--from", "f", "--to", "t", "--budget", "30", "--adopt", "meta", "--against", await runOf("meta-1-old"), "--bundle", "bundles/meta/a.bundle", "--sha", "a".repeat(40), "--base", "b".repeat(40)],
     });
+  });
+
+  it("keeps a Meta candidate and another evaluation apart even when both check at the same moment", async () => {
+    // Job の一覧には、まだどちらの Job も出ていない。置き場の印だけで、後から来た方が気づく。
+    const fresh = setup();
+    await fresh.objects.put("evaluations/locks/trusted/someone-else.json", JSON.stringify({ at: Date.now(), active: true }));
+    await expect(
+      fresh.evaluations.startReplay("meta-5-new", { candidate: { sha: "a".repeat(40), bundleKey: "bundles/meta/a.bundle", base: "b".repeat(40), against: "meta-5-old" }, from: "f", to: "t", budget: 30 }),
+    ).rejects.toBeInstanceOf(EvaluationBusy);
+    // 候補の印が先にあれば、ほかの評価も始めない。古い印は切れる。
+    const other = setup();
+    await other.objects.put("evaluations/locks/candidate/c.json", JSON.stringify({ at: Date.now(), active: true }));
+    await expect(other.evaluations.startBenchmark("outer-6-builder-baseline", { role: "builder" })).rejects.toBeInstanceOf(EvaluationBusy);
+    await other.objects.put("evaluations/locks/candidate/c.json", JSON.stringify({ at: Date.now() - 7 * 60 * 60 * 1000, active: true }));
+    await other.evaluations.startBenchmark("outer-6-builder-baseline", { role: "builder" });
   });
 
   it("copies the configurations the run compares, so the run never reads the production database", async () => {

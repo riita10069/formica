@@ -95,6 +95,9 @@ export class SnapshotConfigs implements ConfigRegistry {
  * 評価を今は始められないときに投げる。Meta の候補の formica はほかの評価と同じ時には流さない。候補のコードは評価の置き場に
  * 書けるので、同じ時に走るほかの評価の作業ツリーや報告を書き換えられるから。呼び手は眠ってから始め直す。
  */
+/** 評価の印が切れるまでの時間。Job の activeDeadlineSeconds より長くする。 */
+const MARK_TTL_MS = 6 * 60 * 60 * 1000;
+
 export class EvaluationBusy extends Error {}
 
 export interface JobEvaluationsOptions {
@@ -209,15 +212,35 @@ export class JobEvaluations implements Evaluations {
     return text === undefined ? "failed" : { ...(JSON.parse(text) as Omit<MetaDecision, "key">), key };
   }
 
+  /** 評価が走っている印。候補と、それ以外の評価で置き場を分ける。終われば外し、外し損ねても決まった時間で切れる。 */
+  async #mark(run: string, candidate: boolean, active: boolean): Promise<void> {
+    await this.#options.objects.put(`evaluations/locks/${candidate ? "candidate" : "trusted"}/${run}.json`, JSON.stringify({ at: Date.now(), active }));
+  }
+
+  async #marks(candidate: boolean, except: string): Promise<string[]> {
+    const prefix = `evaluations/locks/${candidate ? "candidate" : "trusted"}/`;
+    const out: string[] = [];
+    for (const key of await this.#options.objects.list(prefix)) {
+      if (key === `${prefix}${except}.json`) continue;
+      const mark = JSON.parse(textOf(await this.#options.objects.get(key)) ?? "{}") as { at?: number; active?: boolean };
+      if (mark.active === true && Date.now() - Number(mark.at ?? 0) < MARK_TTL_MS) out.push(key);
+    }
+    return out;
+  }
+
   async #writeConfigs(run: string, snapshot: ConfigSnapshot): Promise<void> {
     await this.#options.objects.put(`evaluations/runs/${run}/configs.json`, JSON.stringify(snapshot));
   }
 
   async #start(id: string, runner: readonly string[], scorer: readonly string[]): Promise<void> {
     const run = await this.#run(id);
-    const active = (await this.#options.jobs.active()).filter((j) => !j.name.startsWith(`formica-${run}-`));
     const candidate = runner[0] === "candidate";
-    if (candidate ? active.length > 0 : active.some((j) => j.candidate)) {
+    // 先に自分の印を置いてから相手の印を見る。Outer と Meta が同じ時に確かめても、どちらかは必ず相手の印に気づく。
+    await this.#mark(run, candidate, true);
+    const others = await this.#marks(!candidate, run);
+    const active = (await this.#options.jobs.active()).filter((j) => !j.name.startsWith(`formica-${run}-`));
+    if (others.length > 0 || (candidate ? active.length > 0 : active.some((j) => j.candidate))) {
+      await this.#mark(run, candidate, false);
       throw new EvaluationBusy(candidate ? "other evaluations are running" : "a Meta candidate is being evaluated");
     }
     // 採点する側が先に評価の schema を作り、流す側はそれを待つ。
@@ -228,8 +251,12 @@ export class JobEvaluations implements Evaluations {
   async #done(id: string): Promise<{ report: RunnerReport; score: Score } | "failed" | undefined> {
     const run = await this.#run(id);
     const states: JobState[] = [await this.#options.jobs.state(JobEvaluations.jobName(run, "run")), await this.#options.jobs.state(JobEvaluations.jobName(run, "score"))];
-    if (states.includes("failed")) return "failed";
     if (states.includes("running")) return undefined;
+    // 終わった評価の印を外す。
+    for (const candidate of [true, false]) {
+      if (textOf(await this.#options.objects.get(`evaluations/locks/${candidate ? "candidate" : "trusted"}/${run}.json`)) !== undefined) await this.#mark(run, candidate, false);
+    }
+    if (states.includes("failed")) return "failed";
     // 消えた Job は、終わったあとに消えたもの。結果の置き場に点と報告があれば終わっていて、無ければ失敗とみなす。
     const report = textOf(await this.#options.objects.get(`evaluations/runs/${run}/report.json`));
     const score = textOf(await this.#options.objects.get(`evaluations/scores/${run}/score.json`));
