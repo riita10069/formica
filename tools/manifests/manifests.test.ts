@@ -61,6 +61,13 @@ describe("the deploy manifests", () => {
     expect(agents.pm!.extensions).toContain("context");
   });
 
+  it("let the mocks read only their own secret, never the publisher's token or the real webhook secrets", () => {
+    for (const doc of all.filter((d) => d.kind === "ExternalSecret" && d.metadata?.namespace === "formica-mocks")) {
+      const keys = ((doc.spec as { data: { remoteRef: { key: string } }[] }).data ?? []).map((d) => d.remoteRef.key);
+      expect(new Set(keys), doc.metadata?.name).toEqual(new Set(["formica/mocks"]));
+    }
+  });
+
   it("give the GitHub token only to the publisher", () => {
     for (const agent of all.filter((d) => d.kind === "Agent")) {
       const spec = agent.spec as { role: string; secretNames?: string[] };
