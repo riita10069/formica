@@ -5,7 +5,7 @@ import { CANDIDATE_KINDS, isStopped, parseRigManifest, textOf, type RigManifest 
 import { createContextExtension } from "../extensions/context.ts";
 import { sendRemote } from "../remote.ts";
 import type { RoleRuntime } from "../worker.ts";
-import { BacklogDoc, dispatchRefusal, leaksScenarios, renderSpec, summarizeSignals, applyBacklogEntry, statusChangeRefusal, SlackDoc, slackPostFacts, type BacklogItem } from "./backlog.ts";
+import { BacklogDoc, CandidateDoc, itemRefs, rememberCandidate, dispatchRefusal, leaksScenarios, renderSpec, summarizeSignals, applyBacklogEntry, statusChangeRefusal, SlackDoc, slackPostFacts, type BacklogItem } from "./backlog.ts";
 import { asSession, openRole, type RoleDeps } from "./common.ts";
 import { createInnerLoopTask } from "./inner-loop.ts";
 import { nextHour, nextWeekday } from "./schedule.ts";
@@ -83,11 +83,10 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
           title: str({ minLength: 1 }),
           summary: str(),
           repo: opt(str()),
-          issue: opt(int()),
-          threadChannel: opt(str()),
-          threadTs: opt(str()),
         }),
         execute: async (args, api, ctx) => {
+          // Issue とスレッドは、triage の候補として届いたものだけを使う。モデルは鍵で候補を指すだけ。
+          const refs = itemRefs((await api.snapshot(CandidateDoc, ctx))?.refs[args.key], args.repo);
           const result = await update(api, ctx, (items) => {
             if (items.some((i) => i.key === args.key)) return `${args.key} is already in the backlog.`;
             items.push({
@@ -99,9 +98,7 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
               touches: [],
               dependsOn: [],
               attempts: 0,
-              ...(args.repo === undefined ? {} : { repo: args.repo }),
-              ...(args.issue === undefined ? {} : { issue: args.issue }),
-              ...(args.threadChannel !== undefined && args.threadTs !== undefined ? { thread: { channel: args.threadChannel, ts: args.threadTs } } : {}),
+              ...refs,
             });
             return `Added ${args.key}.`;
           });
@@ -303,6 +300,7 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
         // 閉じられた PR と revert、harness の改善の知らせは、モデルに任せず backlog に反映する。
         // 直す対象は製品ではなくファクトリーなので、閉じた PR の Issue は harness が良くなるまで待たせ、良くなったら最初から実装し直す。
         onEntry: async (tx, conversationId, entry) => {
+          rememberCandidate((await tx.doc(CandidateDoc)).refs, entry);
           applyBacklogEntry((await tx.doc(BacklogDoc, conversationId as never)).items, entry);
         },
       });

@@ -87,7 +87,7 @@ function script(role: string, prompt: string, done: number): Step {
       if (!prompt.startsWith("New feature candidate")) return say("Noted.");
       const key = /candidate (\S+):/.exec(prompt)?.[1] ?? "unknown";
       const steps = [
-        call("backlog_add", { key, kind: "feature", title: "Add product search", summary: "Search products by part of their name", repo: "acme/shop", issue: 1 }),
+        call("backlog_add", { key, kind: "feature", title: "Add product search", summary: "Search products by part of their name", repo: "acme/shop" }),
         call("write_spec", {
           key,
           repo: "acme/shop",

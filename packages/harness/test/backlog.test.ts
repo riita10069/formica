@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { dispatchRefusal, leaksScenarios, renderSpec, summarizeSignals, type BacklogItem } from "../src/roles/backlog.ts";
 import { buildCandidate, candidateKey, mentionedByTrusted } from "../src/roles/triage.ts";
+import { itemRefs, rememberCandidate, type CandidateRefs } from "../src/roles/backlog.ts";
 import { nextHour, nextWeekday } from "../src/roles/schedule.ts";
 
 const item = (key: string, extra: Partial<BacklogItem> = {}): BacklogItem => ({
@@ -147,5 +148,17 @@ describe("mentionedByTrusted", () => {
     expect(mentionedByTrusted(event("slack.app_mention", "U0ALICE"), trusted)).toBe(true);
     expect(mentionedByTrusted(event("slack.message", "U0ALICE"), trusted)).toBe(false);
     expect(mentionedByTrusted(event("slack.app_mention", "U0MALLORY"), trusted)).toBe(false);
+  });
+});
+
+describe("item references", () => {
+  it("come from the candidate triage sent, never from the PM's arguments", () => {
+    const refs: Record<string, CandidateRefs> = {};
+    rememberCandidate(refs, { kind: "formica.candidate", data: { key: "acme/shop#7", repo: "acme/shop", issue: 7, thread: { channel: "C", ts: "1.0" } } });
+    // 同じ鍵の後の候補は、覚えた参照を置き換えない。
+    rememberCandidate(refs, { kind: "formica.candidate", data: { key: "acme/shop#7", repo: "acme/other", issue: 9 } });
+    expect(itemRefs(refs["acme/shop#7"], "acme/other")).toEqual({ repo: "acme/shop", issue: 7, thread: { channel: "C", ts: "1.0" } });
+    // 候補の無い vision の項目は、リポジトリだけを持つ。
+    expect(itemRefs(refs["search"], "acme/shop")).toEqual({ repo: "acme/shop" });
   });
 });

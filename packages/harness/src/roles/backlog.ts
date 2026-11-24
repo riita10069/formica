@@ -178,6 +178,40 @@ export function statusChangeRefusal(item: BacklogItem, status: BacklogStatus): s
   return undefined;
 }
 
+/** triage が送った候補の参照。PM が項目を積むとき、Issue とスレッドはモデルの引数ではなくここから取る。 */
+export type CandidateRefs = { repo?: string; issue?: number; thread?: { channel: string; ts: string } };
+
+export const CandidateDoc = defineDoc<{ refs: Record<string, CandidateRefs> }>({
+  kind: "formica.pm-candidates",
+  version: 1,
+  scope: "session",
+  initial: () => ({ refs: {} }),
+  checkpointWhen: (_v, _o, info) => info.deltasSinceBase >= 32,
+});
+
+/** 届いた候補の参照を覚える。同じ鍵の候補がまた来たら、新しい参照で置き換えずに、無い参照だけを足す。 */
+export function rememberCandidate(refs: Record<string, CandidateRefs>, entry: { readonly kind: string; readonly data?: unknown }): void {
+  if (entry.kind !== "formica.candidate") return;
+  const data = entry.data as { key?: string } & CandidateRefs;
+  if (typeof data.key !== "string") return;
+  const known = refs[data.key] ?? {};
+  refs[data.key] = {
+    ...(data.repo === undefined ? {} : { repo: data.repo }),
+    ...(data.issue === undefined ? {} : { issue: data.issue }),
+    ...(data.thread === undefined ? {} : { thread: { channel: data.thread.channel, ts: data.thread.ts } }),
+    ...known,
+  };
+}
+
+/**
+ * 項目の参照を決める。Issue とスレッドは、publisher がそこへ書き込み、PM がそこで発言してよい理由になるので、triage が
+ * 信頼する送り手のイベントから作った候補のものだけを使う。候補の無い、vision から選んだ項目は、リポジトリだけを持てる。
+ */
+export function itemRefs(candidate: CandidateRefs | undefined, repo: string | undefined): CandidateRefs {
+  if (candidate !== undefined) return { ...candidate, ...(candidate.repo === undefined && repo !== undefined ? { repo } : {}) };
+  return repo === undefined ? {} : { repo };
+}
+
 /** formica が Slack で関わったスレッドと、最後に進捗を書いた時刻。投稿の可否をモデルの申告ではなく記録から決める。 */
 export const SlackDoc = defineDoc<{ threads: string[]; lastProgressAt: number }>({
   kind: "formica.pm-slack",
