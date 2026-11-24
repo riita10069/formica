@@ -5,6 +5,7 @@ import type { GitHubClient, SlackClient } from "@formica/connectors";
 import type { Bus, ConfigRegistry, FixedLayerRules, ObjectStore, Role } from "@formica/core";
 import type { TrustPolicy } from "@formica/policy";
 import { SandboxRouter, type SandboxProvider } from "@formica/sandbox";
+import { isStopped } from "@formica/core";
 import {
   migrate,
   PostgresConfigRegistry,
@@ -212,6 +213,9 @@ export async function startFormica(options: FormicaOptions): Promise<Formica> {
         schema: options.schema,
         role: await runtimeFor(role, deps, options.lsp, options.loops === undefined ? undefined : { ...options.loops, innerResults, innerSession }),
         holder: `${options.holder}/${role}`,
+        // builder の役割のコードは Meta が自動で merge できるので、guard を入れるかどうかもそのコードが決める。停止スイッチは
+        // 役割の外の worker でも確かめ、入っていれば builder の session を開かず、走っている run も手放して止める。
+        ...(role === "builder" ? { halted: () => (isStopped(options.rules(), "inner") ? "the Inner Loop was stopped by the fixed layer" : undefined) } : {}),
         ...(options.pollMs === undefined ? {} : { pollMs: options.pollMs }),
         ...(options.idleGraceMs === undefined ? {} : { idleGraceMs: options.idleGraceMs }),
         ...(options.leaseTtlMs === undefined ? {} : { leaseTtlMs: options.leaseTtlMs }),

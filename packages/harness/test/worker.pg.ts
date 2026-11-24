@@ -244,6 +244,26 @@ describe("Worker", () => {
     await planner.stop();
   });
 
+  it("lets go of its sessions and opens none while the fixed layer's switch halts the role, whatever the role's code does", async () => {
+    const sessionId = `planner-${randomUUID()}`;
+    let halted: string | undefined;
+    const worker = new Worker({ pool, schema, role: plannerRole, holder: "halt-pod", idleGraceMs: 60_000, halted: () => halted });
+    await worker.directory.create({ sessionId, role: "planner" });
+    await worker.tick(context);
+    expect(worker.openSessions).toContain(sessionId);
+    halted = "stopped";
+    await worker.tick(context);
+    expect(worker.openSessions).toEqual([]);
+    // 止めている間は、仕事が届いても開かない。
+    await worker.directory.send(`wake-${sessionId}`, sessionId, { kind: "signal", taskId: 1, signal: "formica.no-such-signal", key: "k", value: null });
+    await worker.tick(context);
+    expect(worker.openSessions).toEqual([]);
+    halted = undefined;
+    await worker.tick(context);
+    expect(worker.openSessions).toContain(sessionId);
+    await worker.stop();
+  });
+
   it("keeps renewing the leases of open sessions while claiming new ones fails", async () => {
     const sessionId = `planner-${randomUUID()}`;
     const first = new Worker({ pool, schema, role: plannerRole, holder: "busy-pod", leaseTtlMs: 300, idleGraceMs: 60_000 });

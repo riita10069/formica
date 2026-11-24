@@ -58,6 +58,11 @@ export interface WorkerOptions {
   readonly idleGraceMs?: number;
   readonly now?: () => number;
   readonly log?: (message: string, fields?: Record<string, unknown>) => void;
+  /**
+   * 固定層の停止スイッチで、この役割の session を開かず、開いている session も手放す理由。役割のコードが guard を
+   * 入れなくても止まるよう、役割の外のここで確かめる。
+   */
+  readonly halted?: () => string | undefined;
 }
 
 interface OpenEntry {
@@ -163,6 +168,14 @@ export class Worker {
   /** 一回の巡回。テストからも呼ぶ。 */
   async tick(context: Context): Promise<void> {
     if (this.#stopped) return;
+    const halted = this.#options.halted?.();
+    if (halted !== undefined) {
+      for (const entry of [...this.#open.values()]) {
+        this.#log("session halted", { sessionId: entry.sessionId, reason: halted });
+        await this.#drop(entry, true, context);
+      }
+      return;
+    }
     // 新しい session を取る前に、開いている session の lease を更新する。取る側の問い合わせや session を開く処理が投げたり
     // 遅れたりしても、開いている session の lease は切らさない。切れると、別の Pod が同じ task を開き、ここで進めている
     // phase の外への副作用と重なる。

@@ -46,6 +46,14 @@ describe("the rules that keep the fixed layer for humans", () => {
     expect([...reached].filter((f) => automatic.has(f))).toEqual([]);
   });
 
+  it("checks the stop switch for the builder outside the code Meta may merge", () => {
+    // builder.ts は guard を入れるかどうかも決められるので、止める確かめは自動で merge できない runtime と worker に置く。
+    const automatic = read("fixed-layer/examples/adoption/meta.rego");
+    expect(automatic).not.toMatch(/runtime\.ts|worker\.ts/);
+    expect(read("packages/harness/src/runtime.ts")).toMatch(/role === "builder" \? \{ halted: \(\) => \(isStopped\(options\.rules\(\), "inner"\)/);
+    expect(read("packages/harness/src/worker.ts")).toContain("this.#options.halted?.()");
+  });
+
   it("requires code owner review on the default branch and lets nobody bypass it", () => {
     const ruleset = JSON.parse(read(".github/rulesets/main.json")) as {
       enforcement: string;
