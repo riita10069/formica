@@ -1,0 +1,30 @@
+package formica.adoption.meta_test
+
+import data.formica.adoption.meta
+import rego.v1
+
+good := {
+	"old": {"satisfaction": 0.6, "cost": 40, "budget": 50, "events": 120},
+	"new": {"satisfaction": 0.7, "cost": 45, "budget": 50, "events": 120},
+	"change": {"paths": ["packages/harness/src/roles/builder.ts"]},
+}
+
+test_adopts_more_satisfaction_on_the_same_budget if {
+	meta.allow with input as good
+}
+
+test_rejects_equal_satisfaction if {
+	not meta.allow with input as object.union(good, {"new": {"satisfaction": 0.6, "cost": 45, "budget": 50, "events": 120}})
+}
+
+test_rejects_different_budgets if {
+	not meta.allow with input as object.union(good, {"new": {"satisfaction": 0.9, "cost": 45, "budget": 80, "events": 120}})
+}
+
+test_rejects_over_budget if {
+	not meta.allow with input as object.union(good, {"new": {"satisfaction": 0.9, "cost": 55, "budget": 50, "events": 120}})
+}
+
+test_leaves_fixed_layer_schema_changes_to_humans if {
+	not meta.allow with input as object.union(good, {"change": {"paths": ["fixed-layer/schema/formica.cedarschema"]}})
+}
