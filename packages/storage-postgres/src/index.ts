@@ -3,6 +3,7 @@ export { migrate, MIGRATIONS } from "./migrations.ts";
 export { MAILBOX_CHANNEL, PostgresSessionDirectory } from "./directory.ts";
 export { PostgresMemoryStore } from "./memories.ts";
 export { PostgresEventStore } from "./stores.ts";
+export { PostgresConfigRegistry } from "./configs.ts";
 export { createPool, type PoolOptions } from "./pool.ts";
 export { PostgresStorage, StorageReadOnly, type PostgresStorageOptions } from "./storage.ts";
 export { tablesOf, type Tables } from "./tables.ts";

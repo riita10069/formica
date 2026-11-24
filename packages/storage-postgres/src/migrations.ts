@@ -158,6 +158,23 @@ export const MIGRATIONS: readonly { readonly version: number; readonly statement
       )`,
     ],
   },
+  {
+    // Outer Loop が書き換える planner と builder の prompt、skill、tool の設定。データなので版で持ち、戻すときは前の版に切り替える。
+    version: 5,
+    statements: [
+      `CREATE TABLE config_versions (
+        role text NOT NULL,
+        version integer NOT NULL,
+        data text NOT NULL,
+        author text NOT NULL,
+        reason text NOT NULL,
+        active boolean NOT NULL DEFAULT false,
+        created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+        PRIMARY KEY (role, version)
+      )`,
+      `CREATE UNIQUE INDEX config_versions_one_active ON config_versions (role) WHERE active`,
+    ],
+  },
 ];
 
 /** 何台の Pod が同時に起動しても migration が一度だけ流れるよう、transaction の advisory lock で順に並べる。 */
