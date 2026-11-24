@@ -80,6 +80,10 @@ describe("jobManifest", () => {
     expect(pod.containers[0]!.envFrom).toEqual([{ configMapRef: { name: "formica-evaluation" } }]);
     expect(pod.volumes!.map((v) => Object.keys(v).filter((k) => k !== "name")[0])).toEqual(["configMap", "secret", "emptyDir"]);
     expect(pod.containers[0]!.securityContext).toMatchObject({ readOnlyRootFilesystem: true, allowPrivilegeEscalation: false });
+    expect(pod.volumes![1]!.secret!.secretName).toBe("formica-database");
+    // Meta の候補は、候補だけのデータベースの利用者でつなぐ。
+    const candidate = jobManifest("formica-x-run", { image: "i", args: ["candidate", "--bundle", "b", "--sha", "s", "--", "replay"], serviceAccountName: "formica-evaluation-runner" }).spec!.template.spec!;
+    expect(candidate.volumes![1]!.secret!.secretName).toBe("formica-database-candidate");
   });
 });
 

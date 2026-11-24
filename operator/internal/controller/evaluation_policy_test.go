@@ -176,4 +176,20 @@ func TestEvaluationJobsKeepTheirFixedShape(t *testing.T) {
 	if err := c.Create(ctx, runner); err != nil {
 		t.Errorf("the runner on the harness image must be allowed: %v", err)
 	}
+	// Meta の候補は候補だけの利用者でつなぎ、ほかの Job はその利用者を使えない。
+	candidate := evaluationJob(t, "candidate")
+	candidate.Spec.Template.Spec.ServiceAccountName = "formica-evaluation-runner"
+	candidate.Spec.Template.Spec.Containers[0].Image = harnessRepository + ":0123456789abcdef0123456789abcdef01234567"
+	candidate.Spec.Template.Spec.Containers[0].Args = []string{"candidate", "--bundle", "bundles/meta/a.bundle", "--sha", strings.Repeat("a", 40), "--", "replay", "--run", "x"}
+	if err := c.Create(ctx, candidate.DeepCopy()); err == nil || !strings.Contains(err.Error(), "candidate database user") {
+		t.Errorf("a candidate on the evaluation database user must be refused: %v", err)
+	}
+	for i := range candidate.Spec.Template.Spec.Volumes {
+		if candidate.Spec.Template.Spec.Volumes[i].Secret != nil {
+			candidate.Spec.Template.Spec.Volumes[i].Secret.SecretName = "formica-database-candidate" //nolint:gosec // Secret の名前で、秘密そのものではない
+		}
+	}
+	if err := c.Create(ctx, candidate); err != nil {
+		t.Errorf("a candidate on the candidate database user must be allowed: %v", err)
+	}
 }

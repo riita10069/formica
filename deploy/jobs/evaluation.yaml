@@ -66,6 +66,20 @@ spec:
     - secretKey: database-url
       remoteRef: { key: formica/database-evaluation, property: url }
 ---
+# Meta の候補を流す Job の接続。formica_candidate は、採点する Job が許したその一回の schema にしか触れない。
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: formica-database-candidate
+  namespace: formica-evaluation
+spec:
+  refreshInterval: 1h
+  secretStoreRef: { kind: ClusterSecretStore, name: formica }
+  target: { name: formica-database-candidate }
+  data:
+    - secretKey: database-url
+      remoteRef: { key: formica/database-candidate, property: url }
+---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -117,8 +131,14 @@ spec:
       message: the scorer runs the fixed evaluator image and the runner runs the harness image
     - expression: "!has(variables.pod.containers[0].env) && has(variables.pod.containers[0].envFrom) && variables.pod.containers[0].envFrom.all(e, has(e.configMapRef) && e.configMapRef.name == 'formica-evaluation')"
       message: evaluation jobs take their settings from the formica-evaluation ConfigMap only
-    - expression: "!has(variables.pod.volumes) || variables.pod.volumes.all(v, has(v.emptyDir) || (has(v.configMap) && v.configMap.name == 'formica-evaluation') || (has(v.secret) && v.secret.secretName == 'formica-database'))"
+    - expression: "!has(variables.pod.volumes) || variables.pod.volumes.all(v, has(v.emptyDir) || (has(v.configMap) && v.configMap.name == 'formica-evaluation') || (has(v.secret) && v.secret.secretName in ['formica-database', 'formica-database-candidate']))"
       message: evaluation jobs mount the evaluation ConfigMap, the database Secret and scratch space only
+    # Meta の候補を流す Job は、候補だけの利用者でつなぐ。ほかの Job は候補の利用者を使わない。
+    - expression: >-
+        variables.pod.volumes.filter(v, has(v.secret)).all(v,
+        (v.secret.secretName == 'formica-database-candidate') ==
+        (!variables.scorer && has(variables.pod.containers[0].args) && variables.pod.containers[0].args.size() > 0 && variables.pod.containers[0].args[0] == 'candidate'))
+      message: the Meta candidate connects as the candidate database user, and only it does
     - expression: "(!has(variables.pod.hostNetwork) || !variables.pod.hostNetwork) && (!has(variables.pod.hostPID) || !variables.pod.hostPID) && (!has(variables.pod.hostIPC) || !variables.pod.hostIPC)"
       message: evaluation jobs never share the host's network or processes
     - expression: "!has(variables.pod.containers[0].command)"

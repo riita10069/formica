@@ -23,6 +23,8 @@ export interface JobSpec {
 /** 評価の Job の設定の ConfigMap と、データベースの接続の Secret。評価の namespace に置く。 */
 export const EVALUATION_CONFIG_MAP = "formica-evaluation";
 export const EVALUATION_DATABASE_SECRET = "formica-database";
+/** Meta の候補を流す Job の接続。採点する Job が許したその一回の schema にしか触れない利用者。 */
+export const CANDIDATE_DATABASE_SECRET = "formica-database-candidate";
 
 /**
  * batch/v1 の Job を作る。Job の Pod は役割と同じく Pod Identity で Bedrock を呼び、結果はオブジェクトストアに書く。
@@ -61,7 +63,7 @@ export function jobManifest(name: string, spec: JobSpec): k8s.V1Job {
           ],
           volumes: [
             { name: "config", configMap: { name: EVALUATION_CONFIG_MAP, items: [{ key: "agent.json", path: "agent.json" }] } },
-            { name: "secrets", secret: { secretName: EVALUATION_DATABASE_SECRET, defaultMode: 0o400 } },
+            { name: "secrets", secret: { secretName: spec.args[0] === "candidate" ? CANDIDATE_DATABASE_SECRET : EVALUATION_DATABASE_SECRET, defaultMode: 0o400 } },
             { name: "tmp", emptyDir: {} },
           ],
         },

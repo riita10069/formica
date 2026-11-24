@@ -3,7 +3,8 @@ locals {
   secrets = {
     database            = "PostgreSQL の formica_app の接続 URL。property url に置く。本番の役割が使う。"
     database-evaluation = "PostgreSQL の formica_evaluation の接続 URL。property url に置く。評価の Job が使い、本番の schema には触れない。"
-    database-roles      = "deploy/database の Job が二つの利用者に設定するパスワード。property app-password と evaluation-password に置く。"
+    database-candidate  = "PostgreSQL の formica_candidate の接続 URL。property url に置く。Meta の候補を流す Job だけが使う。"
+    database-roles      = "deploy/database の Job が三つの利用者に設定するパスワード。property app-password、evaluation-password、candidate-password に置く。"
     github              = "formica の GitHub App のトークン。property token に置く。publisher にだけつながる。"
     slack               = "Slack の bot token と app-level token。property bot-token と app-token に置く。"
     webhooks            = "GitHub の webhook の秘密と Sentry の client secret。property github と sentry に置く。"
