@@ -28,3 +28,9 @@ test_rejects_over_budget if {
 test_leaves_fixed_layer_schema_changes_to_humans if {
 	not meta.allow with input as object.union(good, {"change": {"paths": ["fixed-layer/schema/formica.cedarschema"]}})
 }
+
+test_leaves_permissions_and_evaluation_boundaries_to_humans if {
+	every path in ["terraform/iam.tf", "deploy/jobs/evaluation.yaml", "operator/internal/controller/agent_controller.go", "images/harness/Dockerfile", ".github/CODEOWNERS", "packages/policy/src/cedar.ts", "tools/manifests/render.mjs"] {
+		not meta.allow with input as object.union(good, {"change": {"paths": [path]}})
+	}
+}

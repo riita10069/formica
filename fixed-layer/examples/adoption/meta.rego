@@ -26,10 +26,24 @@ deny contains "the replay covered no events" if {
 	input.new.events == 0
 }
 
-# 固定層の schema に触る変更は、Code Owner の人間のレビューを待つ。自動では merge しない。
-deny contains "the change touches the fixed layer schema and needs a Code Owner" if {
+# 固定層と、権限と、評価の境界を決めるところに触る変更は、Code Owner の人間のレビューを待つ。自動では merge しない。
+# IAM、RBAC、admission の policy、Agent の定義、イメージ、信頼ポリシーを評価するコードを Meta が自分で変えられると、
+# 固定層を IAM で守るという境界を自分で外せてしまう。
+protected := [
+	"fixed-layer/",
+	"terraform/",
+	"deploy/",
+	"operator/",
+	"images/",
+	".github/",
+	"packages/policy/",
+	"tools/manifests/",
+]
+
+deny contains sprintf("the change touches %v and needs a Code Owner", [path]) if {
 	some path in input.change.paths
-	startswith(path, "fixed-layer/schema/")
+	some prefix in protected
+	startswith(path, prefix)
 }
 
 decision := {"allow": allow, "reasons": deny}
