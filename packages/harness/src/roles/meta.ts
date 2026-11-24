@@ -12,6 +12,7 @@ import { EvaluationBusy, type Evaluations } from "../loops/evaluation.ts";
 import { readRemote, sendRemote } from "../remote.ts";
 import { ProvisionExtension } from "../sandbox-env.ts";
 import { RemoteSettled } from "../signals.ts";
+import { withRetries } from "../phases.ts";
 import type { RoleRuntime } from "../worker.ts";
 import { asSession, openRole, type RoleDeps } from "./common.ts";
 import type { InnerResult } from "./outer.ts";
@@ -106,7 +107,7 @@ export function metaRole(deps: MetaDeps): RoleRuntime {
         },
       });
 
-      const Weekly = defineTask<null, WeeklyState, null>({
+      const Weekly = withRetries(defineTask<null, WeeklyState, null>({
         name: "formica.meta-weekly",
         version: 1,
         initial: () => ({ phase: "wait" }),
@@ -252,6 +253,10 @@ export function metaRole(deps: MetaDeps): RoleRuntime {
           },
         },
         abort: (_task, runtime, ctx) => runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), ctx),
+      }), {
+        // 毎日や毎週の task が投げても、その回だけを諦めて次の回を待つ。faulted で終わると、次の回が二度と来ない。
+        giveUp: (_task, runtime, _error, ctx) => runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), ctx),
+        ...(deps.log === undefined ? {} : { log: deps.log }),
       });
 
       const opened = await openRole(

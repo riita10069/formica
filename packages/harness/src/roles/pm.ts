@@ -4,6 +4,7 @@ import { arr, int, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import { CANDIDATE_KINDS, isStopped, parseRigManifest, textOf, type RigManifest } from "@formica/core";
 import { createContextExtension } from "../extensions/context.ts";
 import { sendRemote } from "../remote.ts";
+import { withRetries } from "../phases.ts";
 import type { RoleRuntime } from "../worker.ts";
 import { BacklogDoc, CandidateDoc, itemRefs, rememberCandidate, repoChangeRefusal, dispatchRefusal, leaksScenarios, renderSpec, summarizeSignals, applyBacklogEntry, statusChangeRefusal, SlackDoc, slackPostFacts, type BacklogItem } from "./backlog.ts";
 import { asSession, openRole, type RoleDeps } from "./common.ts";
@@ -35,7 +36,7 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
     async open(session, context: Context) {
       const fixed = deps.fixed;
       const innerLoop = createInnerLoopTask(deps, session.services);
-      const Wake = defineTask<Wakeup, WakeState, null>({
+      const Wake = withRetries(defineTask<Wakeup, WakeState, null>({
         name: "formica.pm-wakeup",
         version: 1,
         initial: () => ({ phase: "wait" }),
@@ -63,6 +64,10 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
           },
         },
         abort: (_task, runtime, ctx) => runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), ctx),
+      }), {
+        // 毎日や毎週の task が投げても、その回だけを諦めて次の回を待つ。faulted で終わると、次の回が二度と来ない。
+        giveUp: (_task, runtime, _error, ctx) => runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), ctx),
+        ...(deps.log === undefined ? {} : { log: deps.log }),
       });
 
       const rigFor = async (repo: string): Promise<RigManifest> => {

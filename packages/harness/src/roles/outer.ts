@@ -9,6 +9,7 @@ import { EvaluationBusy, type Evaluations } from "../loops/evaluation.ts";
 import { sendRemote } from "../remote.ts";
 import { RemoteSettled } from "../signals.ts";
 import { conversationCost } from "../usage.ts";
+import { withRetries } from "../phases.ts";
 import type { RoleRuntime } from "../worker.ts";
 import { asSession, openRole, type RoleDeps } from "./common.ts";
 import { DEFAULT_CONFIGS } from "./prompts.ts";
@@ -147,7 +148,7 @@ export function outerRole(deps: OuterDeps): RoleRuntime {
         },
       });
 
-      const Daily = defineTask<null, DailyState, null>({
+      const Daily = withRetries(defineTask<null, DailyState, null>({
         name: "formica.outer-daily",
         version: 1,
         initial: () => ({ phase: "wait" }),
@@ -263,6 +264,10 @@ export function outerRole(deps: OuterDeps): RoleRuntime {
           },
         },
         abort: (_task, runtime, ctx) => runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), ctx),
+      }), {
+        // 毎日や毎週の task が投げても、その回だけを諦めて次の回を待つ。faulted で終わると、次の回が二度と来ない。
+        giveUp: (_task, runtime, _error, ctx) => runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), ctx),
+        ...(deps.log === undefined ? {} : { log: deps.log }),
       });
 
       const finish = async (runtime: Parameters<(typeof Daily.definition.phases)["wait"]>[1], at: number, ctx: Context) => {
