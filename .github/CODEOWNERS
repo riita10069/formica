@@ -1,0 +1,5 @@
+# 固定層の schema は人間だけが書き換える。ここに触る PR だけが Code Owner のレビューを待ち、
+# それ以外の PR は Meta の改善役が自動で merge できる。formica の GitHub App は owner に入れない。
+/fixed-layer/schema/ @riita10069
+/.github/CODEOWNERS @riita10069
+/.github/rulesets/ @riita10069
