@@ -1,4 +1,4 @@
-export { MailboxDoc, MemoryDoc, ResultDoc, SandboxDoc, WorktreeDoc } from "./docs.ts";
+export { MailboxDoc, ResultDoc, SandboxDoc, WorktreeDoc } from "./docs.ts";
 export { deliverMailbox, type MailboxHandlers } from "./mailbox.ts";
 export {
   abortOwnedSessions,

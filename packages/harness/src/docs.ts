@@ -1,4 +1,4 @@
-import { defineDoc, defineDocFamily } from "@earendil-works/pi-durable";
+import { defineDoc } from "@earendil-works/pi-durable";
 import type { JsonValue } from "@earendil-works/chord/json";
 
 const never = () => false;
@@ -46,14 +46,4 @@ export const ResultDoc = defineDoc<{ value: Record<string, JsonValue> }>({
   fork: "initial",
   initial: () => ({ value: {} }),
   checkpointWhen: never,
-});
-
-/** リポジトリごとに学んだこと。次の run で呼び出す。Aurora の document に置く。 */
-export const MemoryDoc = defineDocFamily<{ notes: { text: string; at: number }[] }, string>({
-  kind: "formica.memory",
-  version: 1,
-  scope: "session",
-  family: true,
-  initial: () => ({ notes: [] }),
-  checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 32,
 });
