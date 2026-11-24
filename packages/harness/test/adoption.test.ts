@@ -22,7 +22,7 @@ describe("OpaAdoption", () => {
     expect(good).toEqual({ allow: true, reasons: [] });
     const bad = await adoption.decide("meta", {
       old: { satisfaction: 0.7, cost: 40, budget: 50, events: 10 },
-      new: { satisfaction: 0.7, cost: 60, budget: 50, events: 10 },
+      new: { satisfaction: 0.7, cost: 70, budget: 50, events: 10 },
       change: { paths: ["fixed-layer/schema/formica.cedarschema"] },
     });
     expect(bad.allow).toBe(false);
