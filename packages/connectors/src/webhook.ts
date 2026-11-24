@@ -1,9 +1,13 @@
+import { createHash } from "node:crypto";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { SecretSource } from "@formica/core";
 import type { Connector } from "./connector.ts";
 import { normalizeGitHub } from "./github.ts";
 import { normalizeSentry, sentryBody } from "./sentry.ts";
 import { verifyGitHubSignature, verifySentrySignature } from "./signature.ts";
+
+/** 署名を確かめた本文の hash。header に頼らずに、同じ配送を一つに数える。 */
+const bodyDigest = (body: string): string => createHash("sha256").update(body).digest("hex").slice(0, 32);
 
 export interface WebhookRequest {
   readonly path: string;
@@ -51,10 +55,11 @@ export async function handleWebhook(
       return { status: 401, body: "invalid signature" };
     }
     const name = request.headers["x-github-event"] ?? "";
-    const delivery = request.headers["x-github-delivery"];
-    if (delivery === undefined) return { status: 400, body: "missing delivery id" };
+    if (request.headers["x-github-delivery"] === undefined) return { status: 400, body: "missing delivery id" };
     const payload = JSON.parse(request.body) as Record<string, unknown>;
-    const event = normalizeGitHub(name, delivery, payload, now);
+    // 配送の id の header は署名の外にある。署名済みの本文を header だけ替えて送り直されても一つに数え、見出しにも外の文字を
+    // 載せないよう、イベントの id は署名した本文の hash から作る。
+    const event = normalizeGitHub(name, bodyDigest(request.body), payload, now);
     if (event === undefined) return { status: 202, body: "ignored" };
     const actor = event.actor.kind === "person" ? event.actor.github : event.actor.kind === "system" ? event.actor.login : undefined;
     return { status: 202, body: await deps.connector.ingest(event, githubBody(payload, actor)) };
@@ -65,7 +70,8 @@ export async function handleWebhook(
       return { status: 401, body: "invalid signature" };
     }
     const payload = JSON.parse(request.body) as Record<string, unknown>;
-    const event = normalizeSentry(request.headers["sentry-hook-resource"] ?? "", payload, now, request.headers["request-id"] ?? request.headers["sentry-hook-timestamp"] ?? "");
+    // Request-ID と resource の header は署名の外にある。id は署名した本文の hash から作り、resource は知っている値だけを受ける。
+    const event = normalizeSentry(request.headers["sentry-hook-resource"] ?? "", payload, now, bodyDigest(request.body));
     if (event === undefined) return { status: 202, body: "ignored" };
     return { status: 202, body: await deps.connector.ingest(event, sentryBody(payload)) };
   }
