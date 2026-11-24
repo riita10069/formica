@@ -114,9 +114,19 @@ export async function loadScenarios(holdout: ObjectStore, prefix: string): Promi
   return { scenarios, steps };
 }
 
-interface Verdict {
+export interface Verdict {
   satisfied: boolean;
   reason: string;
+  /** step definition で観察して決まった結果。モデルの判断では覆せない。 */
+  observed?: boolean;
+}
+
+/**
+ * モデルが scenario の判定を書いてよいか。probe の出力は builder が作った製品の出力なので、そこに仕込まれた文章で
+ * judge を誘導できる。step definition で観察して決まった結果は覆させず、モデルが決めるのは決まっていない scenario だけにする。
+ */
+export function verdictRefusal(verdicts: Readonly<Record<string, Verdict>>, scenario: string): string | undefined {
+  return verdicts[scenario]?.observed === true ? `${scenario} was decided by its step definitions and cannot be changed.` : undefined;
 }
 
 /**
@@ -200,8 +210,8 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
           const outcomes = await runDefinedSteps(api.env, rig, scenarios, steps, ctx);
           const decided: Record<string, Verdict> = {};
           for (const outcome of outcomes) {
-            if (outcome.result === "failed") decided[outcome.scenario] = { satisfied: false, reason: outcome.reason };
-            else if (outcome.result === "passed") decided[outcome.scenario] = { satisfied: true, reason: "every step was observed" };
+            if (outcome.result === "failed") decided[outcome.scenario] = { satisfied: false, reason: outcome.reason, observed: true };
+            else if (outcome.result === "passed") decided[outcome.scenario] = { satisfied: true, reason: "every step was observed", observed: true };
           }
           await writeVerdicts(api, scenarios, (v) => Object.assign(v, decided), ctx);
           const lines = outcomes.map((o) => `${o.scenario}: ${o.result === "failed" ? `failed (${o.reason})` : o.result === "undecided" ? "needs your judgement for undefined steps" : "passed"}`);
@@ -226,12 +236,17 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
 
       const recordVerdict = defineTool({
         name: "record_verdict",
-        description: "Record whether one scenario is satisfied, with a reason about observed behavior that does not quote the scenario.",
+        description: "Record whether one scenario that run_scenarios left undecided is satisfied, with a reason about observed behavior that does not quote the scenario.",
         parameters: obj({ scenario: str(), satisfied: bool(), reason: str({ minLength: 1 }) }),
         execute: async (args, api, ctx) => {
           const { scenarios } = await load(api, ctx);
           if (!scenarios.some((s) => s.name === args.scenario)) return { output: [{ type: "text", text: `No scenario named ${args.scenario}` }], isError: true };
-          await writeVerdicts(api, scenarios, (v) => (v[args.scenario] = { satisfied: args.satisfied, reason: args.reason }), ctx);
+          let refusal: string | undefined;
+          await writeVerdicts(api, scenarios, (v) => {
+            refusal = verdictRefusal(v, args.scenario);
+            if (refusal === undefined) v[args.scenario] = { satisfied: args.satisfied, reason: args.reason };
+          }, ctx);
+          if (refusal !== undefined) return { output: [{ type: "text", text: refusal }], isError: true };
           return { output: [{ type: "text", text: "Recorded." }] };
         },
       });

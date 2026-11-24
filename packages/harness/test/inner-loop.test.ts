@@ -4,7 +4,7 @@ import { applyBacklogEntry, statusChangeRefusal, type BacklogItem } from "../src
 import { HARNESS_SETTINGS } from "../src/roles/common.ts";
 import { afterBuild, MAX_CONSECUTIVE_FAILURES, overBudget } from "../src/roles/inner-loop.ts";
 import { tail } from "../src/checks.ts";
-import { scrub } from "../src/roles/judge.ts";
+import { scrub, verdictRefusal } from "../src/roles/judge.ts";
 import { spentToday } from "../src/roles/outer.ts";
 import { ownedCost } from "../src/remote.ts";
 import type { SessionDirectory } from "@formica/core";
@@ -36,6 +36,15 @@ describe("the judge's critique", () => {
     expect(out).not.toContain("Search finds products by name");
     expect(out).not.toContain("When I search for mug");
     expect(out).toContain("the CLI printed nothing");
+  });
+});
+
+describe("the judge's verdicts", () => {
+  it("cannot overturn what the step definitions observed, only decide the rest", () => {
+    const verdicts = { observed: { satisfied: false, reason: "exit 1", observed: true }, open: { satisfied: false, reason: "pending" } };
+    expect(verdictRefusal(verdicts, "observed")).toContain("cannot be changed");
+    expect(verdictRefusal(verdicts, "open")).toBeUndefined();
+    expect(verdictRefusal(verdicts, "new")).toBeUndefined();
   });
 });
 
