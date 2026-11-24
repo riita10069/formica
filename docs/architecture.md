@@ -8,7 +8,7 @@ harness を sandbox の中に入れないことが、formica の構成の出発�
 |---|---|
 | session | Pi Durable の storage を Aurora PostgreSQL の上に自作する。session ごとに lease を取り、書き込むプロセスを一つに保つ |
 | harness | Pi Durable の worker。状態を持たない Deployment として EKS で動かし、役割ごとに Deployment と IAM role を分ける。lease が切れた session は別の Pod が拾って resume する |
-| 重い sandbox | Agent Sandbox の Sandbox Pod。runtimeClassName に isolated-sandbox を指定し、EKS の Nitro Sandbox で Pod ごとに専用カーネルの microVM に閉じ込める。harness は Pod の中の sandboxd を通して操作する |
+| 重い sandbox | Agent Sandbox の Sandbox Pod。runtimeClassName に isolated-sandbox を指定し、EKS の Nitro Sandbox で Pod ごとに専用カーネルの microVM に閉じ込める。harness は Pod の中の sandboxd を通して操作する。sandboxd は pi-env の daemon で、harness は Kubernetes の exec でその標準入出力につなぐので、Pod は待ち受けのポートを開けない |
 | 軽い sandbox | harness のプロセスの中で動く just-bash。ファイルシステムはメモリ上にあり、Pod を立てない |
 | provision | 本物の toolchain が要ったときだけ、SandboxWarmPool から SandboxClaim で取る |
 | 認証情報 | Secrets Manager と EKS Pod Identity。sandbox の Pod には何も渡さない |
