@@ -26,6 +26,18 @@ describe("the work a replay should produce", () => {
     expect(expectedWork(events, policy).map((w) => w.event.id)).toEqual(["a", "d"]);
   });
 
+  it("leaves out KPI alarms, which go to the PM, and issues in repositories the PM may not dispatch to", async () => {
+    const files = await loadPolicyFiles();
+    const policy = TrustPolicy.load({ policies: files.examplePolicies, schema: files.schema, rules: exampleRules, tools: TOOL_CATALOG });
+    const kpi = exampleRules.kpi.find((k) => k.alarm !== undefined)!;
+    const events: FormicaEvent[] = [
+      { ...base, id: "k", source: "cloudwatch", type: "cloudwatch.alarm.alarm", actor: { kind: "system", name: "cloudwatch" }, refs: { alarm: kpi.alarm!, incident: `alarm:${kpi.alarm!}` } },
+      { ...base, id: "o", type: "github.issues.opened", actor: { kind: "person", github: "alice" }, refs: { repo: "someone/elses", issue: 3 } },
+      { ...base, id: "x", source: "cloudwatch", type: "cloudwatch.alarm.alarm", actor: { kind: "system", name: "cloudwatch" }, refs: { alarm: "api-5xx", incident: "alarm:api-5xx" } },
+    ];
+    expect(expectedWork(events, policy, exampleRules).map((w) => w.event.id)).toEqual(["x"]);
+  });
+
   it("places each task's scenarios under its repository so the judge can find the fixed rig", () => {
     expect(taskPrefix("acme/shop", "sentry:42")).toBe("holdout/tasks/acme/shop/sentry:42/");
     expect(parseTaskPrefix("holdout/tasks/acme/shop/acme/shop#1/")).toEqual({ repo: "acme/shop", key: "acme/shop#1" });

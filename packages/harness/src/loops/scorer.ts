@@ -108,7 +108,7 @@ export async function runScorer(options: ScoreOptions): Promise<Score> {
   const work =
     options.kind === "benchmark"
       ? caseKeys(cases).map((key, i) => ({ repo: cases[i]!.repo, key, event: undefined as FormicaEvent | undefined }))
-      : expectedWork(replayed, options.policy()).map((w) => ({
+      : expectedWork(replayed, options.policy(), options.rules()).map((w) => ({
           // 障害の仕事はリポジトリを持たないので、allowlist のリポジトリが一つならそこの仕事とみなす。決まらなければ 0 点になる。
           repo: w.repo ?? (allowlisted.length === 1 ? allowlisted[0] : undefined),
           key: w.key,
@@ -285,10 +285,18 @@ const WORK_TYPES = [/^github\.issues\.(opened|labeled|reopened)$/, /^sentry\./, 
  * 再生したイベントから、formica が受け持つはずの仕事を決める。信頼ポリシーで候補を作れる送信元のイベントだけを、
  * triage と同じ鍵でまとめる。評価される側が何を backlog に積んだかには頼らない。
  */
-export function expectedWork(events: readonly FormicaEvent[], policy: TrustPolicy): { repo?: string; key: string; event: FormicaEvent }[] {
+export function expectedWork(
+  events: readonly FormicaEvent[],
+  policy: TrustPolicy,
+  rules?: Pick<FixedLayerRules, "kpi" | "allowlist">,
+): { repo?: string; key: string; event: FormicaEvent }[] {
   const work = new Map<string, { repo?: string; key: string; event: FormicaEvent }>();
+  const kpiAlarms = new Set((rules?.kpi ?? []).flatMap((k) => (k.alarm === undefined ? [] : [k.alarm])));
   for (const event of events) {
     if (!WORK_TYPES.some((t) => t.test(event.type))) continue;
+    // KPI の alarm は PM に届く知らせで、triage の候補にはならない。allowlist の外のリポジトリの Issue は、PM が渡さない。
+    if (event.refs.alarm !== undefined && kpiAlarms.has(event.refs.alarm)) continue;
+    if (rules !== undefined && event.refs.repo !== undefined && !rules.allowlist.repos.includes(event.refs.repo)) continue;
     const labelers = (event.labels ?? []).map((l) => l.by);
     if (!CANDIDATE_KINDS.some((kind) => policy.authorizeCandidate(event.actor, kind, labelers).allowed)) continue;
     const key = candidateKey([event], undefined);
