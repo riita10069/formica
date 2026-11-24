@@ -2,21 +2,28 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { flag, parseAgentConfig, parseProcessConfig, parseServeConfig, parseStoreLocation } from "../src/config.ts";
+import { flag, parseAgentConfig, verifiedDatabaseUrl, parseProcessConfig, parseServeConfig, parseStoreLocation } from "../src/config.ts";
 
 describe("process config", () => {
   const dir = mkdtempSync(join(tmpdir(), "config-"));
-  writeFileSync(join(dir, "db"), "postgresql://formica@aurora/formica\n");
+  writeFileSync(join(dir, "db"), "postgresql://formica@aurora/formica?sslmode=verify-full&sslrootcert=/etc/formica/rds-ca.pem\n");
   const base = { DATABASE_URL_FILE: join(dir, "db"), FORMICA_OBJECTS: "s3://formica-objects/prod", FORMICA_FIXED: "s3://formica-fixed" };
 
   it("reads secrets from files and binds to loopback unless told otherwise", () => {
     const config = parseProcessConfig(["worker"], base);
-    expect(config.databaseUrl).toBe("postgresql://formica@aurora/formica");
+    expect(config.databaseUrl).toBe("postgresql://formica@aurora/formica?sslmode=verify-full&sslrootcert=/etc/formica/rds-ca.pem");
     expect(config.bindHost).toBe("127.0.0.1");
     expect(config.objects).toEqual({ kind: "s3", bucket: "formica-objects", prefix: "prod" });
     // 書かなければ重い sandbox を取らない。harness の process の中で動かす local は明示したときだけ。
     expect(config.sandbox).toEqual({ kind: "none" });
     expect(config.bus).toEqual({ kind: "none" });
+  });
+
+  it("refuses a database outside the machine unless its certificate and name are verified", () => {
+    expect(() => verifiedDatabaseUrl("postgresql://formica@aurora/formica?sslmode=require")).toThrow(/verify-full/);
+    expect(() => verifiedDatabaseUrl("postgresql://formica@aurora/formica")).toThrow(/verify-full/);
+    expect(verifiedDatabaseUrl("postgresql://postgres@/postgres?host=%2Ftmp%2Fpg")).toContain("host=");
+    expect(verifiedDatabaseUrl("postgresql://postgres@127.0.0.1:5432/postgres")).toContain("127.0.0.1");
   });
 
   it("chooses the bus and the sandbox provider from the environment", () => {

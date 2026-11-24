@@ -29,7 +29,8 @@ export function parseAgentConfig(text: string): AgentConfig {
 export type StoreLocation = { readonly kind: "s3"; readonly bucket: string; readonly prefix: string } | { readonly kind: "file"; readonly dir: string };
 
 export function parseStoreLocation(url: string): StoreLocation {
-  const parsed = new URL(url);
+  // host を書かない URL は libpq と同じく同じ機械の socket につなぐ。WHATWG の URL は空の host を読めないので localhost と読む。
+  const parsed = new URL(url.replace(/^(\w+:\/\/(?:[^/?#@]*@)?)(?=[/?#]|$)/, "$1localhost"));
   if (parsed.protocol === "s3:") return { kind: "s3", bucket: parsed.host, prefix: parsed.pathname.replace(/^\//, "") };
   if (parsed.protocol === "file:") return { kind: "file", dir: decodeURIComponent(parsed.pathname) };
   throw new Error(`Unsupported object store ${url}; use s3:// or file://`);
@@ -82,6 +83,19 @@ const secretOrFile = (env: Env, name: string): string => {
 };
 
 /**
+ * データベースの接続は、同じ機械の中のほかは証明書と名前を確かめて結ぶ。sslmode=require は暗号にするだけで相手を確かめず、
+ * VPC の中で Aurora を名乗る相手に、利用者のパスワードと session の記録を渡してしまう。
+ */
+export function verifiedDatabaseUrl(url: string): string {
+  // host を書かない URL は libpq と同じく同じ機械の socket につなぐ。WHATWG の URL は空の host を読めないので localhost と読む。
+  const parsed = new URL(url.replace(/^(\w+:\/\/(?:[^/?#@]*@)?)(?=[/?#]|$)/, "$1localhost"));
+  const host = parsed.searchParams.get("host") ?? decodeURIComponent(parsed.hostname);
+  const local = host === "" || host.startsWith("/") || ["localhost", "127.0.0.1", "[::1]", "::1"].includes(host);
+  if (!local && parsed.searchParams.get("sslmode") !== "verify-full") throw new Error(`DATABASE_URL must use sslmode=verify-full for ${host}`);
+  return url;
+}
+
+/**
  * process の設定を環境変数から読む。待ち受けの既定は loopback で、Pod の中では FORMICA_BIND_HOST で広げる。
  * どの口も ClusterIP の Service の外には出さない。
  */
@@ -119,7 +133,7 @@ export function parseProcessConfig(argv: readonly string[], env: Env): ProcessCo
         : { kind: "none" };
   return {
     command,
-    databaseUrl: secretOrFile(env, "DATABASE_URL"),
+    databaseUrl: verifiedDatabaseUrl(secretOrFile(env, "DATABASE_URL")),
     schema: env.FORMICA_SCHEMA ?? "formica",
     holder: env.POD_NAME ?? `local-${process.pid}`,
     objects: parseStoreLocation(required(env, "FORMICA_OBJECTS")),
