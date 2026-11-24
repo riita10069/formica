@@ -399,10 +399,12 @@ export async function confineRole(
     await policy("mailbox", "ack", `FOR UPDATE TO ${who} USING (${mine("mailbox.session_id")}) WITH CHECK (${mine("mailbox.session_id")})`);
     const to = confined.replies.to.replace(/'/g, "''");
     const prefix = confined.replies.keyPrefix.replace(/'/g, "''").replace(/[%_]/g, "\\$&");
+    // 返事を書けるのは、この役割の session を持つ task への、その session の名前の id の返事だけ。ほかの task への返事を偽ったり、
+    // ほかの役割への依頼や停止の id を先に取って握りつぶしたりできないようにする。
     await policy(
       "mailbox",
       "reply",
-      `FOR INSERT TO ${who} WITH CHECK (EXISTS (SELECT 1 FROM ${name}.sessions s WHERE s.session_id = mailbox.session_id AND s.role = '${to}') AND (mailbox.message::jsonb ->> 'kind') = 'signal' AND (mailbox.message::jsonb ->> 'key') LIKE '${prefix}%')`,
+      `FOR INSERT TO ${who} WITH CHECK (EXISTS (SELECT 1 FROM ${name}.sessions s WHERE s.session_id = mailbox.session_id AND s.role = '${to}') AND (mailbox.message::jsonb ->> 'kind') = 'signal' AND (mailbox.message::jsonb ->> 'key') LIKE '${prefix}%' AND EXISTS (SELECT 1 FROM ${name}.sessions b WHERE b.role = '${role}' AND (b.owner ->> 'sessionId') = mailbox.session_id AND (b.owner ->> 'taskId') = (mailbox.message::jsonb ->> 'taskId') AND (mailbox.id LIKE 'reply:' || b.session_id || ':%' OR mailbox.id LIKE 'dead:request:' || b.session_id || ':%')))`,
     );
     // 道具の覚え書きは役割をまたいで読み書きする。ほかの表は使わせない。
     await client.query(`GRANT SELECT, INSERT ON ${name}.memories TO ${who}`);

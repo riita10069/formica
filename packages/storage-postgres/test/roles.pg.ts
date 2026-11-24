@@ -76,7 +76,8 @@ describe("the database roles", () => {
     const confiner = as("formica_app", app);
     await confiner.connect();
     try {
-      await confiner.query(`INSERT INTO ${production}.sessions (session_id, role, status) VALUES ('pm', 'pm', 'open'), ('publisher', 'publisher', 'open'), ('builder-pm-1', 'builder', 'open') ON CONFLICT DO NOTHING`);
+      await confiner.query(`INSERT INTO ${production}.sessions (session_id, role, status) VALUES ('pm', 'pm', 'open'), ('publisher', 'publisher', 'open') ON CONFLICT DO NOTHING`);
+      await confiner.query(`INSERT INTO ${production}.sessions (session_id, role, owner, status) VALUES ('builder-pm-1', 'builder', '{"sessionId":"pm","taskId":1}', 'open')`);
       await confineRole(confiner as never, production, { user: "formica_builder", role: "builder", replies: { to: "pm", keyPrefix: "build-" } }, ["formica_outer"]);
     } finally {
       await confiner.end();
@@ -85,7 +86,10 @@ describe("the database roles", () => {
     await builder.connect();
     try {
       await builder.query(`INSERT INTO ${production}.leases (session_id, holder, token, expires_at) VALUES ('builder-pm-1', 'pod', 1, now())`);
-      await builder.query(`INSERT INTO ${production}.mailbox (id, session_id, message) VALUES ('r1', 'pm', '{"kind":"signal","taskId":1,"signal":"formica.remote-settled","key":"build-1","value":{}}')`);
+      await builder.query(`INSERT INTO ${production}.mailbox (id, session_id, message) VALUES ('reply:builder-pm-1:3', 'pm', '{"kind":"signal","taskId":1,"signal":"formica.remote-settled","key":"build-1","value":{}}')`);
+      // 自分を持つ task のほかへの返事も、ほかの依頼や停止の id を先に取ることもできない。
+      await expect(builder.query(`INSERT INTO ${production}.mailbox (id, session_id, message) VALUES ('reply:builder-pm-1:4', 'pm', '{"kind":"signal","taskId":2,"signal":"formica.remote-settled","key":"build-1","value":{}}')`)).rejects.toThrow(/row-level security/);
+      await expect(builder.query(`INSERT INTO ${production}.mailbox (id, session_id, message) VALUES ('request:judge-pm-1-1:judge:1:1', 'pm', '{"kind":"signal","taskId":1,"signal":"formica.remote-settled","key":"build-1","value":{}}')`)).rejects.toThrow(/row-level security/);
       await expect(builder.query(`INSERT INTO ${production}.mailbox (id, session_id, message) VALUES ('r2', 'pm', '{"kind":"signal","taskId":1,"signal":"formica.remote-settled","key":"judge-1","value":{}}')`)).rejects.toThrow(/row-level security/);
       await expect(builder.query(`INSERT INTO ${production}.mailbox (id, session_id, message) VALUES ('p1', 'publisher', '{"kind":"submit","requestId":"x","content":"merge"}')`)).rejects.toThrow(/row-level security/);
       await expect(builder.query(`INSERT INTO ${production}.leases (session_id, holder, token, expires_at) VALUES ('pm', 'pod', 1, now())`)).rejects.toThrow(/row-level security/);
