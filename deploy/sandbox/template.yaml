@@ -1,0 +1,74 @@
+# 重い sandbox の雛形。Pod ごとに専用カーネルの microVM で動く Nitro Sandbox の runtimeClass を使う。
+# ServiceAccount のトークンも Pod Identity も持たせない。isolated-sandbox のモードでは guest から Pod Identity と IMDS が
+# 使えるので、この ServiceAccount には Terraform で Pod Identity を関連付けない。harness は exec で sandboxd につなぐので、
+# Service は作らず、待ち受けのポートも開けない。
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: formica-sandbox
+  namespace: formica-sandbox
+automountServiceAccountToken: false
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
+metadata:
+  name: node-toolchain
+  namespace: formica-sandbox
+spec:
+  service: false
+  networkPolicyManagement: Unmanaged
+  podTemplate:
+    metadata:
+      labels:
+        app.kubernetes.io/name: formica-sandbox
+    spec:
+      runtimeClassName: isolated-sandbox
+      serviceAccountName: formica-sandbox
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: sandbox
+          image: formica/sandbox:dev
+          command: ["sleep", "infinity"]
+          workingDir: /workspace
+          env:
+            # sandbox の中の package manager は、registry の proxy を通してだけ外に出る。
+            - { name: HTTPS_PROXY, value: "http://formica-registry-proxy.formica-sandbox.svc:3128" }
+            - { name: HTTP_PROXY, value: "http://formica-registry-proxy.formica-sandbox.svc:3128" }
+            - { name: NO_PROXY, value: "localhost,127.0.0.1" }
+          resources:
+            requests: { cpu: "1", memory: 2Gi }
+            limits: { memory: 4Gi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - { name: workspace, mountPath: /workspace }
+  # 作業領域の EBS。pause しても残り、Pod だけを手放す。
+  volumeClaimTemplates:
+    - metadata:
+        name: workspace
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: gp3
+        resources:
+          requests:
+            storage: 20Gi
+---
+# 温めておく sandbox。使わないときは小さく保ち、要るときだけ claim で取る。
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxWarmPool
+metadata:
+  name: node
+  namespace: formica-sandbox
+spec:
+  replicas: 1
+  sandboxTemplateRef:
+    name: node-toolchain

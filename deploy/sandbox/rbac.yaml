@@ -1,0 +1,33 @@
+# 重い sandbox を取る役割が、sandbox の namespace でできること。claim の作成と削除、Sandbox の一時停止、sandboxd への exec。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: formica-sandbox-user
+  namespace: formica-sandbox
+rules:
+  - apiGroups: [extensions.agents.x-k8s.io]
+    resources: [sandboxclaims]
+    verbs: [get, create, delete]
+  - apiGroups: [agents.x-k8s.io]
+    resources: [sandboxes]
+    verbs: [get, patch]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [pods/exec]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: formica-sandbox-user
+  namespace: formica-sandbox
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: formica-sandbox-user
+subjects:
+  - { kind: ServiceAccount, name: formica-builder, namespace: formica }
+  - { kind: ServiceAccount, name: formica-judge, namespace: formica }
+  - { kind: ServiceAccount, name: formica-meta, namespace: formica }
