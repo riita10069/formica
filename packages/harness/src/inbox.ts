@@ -17,7 +17,8 @@ const REACTIONS = [
 
 export const isReaction = (event: FormicaEvent): boolean => REACTIONS.some((pattern) => pattern.test(event.type));
 
-export const ciKey = (repo: string, pullRequest: number): string => `ci:${repo}#${pullRequest}`;
+/** CI の結果を待つ鍵は commit の SHA で作る。PR の番号は作るまで分からず、作る前に登録しないと結果を取りこぼす。 */
+export const ciKey = (repo: string, sha: string): string => `ci:${repo}@${sha}`;
 export const prKey = (repo: string, pullRequest: number): string => `pr:${repo}#${pullRequest}`;
 
 export interface InboxOptions {
@@ -60,9 +61,9 @@ export class Inbox {
 
   async #route(event: FormicaEvent): Promise<void> {
     const { directory, correlations } = this.#options;
-    const { repo, pullRequest } = event.refs;
-    if (event.type.startsWith("github.check_suite.") && repo !== undefined && pullRequest !== undefined) {
-      const waiting = await correlations.find(ciKey(repo, pullRequest));
+    const { repo, pullRequest, commit } = event.refs;
+    if (event.type.startsWith("github.check_suite.") && repo !== undefined && commit !== undefined) {
+      const waiting = await correlations.find(ciKey(repo, commit));
       if (waiting === undefined) return;
       const conclusion = event.type.endsWith(".success") ? "success" : event.type.endsWith(".cancelled") ? "cancelled" : "failure";
       await directory.send(`event:${event.id}`, waiting.sessionId, {
