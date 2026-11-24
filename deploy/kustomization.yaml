@@ -16,6 +16,7 @@ resources:
   - evaluation-sandbox/sandbox.yaml
   - scorer-sandbox/sandbox.yaml
   - judge-sandbox/sandbox.yaml
+  - meta-sandbox/sandbox.yaml
   - registry-proxy/proxy.yaml
   - secrets/external-secrets.yaml
   - keda/trigger-authentication.yaml

@@ -78,6 +78,7 @@ describe("the deploy manifests", () => {
     expect(template("formica-evaluation-sandbox")).toEqual(template("formica-sandbox"));
     expect(template("formica-scorer-sandbox")).toEqual(template("formica-sandbox"));
     expect(template("formica-judge-sandbox")).toEqual(template("formica-sandbox"));
+    expect(template("formica-meta-sandbox")).toEqual(template("formica-sandbox"));
     // 流す Job と採点する Job は、互いの sandbox の namespace に何もできない。
     const subjects = (ns: string) => all.filter((d) => d.kind === "RoleBinding" && d.metadata?.namespace === ns).flatMap((d) => (d as unknown as { subjects: { name: string }[] }).subjects.map((x) => x.name));
     expect(subjects("formica-evaluation-sandbox")).toEqual(["formica-evaluation-runner"]);
@@ -85,12 +86,15 @@ describe("the deploy manifests", () => {
     // 本番の judge の sandbox には judge だけが触れ、builder の sandbox には judge も触れない。
     expect(subjects("formica-judge-sandbox")).toEqual(["formica-judge"]);
     expect(subjects("formica-sandbox")).not.toContain("formica-judge");
+    // Meta の sandbox にも Meta だけが触れ、builder の sandbox の namespace では Meta も何もしない。
+    expect(subjects("formica-meta-sandbox")).toEqual(["formica-meta"]);
+    expect(subjects("formica-sandbox")).toEqual(["formica-builder"]);
     // 評価の sandbox は package registry の proxy にも出られない。
     for (const ns of ["formica-evaluation-sandbox", "formica-scorer-sandbox"]) {
       expect(JSON.stringify(find("NetworkPolicy", "sandbox-isolation", ns)), ns).not.toContain("formica-registry-proxy");
     }
     expect(JSON.stringify(find("NetworkPolicy", "formica-registry-proxy", "formica-registry-proxy"))).not.toMatch(/formica-(evaluation|scorer)-sandbox/);
-    for (const ns of ["formica-sandbox", "formica-evaluation-sandbox", "formica-scorer-sandbox", "formica-judge-sandbox"]) {
+    for (const ns of ["formica-sandbox", "formica-evaluation-sandbox", "formica-scorer-sandbox", "formica-judge-sandbox", "formica-meta-sandbox"]) {
       expect((find("NetworkPolicy", "default-deny-egress", ns) as { spec: unknown } | undefined)?.spec, ns).toEqual({ podSelector: {}, policyTypes: ["Egress"], egress: [] });
     }
     const bindings = all.filter((d) => d.kind === "RoleBinding" && d.metadata?.namespace === "formica-sandbox");

@@ -106,6 +106,12 @@ spec:
               app.kubernetes.io/name: formica-sandbox
         - namespaceSelector:
             matchLabels:
+              kubernetes.io/metadata.name: formica-meta-sandbox
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: formica-sandbox
+        - namespaceSelector:
+            matchLabels:
               kubernetes.io/metadata.name: formica-judge-sandbox
           podSelector:
             matchLabels:

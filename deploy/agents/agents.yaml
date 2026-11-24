@@ -369,7 +369,7 @@ spec:
     - name: FORMICA_SANDBOX
       value: agent-sandbox
     - name: FORMICA_SANDBOX_NAMESPACE
-      value: formica-sandbox
+      value: formica-meta-sandbox
     - name: FORMICA_SCORER_SERVICE_ACCOUNT
       value: formica-evaluation-scorer
     - name: FORMICA_SCORER_IMAGE

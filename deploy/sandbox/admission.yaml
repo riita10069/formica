@@ -44,4 +44,4 @@ spec:
       matchExpressions:
         - key: kubernetes.io/metadata.name
           operator: In
-          values: [formica-sandbox, formica-judge-sandbox, formica-evaluation-sandbox, formica-scorer-sandbox]
+          values: [formica-sandbox, formica-judge-sandbox, formica-meta-sandbox, formica-evaluation-sandbox, formica-scorer-sandbox]

@@ -1,0 +1,193 @@
+# Harness Improvement Loop だけが使う重い sandbox。Meta はここで formica 自身のコードを書き、bundle にして提案する。builder が
+# 同じ namespace で pods/exec を持つと、Meta の作業ツリーに手を入れ、採点する Job が採れば自動で merge される formica の変更に
+# 自分のコードを混ぜられるので、namespace を分ける。この namespace に触れられるのは formica-meta だけ。本番の sandbox と同じ形で、
+# tools/manifests/manifests.test.ts が Pod の形の一致を確かめる。
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: formica-meta-sandbox
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: formica-sandbox
+  namespace: formica-meta-sandbox
+automountServiceAccountToken: false
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
+metadata:
+  name: node-toolchain
+  namespace: formica-meta-sandbox
+spec:
+  service: false
+  networkPolicyManagement: Unmanaged
+  podTemplate:
+    metadata:
+      labels:
+        app.kubernetes.io/name: formica-sandbox
+    spec:
+      runtimeClassName: isolated-sandbox
+      nodeSelector:
+        formica.dev/pool: sandbox
+      tolerations:
+        - key: formica.dev/sandbox
+          operator: Equal
+          value: "true"
+          effect: NoSchedule
+      serviceAccountName: formica-sandbox
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: sandbox
+          image: ${IMAGE_SANDBOX}
+          command:
+            - sleep
+            - infinity
+          workingDir: /workspace
+          env:
+            - name: HTTPS_PROXY
+              value: http://formica-registry-proxy.formica-registry-proxy.svc:3128
+            - name: HTTP_PROXY
+              value: http://formica-registry-proxy.formica-registry-proxy.svc:3128
+            - name: NO_PROXY
+              value: localhost,127.0.0.1
+          resources:
+            requests:
+              cpu: "1"
+              memory: 2Gi
+            limits:
+              memory: 4Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: workspace
+              mountPath: /workspace
+  volumeClaimTemplates:
+    - metadata:
+        name: workspace
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        storageClassName: gp3
+        resources:
+          requests:
+            storage: 20Gi
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxWarmPool
+metadata:
+  name: node
+  namespace: formica-meta-sandbox
+spec:
+  # 待機する sandbox は置かない。置くと sandbox の node が 0 まで縮まず、使わない間も Pod と volume が残る。
+  # claim は template から sandbox を作るので、待機が無くても取れる。
+  replicas: 0
+  sandboxTemplateRef:
+    name: node-toolchain
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sandbox-isolation
+  namespace: formica-meta-sandbox
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: formica-sandbox
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress: []
+  egress:
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # Meta は formica 自身の依存を入れて検査を流すので、builder の sandbox と同じく registry の proxy にだけ出る。
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: formica-registry-proxy
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: formica-registry-proxy
+      ports:
+        - protocol: TCP
+          port: 3128
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: formica-sandbox-user
+  namespace: formica-meta-sandbox
+rules:
+  - apiGroups:
+      - extensions.agents.x-k8s.io
+    resources:
+      - sandboxclaims
+    verbs:
+      - get
+      - create
+      - delete
+  - apiGroups:
+      - agents.x-k8s.io
+    resources:
+      - sandboxes
+    verbs:
+      - get
+      - patch
+  - apiGroups:
+      - ""
+    resources:
+      - pods
+    verbs:
+      - get
+  - apiGroups:
+      - ""
+    resources:
+      - pods/exec
+    verbs:
+      - create
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: formica-sandbox-user
+  namespace: formica-meta-sandbox
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: formica-sandbox-user
+subjects:
+  - kind: ServiceAccount
+    name: formica-meta
+    namespace: formica
+---
+# 既定ではどの Pod も外へ出られない。sandbox の label を外した Pod も、ここで止まる。
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-egress
+  namespace: formica-meta-sandbox
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress: []

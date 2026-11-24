@@ -29,4 +29,3 @@ roleRef:
   name: formica-sandbox-user
 subjects:
   - { kind: ServiceAccount, name: formica-builder, namespace: formica }
-  - { kind: ServiceAccount, name: formica-meta, namespace: formica }
