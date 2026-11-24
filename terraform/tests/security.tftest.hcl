@@ -238,6 +238,14 @@ run "only_the_connector_writes_event_bodies" {
     ])
     error_message = "the builder may write only the bundles of its own work trees"
   }
+  assert {
+    condition = anytrue([
+      for st in jsondecode(aws_s3_bucket_policy.objects.policy).Statement :
+      try(st.Sid, "") == "OnlyTheScorerReadsVerdicts" && st.Effect == "Deny" && st.Action == "s3:GetObject" && st.Resource == "${aws_s3_bucket.this["objects"].arn}/evaluations/scores/*/verdicts/*" &&
+      contains(st.Condition.ArnNotEquals["aws:PrincipalArn"], aws_iam_role.pod["evaluation_scorer"].arn) && length(st.Condition.ArnNotEquals["aws:PrincipalArn"]) == 2
+    ])
+    error_message = "the names of the scoring scenarios in the evaluation judge's observations must be readable by the scorer only"
+  }
 }
 
 run "vpc_endpoints_and_dns_reach_only_what_formica_uses" {

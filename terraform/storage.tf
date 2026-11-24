@@ -112,6 +112,16 @@ resource "aws_s3_bucket_policy" "objects" {
         Condition = { ArnNotEquals = { "aws:PrincipalArn" = aws_iam_role.pod["evaluation_scorer"].arn } }
       },
       {
+        # 評価の judge の観察は、採点にだけ使う scenario の名前を鍵に持つ。固定層のベンチマークの scenario は採点する Job の
+        # ほかは読めないので、その名前を並べた観察も、採点する Job と apply role のほかには読ませない。
+        Sid       = "OnlyTheScorerReadsVerdicts"
+        Effect    = "Deny"
+        Principal = "*"
+        Action    = "s3:GetObject"
+        Resource  = "${aws_s3_bucket.this["objects"].arn}/evaluations/scores/*/verdicts/*"
+        Condition = { ArnNotEquals = { "aws:PrincipalArn" = [aws_iam_role.pod["evaluation_scorer"].arn, local.apply_role_arn] } }
+      },
+      {
         # spec は PM が書き、Inner Loop が QA と planner への依頼に入れる。ほかの役割が書き換えると、固定層の QA が書く holdout の
         # scenario を、書いた側の都合に寄せられる。
         Sid       = "OnlyThePmWritesSpecs"
