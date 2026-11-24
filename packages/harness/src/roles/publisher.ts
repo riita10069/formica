@@ -10,6 +10,7 @@ import { isStopped, textOf, type CorrelationStore, type FixedLayerRules, type Ob
 import type { GitHubClient } from "@formica/connectors";
 import { ciKey, originKey, prKey } from "../inbox.ts";
 import { replyToRemote, type RemoteReply, type RemoteReplyInput } from "../remote.ts";
+import { withRetries } from "../phases.ts";
 import { CiFinished } from "../signals.ts";
 import type { RoleRuntime } from "../worker.ts";
 import type { RoleDeps } from "./common.ts";
@@ -134,7 +135,7 @@ export function publisherRole(deps: RoleDeps): RoleRuntime {
     role: "publisher",
     async open(session, context: Context) {
       const services = session.services;
-      const Publish = defineTask<RemoteReplyInput, State, null>({
+      const Publish = withRetries(defineTask<RemoteReplyInput, State, null>({
         name: "formica.publish",
         version: 1,
         initial: () => ({ phase: "start" }),
@@ -269,6 +270,12 @@ export function publisherRole(deps: RoleDeps): RoleRuntime {
           await replyToRemote(services, task.input.replyTo, task.id, { status: "aborted", reason: "aborted" });
           await runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), ctx);
         },
+      }), {
+        // GitHub や git が何度やり直しても失敗したら、依頼した task に答えられなかったと返す。返さないと、その task は眠り続ける。
+        giveUp: async (_task, runtime, error, ctx) => {
+          await runtime.commit(() => ({ status: "running", checkpoint: { phase: "done", reply: { status: "unanswered", reason: `the publisher failed: ${String(error).slice(0, 500)}` } } }), ctx);
+        },
+        ...(deps.log === undefined ? {} : { log: deps.log }),
       });
       const registry = createRegistry();
       registry.install(defineExtension({ name: "formica.publisher", tasks: [session.replyTask, Publish] }));
