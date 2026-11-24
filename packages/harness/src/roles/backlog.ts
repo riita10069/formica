@@ -1,0 +1,105 @@
+import { defineDoc } from "@earendil-works/pi-durable";
+import type { CandidateKind } from "@formica/core";
+
+export type BacklogStatus = "new" | "spec" | "running" | "done" | "failed" | "dropped" | "waiting-harness";
+
+export type BacklogItem = {
+  key: string;
+  kind: CandidateKind;
+  title: string;
+  summary: string;
+  status: BacklogStatus;
+  repo?: string;
+  issue?: number;
+  thread?: { channel: string; ts: string };
+  specKey?: string;
+  /** 触る範囲。重なる task は順に流す。 */
+  touches: string[];
+  /** 先に merge されていなければならない項目の key。 */
+  dependsOn: string[];
+  taskId?: number;
+  attempts: number;
+  /** 最後の結果の短い説明。何回続けても進まなければ、PM が分け直すか捨てる。 */
+  note?: string;
+  /** 改善された harness の版を待っている項目が、どの版より新しいものを待つか。 */
+  awaitingAfter?: string;
+};
+
+/**
+ * backlog。PM の会話の document にして history を rewindable にし、いつどの順番で積んだかを、
+ * Outer Loop と Harness Improvement Loop があとから読めるようにする。
+ */
+export const BacklogDoc = defineDoc<{ items: BacklogItem[] }>({
+  kind: "formica.backlog",
+  version: 1,
+  scope: "conversation",
+  history: "rewindable",
+  fork: "current",
+  initial: () => ({ items: [] }),
+  checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 32,
+});
+
+export interface Spec {
+  readonly userStories: readonly string[];
+  readonly requirements: readonly string[];
+  readonly successCriteria: readonly string[];
+}
+
+/**
+ * formica の spec の雛形。Spec Kit の雛形から Acceptance Scenarios を外し、user story、機能要件、成功条件だけを残す。
+ * 受け入れ条件は QA が Gherkin で書いて holdout に置くので、PM が書いた受け入れ条件が builder に渡ることはない。
+ */
+export function renderSpec(title: string, spec: Spec): string {
+  const list = (items: readonly string[], prefix: string) => items.map((item, i) => `- **${prefix}-${String(i + 1).padStart(3, "0")}**: ${item}`).join("\n");
+  return [
+    `# Feature Specification: ${title}`,
+    "",
+    "## User Stories",
+    "",
+    spec.userStories.map((story, i) => `### User Story ${i + 1}\n\n${story}`).join("\n\n"),
+    "",
+    "## Requirements",
+    "",
+    "### Functional Requirements",
+    "",
+    list(spec.requirements, "FR"),
+    "",
+    "## Success Criteria",
+    "",
+    list(spec.successCriteria, "SC"),
+    "",
+  ].join("\n");
+}
+
+/** Acceptance Scenarios や Given/When/Then を spec に書かせない。holdout が成り立たなくなるため。 */
+export function leaksScenarios(spec: Spec): string | undefined {
+  const all = [...spec.userStories, ...spec.requirements, ...spec.successCriteria].join("\n");
+  if (/acceptance scenario/i.test(all)) return "Specs must not contain acceptance scenarios; QA writes them.";
+  if (/^\s*(given|when|then)\b/im.test(all)) return "Specs must not contain Given/When/Then steps; QA writes them.";
+  return undefined;
+}
+
+const overlaps = (a: readonly string[], b: readonly string[]): boolean =>
+  a.some((x) => b.some((y) => x === y || x.startsWith(`${y}/`) || y.startsWith(`${x}/`)));
+
+/**
+ * dispatch してよいかを決める。WIP の上限、触る範囲の重なり、依存の merge を見る。どれもモデルの判断に任せない。
+ * 戻り値が文字列なら、その理由で渡さない。
+ */
+export function dispatchRefusal(items: readonly BacklogItem[], key: string, limits: { wip: number; stopped: boolean }): string | undefined {
+  if (limits.stopped) return "The Inner Loop is stopped by the fixed layer's stop switch.";
+  const item = items.find((i) => i.key === key);
+  if (item === undefined) return `No backlog item ${key}.`;
+  if (item.kind === "coordination") return "Coordination is the PM's own work; use slack_post or open_issue.";
+  if (item.specKey === undefined) return "Write the spec first with write_spec.";
+  if (item.status === "running") return "It is already running.";
+  if (item.status === "done" || item.status === "dropped") return `It is ${item.status}.`;
+  if (item.status === "waiting-harness") return "It waits until the harness has improved.";
+  const running = items.filter((i) => i.status === "running");
+  if (running.length >= limits.wip) return `The WIP limit of ${limits.wip} is reached.`;
+  const clash = running.find((i) => overlaps(i.touches, item.touches));
+  if (clash !== undefined) return `It touches the same files as ${clash.key}; it runs after that one.`;
+  const pending = item.dependsOn.filter((dep) => items.find((i) => i.key === dep)?.status !== "done");
+  if (pending.length > 0) return `It waits for the merge of ${pending.join(", ")}.`;
+  return undefined;
+}
