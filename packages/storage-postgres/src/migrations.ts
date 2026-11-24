@@ -1,0 +1,143 @@
+import type { PoolClient } from "pg";
+
+/**
+ * formica の schema の履歴。一度入れた版は書き換えず、変えるときは版を足す。
+ * どの表も session_id を先頭の列に持ち、一つの database に多くの session を置く。
+ * session ごとに schema を分けないのは、task ごとに session ができるので schema が際限なく増えるため。
+ */
+export const MIGRATIONS: readonly { readonly version: number; readonly statements: readonly string[] }[] = [
+  {
+    version: 1,
+    statements: [
+      `CREATE TABLE sessions (
+        session_id text PRIMARY KEY,
+        role text NOT NULL,
+        owner jsonb,
+        status text NOT NULL CHECK (status IN ('open', 'closed')),
+        created_at timestamptz NOT NULL DEFAULT now()
+      )`,
+      `CREATE INDEX sessions_by_role ON sessions (role, status, session_id)`,
+      `CREATE TABLE leases (
+        session_id text PRIMARY KEY,
+        holder text NOT NULL,
+        token bigint NOT NULL,
+        expires_at timestamptz NOT NULL
+      )`,
+      `CREATE TABLE metadata (
+        session_id text PRIMARY KEY,
+        next_id bigint NOT NULL,
+        next_seq bigint NOT NULL
+      )`,
+      `CREATE TABLE record_ids (
+        session_id text NOT NULL,
+        id bigint NOT NULL,
+        record_type text NOT NULL CHECK (record_type IN ('conversation', 'entry', 'task', 'submission', 'document')),
+        PRIMARY KEY (session_id, id)
+      )`,
+      `CREATE TABLE conversations (
+        session_id text NOT NULL,
+        id bigint NOT NULL,
+        owner_conversation_id bigint,
+        owner_task_id bigint,
+        record text NOT NULL,
+        PRIMARY KEY (session_id, id)
+      )`,
+      `CREATE INDEX conversations_by_owner_conversation ON conversations (session_id, owner_conversation_id, id)`,
+      `CREATE INDEX conversations_by_owner_task ON conversations (session_id, owner_task_id, id)`,
+      `CREATE TABLE entries (
+        session_id text NOT NULL,
+        id bigint NOT NULL,
+        conversation_id bigint NOT NULL,
+        head bigint,
+        commit_seq bigint NOT NULL,
+        record text NOT NULL,
+        PRIMARY KEY (session_id, id)
+      )`,
+      `CREATE INDEX entries_by_conversation ON entries (session_id, conversation_id, id DESC)`,
+      `CREATE INDEX entry_heads_by_conversation ON entries (session_id, conversation_id, id DESC) WHERE head IS NOT NULL`,
+      `CREATE TABLE tasks (
+        session_id text NOT NULL,
+        id bigint NOT NULL,
+        conversation_id bigint NOT NULL,
+        kind text NOT NULL,
+        status text NOT NULL CHECK (status IN ('pending', 'running', 'waiting', 'sleeping', 'completing', 'terminal')),
+        abort_requested boolean NOT NULL,
+        background boolean NOT NULL,
+        record text NOT NULL,
+        PRIMARY KEY (session_id, id)
+      )`,
+      `CREATE INDEX tasks_by_status ON tasks (session_id, status, id)`,
+      `CREATE INDEX tasks_by_conversation ON tasks (session_id, conversation_id, id)`,
+      `CREATE INDEX tasks_by_kind ON tasks (session_id, kind, id)`,
+      `CREATE INDEX tasks_by_abort_requested ON tasks (session_id, abort_requested, id)`,
+      `CREATE INDEX tasks_by_background ON tasks (session_id, background, id)`,
+      `CREATE TABLE submissions (
+        session_id text NOT NULL,
+        id bigint NOT NULL,
+        conversation_id bigint NOT NULL,
+        request_id text,
+        status text NOT NULL CHECK (status IN ('queued', 'placed', 'done', 'unanswered')),
+        record text NOT NULL,
+        PRIMARY KEY (session_id, id)
+      )`,
+      `CREATE INDEX submissions_by_request ON submissions (session_id, conversation_id, request_id)`,
+      `CREATE INDEX submissions_by_conversation ON submissions (session_id, conversation_id, id)`,
+      `CREATE INDEX submissions_by_status ON submissions (session_id, status, id)`,
+      `CREATE TABLE documents (
+        session_id text NOT NULL,
+        id bigint NOT NULL,
+        kind text NOT NULL,
+        family smallint NOT NULL CHECK (family IN (0, 1)),
+        key_value text NOT NULL,
+        scope_kind text NOT NULL CHECK (scope_kind IN ('session', 'conversation', 'task')),
+        owner_id bigint NOT NULL,
+        created_at bigint NOT NULL,
+        retired_at bigint,
+        record text NOT NULL,
+        PRIMARY KEY (session_id, id)
+      )`,
+      `CREATE INDEX documents_by_address ON documents
+        (session_id, kind, scope_kind, owner_id, family, key_value, created_at DESC, retired_at)`,
+      `CREATE INDEX documents_by_scope ON documents (session_id, scope_kind, owner_id, id)`,
+      `CREATE INDEX documents_by_scope_kind ON documents (session_id, scope_kind, owner_id, kind, id)`,
+      `CREATE TABLE document_revisions (
+        session_id text NOT NULL,
+        document_id bigint NOT NULL,
+        seq bigint NOT NULL,
+        kind text NOT NULL CHECK (kind IN ('base', 'delta')),
+        version integer NOT NULL,
+        content text NOT NULL,
+        PRIMARY KEY (session_id, document_id, seq)
+      )`,
+      `CREATE INDEX document_revisions_by_kind ON document_revisions (session_id, document_id, kind, seq DESC)`,
+    ],
+  },
+];
+
+/** 何台の Pod が同時に起動しても migration が一度だけ流れるよう、transaction の advisory lock で順に並べる。 */
+export async function migrate(client: PoolClient, schema: string): Promise<void> {
+  await client.query("BEGIN");
+  try {
+    await client.query("SELECT pg_advisory_xact_lock(hashtextextended('formica-migrations:' || $1, 0))", [schema]);
+    await client.query(`CREATE SCHEMA IF NOT EXISTS ${quoteIdent(schema)}`);
+    await client.query(`SET LOCAL search_path TO ${quoteIdent(schema)}`);
+    await client.query("CREATE TABLE IF NOT EXISTS schema_migrations (version integer PRIMARY KEY)");
+    const applied = await client.query<{ version: number }>("SELECT version FROM schema_migrations");
+    const done = new Set(applied.rows.map((row) => row.version));
+    for (const migration of MIGRATIONS) {
+      if (done.has(migration.version)) continue;
+      for (const statement of migration.statements) await client.query(statement);
+      await client.query("INSERT INTO schema_migrations (version) VALUES ($1)", [migration.version]);
+    }
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  }
+}
+
+/** schema の名前は設定から来るので、SQL に埋め込む前に識別子として引用する。 */
+export function quoteIdent(name: string): string {
+  if (!/^[a-z_][a-z0-9_]{0,62}$/.test(name)) throw new Error(`Invalid PostgreSQL schema name: ${name}`);
+  return `"${name}"`;
+}
