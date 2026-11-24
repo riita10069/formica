@@ -50,7 +50,7 @@ docs の文書に書いた要件を一行に一つずつ書き出し、実装し
 | G15 | PM はコードを書かず、scenario を読まず、固定層と formica を変えない | packages/policy/src/cedar.ts、packages/harness/src/catalog.ts、fixed-layer/examples/policy/trust.cedar | packages/policy/test/policy.test.ts、packages/harness/test/roles.test.ts | 済 |
 | G16 | PM の spec に受け入れ条件を書かせない | packages/harness/src/roles/backlog.ts の leaksScenarios | packages/harness/test/backlog.test.ts | 済 |
 | G17 | PM と judge と QA の設定はどのループからも書き換えない | packages/core/src/configs.ts の OUTER_WRITABLE、packages/storage-postgres/src/configs.ts | packages/storage-postgres/test/configs.pg.ts | 済 |
-| G18 | triage の候補と task の完了は requestId 付きの submit で届き、同じ知らせは一度しか入らない | packages/harness/src/roles/triage.ts、packages/harness/src/mailbox.ts、packages/storage-postgres/src/directory.ts | packages/storage-postgres/test/directory.pg.ts、packages/harness/test/worker.pg.ts | 済 |
+| G18 | triage の候補と task の完了は requestId 付きの submit で届き、同じ知らせは一度しか入らない | packages/harness/src/roles/triage.ts、packages/harness/src/mailbox.ts、packages/storage-postgres/src/directory.ts | packages/harness/test/mailbox.pg.ts、packages/storage-postgres/test/directory.pg.ts | 済 |
 | G19 | backlog は PM の会話の document にして history を rewindable にする | packages/harness/src/roles/backlog.ts の BacklogDoc | packages/harness/test/backlog.test.ts | 済 |
 | G20 | session をまたぐ依頼と返事は mailbox と RemoteSettled の signal で返し、待つ間は Pod も sandbox も持たない | packages/harness/src/remote.ts、packages/harness/src/mailbox.ts | packages/harness/test/worker.pg.ts | 済 |
 | G21 | task を止めれば、配下の会話と sandbox がまとめて止まる | packages/harness/src/remote.ts の abortOwnedSessions、packages/harness/src/worker.ts | packages/harness/test/worker.pg.ts | 済 |
