@@ -3,8 +3,6 @@
 # formica の GitHub App は owner に入れない。
 * @riita10069
 /packages/harness/src/roles/builder.ts
-/packages/harness/src/extensions/review.ts
 /packages/harness/src/extensions/memory.ts
-/packages/harness/src/extensions/subagent.ts
 /packages/harness/src/extensions/lsp.ts
 /packages/harness/src/extensions/lsp-client.ts

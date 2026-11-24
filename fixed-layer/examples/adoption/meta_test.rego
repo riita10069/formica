@@ -54,5 +54,5 @@ test_leaves_new_files_and_unlisted_paths_to_humans if {
 }
 
 test_merges_changes_to_the_builder_on_its_own if {
-	meta.allow with input as object.union(good, {"change": {"paths": ["packages/harness/src/roles/builder.ts", "packages/harness/src/extensions/review.ts"]}})
+	meta.allow with input as object.union(good, {"change": {"paths": ["packages/harness/src/roles/builder.ts", "packages/harness/src/extensions/memory.ts"]}})
 }

@@ -48,9 +48,7 @@ deny contains "the replay covered no events" if {
 # process でだけ読み込まれ、GitHub のトークンを持つ publisher や、採点と採否の境界を持つ process では動かない。
 automatic := [
 	"packages/harness/src/roles/builder.ts",
-	"packages/harness/src/extensions/review.ts",
 	"packages/harness/src/extensions/memory.ts",
-	"packages/harness/src/extensions/subagent.ts",
 	"packages/harness/src/extensions/lsp.ts",
 	"packages/harness/src/extensions/lsp-client.ts",
 ]

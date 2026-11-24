@@ -22,6 +22,30 @@ describe("the rules that keep the fixed layer for humans", () => {
     for (const path of automatic) expect(path.endsWith("/"), path).toBe(false);
   });
 
+  it("lets Meta merge only files that no process but the builder's loads", () => {
+    const rego = read("fixed-layer/examples/adoption/meta.rego");
+    const automatic = new Set([...(/automatic := \[([^\]]*)\]/.exec(rego)?.[1] ?? "").matchAll(/"([^"]+)"/g)].map((m) => m[1]!));
+    // builder の役割の入口のほかから、値として読み込むモジュールをたどる。型だけの import は動かないので数えない。
+    const src = "packages/harness/src/";
+    const imports = (file: string): string[] => {
+      const text = read(file);
+      const found: string[] = [];
+      for (const m of text.matchAll(/^(?:import|export)\s+(?!type\b)[^;]*?from\s+"(\.[^"]+)"/gms)) found.push(m[1]!);
+      for (const m of text.matchAll(/import\("(\.[^"]+)"\)/g)) found.push(m[1]!);
+      const dir = file.slice(0, file.lastIndexOf("/") + 1);
+      return found.map((rel) => new URL(rel, new URL(dir, root)).pathname.slice(new URL(root).pathname.length));
+    };
+    const reached = new Set<string>();
+    const visit = (file: string) => {
+      if (reached.has(file) || !file.startsWith(src)) return;
+      reached.add(file);
+      for (const next of imports(file)) if (!next.endsWith("roles/builder.ts")) visit(next);
+    };
+    for (const entry of ["main.ts", "index.ts", "mcp-proxy.ts"]) visit(`${src}${entry}`);
+    for (const role of ["triage", "pm", "qa", "planner", "judge", "publisher", "outer", "meta"]) visit(`${src}roles/${role}.ts`);
+    expect([...reached].filter((f) => automatic.has(f))).toEqual([]);
+  });
+
   it("requires code owner review on the default branch and lets nobody bypass it", () => {
     const ruleset = JSON.parse(read(".github/rulesets/main.json")) as {
       enforcement: string;
