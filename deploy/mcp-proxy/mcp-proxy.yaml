@@ -1,0 +1,124 @@
+# 認証情報の要る MCP サーバーの前に置く proxy。トークンは Secrets Manager から proxy だけが取り出し、
+# 呼び手は proxy 専用の audience の ServiceAccount token を TokenReview で確かめる。
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: formica-mcp-proxy
+  namespace: formica
+data:
+  mcp-proxy.json: |
+    []
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: formica-mcp-proxy
+  namespace: formica
+automountServiceAccountToken: true
+---
+# TokenReview を使うための権限だけを持つ。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: formica-mcp-proxy-auth-delegator
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:auth-delegator
+subjects:
+  - kind: ServiceAccount
+    name: formica-mcp-proxy
+    namespace: formica
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: formica-mcp-proxy
+  namespace: formica
+  labels:
+    app.kubernetes.io/name: formica-mcp-proxy
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: formica-mcp-proxy
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: formica-mcp-proxy
+    spec:
+      serviceAccountName: formica-mcp-proxy
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: proxy
+          image: formica/harness:dev
+          args: ["mcp-proxy"]
+          env:
+            - { name: FORMICA_BIND_HOST, value: "0.0.0.0" }
+            - { name: FORMICA_PORT, value: "8080" }
+            - { name: FORMICA_SECRETS_DIR, value: /var/run/formica/secrets }
+            - { name: FORMICA_MCP_PROXY_FILE, value: /etc/formica/mcp-proxy.json }
+            - { name: DATABASE_URL, value: "postgresql://unused" }
+            - { name: FORMICA_OBJECTS, value: "file:///tmp" }
+            - { name: FORMICA_FIXED, value: "file:///tmp" }
+            - { name: HOME, value: /tmp }
+          ports:
+            - containerPort: 8080
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - { name: config, mountPath: /etc/formica, readOnly: true }
+            - { name: secrets, mountPath: /var/run/formica/secrets, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: config
+          configMap:
+            name: formica-mcp-proxy
+        - name: secrets
+          secret:
+            secretName: formica-mcp
+            defaultMode: 0400
+            optional: true
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: formica-mcp-proxy
+  namespace: formica
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: formica-mcp-proxy
+  ports:
+    - port: 8080
+      targetPort: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: formica-mcp-proxy
+  namespace: formica
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: formica-mcp-proxy
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: harness
+      ports:
+        - { protocol: TCP, port: 8080 }
