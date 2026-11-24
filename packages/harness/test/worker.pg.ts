@@ -1,0 +1,148 @@
+import { randomUUID } from "node:crypto";
+import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
+import { createModels } from "@earendil-works/pi-ai/models";
+import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
+import { createRegistry, defineExtension, defineTask, Harness } from "@earendil-works/pi-durable";
+import { createPool, migrate } from "@formica/storage-postgres";
+import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
+import { readRemote, sendRemote, Worker, type RoleRuntime, type SessionServices } from "../src/index.ts";
+import { RemoteSettled } from "../src/signals.ts";
+
+const pool = createPool({ connectionString: inject("pgUrl"), max: 30 });
+const schema = "formica_worker_test";
+beforeAll(async () => {
+  const client = await pool.connect();
+  try {
+    await migrate(client, schema);
+  } finally {
+    client.release();
+  }
+});
+afterAll(() => pool.end());
+
+const faux = fauxProvider({ provider: "faux-worker" });
+const models = createModels();
+models.setProvider(faux.provider);
+const model = { provider: "faux-worker", modelId: faux.getModel().id };
+
+/** planner 役。依頼を root の会話に入れ、モデルの答えを返す。 */
+const plannerRole: RoleRuntime = {
+  role: "planner",
+  async open(session) {
+    const registry = createRegistry();
+    registry.install(defineExtension({ name: "formica.remote", tasks: [session.replyTask] }));
+    const harness = await Harness.open(session.storage, { models, registry, onWake: session.onWake }, context);
+    const root = await harness.root(context, { agent: { model } });
+    return {
+      harness,
+      conversationFor: () => Promise.resolve(root.id),
+      abort: (_reason, ctx) => root.abort(ctx),
+    };
+  },
+};
+
+let services: SessionServices | undefined;
+/** PM 役の task。planner に依頼を送り、返事の signal で起きて答えを結果にする。 */
+const askTask = (svc: () => SessionServices) =>
+  defineTask<{ question: string; plannerSession: string }, { phase: "ask" } | { phase: "done" }, string>({
+    name: "test.ask-planner",
+    version: 1,
+    initial: () => ({ phase: "ask" }),
+    phases: {
+      ask: async (task, runtime, ctx) => {
+        await sendRemote(svc(), task.id, {
+          role: "planner",
+          sessionId: task.input.plannerSession,
+          requestId: `ask:${task.id}`,
+          content: task.input.question,
+          key: "plan",
+        });
+        await runtime.commit(() => ({ status: "sleeping", signals: [RemoteSettled.key("plan")], checkpoint: { phase: "done" } }), ctx);
+      },
+      done: async (_task, runtime, ctx) => {
+        const reply = await readRemote(runtime, "plan", ctx);
+        await runtime.commit(
+          () => ({ status: "terminal", outcome: { status: "completed", result: reply?.answer ?? "none" } }),
+          ctx,
+        );
+      },
+    },
+    abort: (_task, runtime, ctx) => runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), ctx),
+  });
+
+const pmRole: RoleRuntime = {
+  role: "pm",
+  async open(session) {
+    services = session.services;
+    const registry = createRegistry();
+    registry.install(defineExtension({ name: "test.pm", tasks: [askTask(() => session.services)] }));
+    const harness = await Harness.open(session.storage, { models, registry, onWake: session.onWake }, context);
+    const root = await harness.root(context, { agent: { model } });
+    return { harness, conversationFor: () => Promise.resolve(root.id), abort: (_r, ctx) => root.abort(ctx) };
+  },
+};
+
+async function until(check: () => Promise<boolean>, workers: Worker[], rounds = 200): Promise<void> {
+  for (let i = 0; i < rounds; i++) {
+    for (const worker of workers) await worker.tick(context);
+    if (await check()) return;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  throw new Error("condition was not reached");
+}
+
+describe("Worker", () => {
+  it("passes a request to another role's session and wakes the asking task with the answer", async () => {
+    const pmSession = `pm-${randomUUID()}`;
+    const plannerSession = `planner-${randomUUID()}`;
+    const pm = new Worker({ pool, schema, role: pmRole, holder: "pm-pod", idleGraceMs: 60_000 });
+    const planner = new Worker({ pool, schema, role: plannerRole, holder: "planner-pod", idleGraceMs: 0 });
+    const directory = pm.directory;
+    await directory.create({ sessionId: pmSession, role: "pm" });
+    await pm.tick(context);
+    const harness = pm.harness(pmSession)!;
+    const task = askTask(() => services!);
+    faux.setResponses([fauxAssistantMessage("1. read the spec 2. write the code")]);
+    const root = await harness.root(context);
+    const taskId = await harness.commit(
+      (tx) => tx.createTask(task, { question: "plan the search feature", plannerSession }, {
+        ownership: { kind: "conversation" },
+        conversationId: root.id,
+      }),
+      context,
+    );
+
+    await until(async () => (await pm.harness(pmSession)?.getTask(taskId, context))?.state.status === "terminal", [pm, planner]);
+    const settled = await pm.harness(pmSession)!.waitForTask(taskId, context);
+    expect(settled.state.outcome).toEqual({ status: "completed", result: "1. read the spec 2. write the code" });
+    // planner の session は持ち主の task と結びついていて、仕事が終われば閉じて lease を手放す。
+    expect(await directory.ownedBy({ sessionId: pmSession, taskId })).toEqual([
+      { sessionId: plannerSession, role: "planner", owner: { sessionId: pmSession, taskId }, status: "open" },
+    ]);
+    await until(() => Promise.resolve(!planner.openSessions.includes(plannerSession)), [planner]);
+    await pm.stop();
+    await planner.stop();
+  });
+
+  it("lets another pod resume a session whose pod died without releasing its lease", async () => {
+    const sessionId = `planner-${randomUUID()}`;
+    const first = new Worker({ pool, schema, role: plannerRole, holder: "dying-pod", leaseTtlMs: 300, idleGraceMs: 60_000 });
+    await first.directory.create({ sessionId, role: "planner" });
+    await first.tick(context);
+    expect(first.openSessions).toContain(sessionId);
+    // first は止まらずに消えた。lease の更新が止まるので、期限のあとで second が拾う。
+    const second = new Worker({ pool, schema, role: plannerRole, holder: "next-pod", idleGraceMs: 60_000 });
+    await second.tick(context);
+    expect(second.openSessions).not.toContain(sessionId);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    await second.tick(context);
+    expect(second.openSessions).toContain(sessionId);
+    // 古い Pod が書こうとしても fencing token で弾かれ、その session を手放す。
+    faux.setResponses([fauxAssistantMessage("late")]);
+    await first.directory.send(`m-${sessionId}`, sessionId, { kind: "submit", requestId: "late", content: "hi" });
+    await first.tick(context);
+    expect(first.openSessions).not.toContain(sessionId);
+    await second.stop();
+    await first.stop();
+  });
+});
