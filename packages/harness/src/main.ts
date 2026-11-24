@@ -1,4 +1,5 @@
 // formica の process の入口。役割の worker、connector、ベンチマークと再生の Job、読み取り専用の観察を起動する。
+import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
@@ -13,12 +14,13 @@ import { loadPolicyFiles, TrustPolicy, type ToolDescriptor } from "@formica/poli
 import { AgentSandboxProvider, kubeObjects, LocalDaemonProvider, type SandboxProvider } from "@formica/sandbox";
 import { createPool, PostgresConfigRegistry } from "@formica/storage-postgres";
 import { TOOL_CATALOG } from "./catalog.ts";
-import { flag, parseAgentConfig, parseProcessConfig, parseServeConfig, type ProcessConfig, type StoreLocation } from "./config.ts";
+import { flag, parseAgentConfig, parseProcessConfig, parseServeConfig, parseStoreLocation, type ProcessConfig, type StoreLocation } from "./config.ts";
 import { OpaAdoption } from "./loops/adoption.ts";
 import { pinned, runBenchmark, runReplay } from "./loops/benchmark.ts";
 import { readSession } from "./loops/costs.ts";
 import { JobEvaluations } from "./loops/evaluation.ts";
 import { KubeJobRunner } from "./loops/jobs.ts";
+import { prepareCandidate } from "./loops/candidate.ts";
 import { runScorer, type RunnerReport } from "./loops/scorer.ts";
 import { startFormica } from "./runtime.ts";
 import { createMcpExtension } from "./extensions/mcp.ts";
@@ -131,6 +133,23 @@ async function main(): Promise<void> {
     await startMcpProxy({ servers, secrets: serveSecrets, verifier: new TokenReviewVerifier(), port: serve.port, host: serve.bindHost, log });
     log("mcp proxy started", { servers: servers.map((s) => s.name) });
     return;
+  }
+  if (argv[0] === "candidate") {
+    // Meta が提案した commit の formica で、-- のあとの command を流す。依存は今のイメージのものを借りる。
+    const split = argv.indexOf("--");
+    const bundleKey = flag(argv, "bundle");
+    const sha = flag(argv, "sha");
+    if (split < 0 || bundleKey === undefined || sha === undefined) throw new Error("usage: candidate --bundle <key> --sha <sha> -- <command>");
+    const dir = await prepareCandidate({
+      objects: store(parseStoreLocation(process.env.FORMICA_OBJECTS ?? "")),
+      bundleKey,
+      sha,
+      appDir: process.env.FORMICA_APP_DIR ?? "/app",
+      workDir: process.env.TMPDIR ?? "/tmp",
+    });
+    const child = spawn(process.execPath, [`${dir}/packages/harness/src/main.ts`, ...argv.slice(split + 1)], { stdio: "inherit" });
+    const code = await new Promise<number>((resolve) => child.on("exit", (c) => resolve(c ?? 1)));
+    process.exit(code);
   }
   const config = parseProcessConfig(argv, process.env);
   const secrets = new FileSecretSource(config.secretsDir);
@@ -298,8 +317,10 @@ async function main(): Promise<void> {
             evaluations: new JobEvaluations({
               jobs: new KubeJobRunner(config.jobs.namespace),
               objects,
-              image: (ref) => (ref === "current" ? config.jobs!.image : `${config.jobs!.image.replace(/:[^:/]+$/, "")}:${ref}`),
-              serviceAccount: config.jobs.serviceAccount,
+              runnerImage: config.jobs.image,
+              scorerImage: config.jobs.scorerImage,
+              runnerServiceAccount: config.jobs.serviceAccount,
+              scorerServiceAccount: config.jobs.scorerServiceAccount,
             }),
             formicaRepo: config.formicaRepo,
           },
