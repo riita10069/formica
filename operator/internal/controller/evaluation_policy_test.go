@@ -111,6 +111,18 @@ func TestEvaluationJobsKeepTheirFixedShape(t *testing.T) {
 	if err := c.Create(ctx, adopting); err != nil {
 		t.Fatalf("the scorer that decides a Meta change must be allowed: %v", err)
 	}
+	outer := evaluationJob(t, "outer")
+	outer.Spec.Template.Spec.Containers[0].Args = []string{"score", "--run", "outer-1-builder-2", "--kind", "benchmark", "--regression", "holdout/regression/1/",
+		"--adopt", "outer", "--against", "outer-1-builder-baseline", "--role", "builder", "--version", "2"}
+	if err := c.Create(ctx, outer); err != nil {
+		t.Fatalf("the scorer that decides an Outer version must be allowed: %v", err)
+	}
+	judgeRole := evaluationJob(t, "outer-judge")
+	judgeRole.Spec.Template.Spec.Containers[0].Args = append([]string{}, outer.Spec.Template.Spec.Containers[0].Args...)
+	judgeRole.Spec.Template.Spec.Containers[0].Args[12] = "judge"
+	if err := c.Create(ctx, judgeRole); err == nil {
+		t.Errorf("a scorer that would adopt a judge version must be refused")
+	}
 	forged := evaluationJob(t, "forged-base")
 	forged.Spec.Template.Spec.Containers[0].Args = append([]string{}, adopting.Spec.Template.Spec.Containers[0].Args...)
 	forged.Spec.Template.Spec.Containers[0].Args[18] = "HEAD"

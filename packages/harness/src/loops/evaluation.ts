@@ -36,12 +36,15 @@ export interface MetaDecision {
  * result は終わっていなければ undefined を返す。
  */
 export interface Evaluations {
-  startBenchmark(id: string, variant: { readonly role: Role; readonly version?: number; readonly regressionPrefix?: string }): Promise<void>;
+  /** against を付けると、その今の版のベンチマークと比べて、採点する Job が候補の版の採否まで決める。 */
+  startBenchmark(id: string, variant: { readonly role: Role; readonly version?: number; readonly regressionPrefix?: string; readonly against?: string }): Promise<void>;
   benchmarkResult(id: string): Promise<BenchmarkResult | "failed" | undefined>;
   startReplay(id: string, variant: ReplayTarget & { readonly from: string; readonly to: string; readonly budget: number }): Promise<void>;
   replayResult(id: string): Promise<ReplayResult | "failed" | undefined>;
   /** 提案した commit の再生を採点した Job が決めた採否。まだなら undefined。 */
   metaDecision(id: string): Promise<MetaDecision | "failed" | undefined>;
+  /** Outer の候補の版のベンチマークを採点した Job が決めた採否。まだなら undefined。 */
+  outerDecision(id: string): Promise<{ readonly allow: boolean; readonly reasons: readonly string[] } | "failed" | undefined>;
 }
 
 /** 評価の一回で使う planner と builder の設定。評価の Job は本番のデータベースを読まないので、始める側が写して渡す。 */
@@ -119,7 +122,7 @@ export class JobEvaluations implements Evaluations {
     return `formica-${JobEvaluations.runId(id)}-${side}`;
   }
 
-  async startBenchmark(id: string, variant: { role: Role; version?: number; regressionPrefix?: string }): Promise<void> {
+  async startBenchmark(id: string, variant: { role: Role; version?: number; regressionPrefix?: string; against?: string }): Promise<void> {
     const run = JobEvaluations.runId(id);
     await this.#writeConfigs(run, await snapshotConfigs(this.#options.configs, variant));
     // 比べる版は configs.json に写すので、流す Job の引数は評価の一回の名前だけにする。
@@ -130,6 +133,9 @@ export class JobEvaluations implements Evaluations {
       "--kind",
       "benchmark",
       ...(variant.regressionPrefix === undefined ? [] : ["--regression", variant.regressionPrefix]),
+      ...(variant.against === undefined || variant.version === undefined
+        ? []
+        : ["--adopt", "outer", "--against", JobEvaluations.runId(variant.against), "--role", variant.role, "--version", String(variant.version)]),
     ]);
   }
 
@@ -157,6 +163,13 @@ export class JobEvaluations implements Evaluations {
     const done = await this.#done(id);
     if (done === undefined || done === "failed") return done;
     return { satisfaction: done.score.satisfaction, cost: done.report.cost, budget: done.report.budget ?? 0, events: done.report.events ?? 0 };
+  }
+
+  async outerDecision(id: string): Promise<{ allow: boolean; reasons: readonly string[] } | "failed" | undefined> {
+    const done = await this.#done(id);
+    if (done === undefined || done === "failed") return done;
+    const text = textOf(await this.#options.objects.get(`evaluations/scores/${JobEvaluations.runId(id)}/decision.json`));
+    return text === undefined ? "failed" : (JSON.parse(text) as { allow: boolean; reasons: string[] });
   }
 
   async metaDecision(id: string): Promise<MetaDecision | "failed" | undefined> {

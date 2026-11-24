@@ -47,8 +47,9 @@ describe("JobEvaluations", () => {
   });
 
   it("takes satisfaction from the scorer and only the cost from the run", async () => {
-    const { states, objects, evaluations } = setup();
-    await evaluations.startBenchmark("outer-1-builder-2", { role: "builder", version: 2, regressionPrefix: "holdout/regression/1/" });
+    const { started, states, objects, evaluations } = setup();
+    await evaluations.startBenchmark("outer-1-builder-2", { role: "builder", version: 2, regressionPrefix: "holdout/regression/1/", against: "outer-1-builder-baseline" });
+    expect(started.get("formica-outer-1-builder-2-score")?.args).toEqual(["score", "--run", "outer-1-builder-2", "--kind", "benchmark", "--regression", "holdout/regression/1/", "--adopt", "outer", "--against", "outer-1-builder-baseline", "--role", "builder", "--version", "2"]);
     expect(await evaluations.benchmarkResult("outer-1-builder-2")).toBeUndefined();
     states.set("formica-outer-1-builder-2-run", "succeeded");
     states.set("formica-outer-1-builder-2-score", "succeeded");

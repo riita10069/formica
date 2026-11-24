@@ -21,7 +21,7 @@ import { readSession } from "./loops/costs.ts";
 import { JobEvaluations, SnapshotConfigs, type ConfigSnapshot } from "./loops/evaluation.ts";
 import { KubeJobRunner } from "./loops/jobs.ts";
 import { prepareCandidate } from "./loops/candidate.ts";
-import { decideMeta, runScorer, type RunnerReport } from "./loops/scorer.ts";
+import { decideMeta, decideOuter, runScorer, type RunnerReport } from "./loops/scorer.ts";
 import { startFormica } from "./runtime.ts";
 import { createMcpExtension } from "./extensions/mcp.ts";
 import { proxyFetch, startMcpProxy, TokenReviewVerifier, type ProxiedServer } from "./mcp-proxy.ts";
@@ -251,6 +251,19 @@ async function main(): Promise<void> {
         pollMs: 2_000,
       });
       await objects.put(`evaluations/scores/${id}/score.json`, JSON.stringify(score));
+      if (flag(argv, "adopt") === "outer") {
+        // Outer の候補の版の採否も、この固定層のイメージの Job が決める。
+        const against = flag(argv, "against");
+        const role = flag(argv, "role");
+        const version = Number(flag(argv, "version"));
+        if (against === undefined || role === undefined || !Number.isInteger(version)) throw new Error("--adopt outer needs --against, --role and --version");
+        await decideOuter({
+          objects,
+          adoption: new OpaAdoption({ policies: async () => ({ "outer.rego": textOf(await fixed.get("adoption/outer.rego")) ?? "" }), log: new PrefixedObjectStore(objects, `evaluations/scores/${id}/`) }),
+          run: id,
+          change: { against, role, version },
+        });
+      }
       if (flag(argv, "adopt") === "meta") {
         // Meta の候補の採否は、この固定層のイメージの Job が決める。比べる相手と候補の commit は引数で受け取る。
         const against = flag(argv, "against");
@@ -336,13 +349,6 @@ async function main(): Promise<void> {
       ? {}
       : {
           loops: {
-            adoption: new OpaAdoption({
-              policies: async () => ({
-                "outer.rego": textOf(await fixed.get("adoption/outer.rego")) ?? "",
-                "meta.rego": textOf(await fixed.get("adoption/meta.rego")) ?? "",
-              }),
-              log: objects,
-            }),
             evaluations: new JobEvaluations({
               jobs: new KubeJobRunner(config.jobs.namespace),
               objects,
