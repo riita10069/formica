@@ -134,6 +134,15 @@ export function applyBacklogEntry(items: BacklogItem[], entry: { readonly kind: 
       item.status = "waiting-harness";
       item.note = "Its pull request was closed or reverted; it waits for a harness improvement.";
     }
+  } else if (entry.kind === "formica.candidate") {
+    // 直して終わった項目と同じ障害の候補がまた来たら、再発として開き直す。モデルの判断には任せない。
+    const key = (entry.data as { key?: string } | undefined)?.key;
+    const item = items.find((i) => i.key === key);
+    if (item?.status === "done") {
+      item.status = "new";
+      delete item.specKey;
+      item.note = "It happened again after it was done.";
+    }
   } else if (entry.kind === "formica.harness-improved") {
     for (const item of items) {
       if (item.status !== "waiting-harness") continue;

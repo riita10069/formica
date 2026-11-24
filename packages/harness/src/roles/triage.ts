@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { Context } from "@earendil-works/chord/context";
 import { defineExtension, defineTool } from "@earendil-works/pi-durable";
 import { arr, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
@@ -67,10 +68,12 @@ export function triageRole(deps: RoleDeps): RoleRuntime {
             ...(issue === undefined ? {} : { issue }),
             ...(thread === undefined ? {} : { thread: { channel: thread.refs.channel!, ts: thread.refs.thread! } }),
           };
-          // 同じ鍵の候補は同じ requestId になり、PM の会話には一度しか入らない。
-          await session.services.directory.send(`candidate:${key}`, deps.sessions.pm, {
+          // 同じイベントからの同じ候補は同じ requestId になり、PM の会話には一度しか入らない。同じ障害でも、新しいイベントが
+          // 来れば別の知らせになるので、直したあとに再発したことは PM に届く。
+          const digest = createHash("sha256").update([...args.eventIds].sort().join("\n")).digest("hex").slice(0, 16);
+          await session.services.directory.send(`candidate:${key}:${digest}`, deps.sessions.pm, {
             kind: "submit",
-            requestId: `candidate:${key}`,
+            requestId: `candidate:${key}:${digest}`,
             content: `New ${args.kind} candidate ${key}: ${args.title}\n${args.summary}`,
             entry: { kind: "formica.candidate", data: candidate as never },
           });

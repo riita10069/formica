@@ -82,6 +82,16 @@ describe("the backlog after a pull request is closed", () => {
     expect(statusChangeRefusal({ ...item(), status: "new" }, "waiting-harness")).toBeDefined();
   });
 
+  it("reopens a done item when the same incident comes back", () => {
+    const items = [{ ...item(), status: "done" as const }];
+    applyBacklogEntry(items, { kind: "formica.candidate", data: { key: "acme/shop#1" } });
+    expect(items[0]).toMatchObject({ status: "new", note: "It happened again after it was done." });
+    expect(items[0]!.specKey).toBeUndefined();
+    const running = [item()];
+    applyBacklogEntry(running, { kind: "formica.candidate", data: { key: "acme/shop#1" } });
+    expect(running[0]).toMatchObject({ status: "running" });
+  });
+
   it("leaves other items alone", () => {
     const items = [item()];
     applyBacklogEntry(items, { kind: "formica.pr-closed", data: { taskId: 99 } });
