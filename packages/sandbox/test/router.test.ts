@@ -53,6 +53,18 @@ describe("SandboxRouter", () => {
     await router.close(context);
   });
 
+  it("keeps work committed after the last snapshot when a paused sandbox comes back", async () => {
+    const objects = new MemoryObjectStore();
+    const router = newRouter(new LocalDaemonProvider());
+    const { env } = await router.heavy("task-resume");
+    await sh(env, "git init -q . && echo a > a.txt && git add . && git -c user.name=x -c user.email=x@x commit -qm a");
+    const snapshot = await snapshotWorktree(env, objects, { workdir: env.cwd, prefix: "bundles/builder-resume" }, context);
+    // snapshot のあとで、run の途中に commit した作業。
+    await sh(env, "echo b > b.txt && git add . && git -c user.name=x -c user.email=x@x commit -qm b");
+    expect(await restoreWorktree(env, objects, snapshot, env.cwd, context)).toBe("present");
+    expect(getOrThrow(await env.readTextFile("b.txt", context))).toBe("b\n");
+  });
+
   it("restores the worktree into a workspace that cannot be removed and already holds something, like a fresh volume", async () => {
     const router = newRouter(new LocalDaemonProvider());
     const objects = new MemoryObjectStore();

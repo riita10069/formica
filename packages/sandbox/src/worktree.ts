@@ -65,6 +65,10 @@ export async function restoreWorktree(
     let current = "";
     await env.exec(["git", "-C", workdir, "rev-parse", "HEAD"], { onOutput: (text) => (current += text) }, context);
     if (current.trim() === snapshot.sha) return "present";
+    // 眠らせて戻した sandbox では、最後の snapshot のあとに run の途中で commit した作業が残っている。snapshot の commit が
+    // 今の HEAD の祖先なら、その作業を消して古い bundle に戻さない。
+    const ancestor = await env.exec(["git", "-C", workdir, "merge-base", "--is-ancestor", snapshot.sha, "HEAD"], undefined, context);
+    if (ancestor.ok && ancestor.value.exitCode === 0) return "present";
   }
   const bundle = await objects.get(snapshot.bundleKey);
   if (bundle === undefined) throw new Error(`Worktree bundle ${snapshot.bundleKey} is missing`);
