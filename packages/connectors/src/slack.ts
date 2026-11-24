@@ -90,6 +90,23 @@ export class SlackSocketMode {
     });
   }
 
+  /**
+   * つながるまで試し続ける形で始める。最初の接続が失敗しても投げず、間を倍にしながらつなぎ直す。Slack が落ちているだけで、
+   * ほかの送信元の取り込みまで止めないようにする。
+   */
+  begin(onEvent: (event: FormicaEvent, raw: Record<string, unknown>) => Promise<void>): void {
+    this.#reconnecting = true;
+    this.start(onEvent).then(
+      () => {
+        this.#reconnecting = false;
+      },
+      (error: unknown) => {
+        this.#onError(error);
+        this.#reconnect(onEvent, this.#retryMs);
+      },
+    );
+  }
+
   /** つながるまで、間を倍にしながら試し続ける。一度失敗しただけで、Slack のイベントを受けなくならないようにする。 */
   #reconnect(onEvent: (event: FormicaEvent, raw: Record<string, unknown>) => Promise<void>, delayMs: number): void {
     setTimeout(() => {

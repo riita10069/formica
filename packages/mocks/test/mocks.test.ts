@@ -173,6 +173,26 @@ describe("Socket Mode client", () => {
   });
 });
 
+describe("Socket Mode client starting while Slack is down", () => {
+  it("does not fail, and connects once Slack answers", async () => {
+    const slack = new MockSlack({ botToken: "xoxb", appToken: "xapp", adminToken: "admin", botUserId: "UBOT" });
+    const server = await slack.listen(0);
+    const client = new SlackClient({ baseUrl: `http://127.0.0.1:${port(server)}/api`, token: () => Promise.resolve("xoxb") });
+    const errors: unknown[] = [];
+    const socket = new SlackSocketMode(client, () => Promise.resolve("xapp"), { onError: (e) => errors.push(e), retryMs: 20 });
+    try {
+      slack.refuseConnections(2);
+      socket.begin(() => Promise.resolve());
+      for (let i = 0; i < 200 && slack.connected === 0; i++) await new Promise((r) => setTimeout(r, 10));
+      expect(slack.connected).toBe(1);
+      expect(errors.length).toBeGreaterThan(0);
+    } finally {
+      socket.stop();
+      await slack.close();
+    }
+  });
+});
+
 describe("mock-sentry and mock-outlook", () => {
   it("send signed Sentry webhooks and answer Graph delta queries", async () => {
     const sentry = new MockSentry({ webhookUrl: `${webhookUrl}/webhooks/sentry`, clientSecret: "sentry-secret", adminToken: "admin" });
