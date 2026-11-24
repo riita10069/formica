@@ -11,6 +11,7 @@ import {
   PostgresEventStore,
   PostgresMemoryStore,
   PostgresSessionDirectory,
+  confineRole,
   migrateConfigs,
   shareSchema,
 } from "@formica/storage-postgres";
@@ -70,6 +71,11 @@ export interface FormicaOptions {
   readonly configsReaders?: readonly string[];
   /** 本番の schema の migration を流すか。持ち主ではない Outer の改善役の process は流さず、持ち主が流し終えた表を使う。 */
   readonly migrate?: boolean;
+  /**
+   * 本番の schema の持ち主が、その役割の session の行だけを使わせる利用者。Meta が自動で merge できるコードが動く builder の
+   * process は、この利用者でつなぐ。
+   */
+  readonly confine?: readonly { readonly user: string; readonly role: string; readonly replies: { readonly to: string; readonly keyPrefix: string } }[];
   /** 本番の schema の持ち主が、表を使わせるほかの利用者。Outer の改善役の利用者に session の表を使わせる。 */
   readonly shareWith?: readonly string[];
   /** Agent の YAML で選んだ extension と、足した extension。 */
@@ -133,12 +139,14 @@ export async function startFormica(options: FormicaOptions): Promise<Formica> {
   try {
     if (options.migrate !== false) await migrate(client, options.schema);
     if (options.shareWith !== undefined && options.shareWith.length > 0) await shareSchema(client, options.schema, options.shareWith);
+    for (const confined of options.confine ?? []) await confineRole(client, options.schema, confined, options.shareWith ?? []);
     if (options.configsSchema !== undefined && options.configsReaders !== undefined) await migrateConfigs(client, options.configsSchema, options.configsReaders);
   } finally {
     client.release();
   }
   const directory = new PostgresSessionDirectory(options.pool, options.schema);
-  for (const [role, sessionId] of Object.entries(WELL_KNOWN_SESSIONS)) await directory.create({ sessionId, role: role as Role });
+  // 常駐する session は、本番の schema の持ち主の process が作る。持ち主でない利用者の process は、作り終えたものを使う。
+  if (options.migrate !== false) for (const [role, sessionId] of Object.entries(WELL_KNOWN_SESSIONS)) await directory.create({ sessionId, role: role as Role });
   for (const [role, sessionId] of Object.entries(LOOP_SESSIONS)) {
     if (options.roles.includes(role as Role)) await directory.create({ sessionId, role: role as Role });
   }

@@ -60,7 +60,7 @@ AWS の製品は、EKS を動かす基盤そのものか、formica の側に差�
 1. Terraform で AWS の資源を作り、人間が Secrets Manager に秘密の値を入れる。
 2. External Secrets Operator を external-secrets の namespace に、KEDA を keda の namespace に、Agent Sandbox の controller と extensions を、VERSIONS の版で入れる。External Secrets Operator の ServiceAccount は Terraform の Pod Identity の関連付けと同じ名前にする。
 3. tools/manifests/render.mjs で Terraform の出力と instance の設定を差し込み、出力のディレクトリに manifest を書き出す。
-4. 出力の database を kubectl apply -k で入れ、その Job が PostgreSQL に formica の四つの利用者と、持ち主を決めた本番の schema と設定の版の schema を作り終えるのを待つ。formica の本体より先に流すのは、役割の利用者には schema を作らせないからです。Job が終わったら、管理者の秘密を写した formica-database の namespace を消す。
+4. 出力の database を kubectl apply -k で入れ、その Job が PostgreSQL に formica の五つの利用者と、持ち主を決めた本番の schema と設定の版の schema を作り終えるのを待つ。formica の本体より先に流すのは、役割の利用者には schema を作らせないからです。Job が終わったら、管理者の秘密を写した formica-database の namespace を消す。
 5. 出力のディレクトリそのものを kubectl apply -k で入れる。
 
 設計の元にした一次情報です。

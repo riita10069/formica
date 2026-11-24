@@ -47,7 +47,7 @@ describe("the deploy manifests", () => {
     }
   });
 
-  it("let only the Outer improver connect as the database user that owns the configuration versions", () => {
+  it("let only the Outer improver own the configuration versions, and the builder write only its own sessions", () => {
     const agents = all.filter((d) => d.kind === "Agent");
     for (const agent of agents) {
       const spec = agent.spec as { role: string; secretNames?: string[]; env?: { name: string; value: string }[] };
@@ -55,8 +55,14 @@ describe("the deploy manifests", () => {
       expect(env.FORMICA_CONFIGS_SCHEMA, spec.role).toBe("formica_configs");
       if (spec.role === "outer") {
         expect(spec.secretNames).toEqual(["formica-database-outer"]);
-        expect(env.FORMICA_CONFIGS_READERS).toBe("formica_app");
+        expect(env.FORMICA_CONFIGS_READERS).toBe("formica_app,formica_builder");
+      } else if (spec.role === "builder") {
+        // builder は Meta が自動で merge できるコードを動かすので、builder の session の行だけを書ける利用者でつなぐ。
+        expect(spec.secretNames).toEqual(["formica-database-builder"]);
+        expect(env.FORMICA_MIGRATE).toBe("false");
       } else {
+        expect(spec.secretNames, spec.role).not.toContain("formica-database-builder");
+        expect(env.FORMICA_CONFINE_BUILDER, spec.role).toBe("formica_builder");
         expect(spec.secretNames, spec.role).not.toContain("formica-database-outer");
         expect(env.FORMICA_CONFIGS_READERS, spec.role).toBeUndefined();
       }
