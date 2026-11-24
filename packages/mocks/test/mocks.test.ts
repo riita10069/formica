@@ -1,0 +1,122 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import type { Server } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Connector, GitHubClient, OutlookDeltaPoller, SlackClient, SlackSocketMode, startWebhookServer } from "@formica/connectors";
+import { MemoryBus, MemoryObjectStore, type FormicaEvent } from "@formica/core";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { MockGitHub, MockOutlook, MockSentry, MockSlack } from "../src/index.ts";
+
+// git は非同期で動かす。同期で動かすと、同じプロセスの mock の HTTP サーバーまで止まる。
+const run = promisify(execFile);
+const port = (server: Server) => (server.address() as { port: number }).port;
+const bus = new MemoryBus();
+let webhook: Server;
+let webhookUrl = "";
+
+beforeAll(async () => {
+  const connector = new Connector({ bus, objects: new MemoryObjectStore(), rules: { selfGitHub: ["formica[bot]"], selfSlack: ["UBOT"], dropTypes: [] } });
+  const secrets = { get: (n: string) => Promise.resolve(n === "github-webhook-secret" ? "whsec" : "sentry-secret") };
+  webhook = await startWebhookServer({ connector, secrets }, { port: 0 });
+  webhookUrl = `http://127.0.0.1:${port(webhook)}`;
+});
+afterAll(() => new Promise<void>((resolve) => webhook.close(() => resolve())));
+
+async function events(count: number): Promise<FormicaEvent[]> {
+  const out: FormicaEvent[] = [];
+  for (let i = 0; i < 100 && out.length < count; i++) {
+    for (const delivery of await bus.receive(10, 50)) {
+      out.push(delivery.event);
+      await delivery.ack();
+    }
+  }
+  return out;
+}
+
+describe("mock-github", () => {
+  it("hosts git behind the token, takes pull requests, runs CI and merges, with signed webhooks", async () => {
+    const github = new MockGitHub({ token: "ghs_app", adminToken: "admin", webhookUrl: `${webhookUrl}/webhooks/github`, webhookSecret: "whsec", appLogin: "formica[bot]", ciDelayMs: 10 });
+    const seed = mkdtempSync(join(tmpdir(), "seed-"));
+    writeFileSync(join(seed, "README.md"), "shop\n");
+    github.createRepo("acme/shop", seed);
+    const server = await github.listen(0);
+    const base = `http://127.0.0.1:${port(server)}`;
+    try {
+      const work = mkdtempSync(join(tmpdir(), "clone-"));
+      await expect(run("git", ["clone", "-q", `${base}/acme/shop.git`, work], { env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } })).rejects.toThrow();
+      const authed = `http://x-access-token:ghs_app@127.0.0.1:${port(server)}/acme/shop.git`;
+      await run("git", ["clone", "-q", authed, work]);
+      writeFileSync(join(work, "search.txt"), "search\n");
+      const g = (...args: string[]) => run("git", ["-c", "user.name=f", "-c", "user.email=f@x", ...args], { cwd: work });
+      await g("checkout", "-qb", "formica/search");
+      await g("add", "-A");
+      await g("commit", "-qm", "search");
+      await g("push", "-q", "origin", "formica/search");
+
+      const number = await github.openIssue("acme/shop", { title: "add search", body: "please", user: "alice" });
+      const client = new GitHubClient({ baseUrl: base, token: () => Promise.resolve("ghs_app") });
+      await expect(new GitHubClient({ baseUrl: base, token: () => Promise.resolve("nope") }).createIssueComment("acme/shop", number, "x")).rejects.toThrow(/401/);
+      const pr = await client.createPullRequest("acme/shop", { title: "Add search", head: "formica/search", base: "main", body: `Closes #${number}` });
+      const seen = await events(3);
+      expect(seen.map((e) => e.type)).toEqual(["github.issues.opened", "github.pull_request.opened", "github.check_suite.success"]);
+      // formica 自身の PR は自分への反応ではないが、CI の結果は system のイベントとして残る。
+      expect(seen[1]!.actor).toEqual({ kind: "system", name: "github" });
+      await client.mergePullRequest("acme/shop", pr.number, pr.head.sha);
+      await client.createIssueComment("acme/shop", number, "merged");
+      expect(github.fileOnBranch("acme/shop", "main", "search.txt")).toBe("search");
+      expect(github.recorded.map((r) => r.action)).toEqual(["pull_request.create", "pull_request.merge", "issue.comment"]);
+      expect(github.deliveries.every((d) => d.status === 202)).toBe(true);
+      await events(1);
+    } finally {
+      await github.close();
+    }
+  });
+});
+
+describe("mock-slack", () => {
+  it("speaks Socket Mode and records posts made with the bot token", async () => {
+    const slack = new MockSlack({ botToken: "xoxb", appToken: "xapp", adminToken: "admin", botUserId: "UBOT" });
+    const server = await slack.listen(0);
+    const client = new SlackClient({ baseUrl: `http://127.0.0.1:${port(server)}/api`, token: () => Promise.resolve("xoxb") });
+    const socket = new SlackSocketMode(client, () => Promise.resolve("xapp"));
+    const received: FormicaEvent[] = [];
+    try {
+      await socket.start((event) => {
+        received.push(event);
+        return Promise.resolve();
+      });
+      for (let i = 0; i < 50 && slack.connected === 0; i++) await new Promise((r) => setTimeout(r, 10));
+      slack.inject({ user: "U0ALICE", text: "the checkout page is slow", channel: "C0DEV" });
+      for (let i = 0; i < 50 && received.length === 0; i++) await new Promise((r) => setTimeout(r, 10));
+      expect(received[0]).toMatchObject({ type: "slack.message", actor: { slack: "U0ALICE" }, refs: { channel: "C0DEV" } });
+      expect(slack.acked).toHaveLength(1);
+      await client.postMessage({ channel: "C0DEV", text: "looking into it", thread_ts: received[0]!.refs.thread! });
+      expect(slack.posted[0]).toMatchObject({ channel: "C0DEV", thread_ts: received[0]!.refs.thread });
+      await expect(new SlackClient({ baseUrl: `http://127.0.0.1:${port(server)}/api`, token: () => Promise.resolve("bad") }).postMessage({ channel: "C", text: "x" })).rejects.toThrow(/invalid_auth/);
+    } finally {
+      socket.stop();
+      await slack.close();
+    }
+  });
+});
+
+describe("mock-sentry and mock-outlook", () => {
+  it("send signed Sentry webhooks and answer Graph delta queries", async () => {
+    const sentry = new MockSentry({ webhookUrl: `${webhookUrl}/webhooks/sentry`, clientSecret: "sentry-secret", adminToken: "admin" });
+    await sentry.raise({ id: "77", title: "TypeError: x is undefined" });
+    expect((await events(1))[0]).toMatchObject({ source: "sentry", refs: { incident: "sentry:77" } });
+
+    const outlook = new MockOutlook({ token: "graph", adminToken: "admin" });
+    const server = await outlook.listen(0);
+    try {
+      outlook.deliver({ subject: "invoice", body: "see attached", from: "vendor@example.com" });
+      const poller = new OutlookDeltaPoller({ baseUrl: `http://127.0.0.1:${port(server)}`, token: () => Promise.resolve("graph") });
+      expect((await poller.poll()).map((m) => m.body)).toEqual(["invoice\nsee attached"]);
+      expect(await poller.poll()).toEqual([]);
+    } finally {
+      await outlook.close();
+    }
+  });
+});
