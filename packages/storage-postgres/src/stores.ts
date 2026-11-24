@@ -32,10 +32,10 @@ export class PostgresEventStore implements EventStore, ReactionStore, Correlatio
     ]);
   }
 
-  async since(at: string, limit: number): Promise<readonly FormicaEvent[]> {
+  async since(at: string, limit: number, offset = 0): Promise<readonly FormicaEvent[]> {
     const result = await this.#pool.query<{ event: string }>(
-      `SELECT event FROM ${this.#s}.reactions WHERE recorded_at >= $1 ORDER BY recorded_at, event_id LIMIT $2`,
-      [new Date(at), limit],
+      `SELECT event FROM ${this.#s}.reactions WHERE recorded_at >= $1 ORDER BY recorded_at, event_id LIMIT $2 OFFSET $3`,
+      [new Date(at), limit, offset],
     );
     return result.rows.map((row) => JSON.parse(row.event) as FormicaEvent);
   }

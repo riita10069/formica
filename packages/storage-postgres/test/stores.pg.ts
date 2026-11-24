@@ -33,4 +33,13 @@ describe("PostgresEventStore", () => {
     expect(await store.find(`ci:${id}`)).toEqual({ sessionId: "pub-1", taskId: 3, signalKey: "ci-1" });
     expect(await store.find("missing")).toBeUndefined();
   });
+
+  it("reads reactions page by page so a busy day is never cut short", async () => {
+    const start = new Date().toISOString();
+    const ids: string[] = Array.from({ length: 5 }, () => randomUUID());
+    for (const id of ids) await store.record(event(id));
+    const read: string[] = [];
+    for (let page = 0; page < 5; page++) read.push(...(await store.since(start, 2, page * 2)).map((e) => e.id));
+    expect(read.filter((id) => ids.includes(id)).sort()).toEqual([...ids].sort());
+  });
 });

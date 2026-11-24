@@ -22,6 +22,9 @@ type Proposal = { at: number; role: "planner" | "builder"; version: number; reas
 
 /** Outer Loop の記録。仮説と、足した版と、最後に読んだ反応の時刻。Harness Improvement Loop が読む。 */
 /** dayStartCost は、その日の改善を始めたときの会話の累計の費用。予算はその日に使った分だけと比べる。 */
+/** list_reactions が一度に返す反応の数。 */
+const REACTIONS_PAGE = 200;
+
 export const OuterDoc = defineDoc<{ since: string; hypotheses: Hypothesis[]; proposals: Proposal[]; dayStartCost?: number }>({
   kind: "formica.outer",
   version: 1,
@@ -69,16 +72,21 @@ export function outerRole(deps: OuterDeps): RoleRuntime {
 
       const listReactions = defineTool({
         name: "list_reactions",
-        description: "List reactions since the last run. Text appears only for trusted senders; others show as counts and IDs.",
-        parameters: obj({}),
+        description:
+          "List reactions since the last run, a page at a time. Text appears only for trusted senders; others show as counts and IDs. When the output says there are more, call again with the next page.",
+        parameters: obj({ page: opt(int({ minimum: 0 })) }),
         replay: "safe",
-        execute: async (_args, api, ctx) => {
+        execute: async (args, api, ctx) => {
           const since = (await api.snapshot(OuterDoc, ctx))?.since ?? "1970-01-01T00:00:00.000Z";
-          const reactions = await events.since(since, 200);
+          // 一日の反応が一度に読める数を超えても、続きの page で残りを読めるようにする。日の終わりには since を進めるので、
+          // ここで読み残すと二度と読まれない。
+          const page = args.page ?? 0;
+          const reactions = await events.since(since, REACTIONS_PAGE, page * REACTIONS_PAGE);
           const views = await Promise.all(
             reactions.map(async (event) => viewForAgent(deps.policy(), event, event.bodyRef === undefined ? undefined : textOf(await deps.objects.get(event.bodyRef)))),
           );
-          return { output: text(views.map((v) => v.text).join("\n\n") || "No reactions.") };
+          const more = reactions.length === REACTIONS_PAGE ? `\n\nThere are more reactions; call list_reactions with page ${page + 1}.` : "";
+          return { output: text((views.map((v) => v.text).join("\n\n") || "No reactions.") + more) };
         },
       });
       const listInner = defineTool({
