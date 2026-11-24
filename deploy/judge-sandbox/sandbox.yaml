@@ -90,7 +90,9 @@ metadata:
   name: node
   namespace: formica-judge-sandbox
 spec:
-  replicas: 1
+  # 待機する sandbox は置かない。置くと sandbox の node が 0 まで縮まず、使わない間も Pod と volume が残る。
+  # claim は template から sandbox を作るので、待機が無くても取れる。
+  replicas: 0
   sandboxTemplateRef:
     name: node-toolchain
 ---

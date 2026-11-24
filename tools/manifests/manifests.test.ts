@@ -34,6 +34,12 @@ describe("the deploy manifests", () => {
     }
   });
 
+  it("keep no sandbox waiting, so the sandbox nodes can scale to zero", () => {
+    const pools = all.filter((d) => d.kind === "SandboxWarmPool");
+    expect(pools.length).toBeGreaterThan(0);
+    for (const pool of pools) expect((pool.spec as { replicas: number }).replicas, pool.metadata?.namespace).toBe(0);
+  });
+
   it("define the StorageClass every sandbox workspace asks for", () => {
     const classes = new Set(all.filter((d) => d.kind === "StorageClass").map((d) => d.metadata?.name));
     const asked = all
