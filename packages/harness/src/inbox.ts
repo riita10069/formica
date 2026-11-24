@@ -54,15 +54,19 @@ export class Inbox {
 
   async pump(max = 10, waitMs = 1_000): Promise<number> {
     const deliveries = await this.#options.bus.receive(max, waitMs);
+    let failed = 0;
     for (const delivery of deliveries) {
       try {
         await this.#route(delivery.event);
         await delivery.ack();
       } catch (error) {
+        failed++;
         this.#options.log?.("inbox could not route an event", { id: delivery.event.id, error: String(error) });
         await delivery.retry();
       }
     }
+    // 振り分けに失敗したら投げて、呼び手に間を空けさせる。データベースが落ちている間に、受けては返すを繰り返さない。
+    if (failed > 0) throw new Error(`${failed} of ${deliveries.length} events could not be routed`);
     return deliveries.length;
   }
 

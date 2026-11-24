@@ -55,6 +55,19 @@ describe("Inbox", () => {
     expect(f.reactions.map((e) => e.id)).toEqual(["closed"]);
   });
 
+  it("hands back what it could not route and tells its caller to wait before the next round", async () => {
+    const files = await loadPolicyFiles();
+    const policy = TrustPolicy.load({ policies: files.examplePolicies, schema: files.schema, rules: exampleRules, tools: TOOL_CATALOG });
+    const bus = new MemoryBus();
+    const f = fakes();
+    const failing = { ...f.directory, send: () => Promise.reject(new Error("the database failed over")) } as typeof f.directory;
+    const inbox = new Inbox({ bus, objects: new MemoryObjectStore(), directory: failing, ...f.stores, policy: () => policy, triageSessionId: "triage" });
+    await bus.publish({ id: "x", source: "github", type: "github.issues.opened", occurredAt: "2026-11-24T00:00:00Z", actor: { kind: "person", github: "alice" }, refs: { repo: "acme/shop", issue: 1 } });
+    await expect(inbox.pump()).rejects.toThrow(/could not be routed/);
+    // 返したイベントは失われず、次の巡回でまた受け取れる。
+    expect((await bus.receive(10, 10)).map((d) => d.event.id)).toEqual(["x"]);
+  });
+
   it("wakes the PM when a KPI alarm changes and keeps it away from triage", async () => {
     const files = await loadPolicyFiles();
     const policy = TrustPolicy.load({ policies: files.examplePolicies, schema: files.schema, rules: exampleRules, tools: TOOL_CATALOG });
