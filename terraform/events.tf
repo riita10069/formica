@@ -27,7 +27,8 @@ resource "aws_sqs_queue" "inbox" {
 resource "aws_cloudwatch_event_rule" "inbox" {
   name           = "${var.name}-inbox"
   event_bus_name = aws_cloudwatch_event_bus.formica.name
-  event_pattern  = jsonencode({ source = ["formica.connector", "formica.webhook"] })
+  # 再生したイベントには replay-name が付く。再生は本番の inbox に混ぜない。
+  event_pattern = jsonencode({ source = ["formica.connector", "formica.webhook"], "replay-name" = [{ exists = false }] })
 }
 
 resource "aws_cloudwatch_event_target" "inbox" {
@@ -36,11 +37,8 @@ resource "aws_cloudwatch_event_target" "inbox" {
   arn            = aws_sqs_queue.inbox.arn
 }
 
-# 再生は本番の inbox に混ざらないよう、別のバスと queue に流す。
-resource "aws_cloudwatch_event_bus" "replay" {
-  name = "${var.name}-replay"
-}
-
+# EventBridge は archive を作ったバスにしか再生できないので、再生も formica のバスに流す。再生は FilterArns でこのルールにだけ当て、
+# このルールは replay-name の付いたイベントだけを拾って、本番の inbox とは別の queue に送る。
 resource "aws_sqs_queue" "replay" {
   name                      = "${var.name}-replay"
   kms_master_key_id         = aws_kms_key.this.id
@@ -49,13 +47,13 @@ resource "aws_sqs_queue" "replay" {
 
 resource "aws_cloudwatch_event_rule" "replay" {
   name           = "${var.name}-replay"
-  event_bus_name = aws_cloudwatch_event_bus.replay.name
-  event_pattern  = jsonencode({ source = [{ prefix = "formica." }] })
+  event_bus_name = aws_cloudwatch_event_bus.formica.name
+  event_pattern  = jsonencode({ source = [{ prefix = "formica." }], "replay-name" = [{ exists = true }] })
 }
 
 resource "aws_cloudwatch_event_target" "replay" {
   rule           = aws_cloudwatch_event_rule.replay.name
-  event_bus_name = aws_cloudwatch_event_bus.replay.name
+  event_bus_name = aws_cloudwatch_event_bus.formica.name
   arn            = aws_sqs_queue.replay.arn
 }
 

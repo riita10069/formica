@@ -59,7 +59,8 @@ locals {
       service_account = "formica-evaluation-runner"
       namespace       = "formica-evaluation"
       statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw,
-        { Effect = "Allow", Action = ["events:StartReplay", "events:DescribeReplay"], Resource = "*" },
+        { Effect = "Allow", Action = "events:StartReplay", Resource = aws_cloudwatch_event_archive.formica.arn },
+        { Effect = "Allow", Action = "events:DescribeReplay", Resource = "arn:${data.aws_partition.current.partition}:events:${var.region}:${data.aws_caller_identity.current.account_id}:replay/formica-*" },
       { Effect = "Allow", Action = ["sqs:ReceiveMessage", "sqs:DeleteMessage"], Resource = aws_sqs_queue.replay.arn }]
     }
     # 評価の採点の Job。固定層のイメージで judge と QA を動かし、holdout を読んで足し、採点の置き場に書く。

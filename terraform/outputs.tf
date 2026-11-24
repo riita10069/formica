@@ -14,7 +14,8 @@ output "event_bus" {
     bus          = aws_cloudwatch_event_bus.formica.name
     archive      = aws_cloudwatch_event_archive.formica.arn
     inbox_queue  = aws_sqs_queue.inbox.url
-    replay_bus   = aws_cloudwatch_event_bus.replay.arn
+    bus_arn      = aws_cloudwatch_event_bus.formica.arn
+    replay_rule  = aws_cloudwatch_event_rule.replay.arn
     replay_queue = aws_sqs_queue.replay.url
     alarm_queue  = aws_sqs_queue.alarms.url
   }

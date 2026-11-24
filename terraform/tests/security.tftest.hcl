@@ -280,6 +280,19 @@ run "network_policies_are_enforced_and_nodes_hide_imds" {
   }
 }
 
+run "replays_stay_out_of_the_live_inbox" {
+  command = apply
+
+  assert {
+    condition     = jsondecode(aws_cloudwatch_event_rule.inbox.event_pattern)["replay-name"] == [{ exists = false }]
+    error_message = "replayed events must not reach the live inbox"
+  }
+  assert {
+    condition     = jsondecode(aws_cloudwatch_event_rule.replay.event_pattern)["replay-name"] == [{ exists = true }] && aws_cloudwatch_event_rule.replay.event_bus_name == aws_cloudwatch_event_bus.formica.name
+    error_message = "replays go back to the archived bus and only the replay rule picks them up"
+  }
+}
+
 run "unused_capacity_scales_to_zero" {
   command = apply
 
