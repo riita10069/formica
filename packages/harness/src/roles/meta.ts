@@ -17,6 +17,7 @@ import { withRetries } from "../phases.ts";
 import type { RoleRuntime } from "../worker.ts";
 import { asSession, openRole, type RoleDeps } from "./common.ts";
 import type { InnerResult } from "./outer.ts";
+import { conversationCost } from "../usage.ts";
 import { nextWeekday } from "./schedule.ts";
 
 const text = (value: string) => [{ type: "text" as const, text: value }];
@@ -26,7 +27,7 @@ const DAY = 24 * 60 * 60 * 1000;
 type Change = { at: number; sha: string; base: string; bundleKey: string; title: string; body: string; paths: string[] };
 
 /** Harness Improvement Loop の記録。出した変更と、その採否。 */
-export const MetaDoc = defineDoc<{ changes: Change[]; decisions: { at: number; sha: string; allow: boolean; reasons: string[] }[] }>({
+export const MetaDoc = defineDoc<{ changes: Change[]; decisions: { at: number; sha: string; allow: boolean; reasons: string[] }[]; weekStartCost?: number }>({
   kind: "formica.meta",
   version: 1,
   scope: "session",
@@ -155,7 +156,9 @@ export function metaRole(deps: MetaDeps): RoleRuntime {
             const base = (await readRemote(runtime, `base-${at}`, ctx))?.result;
             const rig = textOf(await deps.fixed?.get("rigs/formica.json"));
             const root = await runtime.conversation(runtime.conversationId, ctx);
+            const startCost = await conversationCost(runtime, runtime.conversationId, ctx);
             await runtime.commit(async (tx) => {
+              (await tx.doc(MetaDoc)).weekStartCost = startCost;
               await root?.submit(tx, {
                 type: "input",
                 content: "Weekly improvement: read the Outer Loop's history and the Inner Loop's trend, improve formica's code in the sandbox, run its checks, and call propose_change.",
@@ -345,7 +348,18 @@ export function metaRole(deps: MetaDeps): RoleRuntime {
         const { items } = await tx.scanTasks({ kind: Weekly.definition.name }, 1);
         if (items.length === 0) await tx.createTask(Weekly, null, { ownership: { kind: "conversation" }, conversationId: opened.root.id, background: true });
       }, context);
-      return asSession(opened);
+      // Meta の改善役の予算は固定層にあり、一週間の改善ごとの上限になる。Outer と同じく、その週に始めた時点からの差分と比べ、
+      // 超えたらその週の改善の会話だけを止める。
+      const overBudget = async (ctx: Context) => {
+        const start = (await opened.harness.snapshot(MetaDoc, ctx))?.weekStartCost ?? 0;
+        return Math.max(0, (await conversationCost(opened.harness, opened.root.id, ctx)) - start) > deps.rules().budgets.meta.maxCostUsd;
+      };
+      return asSession(opened, {
+        refresh: async (ctx) => {
+          await opened.refresh(ctx);
+          if (await overBudget(ctx)) await opened.root.abort(ctx);
+        },
+      });
     },
   };
 }
