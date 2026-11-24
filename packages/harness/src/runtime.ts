@@ -1,0 +1,202 @@
+import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
+import type { Models } from "@earendil-works/pi-ai";
+import type { ModelRef } from "@earendil-works/pi-durable";
+import type { GitHubClient, SlackClient } from "@formica/connectors";
+import type { Bus, FixedLayerRules, ObjectStore, Role } from "@formica/core";
+import type { TrustPolicy } from "@formica/policy";
+import { SandboxRouter, type SandboxProvider } from "@formica/sandbox";
+import {
+  migrate,
+  PostgresConfigRegistry,
+  PostgresEventStore,
+  PostgresMemoryStore,
+  PostgresSessionDirectory,
+} from "@formica/storage-postgres";
+import type { Pool } from "pg";
+import type { LspServerConfig } from "./extensions/lsp.ts";
+import { Inbox } from "./inbox.ts";
+import { builderRole } from "./roles/builder.ts";
+import type { RoleDeps } from "./roles/common.ts";
+import { judgeRole } from "./roles/judge.ts";
+import { plannerRole } from "./roles/planner.ts";
+import { pmRole } from "./roles/pm.ts";
+import { publisherRole } from "./roles/publisher.ts";
+import { qaRole } from "./roles/qa.ts";
+import { triageRole } from "./roles/triage.ts";
+import { Worker, type RoleRuntime } from "./worker.ts";
+
+/** 常駐する session の ID。PM と triage と、Issue を立てるための publisher は一つずつ。 */
+export const WELL_KNOWN_SESSIONS = { pm: "pm", triage: "triage", publisher: "publisher" } as const;
+
+export interface FormicaOptions {
+  readonly pool: Pool;
+  readonly schema: string;
+  /** Pod の名前。 */
+  readonly holder: string;
+  /** この process が受け持つ役割。本番では Agent の CRD ごとに一つの役割の Deployment になる。 */
+  readonly roles: readonly Role[];
+  readonly models: Models;
+  readonly model: ModelRef;
+  readonly smallModel?: ModelRef;
+  readonly rules: () => FixedLayerRules;
+  readonly policy: () => TrustPolicy;
+  readonly objects: ObjectStore;
+  readonly holdout?: ObjectStore;
+  readonly fixed?: ObjectStore;
+  readonly sandboxes: SandboxProvider;
+  readonly sandboxPool: string;
+  readonly sandboxIdleMs?: number;
+  readonly github?: GitHubClient;
+  readonly git?: RoleDeps["git"];
+  readonly slack?: SlackClient;
+  /** triage の役割の process がバスを読み、inbox を回す。 */
+  readonly bus?: Bus;
+  readonly lsp?: readonly LspServerConfig[];
+  readonly now?: () => number;
+  readonly pollMs?: number;
+  readonly idleGraceMs?: number;
+  readonly leaseTtlMs?: number;
+  readonly log?: (message: string, fields?: Record<string, unknown>) => void;
+}
+
+export interface Formica {
+  readonly workers: ReadonlyMap<Role, Worker>;
+  readonly inbox?: Inbox;
+  readonly router: SandboxRouter;
+  /** すべての worker と inbox を一回ずつ回す。テストから呼ぶ。 */
+  tick(context?: Context): Promise<void>;
+  /** NOTIFY と poll で回り続ける。止めるときは signal を abort する。 */
+  run(signal: AbortSignal): Promise<void>;
+  stop(): Promise<void>;
+}
+
+/** 役割の実装を選ぶ。 */
+function runtimeFor(role: Role, deps: RoleDeps, lsp: readonly LspServerConfig[] | undefined): RoleRuntime {
+  switch (role) {
+    case "triage":
+      return triageRole(deps);
+    case "pm":
+      return pmRole(deps);
+    case "qa":
+      return qaRole(deps);
+    case "planner":
+      return plannerRole(deps);
+    case "builder":
+      return builderRole({ ...deps, ...(lsp === undefined ? {} : { lsp }) });
+    case "judge":
+      return judgeRole(deps);
+    case "publisher":
+      return publisherRole(deps);
+    case "outer":
+    case "meta":
+      throw new Error(`${role} runs as a scheduled improvement loop; start it with startImprovementLoops`);
+  }
+}
+
+/** formica の process を組み立てる。migration を流し、常駐する session を作り、役割ごとの worker を用意する。 */
+export async function startFormica(options: FormicaOptions): Promise<Formica> {
+  const client = await options.pool.connect();
+  try {
+    await migrate(client, options.schema);
+  } finally {
+    client.release();
+  }
+  const directory = new PostgresSessionDirectory(options.pool, options.schema);
+  for (const [role, sessionId] of Object.entries(WELL_KNOWN_SESSIONS)) await directory.create({ sessionId, role: role as Role });
+  const events = new PostgresEventStore(options.pool, options.schema);
+  const router = new SandboxRouter({
+    provider: options.sandboxes,
+    pool: options.sandboxPool,
+    idleMs: options.sandboxIdleMs ?? 10 * 60_000,
+    ...(options.log === undefined ? {} : { onLog: (text: string) => options.log?.(text) }),
+  });
+  const deps: RoleDeps = {
+    models: options.models,
+    model: options.model,
+    ...(options.smallModel === undefined ? {} : { smallModel: options.smallModel }),
+    rules: options.rules,
+    policy: options.policy,
+    objects: options.objects,
+    router,
+    configs: new PostgresConfigRegistry(options.pool, options.schema),
+    memory: new PostgresMemoryStore(options.pool, options.schema),
+    events,
+    sessions: WELL_KNOWN_SESSIONS,
+    ...(options.holdout === undefined ? {} : { holdout: options.holdout }),
+    ...(options.fixed === undefined ? {} : { fixed: options.fixed }),
+    ...(options.github === undefined ? {} : { github: options.github }),
+    ...(options.git === undefined ? {} : { git: options.git }),
+    ...(options.slack === undefined ? {} : { slack: options.slack }),
+    ...(options.now === undefined ? {} : { now: options.now }),
+    ...(options.log === undefined ? {} : { log: options.log }),
+  };
+  const workers = new Map<Role, Worker>();
+  for (const role of options.roles) {
+    workers.set(
+      role,
+      new Worker({
+        pool: options.pool,
+        schema: options.schema,
+        role: runtimeFor(role, deps, options.lsp),
+        holder: `${options.holder}/${role}`,
+        ...(options.pollMs === undefined ? {} : { pollMs: options.pollMs }),
+        ...(options.idleGraceMs === undefined ? {} : { idleGraceMs: options.idleGraceMs }),
+        ...(options.leaseTtlMs === undefined ? {} : { leaseTtlMs: options.leaseTtlMs }),
+        ...(options.now === undefined ? {} : { now: options.now }),
+        ...(options.log === undefined ? {} : { log: options.log }),
+      }),
+    );
+  }
+  const inbox =
+    options.bus !== undefined && options.roles.includes("triage")
+      ? new Inbox({
+          bus: options.bus,
+          objects: options.objects,
+          directory,
+          events,
+          reactions: events,
+          correlations: events,
+          policy: options.policy,
+          triageSessionId: WELL_KNOWN_SESSIONS.triage,
+          ...(options.log === undefined ? {} : { log: options.log }),
+        })
+      : undefined;
+  let sweepAt = 0;
+  return {
+    workers,
+    ...(inbox === undefined ? {} : { inbox }),
+    router,
+    async tick(context = BACKGROUND_CONTEXT) {
+      if (inbox !== undefined) await inbox.pump(20, 10);
+      for (const worker of workers.values()) await worker.tick(context);
+      const now = (options.now ?? Date.now)();
+      if (now - sweepAt > 30_000) {
+        sweepAt = now;
+        await router.sweep();
+      }
+    },
+    async run(signal) {
+      const loops: Promise<void>[] = [...workers.values()].map((worker) => worker.run(signal));
+      if (inbox !== undefined) {
+        loops.push(
+          (async () => {
+            while (!signal.aborted) await inbox.pump(10, 1_000);
+          })(),
+        );
+      }
+      loops.push(
+        (async () => {
+          while (!signal.aborted) {
+            await new Promise((resolve) => setTimeout(resolve, 30_000));
+            await router.sweep();
+          }
+        })(),
+      );
+      await Promise.all(loops);
+    },
+    async stop() {
+      for (const worker of workers.values()) await worker.stop();
+      await router.close(BACKGROUND_CONTEXT);
+    },
+  };
+}
