@@ -1,0 +1,122 @@
+import { createHash } from "node:crypto";
+import { fileURLToPath } from "node:url";
+import type { ClaimOptions, SandboxHandle, SandboxProvider } from "./provider.ts";
+
+export const CLAIM_GROUP = "extensions.agents.x-k8s.io";
+export const SANDBOX_GROUP = "agents.x-k8s.io";
+export const API_VERSION = "v1beta1";
+/** Agent Sandbox が SandboxClaim に付ける、割り当てた Sandbox の名前の annotation。 */
+const POD_NAME_ANNOTATION = "agents.x-k8s.io/pod-name";
+
+/** provider が使う Kubernetes の API の範囲。テストでは envtest の API server か偽物を渡す。 */
+export interface KubeObjects {
+  create(group: string, plural: string, body: object): Promise<void>;
+  get(group: string, plural: string, name: string): Promise<KubeObject | undefined>;
+  mergePatch(group: string, plural: string, name: string, patch: object): Promise<void>;
+  delete(group: string, plural: string, name: string): Promise<void>;
+}
+
+export interface KubeObject {
+  readonly metadata: { readonly name: string; readonly annotations?: Readonly<Record<string, string>> };
+  readonly spec?: Record<string, unknown>;
+  readonly status?: {
+    readonly sandbox?: { readonly name?: string };
+    readonly conditions?: readonly { readonly type: string; readonly status: string }[];
+  };
+}
+
+export interface AgentSandboxOptions {
+  readonly api: KubeObjects;
+  readonly namespace: string;
+  /** sandbox の Pod の中で sandboxd が置かれた場所と、作業ディレクトリ。 */
+  readonly daemonPath: string;
+  readonly workdir: string;
+  readonly container: string;
+  readonly readyTimeoutMs?: number;
+  readonly pollMs?: number;
+}
+
+/** key から Kubernetes の名前を作る。DNS の label に使えない文字や長さを避けるため、ハッシュにする。 */
+export const claimName = (key: string): string =>
+  `formica-${createHash("sha256").update(key).digest("hex").slice(0, 24)}`;
+
+/**
+ * Agent Sandbox の SandboxClaim で重い sandbox を取る provider。SandboxWarmPool から温めてある Pod を受け取り、
+ * Pod には Nitro Sandbox の runtimeClass と、Pod Identity を持たない ServiceAccount が付く (SandboxTemplate の側で決める)。
+ * harness は Pod の中の sandboxd を Kubernetes の exec でつなぐので、sandbox の Pod は待ち受けのポートを開かない。
+ */
+export class AgentSandboxProvider implements SandboxProvider {
+  readonly #options: AgentSandboxOptions;
+
+  constructor(options: AgentSandboxOptions) {
+    this.#options = options;
+  }
+
+  async claim(key: string, options: ClaimOptions): Promise<SandboxHandle> {
+    const name = claimName(key);
+    const { api } = this.#options;
+    if ((await api.get(CLAIM_GROUP, "sandboxclaims", name)) === undefined) {
+      await api.create(CLAIM_GROUP, "sandboxclaims", {
+        apiVersion: `${CLAIM_GROUP}/${API_VERSION}`,
+        kind: "SandboxClaim",
+        metadata: {
+          name,
+          namespace: this.#options.namespace,
+          labels: { "app.kubernetes.io/managed-by": "formica", ...options.labels },
+          annotations: { "formica.dev/sandbox-key": key },
+        },
+        spec: {
+          warmPoolRef: { name: options.pool },
+          // EBS の作業領域を残したまま Pod だけを止められるよう、Sandbox を消す既定にはしない。
+          lifecycle: { shutdownPolicy: "Retain" },
+        },
+      });
+    }
+    const sandbox = await this.#waitForSandbox(name);
+    const current = await api.get(SANDBOX_GROUP, "sandboxes", sandbox);
+    if (current?.spec?.operatingMode === "Suspended") {
+      await api.mergePatch(SANDBOX_GROUP, "sandboxes", sandbox, { spec: { operatingMode: "Running" } });
+    }
+    const pod = await this.#waitForPod(sandbox);
+    const bridge = fileURLToPath(new URL("./exec-bridge.ts", import.meta.url));
+    const { namespace, container, daemonPath, workdir } = this.#options;
+    return {
+      key,
+      workdir,
+      daemonCommand: () => Promise.resolve([process.execPath, bridge, namespace, pod, container, "--", daemonPath]),
+    };
+  }
+
+  async pause(key: string): Promise<void> {
+    const claim = await this.#options.api.get(CLAIM_GROUP, "sandboxclaims", claimName(key));
+    const sandbox = claim?.status?.sandbox?.name;
+    if (sandbox === undefined) return;
+    await this.#options.api.mergePatch(SANDBOX_GROUP, "sandboxes", sandbox, { spec: { operatingMode: "Suspended" } });
+  }
+
+  async release(key: string): Promise<void> {
+    await this.#options.api.delete(CLAIM_GROUP, "sandboxclaims", claimName(key));
+  }
+
+  async #waitForSandbox(claim: string): Promise<string> {
+    return this.#poll(async () => (await this.#options.api.get(CLAIM_GROUP, "sandboxclaims", claim))?.status?.sandbox?.name);
+  }
+
+  async #waitForPod(sandbox: string): Promise<string> {
+    return this.#poll(async () => {
+      const object = await this.#options.api.get(SANDBOX_GROUP, "sandboxes", sandbox);
+      const ready = object?.status?.conditions?.some((c) => c.type === "Ready" && c.status === "True") ?? false;
+      return ready ? (object?.metadata.annotations?.[POD_NAME_ANNOTATION] ?? sandbox) : undefined;
+    });
+  }
+
+  async #poll(read: () => Promise<string | undefined>): Promise<string> {
+    const deadline = Date.now() + (this.#options.readyTimeoutMs ?? 120_000);
+    while (Date.now() < deadline) {
+      const value = await read();
+      if (value !== undefined) return value;
+      await new Promise((resolve) => setTimeout(resolve, this.#options.pollMs ?? 500));
+    }
+    throw new Error("Sandbox did not become ready in time");
+  }
+}

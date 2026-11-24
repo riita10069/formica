@@ -12,6 +12,7 @@
     "@earendil-works/pi-durable": "1.6.0",
     "@earendil-works/pi-env": "1.6.0",
     "@formica/core": "workspace:*",
+    "@kubernetes/client-node": "2.0.2",
     "just-bash": "3.6.1"
   }
 }
