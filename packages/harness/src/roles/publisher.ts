@@ -26,7 +26,10 @@ export type PublishRequest =
       readonly title: string;
       readonly body: string;
       readonly issue?: number;
+      /** false なら CI を待つが merge しない。Harness Improvement Loop は再生で採否を決めてから merge する。 */
+      readonly merge?: boolean;
     }
+  | { readonly op: "merge"; readonly repo: string; readonly pr: number; readonly sha: string }
   | { readonly op: "comment"; readonly repo: string; readonly issue: number; readonly body: string; readonly ownPullRequest: boolean }
   | { readonly op: "issue"; readonly repo: string; readonly title: string; readonly body: string };
 
@@ -96,6 +99,11 @@ export function publisherRole(deps: RoleDeps): RoleRuntime {
               allow(policy.authorizeOutput({ role: "publisher", action: "github_comment", repo: request.repo, ownPullRequest: request.ownPullRequest, originIssue: !request.ownPullRequest }), "the comment");
               await github.createIssueComment(request.repo, request.issue, request.body);
               next = { phase: "done", reply: { status: "done" } };
+            } else if (request.op === "merge") {
+              allow(policy.authorizeOutput({ role: "publisher", action: "github_merge_pr", repo: request.repo }), "the merge");
+              const current = await github.getPullRequest(request.repo, request.pr);
+              const mergedSha = current.merged ? "" : (await github.mergePullRequest(request.repo, request.pr, request.sha)).sha;
+              next = { phase: "done", reply: { status: "done", result: { pr: request.pr, merged: true, mergedSha } } };
             } else if (request.op === "issue") {
               allow(policy.authorizeOutput({ role: "publisher", action: "github_create_issue", repo: request.repo }), "opening the issue");
               const created = await github.createIssue(request.repo, { title: request.title, body: request.body });
@@ -150,7 +158,7 @@ export function publisherRole(deps: RoleDeps): RoleRuntime {
             let reply: RemoteReply;
             if (state === undefined || !("value" in state)) {
               reply = { status: "unanswered", reason: "CI did not report in time", result: { pr } };
-            } else if (state.value.conclusion !== "success") {
+            } else if (state.value.conclusion !== "success" || request.merge === false) {
               reply = { status: "done", result: { pr, ci: state.value.conclusion, merged: false } };
             } else {
               allow(deps.policy().authorizeOutput({ role: "publisher", action: "github_merge_pr", repo: request.repo }), "the merge");
