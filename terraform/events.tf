@@ -21,7 +21,24 @@ resource "aws_sqs_queue" "inbox" {
   kms_master_key_id          = aws_kms_key.this.id
   visibility_timeout_seconds = 120
   receive_wait_time_seconds  = 20
-  redrive_policy             = jsonencode({ deadLetterTargetArn = aws_sqs_queue.inbox_dlq.arn, maxReceiveCount = 5 })
+  # 失敗するたびに次に見えるまでを倍にするので、10 回でおよそ一時間半は持ちこたえる。
+  redrive_policy = jsonencode({ deadLetterTargetArn = aws_sqs_queue.inbox_dlq.arn, maxReceiveCount = 10 })
+}
+
+# inbox の dead letter にイベントが入ったら alarm にする。alarm の状態変化は formica の障害として triage に届き、
+# 人間にも見える。dead letter のイベントは redrive で inbox に戻せる。
+resource "aws_cloudwatch_metric_alarm" "inbox_dlq" {
+  alarm_name          = "${var.name}-inbox-dead-letters"
+  alarm_description   = "Events formica could not route moved to the inbox dead-letter queue; redrive them to the inbox once the cause is fixed."
+  namespace           = "AWS/SQS"
+  metric_name         = "ApproximateNumberOfMessagesVisible"
+  dimensions          = { QueueName = aws_sqs_queue.inbox_dlq.name }
+  statistic           = "Maximum"
+  period              = 300
+  evaluation_periods  = 1
+  threshold           = 0
+  comparison_operator = "GreaterThanThreshold"
+  treat_missing_data  = "notBreaching"
 }
 
 resource "aws_cloudwatch_event_rule" "inbox" {
