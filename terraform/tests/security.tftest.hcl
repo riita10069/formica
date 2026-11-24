@@ -128,6 +128,11 @@ override_resource {
   values = { arn = "arn:aws:s3:::formica-usage" }
 }
 
+override_resource {
+  target = aws_s3_bucket.this["objects"]
+  values = { arn = "arn:aws:s3:::formica-objects" }
+}
+
 variables {
   fixed_layer_apply_principals = ["arn:aws:iam::000000000000:role/fixed-layer-ci"]
 }
@@ -360,6 +365,14 @@ run "only_bedrock_writes_and_only_the_scorer_reads_what_candidates_spent" {
       ]
     ]))
     error_message = "triage and the judge only read the objects bucket"
+  }
+  assert {
+    condition = alltrue([
+      for st in jsondecode(aws_iam_role_policy.pod["builder"].policy).Statement : alltrue([
+        for r in flatten([st.Resource]) : !startswith(r, aws_s3_bucket.this["objects"].arn) || contains(["${aws_s3_bucket.this["objects"].arn}/bundles/builder-*", "${aws_s3_bucket.this["objects"].arn}/bases/*"], r)
+      ])
+    ])
+    error_message = "the builder reads and writes only its work trees and the bases, never the event bodies"
   }
 }
 

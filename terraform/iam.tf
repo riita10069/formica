@@ -29,6 +29,13 @@ locals {
     Action   = "s3:PutObject"
     Resource = "${local.bucket_arn["objects"]}/bundles/builder-*"
   }
+  # builder が読むのは、前の build の作業ツリーと、publisher が取った土台の bundle だけ。イベントの本文の置き場も読めると、
+  # 自動で merge された builder のコードが、信頼ポリシーを通らない送り手の文章を直接読める。
+  builder_read = {
+    Effect   = "Allow"
+    Action   = "s3:GetObject"
+    Resource = ["${local.bucket_arn["objects"]}/bundles/builder-*", "${local.bucket_arn["objects"]}/bases/*"]
+  }
   # 評価される候補の使ったお金を数えるための、Bedrock の呼び出しの記録。
   read_usage = {
     Effect   = "Allow"
@@ -99,7 +106,7 @@ locals {
     qa      = { service_account = "formica-qa", statements = [local.bedrock, local.kms_use, local.read_fixed, local.append_holdout, local.list_holdout] }
     planner = { service_account = "formica-planner", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw] }
     # builder の process では Meta が自動で merge できるコードが動く。objects は読めるが、書けるのは自分の作業ツリーの bundle だけ。
-    builder = { service_account = "formica-builder", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_read, local.builder_bundles] }
+    builder = { service_account = "formica-builder", statements = [local.bedrock, local.kms_use, local.read_fixed, local.builder_read, local.builder_bundles] }
     # triage と judge は objects を読むだけで書かない。書けると、採点する Job が読む候補の bundle や plan を書き換えられる。
     judge     = { service_account = "formica-judge", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_read, local.read_holdout] }
     publisher = { service_account = "formica-publisher", statements = [local.kms_use, local.read_fixed, local.objects_rw] }
