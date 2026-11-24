@@ -166,7 +166,7 @@ describe("Worker", () => {
     const running = planner.run(stop.signal);
     for (let i = 0; i < 300 && !planner.openSessions.includes(plannerSession); i++) await new Promise((r) => setTimeout(r, 20));
     expect(planner.openSessions).toContain(plannerSession);
-    expect(logs).toContain("worker round failed");
+    expect(logs).toContain("claiming sessions failed");
     stop.abort();
     await running;
   });
@@ -242,6 +242,25 @@ describe("Worker", () => {
     await planner.directory.send(`abort-${sessionId}`, sessionId, { kind: "abort", reason: "the task was stopped" });
     await until(async () => (await planner.directory.get(sessionId))?.status === "closed", [planner]);
     await planner.stop();
+  });
+
+  it("keeps renewing the leases of open sessions while claiming new ones fails", async () => {
+    const sessionId = `planner-${randomUUID()}`;
+    const first = new Worker({ pool, schema, role: plannerRole, holder: "busy-pod", leaseTtlMs: 300, idleGraceMs: 60_000 });
+    await first.directory.create({ sessionId, role: "planner" });
+    await first.tick(context);
+    expect(first.openSessions).toContain(sessionId);
+    first.directory.claimable = () => Promise.reject(new Error("the pool is exhausted"));
+    for (let i = 0; i < 6; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      await first.tick(context);
+    }
+    const second = new Worker({ pool, schema, role: plannerRole, holder: "next-pod", idleGraceMs: 60_000 });
+    await second.tick(context);
+    expect(second.openSessions).not.toContain(sessionId);
+    expect(first.openSessions).toContain(sessionId);
+    await second.stop();
+    await first.stop();
   });
 
   it("lets another pod resume a session whose pod died without releasing its lease", async () => {

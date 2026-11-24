@@ -118,7 +118,8 @@ export class Worker {
     try {
       while (!signal.aborted) {
         try {
-          await this.#listen();
+          // NOTIFY の接続が取れなくても巡回は止めない。止めると、開いている session の lease が更新されずに切れる。
+          await this.#listen().catch((error: unknown) => this.#log("mailbox listener failed", { error: String(error) }));
           await this.tick(BACKGROUND_CONTEXT);
           backoff = 0;
         } catch (error) {
@@ -162,13 +163,38 @@ export class Worker {
   /** 一回の巡回。テストからも呼ぶ。 */
   async tick(context: Context): Promise<void> {
     if (this.#stopped) return;
-    await this.#claim(context);
+    // 新しい session を取る前に、開いている session の lease を更新する。取る側の問い合わせや session を開く処理が投げたり
+    // 遅れたりしても、開いている session の lease は切らさない。切れると、別の Pod が同じ task を開き、ここで進めている
+    // phase の外への副作用と重なる。
+    await this.#renewAll(context);
+    try {
+      await this.#claim(context);
+    } catch (error) {
+      this.#log("claiming sessions failed", { error: String(error) });
+    }
     for (const entry of [...this.#open.values()]) {
       try {
         await this.#serve(entry, context);
       } catch (error) {
         this.#log("session failed", { sessionId: entry.sessionId, error: String(error) });
         await this.#drop(entry, false, context);
+      }
+    }
+  }
+
+  async #renewAll(context: Context): Promise<void> {
+    for (const entry of [...this.#open.values()]) {
+      const now = this.#now();
+      if (now - entry.renewedAt < this.#leases.ttlMs / 3) continue;
+      try {
+        if (await this.#leases.renew(entry.lease)) entry.renewedAt = now;
+        else {
+          this.#log("session failed", { sessionId: entry.sessionId, error: "lease lost" });
+          await this.#drop(entry, false, context);
+        }
+      } catch (error) {
+        // データベースに届かないときは、lease が切れるまで持ったまま次の巡回で試し直す。
+        this.#log("renewing a lease failed", { sessionId: entry.sessionId, error: String(error) });
       }
     }
   }
