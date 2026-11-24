@@ -19,17 +19,20 @@ export async function readSession<T>(pool: Pool, schema: string, sessionId: stri
   }
 }
 
+/** 一つの session のすべての会話が使ったお金。子の会話も入る。 */
+export function sessionCost(pool: Pool, schema: string, sessionId: string): Promise<number> {
+  return readSession(pool, schema, sessionId, async (harness) => {
+    const usage = await harness.usage(BACKGROUND_CONTEXT);
+    let sum = 0;
+    for (const bucket of [usage.models, usage.tools]) for (const entry of Object.values(bucket)) sum += (entry as { cost?: { total?: number } }).cost?.total ?? 0;
+    return sum;
+  });
+}
+
 /** すべての session が使ったお金の合計。ベンチマークと再生で、同じ予算の中で比べるのに使う。 */
 export async function totalCost(pool: Pool, schema: string): Promise<number> {
   const result = await pool.query<{ session_id: string }>(`SELECT session_id FROM ${quoteSchema(schema)}.sessions`);
   let total = 0;
-  for (const { session_id } of result.rows) {
-    total += await readSession(pool, schema, session_id, async (harness) => {
-      const usage = await harness.usage(BACKGROUND_CONTEXT);
-      let sum = 0;
-      for (const bucket of [usage.models, usage.tools]) for (const entry of Object.values(bucket)) sum += (entry as { cost?: { total?: number } }).cost?.total ?? 0;
-      return sum;
-    });
-  }
+  for (const { session_id } of result.rows) total += await sessionCost(pool, schema, session_id);
   return total;
 }

@@ -2,7 +2,7 @@ import type { Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import { defineDoc, defineTask, type ConversationId, type TaskRuntime } from "@earendil-works/pi-durable";
 import { isStopped, textOf, type CandidateKind, type FixedLayerRules, type RigManifest } from "@formica/core";
-import { abortOwnedSessions, readRemote, sendRemote, type RemoteRequest, type SessionServices } from "../remote.ts";
+import { abortOwnedSessions, ownedCost, readRemote, sendRemote, type RemoteRequest, type SessionServices } from "../remote.ts";
 import { RemoteSettled } from "../signals.ts";
 import { BacklogDoc } from "./backlog.ts";
 import type { RoleDeps } from "./common.ts";
@@ -119,6 +119,7 @@ export function createInnerLoopTask(deps: RoleDeps, owner: SessionServices) {
     go(runtime, { ...progress, phase: "report", outcome: "returned", reason }, context);
 
   const withinBudget = (progress: Progress): string | undefined => overBudget(deps.rules(), progress);
+  const taskCost = (taskId: number) => ownedCost(owner, taskId);
 
   const spec = async (key: string) => textOf(await deps.objects.get(key)) ?? "";
 
@@ -199,8 +200,9 @@ export function createInnerLoopTask(deps: RoleDeps, owner: SessionServices) {
           }, context);
           items = loaded;
         }
-        const refusal = withinBudget(progress);
-        if (refusal !== undefined) return giveBack(runtime, progress, refusal, context);
+        const spent = { ...progress, cost: Math.max(progress.cost, await taskCost(task.id)) };
+        const refusal = withinBudget(spent);
+        if (refusal !== undefined) return giveBack(runtime, spent, refusal, context);
         if (progress.index >= items.length) return go(runtime, { ...progress, phase: "judge" }, context);
         const item = items[progress.index]!;
         const done = items.slice(0, progress.index).map((i) => `- done: ${i.title}`).join("\n");

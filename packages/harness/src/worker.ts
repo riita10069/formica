@@ -10,6 +10,7 @@ import {
 } from "@formica/storage-postgres";
 import type { Pool, PoolClient } from "pg";
 import { deliverMailbox, type MailboxHandlers } from "./mailbox.ts";
+import { sessionCost } from "./loops/costs.ts";
 import { createRemoteReplyTask, type RemoteReplyInput, type SessionServices } from "./remote.ts";
 
 /** worker が開いた一つの session。役割ごとの部品は role.open が組み立てる。 */
@@ -167,7 +168,11 @@ export class Worker {
       sessionId,
       lease: { manager: this.#leases, lease },
     });
-    const services: SessionServices = { sessionId, directory: this.#directory };
+    const services: SessionServices = {
+      sessionId,
+      directory: this.#directory,
+      sessionCost: (id) => sessionCost(this.#options.pool, this.#options.schema, id),
+    };
     const entryRef: { current?: OpenEntry } = {};
     const onWake = (wake: Wake) => {
       if (entryRef.current !== undefined) entryRef.current.wake = wake;

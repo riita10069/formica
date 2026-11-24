@@ -25,6 +25,8 @@ type ReplyState = { phase: "submit" } | { phase: "reply" };
 export interface SessionServices {
   readonly sessionId: string;
   readonly directory: SessionDirectory;
+  /** 別の session が使ったお金。task の予算に、task が持つ session の分を数えるのに使う。 */
+  readonly sessionCost?: (sessionId: string) => Promise<number>;
 }
 
 /** モデルの答えの entry から文章だけを取り出す。 */
@@ -160,6 +162,17 @@ export async function abortOwnedSessions(services: SessionServices, taskId: numb
     if (session.status === "closed") continue;
     await services.directory.send(`abort:${session.sessionId}:${taskId}`, session.sessionId, { kind: "abort", reason });
   }
+}
+
+/**
+ * task が持つ session のすべての会話が使ったお金。task の予算には、task が依頼した planner、QA、builder、judge、
+ * publisher の session を数える。review や subagent の子の会話も、その session の中にあるので入る。
+ */
+export async function ownedCost(services: SessionServices, taskId: number): Promise<number> {
+  if (services.sessionCost === undefined) return 0;
+  let total = 0;
+  for (const session of await services.directory.ownedBy({ sessionId: services.sessionId, taskId })) total += await services.sessionCost(session.sessionId);
+  return total;
 }
 
 /** RemoteSettled の値を読む。眠りが期限で覚めたときは undefined。 */

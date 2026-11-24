@@ -6,6 +6,8 @@ import { afterBuild, MAX_CONSECUTIVE_FAILURES, overBudget } from "../src/roles/i
 import { tail } from "../src/checks.ts";
 import { scrub } from "../src/roles/judge.ts";
 import { spentToday } from "../src/roles/outer.ts";
+import { ownedCost } from "../src/remote.ts";
+import type { SessionDirectory } from "@formica/core";
 
 describe("the Inner Loop's limits", () => {
   const budget = exampleRules.budgets.task;
@@ -98,6 +100,18 @@ describe("the Ralph loop over the plan", () => {
     const cut = tail(noisy, 100);
     expect(cut.length).toBeLessThanOrEqual(103);
     expect(cut.endsWith("the last line")).toBe(true);
+  });
+});
+
+describe("the cost of a task", () => {
+  it("adds up every session the task asked, including their child conversations", async () => {
+    const directory = {
+      ownedBy: ({ taskId }: { taskId: number }) =>
+        Promise.resolve(taskId === 4 ? ["planner-pm-4", "builder-pm-4", "judge-pm-4-1"].map((sessionId) => ({ sessionId, role: "planner", status: "open" })) : []),
+    } as unknown as SessionDirectory;
+    const costs: Record<string, number> = { "planner-pm-4": 0.25, "builder-pm-4": 3, "judge-pm-4-1": 1.5 };
+    expect(await ownedCost({ sessionId: "pm", directory, sessionCost: (id) => Promise.resolve(costs[id] ?? 0) }, 4)).toBe(4.75);
+    expect(await ownedCost({ sessionId: "pm", directory }, 4)).toBe(0);
   });
 });
 
