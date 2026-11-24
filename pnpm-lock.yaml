@@ -295,6 +295,9 @@ importers:
       '@formica/storage-postgres':
         specifier: workspace:*
         version: link:../storage-postgres
+      '@kubernetes/client-node':
+        specifier: 2.0.2
+        version: 2.0.2(bare-buffer@3.7.3)
       acp-kernel:
         specifier: 0.0.101
         version: 0.0.101
