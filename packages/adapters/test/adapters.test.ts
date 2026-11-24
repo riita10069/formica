@@ -1,0 +1,153 @@
+import { spawn, type ChildProcess } from "node:child_process";
+import { mkdtempSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { FormicaEvent } from "@formica/core";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { DirectoryObjectStore, EventBridgeSqsBus, NatsJetStreamBus, S3ObjectStore } from "../src/index.ts";
+
+const event = (id: string, occurredAt: string): FormicaEvent => ({
+  id,
+  source: "github",
+  type: "github.issues.opened",
+  occurredAt,
+  actor: { kind: "person", github: "alice" },
+  refs: { repo: "acme/shop", issue: 1 },
+});
+
+/** SDK の client の代わり。送られた command を記録し、決めた答えを返す。 */
+function fakeClient(answer: (name: string, input: Record<string, unknown>) => unknown) {
+  const sent: { name: string; input: Record<string, unknown> }[] = [];
+  return {
+    sent,
+    send: ((command: { constructor: { name: string }; input: Record<string, unknown> }) => {
+      sent.push({ name: command.constructor.name, input: command.input });
+      return Promise.resolve(answer(command.constructor.name, command.input));
+    }) as never,
+  };
+}
+
+describe("EventBridgeSqsBus", () => {
+  it("publishes to the formica bus, reads the inbox queue, and acks or retries each message", async () => {
+    const eventBridge = fakeClient(() => ({ FailedEntryCount: 0 }));
+    const queued = [{ Body: JSON.stringify({ detail: event("e1", "2026-11-24T00:00:00Z") }), ReceiptHandle: "r1" }];
+    const sqs = fakeClient((name) => (name === "ReceiveMessageCommand" ? { Messages: queued.splice(0) } : {}));
+    const bus = new EventBridgeSqsBus({ eventBridge, sqs, eventBusName: "formica", queueUrl: "https://sqs/inbox" });
+    await bus.publish(event("e1", "2026-11-24T00:00:00Z"));
+    expect(eventBridge.sent[0]!.input).toMatchObject({ Entries: [{ EventBusName: "formica", DetailType: "github.issues.opened" }] });
+    const [delivery] = await bus.receive(5, 20_000);
+    expect(delivery!.event.id).toBe("e1");
+    await delivery!.retry();
+    await delivery!.ack();
+    expect(sqs.sent.map((s) => s.name)).toEqual(["ReceiveMessageCommand", "ChangeMessageVisibilityCommand", "DeleteMessageCommand"]);
+    expect(sqs.sent[0]!.input).toMatchObject({ WaitTimeSeconds: 20, MaxNumberOfMessages: 5 });
+  });
+
+  it("replays the archive in the order things happened", async () => {
+    let state = 0;
+    const eventBridge = fakeClient((name) => (name === "DescribeReplayCommand" ? { State: ++state > 1 ? "COMPLETED" : "RUNNING" } : {}));
+    const replayed = [
+      { Body: JSON.stringify({ detail: event("late", "2026-11-24T02:00:00Z") }), ReceiptHandle: "a" },
+      { Body: JSON.stringify({ detail: event("early", "2026-11-24T01:00:00Z") }), ReceiptHandle: "b" },
+    ];
+    const sqs = fakeClient((name) => (name === "ReceiveMessageCommand" ? { Messages: replayed.splice(0) } : {}));
+    const bus = new EventBridgeSqsBus({
+      eventBridge,
+      sqs,
+      eventBusName: "formica",
+      queueUrl: "q",
+      replay: { archiveArn: "arn:archive", busArn: "arn:replay-bus", queueUrl: "replay-q" },
+    });
+    const ids: string[] = [];
+    for await (const e of bus.replay({ from: "2026-11-24T00:00:00Z", to: "2026-11-25T00:00:00Z" })) ids.push(e.id);
+    expect(ids).toEqual(["early", "late"]);
+    expect(eventBridge.sent[0]).toMatchObject({ name: "StartReplayCommand", input: { EventSourceArn: "arn:archive", Destination: { Arn: "arn:replay-bus" } } });
+  });
+});
+
+describe("S3ObjectStore", () => {
+  it("writes holdout objects only when absent, with a conditional put", async () => {
+    let exists = false;
+    const s3 = fakeClient((name, input) => {
+      if (name !== "PutObjectCommand") return {};
+      if (input.IfNoneMatch === "*" && exists) throw Object.assign(new Error("PreconditionFailed"), { $metadata: { httpStatusCode: 412 } });
+      exists = true;
+      return {};
+    });
+    const store = new S3ObjectStore({ s3, bucket: "holdout", prefix: "acme/" });
+    expect(await store.putIfAbsent("a.feature", "x")).toBe(true);
+    expect(await store.putIfAbsent("a.feature", "y")).toBe(false);
+    expect(s3.sent[0]!.input).toMatchObject({ Bucket: "holdout", Key: "acme/a.feature", IfNoneMatch: "*" });
+  });
+
+  it("follows list pages and treats a missing key as absent", async () => {
+    const s3 = fakeClient((name, input) => {
+      if (name === "GetObjectCommand") throw Object.assign(new Error("missing"), { name: "NoSuchKey" });
+      return input.ContinuationToken === undefined
+        ? { Contents: [{ Key: "p/b" }], IsTruncated: true, NextContinuationToken: "t" }
+        : { Contents: [{ Key: "p/a" }], IsTruncated: false };
+    });
+    const store = new S3ObjectStore({ s3, bucket: "b", prefix: "p/" });
+    expect(await store.list("")).toEqual(["a", "b"]);
+    expect(await store.get("nope")).toBeUndefined();
+  });
+});
+
+describe("DirectoryObjectStore", () => {
+  it("never lets a key leave its directory", async () => {
+    const store = new DirectoryObjectStore(mkdtempSync(join(tmpdir(), "objects-")));
+    expect(await store.putIfAbsent("x/y.txt", "1")).toBe(true);
+    expect(await store.putIfAbsent("x/y.txt", "2")).toBe(false);
+    expect(await store.list("x/")).toEqual(["x/y.txt"]);
+    await expect(store.put("../escape", "z")).rejects.toThrow(/escapes/);
+  });
+});
+
+describe("NatsJetStreamBus", () => {
+  let server: ChildProcess;
+  let url = "";
+  beforeAll(async () => {
+    const port = await new Promise<number>((resolve) => {
+      const probe = createServer().listen(0, "127.0.0.1", () => {
+        const { port } = probe.address() as { port: number };
+        probe.close(() => resolve(port));
+      });
+    });
+    // loopback にだけ bind して、テストの間も外から届く口を作らない。
+    server = spawn("nats-server", ["-js", "-a", "127.0.0.1", "-p", String(port), "-sd", mkdtempSync(join(tmpdir(), "nats-"))], { stdio: "ignore" });
+    url = `nats://127.0.0.1:${port}`;
+    for (let i = 0; i < 50; i++) {
+      try {
+        await (await NatsJetStreamBus.open({ servers: url, stream: "probe", durable: "probe" })).close();
+        return;
+      } catch {
+        await new Promise((r) => setTimeout(r, 100));
+      }
+    }
+  });
+  afterAll(() => {
+    server.kill();
+  });
+
+  it("delivers until acked, drops duplicate publishes, and replays from a start time", async () => {
+    const bus = await NatsJetStreamBus.open({ servers: url, stream: "formica", durable: "inbox" });
+    try {
+      await bus.publish(event("n1", "2026-11-24T00:00:00Z"));
+      await bus.publish(event("n1", "2026-11-24T00:00:00Z"));
+      await bus.publish(event("n2", "2026-11-24T01:00:00Z"));
+      const first = await bus.receive(10, 1000);
+      expect(first.map((d) => d.event.id)).toEqual(["n1", "n2"]);
+      await first[0]!.ack();
+      await first[1]!.retry();
+      const again = await bus.receive(10, 1000);
+      expect(again.map((d) => d.event.id)).toEqual(["n2"]);
+      await again[0]!.ack();
+      const replayed: string[] = [];
+      for await (const e of bus.replay({ from: "2000-01-01T00:00:00Z", to: "2026-11-24T00:30:00Z" })) replayed.push(e.id);
+      expect(replayed).toEqual(["n1"]);
+    } finally {
+      await bus.close();
+    }
+  });
+});
