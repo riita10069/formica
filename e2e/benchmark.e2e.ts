@@ -39,7 +39,8 @@ describe("benchmark and replay on the mocks", () => {
       (objects) => runBenchmark({ ...common, objects, configs: pinned(new PostgresConfigRegistry(pool, schema), "builder", undefined) }),
       { ...common, kind: "benchmark", regression: { holdout, prefix: "holdout/regression/1/" } },
     );
-    const result = { satisfaction: score.satisfaction, cost: report.cost, regression: score.regression };
+    const result = { satisfaction: score.satisfaction, cost: report.cost, regression: score.regression, works: score.works };
+    expect(score.works?.map((w) => w.satisfaction)).toEqual([1]);
     expect(result.satisfaction).toBe(1);
     expect(result.regression).toEqual({ passed: 1, total: 1 });
     expect(result.cost).toBeGreaterThanOrEqual(0);

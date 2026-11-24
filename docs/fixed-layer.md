@@ -10,7 +10,7 @@
 | QA と judge の prompt | Markdown と YAML | Promptfoo | prompt を変えたときに instance の CI で、judge の採点が既知の合否と一致するかを確かめる |
 | 評価のルーブリック | YAML と Python | Promptfoo、Inspect AI | judge の scorer として使う |
 | rig | YAML と Dockerfile | Inspect AI、Finch | manifest を CUE の schema で検証し、イメージを作る |
-| ベンチマーク | Python と YAML | Inspect AI | Outer と Meta の採用を決めるときに Job で流す |
+| ベンチマーク | JSON と Gherkin | formica の採点する Job、Inspect AI | Outer と Meta の採用を決めるときに採点する Job で流し、Inspect AI で case ごとの点を並べる |
 | scenario | Gherkin | Cucumber、Playwright | judge が読み、rig の probe で確かめる。step definition も holdout に入れる |
 | 変更の管理 | Git | CODEOWNERS、Rulesets | 固定層の変更にだけ人間のレビューを求める |
 
@@ -18,7 +18,7 @@ Spec Kit の流れは formica の役割にそのまま当てはまります。co
 
 信頼ポリシーには Rego ではなく Cedar を使います。誰が、何を、どれに対してしてよいかという形をそのまま書けるうえ、cedar-wasm を使えば TypeScript で書く harness の中で評価できるからです。EKS の Nitro Sandbox も Pod ごとの制限に Cedar を使っているので、書く言語がそろいます。採用条件はベンチマークの結果を新旧で比べ、採否と理由を返す判断なので、Rego で書いて OPA の決定ログに残します。
 
-Promptfoo と Inspect AI は役割を分けます。Promptfoo は評価する側を試す道具で、judge の prompt が既知の良い run と悪い run を正しく採点できるか、triage が外からの文章に混ざった指示に従わないかを確かめます。Inspect AI は formica を試す道具で、ベンチマークの spec を formica に流し、judge を scorer にして結果を集め、それを OPA の採用条件に渡します。
+Promptfoo と Inspect AI は役割を分けます。Promptfoo は評価する側を試す道具で、judge の prompt が既知の良い run と悪い run を正しく採点できるか、triage が外からの文章に混ざった指示に従わないかを確かめます。ベンチマークを流して採否を決めるのは formica の採点する Job です。固定層の case を formica に流し、judge が固定層の scenario を step definition で確かめた結果から case ごとの点を数え、それを OPA の採用条件に渡します。採否を Inspect AI の Job に分けないのは、採点する Job がすでに固定層のイメージで動き、評価される側の手が届かない場所で点を数えているからです。Inspect AI は、採点する Job が書いた case ごとの点を case ごとの Sample と score にして、人間が log と画面で見比べるのに使います。
 
 formica のリポジトリでは、CODEOWNERS と branch の ruleset で、固定層と、権限と評価の境界を決めるところに触る PR だけが Code Owner のレビューを待つようにします。範囲は fixed-layer、terraform、deploy、operator、images、.github、packages/policy、tools/manifests と、採点と採否と merge の関門とツール呼び出しの確かめと設定の版の決まりを持つ harness のコードで、Meta の採用条件の Rego が自動で merge させない範囲と同じにします。IAM や admission の policy を Meta が自分で変えられると、固定層を IAM で守るという境界を自分で外せるからです。それ以外の PR は Meta の改善役が自動で merge できます。設定の組み合わせは作るときに確かめます。GitHub の push rulesets でファイルのパスを制限できるのは private と internal のリポジトリだけなので、instance のリポジトリでは push rulesets で固定層のパスへの push そのものを止めます。push rulesets を使えるかは GitHub のプランにもよるので、使えなければ CODEOWNERS と branch の ruleset だけで守ります。formica のリポジトリを公開したあとは、push rulesets に頼れません。どちらのリポジトリでも、formica の GitHub App は bypass の一覧に入れません。formica のリポジトリの CODEOWNERS は .github/CODEOWNERS に、branch の ruleset は .github/rulesets/main.json に置きます。2026-11-24 時点では、private のままのこのリポジトリに ruleset を作ろうとすると GitHub が有料のプランを求めて 403 を返すので、ruleset はまだ有効になっていません。プランを変えたら、この JSON をそのまま rulesets の API に渡します。
 

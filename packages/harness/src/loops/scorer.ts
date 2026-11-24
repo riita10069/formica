@@ -46,6 +46,8 @@ export interface Score {
   readonly from?: string;
   readonly to?: string;
   readonly regression: { readonly passed: number; readonly total: number };
+  /** 仕事ごとの点。ベンチマークでは固定層の case と同じ順に並ぶ。Inspect AI の task が case ごとの score にする。 */
+  readonly works?: readonly { readonly repo?: string; readonly key: string; readonly satisfaction: number }[];
 }
 
 export interface ScoreOptions {
@@ -166,13 +168,19 @@ export async function runScorer(options: ScoreOptions): Promise<Score> {
   }
   if (report === undefined) throw new Error("the run did not finish");
   const observed = await judged(options.verdicts);
-  const total = work.reduce((sum, w) => sum + (w.repo === undefined ? 0 : scoreOf(names.get(`${w.repo}/${w.key}`) ?? [], observed.get(`${w.repo}/${w.key}`))), 0);
+  const works = work.map((w) => ({
+    ...(w.repo === undefined ? {} : { repo: w.repo }),
+    key: w.key,
+    satisfaction: w.repo === undefined ? 0 : scoreOf(names.get(`${w.repo}/${w.key}`) ?? [], observed.get(`${w.repo}/${w.key}`)),
+  }));
+  const total = works.reduce((sum, w) => sum + w.satisfaction, 0);
   const tasks = work.length;
   const regression = options.regression === undefined ? { passed: 0, total: 0 } : await checkRegressions(options, cases, report, sandboxes);
   return {
     satisfaction: tasks === 0 ? 0 : total / tasks,
     tasks,
     regression,
+    works,
     ...(options.kind === "replay" ? { events: replayed.length, ...(options.replayConditions ?? {}) } : {}),
   };
 }
