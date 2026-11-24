@@ -62,9 +62,6 @@ spec:
             - { name: FORMICA_PORT, value: "8080" }
             - { name: FORMICA_SECRETS_DIR, value: /var/run/formica/secrets }
             - { name: FORMICA_MCP_PROXY_FILE, value: /etc/formica/mcp-proxy.json }
-            - { name: DATABASE_URL, value: "postgresql://unused" }
-            - { name: FORMICA_OBJECTS, value: "file:///tmp" }
-            - { name: FORMICA_FIXED, value: "file:///tmp" }
             - { name: HOME, value: /tmp }
           ports:
             - containerPort: 8080

@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { flag, parseAgentConfig, parseProcessConfig, parseStoreLocation } from "../src/config.ts";
+import { flag, parseAgentConfig, parseProcessConfig, parseServeConfig, parseStoreLocation } from "../src/config.ts";
 
 describe("process config", () => {
   const dir = mkdtempSync(join(tmpdir(), "config-"));
@@ -36,6 +36,11 @@ describe("process config", () => {
     expect(() => parseProcessConfig(["worker"], { FORMICA_OBJECTS: "s3://x", FORMICA_FIXED: "s3://y" })).toThrow(/DATABASE_URL/);
     expect(() => parseProcessConfig(["serve-everything"], base)).toThrow(/Unknown command/);
     expect(() => parseStoreLocation("http://bucket")).toThrow(/s3:\/\/ or file:\/\//);
+  });
+
+  it("starts mocks and the MCP proxy without any database or store settings, on loopback by default", () => {
+    expect(parseServeConfig({})).toEqual({ secretsDir: "/var/run/formica/secrets", bindHost: "127.0.0.1", port: 8080 });
+    expect(parseServeConfig({ FORMICA_BIND_HOST: "0.0.0.0", FORMICA_PORT: "9000" })).toMatchObject({ bindHost: "0.0.0.0", port: 9000 });
   });
 
   it("reads the Agent config the operator writes", () => {

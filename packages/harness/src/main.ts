@@ -13,7 +13,7 @@ import { loadPolicyFiles, TrustPolicy, type ToolDescriptor } from "@formica/poli
 import { AgentSandboxProvider, kubeObjects, LocalDaemonProvider } from "@formica/sandbox";
 import { createPool, PostgresConfigRegistry } from "@formica/storage-postgres";
 import { TOOL_CATALOG } from "./catalog.ts";
-import { flag, parseAgentConfig, parseProcessConfig, type ProcessConfig, type StoreLocation } from "./config.ts";
+import { flag, parseAgentConfig, parseProcessConfig, parseServeConfig, type ProcessConfig, type StoreLocation } from "./config.ts";
 import { OpaAdoption } from "./loops/adoption.ts";
 import { pinned, runBenchmark, runReplay } from "./loops/benchmark.ts";
 import { readSession } from "./loops/costs.ts";
@@ -106,15 +106,18 @@ async function runMock(name: string, secrets: FileSecretSource, host: string, po
 
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
-  const config = parseProcessConfig(argv, process.env);
-  const secrets = new FileSecretSource(config.secretsDir);
-  if (config.command === "mock") return runMock(argv[1] ?? "", secrets, config.bindHost, config.port);
-  if (config.command === "mcp-proxy") {
+  // mock と MCP の proxy は session も store も使わないので、データベースの設定を求めずに起動する。
+  if (argv[0] === "mock" || argv[0] === "mcp-proxy") {
+    const serve = parseServeConfig(process.env);
+    const serveSecrets = new FileSecretSource(serve.secretsDir);
+    if (argv[0] === "mock") return runMock(argv[1] ?? "", serveSecrets, serve.bindHost, serve.port);
     const servers = JSON.parse(readFileSync(process.env.FORMICA_MCP_PROXY_FILE ?? "/etc/formica/mcp-proxy.json", "utf8")) as ProxiedServer[];
-    await startMcpProxy({ servers, secrets, verifier: new TokenReviewVerifier(), port: config.port, host: config.bindHost, log });
+    await startMcpProxy({ servers, secrets: serveSecrets, verifier: new TokenReviewVerifier(), port: serve.port, host: serve.bindHost, log });
     log("mcp proxy started", { servers: servers.map((s) => s.name) });
     return;
   }
+  const config = parseProcessConfig(argv, process.env);
+  const secrets = new FileSecretSource(config.secretsDir);
   const objects = store(config.objects);
   const fixed = store(config.fixed);
   const pool = createPool({ connectionString: config.databaseUrl, max: 20 });

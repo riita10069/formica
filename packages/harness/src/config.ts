@@ -119,6 +119,18 @@ export function parseProcessConfig(argv: readonly string[], env: Env): ProcessCo
   };
 }
 
+/**
+ * mock と MCP の proxy の設定。どちらも session も store も使わないので、データベースとオブジェクトストアの設定は読まない。
+ * 待ち受けの既定は loopback で、Pod の中では FORMICA_BIND_HOST で広げる。
+ */
+export function parseServeConfig(env: Env): { readonly secretsDir: string; readonly bindHost: string; readonly port: number } {
+  return {
+    secretsDir: env.FORMICA_SECRETS_DIR ?? "/var/run/formica/secrets",
+    bindHost: env.FORMICA_BIND_HOST ?? "127.0.0.1",
+    port: Number(env.FORMICA_PORT ?? "8080"),
+  };
+}
+
 /** argv の --name value を読む。 */
 export function flag(argv: readonly string[], name: string): string | undefined {
   const index = argv.indexOf(`--${name}`);
