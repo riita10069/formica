@@ -41,6 +41,10 @@ Outer Loop が書き換えるのはデータなので、Pi Durable の registry 
 
 固定層は、どのループからも書き換えられない部分です。judge、scenario、ベンチマーク、採用条件のどれかをループが書き換えられると、satisfaction を上げるいちばん安い方法は採点を甘くすることになります。Harness Improvement Loop は自分自身も書き換えるので、自分の採用条件だけは自分の外に置く必要があります。この境界は prompt ではなく IAM で守ります。固定層の S3、judge と QA のイメージ、設定に書き込めるのは Terraform の apply に使う role だけで、どのループの role もそれを assume できません。人間の仕事は、固定層を Git に書いて apply することだけです。
 
+judge と QA は、固定層のイメージで動かします。instance のリポジトリで人間が決めた commit の harness を evaluator として固定層のイメージの置き場に置き、ここに書けるのも apply role だけです。Meta が formica のコードを直して rolling update しても、judge と QA のコードは変わりません。judge と QA と PM の prompt も、イメージに焼いた既定ではなく固定層の置き場から読みます。
+
+ベンチマークと再生も、この境界の内側で採点します。一回の評価は二つの Job に分かれます。流す Job は評価される formica を mock の上で動かしますが、judge と QA を持たず、holdout を読めない役割で動きます。採点する Job は固定層のイメージで judge と QA だけを同じ schema の上で受け持ち、自分が残した判定から satisfaction を数え、点の置き場に書きます。点の置き場に書けるのは採点する Job の役割だけなので、評価される formica は自分の点を書けません。Meta が提案した commit は、今のイメージの依存を借りてソースだけを替えて流すので、commit ごとにイメージを作りません。依存を変える commit は、人間がイメージを作るまで評価しません。Outer と Meta が作れるのは評価の namespace の Job だけで、Job の ServiceAccount、イメージ、設定、volume は admission の policy が決まった形に固定します。評価される formica が使ったお金は流す Job の報告から数えるので、ここだけは評価される側の記録に頼っています。
+
 Outer Loop は、Inner Loop の session ログに加えて外からの反応を読みます。PR のレビューは merge を止める関門ではなく、merge のあとでも読む反応として扱います。うまくいかなかった PR は人間が直さず、レビューコメントを付けて閉じます。閉じた PR の Issue は、Outer Loop が改善した harness で Inner Loop が最初から実装し直します。
 
 ```
