@@ -112,8 +112,46 @@ locals {
 
   # 置き場や queue のように、別の account のものを名指せる service の endpoint は、この account のものにだけ通す。
   # Pod の中のコードが持ち込んだ別の account の認証情報で、VPC の中から外の bucket や queue にデータを書き出せないようにする。
-  # ECR、STS、EKS、Bedrock は AWS の account のものを読むので、endpoint では絞らず IAM に任せる。
   own_account_endpoints = toset(["events", "sqs", "secretsmanager", "logs", "kms"])
+  # ECR は AWS の account の add-on のイメージも pull するので、ほかの account には pull だけを許し、push はこの account の
+  # 置き場にだけ通す。Bedrock と STS は、この account の principal の呼び出しだけに通す。持ち込んだ別の account の認証情報で、
+  # 他人の置き場に push したり、他人の account でモデルを呼んで中身を渡したりできないようにする。EKS は cluster の API で、
+  # 中身を書き出す先にならないので絞らない。
+  ecr_endpoint_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid       = "AnythingInThisAccount"
+        Effect    = "Allow"
+        Principal = "*"
+        Action    = "*"
+        Resource  = "*"
+        Condition = { StringEquals = { "aws:ResourceAccount" = data.aws_caller_identity.current.account_id } }
+      },
+      {
+        Sid       = "PullFromAnywhere"
+        Effect    = "Allow"
+        Principal = "*"
+        Action    = ["ecr:GetAuthorizationToken", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer", "ecr:BatchCheckLayerAvailability"]
+        Resource  = "*"
+      },
+    ]
+  })
+  own_principal_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Sid       = "OnlyThisAccountsPrincipals"
+      Effect    = "Allow"
+      Principal = "*"
+      Action    = "*"
+      Resource  = "*"
+      Condition = { StringEquals = { "aws:PrincipalAccount" = data.aws_caller_identity.current.account_id } }
+    }]
+  })
+  endpoint_policies = merge(
+    { for name in local.own_account_endpoints : name => local.own_account_policy },
+    { "ecr.api" = local.ecr_endpoint_policy, "ecr.dkr" = local.ecr_endpoint_policy, "bedrock-runtime" = local.own_principal_policy, "sts" = local.own_principal_policy },
+  )
   own_account_policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
@@ -156,7 +194,7 @@ resource "aws_vpc_endpoint" "interface" {
   subnet_ids          = aws_subnet.private[*].id
   security_group_ids  = [aws_security_group.endpoints.id]
   private_dns_enabled = true
-  policy              = contains(local.own_account_endpoints, each.value) ? local.own_account_policy : null
+  policy              = lookup(local.endpoint_policies, each.value, null)
 
   tags = { Name = "${var.name}-${each.value}" }
 }

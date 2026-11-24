@@ -217,6 +217,22 @@ run "vpc_endpoints_and_dns_reach_only_what_formica_uses" {
   }
   assert {
     condition = alltrue([
+      for name in ["ecr.api", "ecr.dkr"] : alltrue([
+        for st in jsondecode(aws_vpc_endpoint.interface[name].policy).Statement :
+        try(st.Condition.StringEquals["aws:ResourceAccount"], "") == "000000000000" || !anytrue([for a in st.Action : contains(["ecr:PutImage", "ecr:InitiateLayerUpload", "ecr:UploadLayerPart", "ecr:CompleteLayerUpload", "*"], a)])
+      ])
+    ])
+    error_message = "ECR must take pushes only for this account's repositories"
+  }
+  assert {
+    condition = alltrue([
+      for name in ["bedrock-runtime", "sts"] :
+      jsondecode(aws_vpc_endpoint.interface[name].policy).Statement[0].Condition.StringEquals["aws:PrincipalAccount"] == "000000000000"
+    ])
+    error_message = "Bedrock and STS must answer only this account's principals"
+  }
+  assert {
+    condition = alltrue([
       for p in [aws_vpc_endpoint.s3.policy, aws_vpc_endpoint.s3_interface.policy] :
       alltrue([for st in jsondecode(p).Statement : try(st.Condition.StringEquals["aws:ResourceAccount"], "") == "000000000000" || (st.Action == "s3:GetObject" && endswith(st.Resource, "-starport-layer-bucket/*"))])
     ])
