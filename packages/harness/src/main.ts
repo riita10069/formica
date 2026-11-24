@@ -21,7 +21,7 @@ import { readSession } from "./loops/costs.ts";
 import { JobEvaluations, SnapshotConfigs, type ConfigSnapshot } from "./loops/evaluation.ts";
 import { KubeJobRunner } from "./loops/jobs.ts";
 import { prepareCandidate } from "./loops/candidate.ts";
-import { runScorer, type RunnerReport } from "./loops/scorer.ts";
+import { decideMeta, runScorer, type RunnerReport } from "./loops/scorer.ts";
 import { startFormica } from "./runtime.ts";
 import { createMcpExtension } from "./extensions/mcp.ts";
 import { proxyFetch, startMcpProxy, TokenReviewVerifier, type ProxiedServer } from "./mcp-proxy.ts";
@@ -251,6 +251,21 @@ async function main(): Promise<void> {
         pollMs: 2_000,
       });
       await objects.put(`evaluations/scores/${id}/score.json`, JSON.stringify(score));
+      if (flag(argv, "adopt") === "meta") {
+        // Meta の候補の採否は、この固定層のイメージの Job が決める。比べる相手と候補の commit は引数で受け取る。
+        const against = flag(argv, "against");
+        const bundleKey = flag(argv, "bundle");
+        const sha = flag(argv, "sha");
+        const base = flag(argv, "base");
+        if (against === undefined || bundleKey === undefined || sha === undefined || base === undefined) throw new Error("--adopt meta needs --against, --bundle, --sha and --base");
+        await decideMeta({
+          objects,
+          adoption: new OpaAdoption({ policies: async () => ({ "meta.rego": textOf(await fixed.get("adoption/meta.rego")) ?? "" }), log: new PrefixedObjectStore(objects, `evaluations/scores/${id}/`) }),
+          run: id,
+          change: { against, bundleKey, sha, base },
+          workDir: process.env.TMPDIR ?? "/tmp",
+        });
+      }
     } else if (config.command === "benchmark") {
       // 流す側。judge と QA を持たず、holdout を読めない ServiceAccount で動く。
       // 流す側は本番の schema を読まない。始めた側が写した planner と builder の設定だけを使う。

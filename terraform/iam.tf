@@ -41,7 +41,8 @@ locals {
   ]
   # 採点する Job は、評価の置き場とイベントの本文を読み、点の置き場にだけ書く。
   evaluation_scorer_objects = [
-    { Effect = "Allow", Action = "s3:GetObject", Resource = ["${local.bucket_arn["objects"]}/evaluations/runs/*", "${local.bucket_arn["objects"]}/evaluations/scores/*"] },
+    # 提案した commit の bundle も読み、土台からの変更した path を自分で数える。
+    { Effect = "Allow", Action = "s3:GetObject", Resource = ["${local.bucket_arn["objects"]}/evaluations/runs/*", "${local.bucket_arn["objects"]}/evaluations/scores/*", "${local.bucket_arn["objects"]}/bundles/*"] },
     { Effect = "Allow", Action = "s3:PutObject", Resource = "${local.bucket_arn["objects"]}/evaluations/scores/*" },
     { Effect = "Allow", Action = "s3:ListBucket", Resource = local.bucket_arn["objects"], Condition = { StringLike = { "s3:prefix" = ["evaluations/runs/*", "evaluations/scores/*"] } } },
   ]

@@ -84,6 +84,7 @@ describe("Outer Loop", () => {
       benchmarkResult: (id) => Promise.resolve(id.endsWith("baseline") ? { satisfaction: 0.8, cost: 10, regression: { passed: 0, total: 1 } } : { satisfaction: 0.85, cost: 9, regression: { passed: 1, total: 1 } }),
       startReplay: () => Promise.resolve(),
       replayResult: () => Promise.resolve(undefined),
+      metaDecision: () => Promise.resolve(undefined),
     };
     const decisions: Record<string, unknown>[] = [];
     const adoption: Adoption = { decide: (_loop, input) => (decisions.push(input), Promise.resolve({ allow: true, reasons: [] })) };

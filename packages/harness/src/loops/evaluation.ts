@@ -16,8 +16,20 @@ export interface ReplayResult {
   readonly events: number;
 }
 
-/** 再生する formica。今の main か、Meta が提案した commit。 */
-export type ReplayTarget = { readonly ref: "current" } | { readonly candidate: { readonly sha: string; readonly bundleKey: string } };
+/**
+ * 再生する formica。今の main か、Meta が提案した commit。提案した commit には、比べる今の版の再生と土台の commit を付け、
+ * 採点する Job が採否まで決める。
+ */
+export type ReplayTarget =
+  | { readonly ref: "current" }
+  | { readonly candidate: { readonly sha: string; readonly bundleKey: string; readonly base: string; readonly against: string } };
+
+/** 採点する Job が書いた Meta の候補の採否。 */
+export interface MetaDecision {
+  readonly sha: string;
+  readonly allow: boolean;
+  readonly reasons: readonly string[];
+}
 
 /**
  * ベンチマークと再生。どちらも始めてから結果が出るまで長いので、start と result に分け、待つ側の task は間を眠って過ごす。
@@ -28,6 +40,8 @@ export interface Evaluations {
   benchmarkResult(id: string): Promise<BenchmarkResult | "failed" | undefined>;
   startReplay(id: string, variant: ReplayTarget & { readonly from: string; readonly to: string; readonly budget: number }): Promise<void>;
   replayResult(id: string): Promise<ReplayResult | "failed" | undefined>;
+  /** 提案した commit の再生を採点した Job が決めた採否。まだなら undefined。 */
+  metaDecision(id: string): Promise<MetaDecision | "failed" | undefined>;
 }
 
 /** 評価の一回で使う planner と builder の設定。評価の Job は本番のデータベースを読まないので、始める側が写して渡す。 */
@@ -131,13 +145,25 @@ export class JobEvaluations implements Evaluations {
     const replay = ["replay", "--run", run, "--from", variant.from, "--to", variant.to, "--budget", String(variant.budget)];
     // 提案した commit は、今のイメージの依存を借りて、ソースだけを commit のものに替えて流す。
     const runner = "candidate" in variant ? ["candidate", "--bundle", variant.candidate.bundleKey, "--sha", variant.candidate.sha, "--", ...replay] : replay;
-    await this.#start(id, runner, ["score", "--run", run, "--kind", "replay", "--from", variant.from, "--to", variant.to]);
+    const scorer = ["score", "--run", run, "--kind", "replay", "--from", variant.from, "--to", variant.to];
+    if ("candidate" in variant) {
+      const c = variant.candidate;
+      scorer.push("--adopt", "meta", "--against", JobEvaluations.runId(c.against), "--bundle", c.bundleKey, "--sha", c.sha, "--base", c.base);
+    }
+    await this.#start(id, runner, scorer);
   }
 
   async replayResult(id: string): Promise<ReplayResult | "failed" | undefined> {
     const done = await this.#done(id);
     if (done === undefined || done === "failed") return done;
     return { satisfaction: done.score.satisfaction, cost: done.report.cost, budget: done.report.budget ?? 0, events: done.report.events ?? 0 };
+  }
+
+  async metaDecision(id: string): Promise<MetaDecision | "failed" | undefined> {
+    const done = await this.#done(id);
+    if (done === undefined || done === "failed") return done;
+    const text = textOf(await this.#options.objects.get(`evaluations/scores/${JobEvaluations.runId(id)}/decision.json`));
+    return text === undefined ? "failed" : (JSON.parse(text) as MetaDecision);
   }
 
   async #writeConfigs(run: string, snapshot: ConfigSnapshot): Promise<void> {

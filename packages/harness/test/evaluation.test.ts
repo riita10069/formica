@@ -26,13 +26,14 @@ function setup() {
 describe("JobEvaluations", () => {
   it("runs the formica under test and the fixed scorer as two jobs with different identities", async () => {
     const { started, evaluations } = setup();
-    await evaluations.startReplay("meta-1-new", { candidate: { sha: "a".repeat(40), bundleKey: "bundles/meta/a.bundle" }, from: "f", to: "t", budget: 30 });
+    await evaluations.startReplay("meta-1-new", { candidate: { sha: "a".repeat(40), bundleKey: "bundles/meta/a.bundle", base: "b".repeat(40), against: "meta-1-old" }, from: "f", to: "t", budget: 30 });
     const run = started.get("formica-meta-1-new-run")!;
     const score = started.get("formica-meta-1-new-score")!;
     expect(run).toMatchObject({ image: "registry/formica/harness:main", serviceAccountName: "formica-evaluation-runner" });
     expect(run.args.slice(0, 6)).toEqual(["candidate", "--bundle", "bundles/meta/a.bundle", "--sha", "a".repeat(40), "--"]);
     expect(run.args).toContain("replay");
-    expect(score).toEqual({ image: "registry/formica/fixed/evaluator:v1", serviceAccountName: "formica-evaluation-scorer", args: ["score", "--run", "meta-1-new", "--kind", "replay", "--from", "f", "--to", "t"] });
+    expect(score).toEqual({ image: "registry/formica/fixed/evaluator:v1", serviceAccountName: "formica-evaluation-scorer", args: ["score", "--run", "meta-1-new", "--kind", "replay", "--from", "f", "--to", "t", "--adopt", "meta", "--against", "meta-1-old", "--bundle", "bundles/meta/a.bundle", "--sha", "a".repeat(40), "--base", "b".repeat(40)],
+    });
   });
 
   it("copies the configurations the run compares, so the run never reads the production database", async () => {
