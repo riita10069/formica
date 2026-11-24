@@ -1,0 +1,58 @@
+// formica の固定層の規則の schema。人間が instance のリポジトリで rules.cue を書き、CI と terraform apply で
+// この schema に照らして検証し、JSON に書き出す。harness はその JSON を、どのループからも書けない場所から読む。
+package formica
+
+#CandidateKind: "feature" | "fix" | "investigation" | "ops" | "docs" | "coordination"
+
+// GitHub の login と Slack の user ID の、少なくともどちらかで人を指す。
+#Person: {
+	name:    string & !=""
+	github?: string & =~"^[A-Za-z0-9-]+(\\[bot\\])?$"
+	slack?:  string & =~"^[UW][A-Z0-9]+$"
+} & ({github: string, ...} | {slack: string, ...})
+
+#Budget: {
+	maxCostUsd: number & >0
+	...
+}
+
+#Rules: {
+	version: string & !=""
+	allowlist: {
+		// 信頼は人ごとに与え、チャンネルやリポジトリの単位では与えない。
+		people: [...#Person]
+		repos: [...string & =~"^[\\w.-]+/[\\w.-]+$"]
+		channels: [...string & =~"^C[A-Z0-9]+$"]
+	}
+	budgets: {
+		task: #Budget & {
+			maxBuilderRuns: int & >=1 & <=100
+			maxJudgeRounds: int & >=1 & <=10
+		}
+		outer:     #Budget
+		meta:      #Budget
+		benchmark: #Budget
+	}
+	wip: maxRunningTasks: int & >=1 & <=50
+	kpi: [...{name: string & !="", target: number, unit: string}]
+	judge: threshold: number & >0 & <=1
+	schedule: {
+		pmMorningHourUtc: int & >=0 & <=23
+		progressWeekday:  int & >=0 & <=6
+		outerHourUtc:     int & >=0 & <=23
+		metaWeekday:      int & >=0 & <=6
+	}
+	// 停止スイッチ。止めたループは新しい仕事を始めず、ツール呼び出しも拒む。
+	stop: {
+		all:   bool | *false
+		inner: bool | *false
+		outer: bool | *false
+		meta:  bool | *false
+	}
+	candidateKinds: {
+		trustedPerson: [...#CandidateKind]
+		system: [...#CandidateKind]
+	}
+}
+
+rules: #Rules
