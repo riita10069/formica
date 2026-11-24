@@ -293,6 +293,8 @@ async function main(): Promise<void> {
           ...(flag(argv, "kind") === "replay" ? { replayConditions: { budget: Number(flag(argv, "budget")), from: flag(argv, "from") ?? "", to: flag(argv, "to") ?? "" } } : {}),
           eventBodies: objects,
           ...(regression === undefined ? {} : { regression: { holdout, prefix: regression } }),
+          // Meta の候補は、比べる今の版の採点する Job が書いた採点用の scenario で測る。
+          ...(flag(argv, "adopt") === "meta" && flag(argv, "against") !== undefined ? { scenariosFrom: new PrefixedObjectStore(holdout, `evaluations/${flag(argv, "against")!}/`) } : {}),
           // 再生では、採点する側も同じ範囲を自分で archive から読み、そこから仕事の数を決める。
           replayed: async () => {
             const rule = process.env.FORMICA_SCORER_REPLAY_RULE_ARN;

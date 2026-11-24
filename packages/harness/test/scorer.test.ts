@@ -4,7 +4,8 @@ import { describe, expect, it } from "vitest";
 import { exampleRules } from "../../core/test/rules.ts";
 import { TOOL_CATALOG } from "../src/catalog.ts";
 import { parseTaskPrefix, taskPrefix } from "../src/holdout.ts";
-import { expectedWork } from "../src/loops/scorer.ts";
+import { expectedWork, runScorer } from "../src/loops/scorer.ts";
+import { MemoryObjectStore } from "@formica/core";
 
 const base = { source: "github" as const, occurredAt: "2026-11-24T00:00:00Z" };
 
@@ -54,5 +55,32 @@ describe("where QA may write", () => {
     expect(prefixFrom({ scenarioPrefix: "holdout/scoring/acme/shop/acme/shop#1/" }, true)).toBe("holdout/scoring/acme/shop/acme/shop#1/");
     expect(prefixFrom({ scenarioPrefix: "holdout/tasks/../scoring/x/" })).toBeUndefined();
     expect(prefixFrom({ scenarioPrefix: "evaluations/x/holdout/scoring/" })).toBeUndefined();
+  });
+});
+
+describe("the scenarios a Meta candidate is scored on", () => {
+  it("are the ones the current formica's scorer wrote, copied rather than written again", async () => {
+    const files = await loadPolicyFiles();
+    const policy = TrustPolicy.load({ policies: files.examplePolicies, schema: files.schema, rules: exampleRules, tools: TOOL_CATALOG });
+    const base = { pool: undefined as never, schema: "x", models: undefined as never, model: { provider: "none", modelId: "none" }, rules: () => exampleRules, policy: () => policy };
+    const options = (scenariosFrom: MemoryObjectStore, holdout: MemoryObjectStore) => ({
+      ...base,
+      fixed: new MemoryObjectStore(),
+      objects: new MemoryObjectStore(),
+      holdout,
+      verdicts: new MemoryObjectStore(),
+      kind: "replay" as const,
+      replayed: () => Promise.resolve([]),
+      report: () => Promise.resolve(undefined),
+      scenariosFrom,
+      rounds: 0,
+    });
+    // 今の版が scenario を書いていなければ、比べられないので採点しない。
+    await expect(runScorer(options(new MemoryObjectStore(), new MemoryObjectStore()))).rejects.toThrow(/wrote no scoring scenarios/);
+    const old = new MemoryObjectStore();
+    await old.put("holdout/scoring/acme/shop/acme/shop#1/a.feature", "Feature: f\n  Scenario: s\n    Then x\n");
+    const mine = new MemoryObjectStore();
+    await runScorer(options(old, mine)).catch(() => undefined);
+    expect(await mine.list("holdout/scoring/")).toEqual(["holdout/scoring/acme/shop/acme/shop#1/a.feature"]);
   });
 });

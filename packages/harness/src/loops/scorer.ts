@@ -68,6 +68,11 @@ export interface ScoreOptions {
   /** 回帰 scenario の置き場と前置き。Outer Loop のベンチマークで、merge されたあとの main を確かめる。 */
   readonly regression?: { readonly holdout: ObjectStore; readonly prefix: string };
   /**
+   * 再生で、比べる今の版の採点する Job が書いた採点用の scenario の置き場。渡すと自分では書かずに写して使う。新旧を同じ
+   * scenario で測るため。モデルが書く scenario は書くたびに易しさが変わるので、別々に書くと物差しが揃わない。
+   */
+  readonly scenariosFrom?: ObjectStore;
+  /**
    * 再生のとき、採点する側が自分で archive から読み出した、再生したイベント。task の数はここから決め、評価される側の
    * spec や backlog には頼らない。
    */
@@ -128,6 +133,13 @@ export async function runScorer(options: ScoreOptions): Promise<Score> {
       for (const key of await options.fixed.list(`${c.scenarios}/`)) {
         if (!(await options.holdout.putIfAbsent(`${prefix}${key.slice(c.scenarios.length + 1)}`, (await options.fixed.get(key)) ?? ""))) throw new Error(`${prefix} changed while scoring`);
       }
+    }
+  } else if (options.scenariosFrom !== undefined) {
+    const from = options.scenariosFrom;
+    const keys = await from.list("holdout/scoring/");
+    if (keys.length === 0) throw new Error("the replay of the current formica wrote no scoring scenarios to compare against");
+    for (const key of keys) {
+      if (!(await options.holdout.putIfAbsent(key, (await from.get(key)) ?? ""))) throw new Error(`${key} changed while scoring`);
     }
   } else {
     await writeScoringScenarios(options, work, sandboxes);
