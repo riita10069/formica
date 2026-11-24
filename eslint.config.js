@@ -3,7 +3,7 @@ import tseslint from "typescript-eslint";
 
 export default tseslint.config(
   // e2e/fixtures は formica が育てる製品の雛形で、formica のコードではないので lint しない。
-  { ignores: ["**/node_modules/**", "**/dist/**", "operator/**", "terraform/**", "tools/**", "e2e/fixtures/**"] },
+  { ignores: ["**/node_modules/**", "**/dist/**", "operator/**", "terraform/**", "tools/**", "e2e/fixtures/**", "fixed-layer/examples/benchmark/repos/**"] },
   js.configs.recommended,
   ...tseslint.configs.recommendedTypeChecked,
   {

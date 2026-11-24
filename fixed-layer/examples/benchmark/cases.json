@@ -1,0 +1,8 @@
+[
+  {
+    "repo": "acme/shop",
+    "fixture": "benchmark/repos/shop",
+    "issue": { "title": "Search products", "body": "Clerks need to find products by part of their name.", "user": "alice" },
+    "scenarios": "benchmark/scenarios/search"
+  }
+]
