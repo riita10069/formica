@@ -29,10 +29,12 @@ export const TOOL_CATALOG: readonly ToolDescriptor[] = [
   { name: "write_plan", group: "planning", location: "harness", readsHoldout: false },
   // judge の道具。holdout を読めるのは judge だけ。
   { name: "read_scenarios", group: "judging", location: "harness", readsHoldout: true },
-  { name: "record_verdict", group: "judging", location: "harness", readsHoldout: false },
+  { name: "run_scenarios", group: "judging", location: "sandbox", readsHoldout: true },
+  { name: "record_verdict", group: "judging", location: "harness", readsHoldout: true },
   { name: "probe", group: "judging", location: "sandbox", readsHoldout: false },
   // QA の道具。holdout には足すだけで、読み返すのは自分が書いたものの一覧だけ。
   { name: "append_scenario", group: "qa", location: "harness", readsHoldout: false },
+  { name: "append_steps", group: "qa", location: "harness", readsHoldout: false },
   // triage の道具。
   { name: "propose_candidate", group: "triage", location: "harness", readsHoldout: false },
   { name: "slack_reply", group: "triage", location: "harness", readsHoldout: false },
