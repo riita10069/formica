@@ -15,6 +15,12 @@ import {
 import type { Pool } from "pg";
 import type { LspServerConfig } from "./extensions/lsp.ts";
 import { Inbox } from "./inbox.ts";
+import type { Adoption } from "./loops/adoption.ts";
+import { readSession } from "./loops/costs.ts";
+import type { Evaluations } from "./loops/evaluation.ts";
+import { BacklogDoc } from "./roles/backlog.ts";
+import { metaRole } from "./roles/meta.ts";
+import { outerRole, type InnerResult } from "./roles/outer.ts";
 import { builderRole } from "./roles/builder.ts";
 import type { RoleDeps } from "./roles/common.ts";
 import { judgeRole } from "./roles/judge.ts";
@@ -27,6 +33,9 @@ import { Worker, type RoleRuntime } from "./worker.ts";
 
 /** 常駐する session の ID。PM と triage と、Issue を立てるための publisher は一つずつ。 */
 export const WELL_KNOWN_SESSIONS = { pm: "pm", triage: "triage", publisher: "publisher" } as const;
+
+/** 改善のループの session。どちらも一つの会話で、毎日と毎週の task を持つ。 */
+export const LOOP_SESSIONS = { outer: "outer", meta: "meta" } as const;
 
 export interface FormicaOptions {
   readonly pool: Pool;
@@ -59,6 +68,8 @@ export interface FormicaOptions {
   readonly log?: (message: string, fields?: Record<string, unknown>) => void;
   /** 設定の版の置き場。ベンチマークでは、比べる版に固定したものを渡す。 */
   readonly configs?: ConfigRegistry;
+  /** Outer Loop と Harness Improvement Loop の採用条件と、ベンチマークと再生の Job。 */
+  readonly loops?: { readonly adoption: Adoption; readonly evaluations: Evaluations; readonly formicaRepo: string };
 }
 
 export interface Formica {
@@ -73,7 +84,12 @@ export interface Formica {
 }
 
 /** 役割の実装を選ぶ。 */
-function runtimeFor(role: Role, deps: RoleDeps, lsp: readonly LspServerConfig[] | undefined): RoleRuntime {
+function runtimeFor(
+  role: Role,
+  deps: RoleDeps,
+  lsp: readonly LspServerConfig[] | undefined,
+  loops: (FormicaOptions["loops"] & { readonly innerResults: () => Promise<readonly InnerResult[]> }) | undefined,
+): RoleRuntime {
   switch (role) {
     case "triage":
       return triageRole(deps);
@@ -90,8 +106,11 @@ function runtimeFor(role: Role, deps: RoleDeps, lsp: readonly LspServerConfig[] 
     case "publisher":
       return publisherRole(deps);
     case "outer":
+      if (loops === undefined) throw new Error("outer needs the adoption policy and the evaluation jobs");
+      return outerRole({ ...deps, ...loops });
     case "meta":
-      throw new Error(`${role} runs as a scheduled improvement loop; start it with startImprovementLoops`);
+      if (loops === undefined) throw new Error("meta needs the adoption policy and the evaluation jobs");
+      return metaRole({ ...deps, ...loops });
   }
 }
 
@@ -105,6 +124,16 @@ export async function startFormica(options: FormicaOptions): Promise<Formica> {
   }
   const directory = new PostgresSessionDirectory(options.pool, options.schema);
   for (const [role, sessionId] of Object.entries(WELL_KNOWN_SESSIONS)) await directory.create({ sessionId, role: role as Role });
+  for (const [role, sessionId] of Object.entries(LOOP_SESSIONS)) {
+    if (options.roles.includes(role as Role)) await directory.create({ sessionId, role: role as Role });
+  }
+  // Inner Loop の結果は PM の backlog から、PM の session に書かずに読む。
+  const innerResults = () =>
+    readSession(options.pool, options.schema, WELL_KNOWN_SESSIONS.pm, async (harness) => {
+      const root = await harness.root(BACKGROUND_CONTEXT);
+      const items = (await harness.snapshot(BacklogDoc, root.id, BACKGROUND_CONTEXT))?.items ?? [];
+      return items.map((i) => ({ key: i.key, status: i.status, attempts: i.attempts, ...(i.note === undefined ? {} : { note: i.note }) }));
+    });
   const events = new PostgresEventStore(options.pool, options.schema);
   const router = new SandboxRouter({
     provider: options.sandboxes,
@@ -139,7 +168,7 @@ export async function startFormica(options: FormicaOptions): Promise<Formica> {
       new Worker({
         pool: options.pool,
         schema: options.schema,
-        role: runtimeFor(role, deps, options.lsp),
+        role: runtimeFor(role, deps, options.lsp, options.loops === undefined ? undefined : { ...options.loops, innerResults }),
         holder: `${options.holder}/${role}`,
         ...(options.pollMs === undefined ? {} : { pollMs: options.pollMs }),
         ...(options.idleGraceMs === undefined ? {} : { idleGraceMs: options.idleGraceMs }),
