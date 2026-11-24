@@ -1,3 +1,4 @@
+import { request } from "node:http";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { mkdtempSync, writeFileSync } from "node:fs";
@@ -102,6 +103,18 @@ describe("mock-slack", () => {
       expect(slack.acked).toHaveLength(1);
       await client.postMessage({ channel: "C0DEV", text: "looking into it", thread_ts: received[0]!.refs.thread! });
       expect(slack.posted[0]).toMatchObject({ channel: "C0DEV", thread_ts: received[0]!.refs.thread });
+      // cluster の中では Service の名前で呼ばれるので、Socket Mode の住所も呼び手が使った Host で返す。
+      // fetch は Host を差し替えられないので、node:http で送る。
+      const url = await new Promise<string>((resolve, reject) => {
+        const req = request({ host: "127.0.0.1", port: port(server), method: "POST", path: "/api/apps.connections.open", headers: { authorization: "Bearer xapp", host: `mock-slack.formica-mocks:${port(server)}` } }, (res) => {
+          let body = "";
+          res.on("data", (chunk: Buffer) => (body += chunk.toString("utf8")));
+          res.on("end", () => resolve((JSON.parse(body) as { url: string }).url));
+        });
+        req.on("error", reject);
+        req.end();
+      });
+      expect(url).toMatch(new RegExp(`^ws://mock-slack\\.formica-mocks:${port(server)}/socket\\?ticket=`));
       await expect(new SlackClient({ baseUrl: `http://127.0.0.1:${port(server)}/api`, token: () => Promise.resolve("bad") }).postMessage({ channel: "C", text: "x" })).rejects.toThrow(/invalid_auth/);
     } finally {
       socket.stop();

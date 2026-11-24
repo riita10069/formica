@@ -70,7 +70,10 @@ export class MockSlack {
         if (!authorized(request.headers, appToken)) return { status: 200, body: { ok: false, error: "invalid_auth" } };
         const ticket = randomUUID();
         this.#tickets.add(ticket);
-        return { status: 200, body: { ok: true, url: `${this.#url}/socket?ticket=${ticket}` } };
+        // 0.0.0.0 で待ち受ける cluster の中の mock は、待ち受けた住所では届かない。呼び手が使った Host に返す。
+        const asked = request.headers.host;
+        const base = asked !== undefined && /^[A-Za-z0-9.-]+(:[0-9]{1,5})?$/.test(asked) ? `ws://${asked}` : this.#url;
+        return { status: 200, body: { ok: true, url: `${base}/socket?ticket=${ticket}` } };
       })
       .on("POST", "/_mock/events", (request) => {
         if (!authorized(request.headers, adminToken)) return unauthorized;
