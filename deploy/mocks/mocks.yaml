@@ -1,0 +1,309 @@
+# mock の外部サービス。どれも formica が使う API の範囲だけを本物と同じ形で返し、ClusterIP の Service として
+# クラスタの中にだけ置く。外には公開しない。テストとデモのためにイベントを差し込む口と、書き込みの記録を持つ。
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mock-github
+  namespace: formica-mocks
+  labels:
+    app.kubernetes.io/name: mock-github
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mock-github
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: mock-github
+        app.kubernetes.io/component: mock
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: mock
+          image: formica/harness:dev
+          args: ["mock", "github"]
+          env:
+            # Pod の network にだけ bind する。届くのは ClusterIP の Service と NetworkPolicy で許した Pod だけ。
+            - { name: FORMICA_BIND_HOST, value: "0.0.0.0" }
+            - { name: FORMICA_PORT, value: "8080" }
+            - { name: FORMICA_SECRETS_DIR, value: /var/run/formica/secrets }
+            - { name: HOME, value: /tmp }
+            - { name: FORMICA_WEBHOOK_URL, value: "http://formica-connector.formica.svc:8080" }
+          ports:
+            - containerPort: 8080
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 512Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - { name: secrets, mountPath: /var/run/formica/secrets, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: secrets
+          secret:
+            secretName: formica-mocks
+            defaultMode: 0400
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mock-github
+  namespace: formica-mocks
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: mock-github
+  ports:
+    - port: 8080
+      targetPort: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mock-slack
+  namespace: formica-mocks
+  labels:
+    app.kubernetes.io/name: mock-slack
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mock-slack
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: mock-slack
+        app.kubernetes.io/component: mock
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: mock
+          image: formica/harness:dev
+          args: ["mock", "slack"]
+          env:
+            # Pod の network にだけ bind する。届くのは ClusterIP の Service と NetworkPolicy で許した Pod だけ。
+            - { name: FORMICA_BIND_HOST, value: "0.0.0.0" }
+            - { name: FORMICA_PORT, value: "8080" }
+            - { name: FORMICA_SECRETS_DIR, value: /var/run/formica/secrets }
+            - { name: HOME, value: /tmp }
+          ports:
+            - containerPort: 8080
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 512Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - { name: secrets, mountPath: /var/run/formica/secrets, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: secrets
+          secret:
+            secretName: formica-mocks
+            defaultMode: 0400
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mock-slack
+  namespace: formica-mocks
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: mock-slack
+  ports:
+    - port: 8080
+      targetPort: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mock-sentry
+  namespace: formica-mocks
+  labels:
+    app.kubernetes.io/name: mock-sentry
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mock-sentry
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: mock-sentry
+        app.kubernetes.io/component: mock
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: mock
+          image: formica/harness:dev
+          args: ["mock", "sentry"]
+          env:
+            # Pod の network にだけ bind する。届くのは ClusterIP の Service と NetworkPolicy で許した Pod だけ。
+            - { name: FORMICA_BIND_HOST, value: "0.0.0.0" }
+            - { name: FORMICA_PORT, value: "8080" }
+            - { name: FORMICA_SECRETS_DIR, value: /var/run/formica/secrets }
+            - { name: HOME, value: /tmp }
+            - { name: FORMICA_WEBHOOK_URL, value: "http://formica-connector.formica.svc:8080" }
+          ports:
+            - containerPort: 8080
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 512Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - { name: secrets, mountPath: /var/run/formica/secrets, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: secrets
+          secret:
+            secretName: formica-mocks
+            defaultMode: 0400
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mock-sentry
+  namespace: formica-mocks
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: mock-sentry
+  ports:
+    - port: 8080
+      targetPort: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mock-outlook
+  namespace: formica-mocks
+  labels:
+    app.kubernetes.io/name: mock-outlook
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mock-outlook
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: mock-outlook
+        app.kubernetes.io/component: mock
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: mock
+          image: formica/harness:dev
+          args: ["mock", "outlook"]
+          env:
+            # Pod の network にだけ bind する。届くのは ClusterIP の Service と NetworkPolicy で許した Pod だけ。
+            - { name: FORMICA_BIND_HOST, value: "0.0.0.0" }
+            - { name: FORMICA_PORT, value: "8080" }
+            - { name: FORMICA_SECRETS_DIR, value: /var/run/formica/secrets }
+            - { name: HOME, value: /tmp }
+          ports:
+            - containerPort: 8080
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 512Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - { name: secrets, mountPath: /var/run/formica/secrets, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: secrets
+          secret:
+            secretName: formica-mocks
+            defaultMode: 0400
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mock-outlook
+  namespace: formica-mocks
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: mock-outlook
+  ports:
+    - port: 8080
+      targetPort: 8080
+---
+# mock に届くのは formica の namespace の Pod だけ。mock から出られるのは connector の webhook の受け口だけ。
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mocks
+  namespace: formica-mocks
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: mock
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: formica
+  egress:
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - { protocol: UDP, port: 53 }
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: formica
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: formica-connector
+      ports:
+        - { protocol: TCP, port: 8080 }
