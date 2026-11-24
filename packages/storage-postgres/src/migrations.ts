@@ -218,3 +218,23 @@ export function quoteIdent(name: string): string {
   if (!/^[a-z_][a-z0-9_]{0,62}$/.test(name)) throw new Error(`Invalid PostgreSQL schema name: ${name}`);
   return `"${name}"`;
 }
+
+/**
+ * 評価の一回の schema を、まだ無いことを確かめてから作る。既にあれば、だれかが中身を仕込んだかもしれないので投げる。
+ * 採点する側だけがこれを呼び、流す側は waitForSchema で出来上がるのを待つ。
+ */
+export async function createSchemaExclusively(client: PoolClient, schema: string): Promise<void> {
+  await client.query(`CREATE SCHEMA ${quoteIdent(schema)}`);
+  await migrate(client, schema);
+}
+
+/** schema が作られるのを待つ。決まった時間を過ぎたら投げる。 */
+export async function waitForSchema(client: PoolClient, schema: string, timeoutMs = 30 * 60 * 1000, pollMs = 2000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (true) {
+    const found = await client.query("SELECT 1 FROM information_schema.tables WHERE table_schema = $1 AND table_name = 'schema_migrations'", [schema]);
+    if ((found.rowCount ?? 0) > 0) return;
+    if (Date.now() > deadline) throw new Error(`the schema ${schema} was not created in time`);
+    await new Promise((resolve) => setTimeout(resolve, pollMs));
+  }
+}

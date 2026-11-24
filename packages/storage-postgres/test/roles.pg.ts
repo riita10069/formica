@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterAll, describe, expect, inject, it } from "vitest";
-import { createPool, migrate } from "../src/index.ts";
+import { createPool, createSchemaExclusively, migrate, waitForSchema } from "../src/index.ts";
 
 const admin = createPool({ connectionString: inject("pgUrl") });
 afterAll(() => admin.end());
@@ -41,6 +41,27 @@ describe("the database roles", () => {
       expect((await evalClient.query(`SELECT count(*)::int AS n FROM ${production}_eval_x.sessions`)).rows[0]).toEqual({ n: 0 });
     } finally {
       await evalClient.end();
+    }
+  });
+});
+
+describe("an evaluation's schema", () => {
+  it("is created only when it does not exist yet, and the runner waits for it", async () => {
+    const schema = `formica_eval_${randomUUID().replace(/-/g, "_")}`;
+    const client = await admin.connect();
+    try {
+      const waiting = waitForSchema(client, schema, 5000, 20);
+      const other = await admin.connect();
+      try {
+        await createSchemaExclusively(other, schema);
+        // 二度目は、先にあった schema とみなして拒む。
+        await expect(createSchemaExclusively(other, schema)).rejects.toThrow(/already exists/);
+      } finally {
+        other.release();
+      }
+      await waiting;
+    } finally {
+      client.release();
     }
   });
 });

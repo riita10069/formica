@@ -12,7 +12,7 @@ import { AlarmQueuePoller, Connector, GitHubClient, OutlookDeltaPoller, SlackCli
 import { FileSecretSource, parseFixedLayerRules, PrefixedObjectStore, textOf, type Bus, type FormicaEvent, type FixedLayerRules, type ObjectStore, type Role } from "@formica/core";
 import { loadPolicyFiles, TrustPolicy, type ToolDescriptor } from "@formica/policy";
 import { AgentSandboxProvider, kubeObjects, LocalDaemonProvider, type SandboxProvider } from "@formica/sandbox";
-import { createPool, PostgresConfigRegistry } from "@formica/storage-postgres";
+import { createPool, createSchemaExclusively, PostgresConfigRegistry, waitForSchema } from "@formica/storage-postgres";
 import { TOOL_CATALOG } from "./catalog.ts";
 import { flag, parseAgentConfig, parseProcessConfig, parseServeConfig, parseStoreLocation, type ProcessConfig, type StoreLocation } from "./config.ts";
 import { OpaAdoption } from "./loops/adoption.ts";
@@ -222,6 +222,17 @@ async function main(): Promise<void> {
     const id = flag(argv, "run");
     if (id === undefined || !/^[a-z0-9-]{1,40}$/.test(id)) throw new Error("--run must be a short lowercase id");
     const schema = `${config.schema}_eval_${id.replace(/-/g, "_")}`;
+    // 採点する側が、まだ無いことを確かめて schema を作る。先にあれば、評価される候補が中身を仕込んだかもしれないので止まる。
+    // 流す側は、採点する側が作り終えるのを待ってから使う。
+    {
+      const client = await pool.connect();
+      try {
+        if (config.command === "score") await createSchemaExclusively(client, schema);
+        else await waitForSchema(client, schema);
+      } finally {
+        client.release();
+      }
+    }
     const run = new PrefixedObjectStore(objects, `evaluations/runs/${id}/`);
     // 採点する Job は、流す Job とは別の namespace から重い sandbox を取る。評価される候補のコードが judge の sandbox に触れないようにする。
     const scorerNamespace = process.env.FORMICA_SCORER_SANDBOX_NAMESPACE;
