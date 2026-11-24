@@ -194,7 +194,7 @@ export class MockGitHub {
     await new Promise((resolve) => setTimeout(resolve, this.#options.ciDelayMs ?? 50));
     await this.#webhook("check_suite", {
       action: "completed",
-      check_suite: { conclusion: this.#ciConclusion.get(repo) ?? "success", head_sha: sha, pull_requests: [{ number }] },
+      check_suite: { conclusion: this.#ciConclusion.get(repo) ?? "success", head_sha: sha, pull_requests: [{ number }], app: { slug: "github-actions" } },
       repository: this.#repoPayload(repo),
       sender: { login: "github-actions[bot]", type: "Bot" },
     });

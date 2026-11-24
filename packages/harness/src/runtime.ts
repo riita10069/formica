@@ -201,6 +201,7 @@ export async function startFormica(options: FormicaOptions): Promise<Formica> {
           policy: options.policy,
           triageSessionId: WELL_KNOWN_SESSIONS.triage,
           pmSessionId: WELL_KNOWN_SESSIONS.pm,
+          ciApps: () => options.rules().ci.apps,
           kpis: () => options.rules().kpi,
           ...(options.log === undefined ? {} : { log: options.log }),
         })

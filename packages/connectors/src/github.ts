@@ -154,7 +154,7 @@ export function normalizeGitHub(name: string, delivery: string, payload: Record<
       };
     }
     case "check_suite": {
-      const suite = payload.check_suite as { conclusion?: string; head_sha?: string; pull_requests?: { number: number }[] } | undefined;
+      const suite = payload.check_suite as { conclusion?: string; head_sha?: string; pull_requests?: { number: number }[]; app?: { slug?: string } } | undefined;
       if (suite === undefined || action !== "completed") return undefined;
       const number = suite.pull_requests?.[0]?.number;
       return {
@@ -165,6 +165,8 @@ export function normalizeGitHub(name: string, delivery: string, payload: Record<
           ...(repo === undefined ? {} : { repo }),
           ...(number === undefined ? {} : { pullRequest: number }),
           ...(suite.head_sha === undefined ? {} : { commit: suite.head_sha }),
+          // どの App の check suite かを残す。CI として数えるのは固定層が決めた App だけ。
+          ...(suite.app?.slug === undefined ? {} : { ciApp: suite.app.slug }),
         },
       };
     }

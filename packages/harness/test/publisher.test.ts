@@ -151,7 +151,7 @@ describe("publisher", () => {
         (tx) => tx.createTask(own.task as Task<unknown, { phase: string }, unknown, object>, own.input, { ownership: { kind: "conversation" }, conversationId: input.conversationId as never }),
         context,
       );
-      const inbox = new Inbox({ bus, objects, directory, events: stores, reactions: stores, correlations: stores, policy: () => policy, triageSessionId: "triage" });
+      const inbox = new Inbox({ bus, objects, directory, events: stores, reactions: stores, correlations: stores, policy: () => policy, triageSessionId: "triage", ciApps: () => ["github-actions"] });
       for (let i = 0; i < 200 && replies.length === 0; i++) {
         await inbox.pump(10, 20);
       }

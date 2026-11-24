@@ -34,6 +34,8 @@ export interface InboxOptions {
   readonly triageSessionId: string;
   /** KPI の alarm の知らせを受ける PM の session と、固定層の KPI。 */
   readonly pmSessionId?: string;
+  /** CI の結果として数える GitHub App。 */
+  readonly ciApps?: () => readonly string[];
   readonly kpis?: () => FixedLayerRules["kpi"];
   readonly log?: (message: string, fields?: Record<string, unknown>) => void;
 }
@@ -68,6 +70,9 @@ export class Inbox {
     const { directory, correlations } = this.#options;
     const { repo, pullRequest, commit } = event.refs;
     if (event.type.startsWith("github.check_suite.") && repo !== undefined && commit !== undefined) {
+      // 固定層が CI と決めた App の check suite だけを CI の結果にする。ほかの App が先に成功を返しても merge へ進めない。
+      const app = event.refs.ciApp;
+      if (typeof app !== "string" || !(this.#options.ciApps?.() ?? []).includes(app)) return;
       const waiting = await correlations.find(ciKey(repo, commit));
       if (waiting === undefined) return;
       const conclusion = event.type.endsWith(".success") ? "success" : event.type.endsWith(".cancelled") ? "cancelled" : "failure";
