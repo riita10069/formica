@@ -34,6 +34,16 @@ describe("the deploy manifests", () => {
     }
   });
 
+  it("define the StorageClass every sandbox workspace asks for", () => {
+    const classes = new Set(all.filter((d) => d.kind === "StorageClass").map((d) => d.metadata?.name));
+    const asked = all
+      .filter((d) => d.kind === "SandboxTemplate")
+      .flatMap((d) => ((d.spec as { volumeClaimTemplates?: { spec: { storageClassName: string } }[] }).volumeClaimTemplates ?? []).map((v) => v.spec.storageClassName));
+    expect(asked.length).toBeGreaterThan(0);
+    for (const name of asked) expect(classes.has(name), name).toBe(true);
+    expect(find("StorageClass", "gp3")).toMatchObject({ provisioner: "ebs.csi.aws.com", parameters: { encrypted: "true" }, volumeBindingMode: "WaitForFirstConsumer" });
+  });
+
   it("run heavy sandboxes in Nitro Sandbox without any credential", () => {
     const template = find("SandboxTemplate", "node-toolchain", "formica-sandbox") as { spec: { podTemplate: { spec: Record<string, unknown> } } };
     const pod = template.spec.podTemplate.spec;

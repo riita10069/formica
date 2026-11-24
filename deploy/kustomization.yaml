@@ -3,6 +3,7 @@ kind: Kustomization
 resources:
   - base/namespaces.yaml
   - base/network-policy.yaml
+  - base/storage-class.yaml
   - autoscaler/cluster-autoscaler.yaml
   - operator/crd.yaml
   - operator/role.yaml
