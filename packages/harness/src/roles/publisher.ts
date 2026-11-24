@@ -1,0 +1,186 @@
+import { execFile } from "node:child_process";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import type { Context } from "@earendil-works/chord/context";
+import type { JsonValue } from "@earendil-works/chord/json";
+import { defineTask, Harness, createRegistry, defineExtension } from "@earendil-works/pi-durable";
+import { ciKey, prKey } from "../inbox.ts";
+import { replyToRemote, type RemoteReply, type RemoteReplyInput } from "../remote.ts";
+import { CiFinished } from "../signals.ts";
+import type { RoleRuntime } from "../worker.ts";
+import type { RoleDeps } from "./common.ts";
+
+const run = promisify(execFile);
+const HOUR = 60 * 60 * 1000;
+
+export type PublishRequest =
+  | { readonly op: "base"; readonly repo: string; readonly branch: string }
+  | {
+      readonly op: "publish";
+      readonly repo: string;
+      readonly bundleKey: string;
+      readonly sha: string;
+      readonly branch: string;
+      readonly title: string;
+      readonly body: string;
+      readonly issue?: number;
+    }
+  | { readonly op: "comment"; readonly repo: string; readonly issue: number; readonly body: string; readonly ownPullRequest: boolean }
+  | { readonly op: "issue"; readonly repo: string; readonly title: string; readonly body: string };
+
+type State =
+  | { phase: "start" }
+  | { phase: "pr" }
+  | { phase: "merge"; pr: number; signalKey: string }
+  | { phase: "done"; reply: RemoteReply };
+
+/**
+ * publisher の役割。builder は push しないので、publisher が sandbox から受け取った git bundle を harness の側で push し、
+ * PR を作り、CI の結果を signal で待ってから merge する。待つ間は Pod を持たない。GitHub のトークンは publisher の Pod にだけ
+ * つながる Secret にあり、git には環境変数の設定として渡して、コマンドの引数にもファイルにも書かない。
+ * 手順が決まった仕事なので、モデルを使わない。どの操作も Cedar の出力のポリシーで確かめる。
+ */
+export function publisherRole(deps: RoleDeps): RoleRuntime {
+  const { github, git, events } = deps;
+  if (github === undefined || git === undefined || events === undefined) throw new Error("publisher needs GitHub and the event store");
+
+  const allow = (decision: { allowed: boolean; reasons: readonly string[]; errors: readonly string[] }, what: string) => {
+    if (!decision.allowed) throw new Error(`The trust policy refuses ${what}: ${[...decision.reasons, ...decision.errors].join(", ") || "no policy permits it"}`);
+  };
+
+  /** git に渡すトークンは環境変数の設定にする。ps に出る引数にも、ディスクの設定にも残さない。 */
+  const gitEnv = async (home: string) => {
+    const token = await git.token();
+    return {
+      PATH: process.env.PATH ?? "",
+      HOME: home,
+      GIT_TERMINAL_PROMPT: "0",
+      GIT_CONFIG_COUNT: "2",
+      GIT_CONFIG_KEY_0: "http.extraHeader",
+      GIT_CONFIG_VALUE_0: `Authorization: Basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}`,
+      GIT_CONFIG_KEY_1: "core.hooksPath",
+      GIT_CONFIG_VALUE_1: "/dev/null",
+    };
+  };
+  const remote = (repo: string) => `${git.baseUrl.replace(/\/$/, "")}/${repo}.git`;
+
+  return {
+    role: "publisher",
+    async open(session, context: Context) {
+      const services = session.services;
+      const Publish = defineTask<RemoteReplyInput, State, null>({
+        name: "formica.publish",
+        version: 1,
+        initial: () => ({ phase: "start" }),
+        phases: {
+          start: async (task, runtime, ctx) => {
+            const request = task.input.entry?.data as unknown as PublishRequest;
+            const policy = deps.policy();
+            let next: State;
+            if (request.op === "base") {
+              const dir = await mkdtemp(join(tmpdir(), "formica-base-"));
+              try {
+                const env = await gitEnv(dir);
+                await run("git", ["clone", "-q", "--branch", request.branch, remote(request.repo), join(dir, "repo")], { env });
+                const sha = (await run("git", ["-C", join(dir, "repo"), "rev-parse", "HEAD"], { env })).stdout.trim();
+                await run("git", ["-C", join(dir, "repo"), "bundle", "create", "-q", join(dir, "base.bundle"), "HEAD", request.branch], { env });
+                const bundleKey = `bases/${request.repo}/${sha}.bundle`;
+                await deps.objects.put(bundleKey, await readFile(join(dir, "base.bundle")));
+                next = { phase: "done", reply: { status: "done", result: { sha, bundleKey } } };
+              } finally {
+                await rm(dir, { recursive: true, force: true });
+              }
+            } else if (request.op === "comment") {
+              allow(policy.authorizeOutput({ role: "publisher", action: "github_comment", repo: request.repo, ownPullRequest: request.ownPullRequest, originIssue: !request.ownPullRequest }), "the comment");
+              await github.createIssueComment(request.repo, request.issue, request.body);
+              next = { phase: "done", reply: { status: "done" } };
+            } else if (request.op === "issue") {
+              allow(policy.authorizeOutput({ role: "publisher", action: "github_create_issue", repo: request.repo }), "opening the issue");
+              const created = await github.createIssue(request.repo, { title: request.title, body: request.body });
+              next = { phase: "done", reply: { status: "done", result: { issue: created.number } } };
+            } else {
+              if (!request.branch.startsWith("formica/")) throw new Error("formica only pushes branches under formica/");
+              allow(policy.authorizeOutput({ role: "publisher", action: "github_push", repo: request.repo }), "the push");
+              const bundle = await deps.objects.get(request.bundleKey);
+              if (bundle === undefined) throw new Error(`bundle ${request.bundleKey} is missing`);
+              const dir = await mkdtemp(join(tmpdir(), "formica-push-"));
+              try {
+                const env = await gitEnv(dir);
+                await writeFile(join(dir, "work.bundle"), bundle);
+                await run("git", ["init", "-q", join(dir, "repo")], { env });
+                await run("git", ["-C", join(dir, "repo"), "fetch", "-q", join(dir, "work.bundle"), request.sha], { env });
+                // formica の branch は task ごとのもので、judge の講評のあとの build は前の push を置き換える。
+                await run("git", ["-C", join(dir, "repo"), "push", "-q", "--force", remote(request.repo), `${request.sha}:refs/heads/${request.branch}`], { env });
+              } finally {
+                await rm(dir, { recursive: true, force: true });
+              }
+              // CI の結果を取りこぼさないよう、PR を作る前に commit の SHA で待ち合わせを登録する。
+              await events.expect(ciKey(request.repo, request.sha), { sessionId: session.sessionId, taskId: task.id, signalKey: `ci-${request.sha.slice(0, 12)}` });
+              next = { phase: "pr" };
+            }
+            await runtime.commit(() => ({ status: "running", checkpoint: next }), ctx);
+          },
+          pr: async (task, runtime, ctx) => {
+            const request = task.input.entry?.data as unknown as Extract<PublishRequest, { op: "publish" }>;
+            allow(deps.policy().authorizeOutput({ role: "publisher", action: "github_create_pr", repo: request.repo }), "opening the pull request");
+            const open = await github.listPullRequests(request.repo, `${request.repo.split("/")[0]}:${request.branch}`);
+            const pr =
+              open[0] ??
+              (await github.createPullRequest(request.repo, {
+                title: request.title,
+                head: request.branch,
+                base: "main",
+                body: `${request.body}${request.issue === undefined ? "" : `\n\nCloses #${request.issue}`}`,
+              }));
+            // 閉じられたときに知らせる先は、この PR を頼んだ task。
+            await events.expect(prKey(request.repo, pr.number), { sessionId: task.input.replyTo.sessionId, taskId: task.input.replyTo.taskId, signalKey: "closed" });
+            const signalKey = `ci-${request.sha.slice(0, 12)}`;
+            await runtime.commit(
+              () => ({ status: "sleeping", signals: [CiFinished.key(signalKey)], until: runtime.now() + 2 * HOUR, checkpoint: { phase: "merge", pr: pr.number, signalKey } }),
+              ctx,
+            );
+          },
+          merge: async (task, runtime, ctx) => {
+            if (task.state.status !== "running" || task.state.checkpoint.phase !== "merge") return;
+            const { pr, signalKey } = task.state.checkpoint;
+            const request = task.input.entry?.data as unknown as Extract<PublishRequest, { op: "publish" }>;
+            const state = await runtime.readSignal(CiFinished, signalKey, ctx);
+            let reply: RemoteReply;
+            if (state === undefined || !("value" in state)) {
+              reply = { status: "unanswered", reason: "CI did not report in time", result: { pr } };
+            } else if (state.value.conclusion !== "success") {
+              reply = { status: "done", result: { pr, ci: state.value.conclusion, merged: false } };
+            } else {
+              allow(deps.policy().authorizeOutput({ role: "publisher", action: "github_merge_pr", repo: request.repo }), "the merge");
+              const current = await github.getPullRequest(request.repo, pr);
+              const mergedSha = current.merged ? "" : (await github.mergePullRequest(request.repo, pr, request.sha)).sha;
+              reply = { status: "done", result: { pr, ci: "success", merged: true, mergedSha } };
+            }
+            await runtime.commit(() => ({ status: "running", checkpoint: { phase: "done", reply } }), ctx);
+          },
+          done: async (task, runtime, ctx) => {
+            if (task.state.status !== "running" || task.state.checkpoint.phase !== "done") return;
+            await replyToRemote(services, task.input.replyTo, task.id, task.state.checkpoint.reply);
+            await runtime.commit(() => ({ status: "terminal", outcome: { status: "completed", result: null } }), ctx);
+          },
+        },
+        abort: async (task, runtime, ctx) => {
+          await replyToRemote(services, task.input.replyTo, task.id, { status: "aborted", reason: "aborted" });
+          await runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), ctx);
+        },
+      });
+      const registry = createRegistry();
+      registry.install(defineExtension({ name: "formica.publisher", tasks: [session.replyTask, Publish] }));
+      const harness = await Harness.open(session.storage, { models: deps.models, registry, onWake: session.onWake, ...(deps.now === undefined ? {} : { now: deps.now }) }, context);
+      const root = await harness.root(context);
+      return {
+        harness,
+        conversationFor: () => Promise.resolve(root.id),
+        abort: (_reason, ctx) => root.abort(ctx, { background: true }),
+        requestTask: (input) => ({ task: Publish, input: input as unknown as JsonValue }),
+      };
+    },
+  };
+}
