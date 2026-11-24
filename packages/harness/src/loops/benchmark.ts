@@ -89,7 +89,8 @@ export async function runBenchmark(options: RunnerOptions): Promise<RunnerReport
   try {
     // 採点する process は、case の順に 1 から振られる Issue の番号を自分で数えるので、ここでも同じ順に立てる。
     for (const c of cases) await factory.openIssue(c.repo, c.issue);
-    await factory.run(options.rounds ?? 3000, cases.length);
+    // 固定層のベンチマークの予算で止める。新旧の版を同じ予算で流すので、どちらも予算の中で終えた分だけが点になる。
+    await factory.run(options.rounds ?? 3000, cases.length, 200, options.rules().budgets.benchmark.maxCostUsd);
     const { cost } = await factory.results();
     return { cost, mains: await mains(factory, cases) };
   } finally {
