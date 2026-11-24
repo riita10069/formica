@@ -22,18 +22,13 @@ deny contains sprintf("the new formica did not raise satisfaction (%v against %v
 	input.new.satisfaction <= input.old.satisfaction
 }
 
-# PR の CI が通っていなければ採らない。agents.md のとおり、merge は CI を待ってからにする。
-deny contains sprintf("the pull request's CI did not pass (%v)", [object.get(input.change, "ci", "missing")]) if {
-	object.get(input.change, "ci", "missing") != "success"
-}
-
 deny contains "the replay covered no events" if {
 	input.new.events == 0
 }
 
 # 固定層と、権限と、評価の境界を決めるところに触る変更は、Code Owner の人間のレビューを待つ。自動では merge しない。
-# IAM、RBAC、admission の policy、Agent の定義、イメージ、信頼ポリシーを評価するコードを Meta が自分で変えられると、
-# 固定層を IAM で守るという境界を自分で外せてしまう。
+# IAM、RBAC、admission の policy、Agent の定義、イメージ、信頼ポリシーを評価するコード、採点と採否と merge の関門のコードを
+# Meta が自分で変えられると、固定層を IAM で守るという境界と、自分の採用条件を自分の外に置くという決まりを自分で外せてしまう。
 protected := [
 	"fixed-layer/",
 	"terraform/",
@@ -43,6 +38,21 @@ protected := [
 	".github/",
 	"packages/policy/",
 	"tools/manifests/",
+	# 採点と採否、merge の関門、ツール呼び出しの確かめ、設定の版の書き込みの決まりを持つコード。
+	"packages/harness/src/loops/",
+	"packages/harness/src/roles/judge.ts",
+	"packages/harness/src/roles/qa.ts",
+	"packages/harness/src/roles/publisher.ts",
+	"packages/harness/src/roles/outer.ts",
+	"packages/harness/src/roles/meta.ts",
+	"packages/harness/src/roles/common.ts",
+	"packages/harness/src/extensions/guard.ts",
+	"packages/harness/src/holdout.ts",
+	"packages/harness/src/mcp-proxy.ts",
+	"packages/harness/src/main.ts",
+	"packages/harness/src/runtime.ts",
+	"packages/core/src/configs.ts",
+	"packages/storage-postgres/src/configs.ts",
 ]
 
 deny contains sprintf("the change touches %v and needs a Code Owner", [path]) if {

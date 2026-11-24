@@ -9,3 +9,17 @@
 /.github/ @riita10069
 /packages/policy/ @riita10069
 /tools/manifests/ @riita10069
+/packages/harness/src/loops/ @riita10069
+/packages/harness/src/roles/judge.ts @riita10069
+/packages/harness/src/roles/qa.ts @riita10069
+/packages/harness/src/roles/publisher.ts @riita10069
+/packages/harness/src/roles/outer.ts @riita10069
+/packages/harness/src/roles/meta.ts @riita10069
+/packages/harness/src/roles/common.ts @riita10069
+/packages/harness/src/extensions/guard.ts @riita10069
+/packages/harness/src/holdout.ts @riita10069
+/packages/harness/src/mcp-proxy.ts @riita10069
+/packages/harness/src/main.ts @riita10069
+/packages/harness/src/runtime.ts @riita10069
+/packages/core/src/configs.ts @riita10069
+/packages/storage-postgres/src/configs.ts @riita10069
