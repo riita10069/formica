@@ -87,6 +87,9 @@ export const grepTool = defineTool({
   },
 });
 
+/** - で始まる path を、コマンドの式や option と取り違えられないよう ./ を前に付ける。 */
+const asPath = (path: string): string => (path.startsWith("-") ? `./${path}` : path);
+
 export const findTool = defineTool({
   name: "find",
   description: "Find files whose name matches a glob pattern.",
@@ -94,7 +97,8 @@ export const findTool = defineTool({
   replay: "safe",
   execute: async (args, api, context) => {
     const env = requireEnv(api.env);
-    const command = `find ${quote(args.path ?? ".")} -name ${quote(args.pattern)} -not -path '*/.git/*' -not -path '*/node_modules/*'`;
+    // find は最初の引数が - で始まると式として読み、-delete なら消す。読むだけの道具なので、path は必ず path として渡す。
+    const command = `find ${quote(asPath(args.path ?? "."))} -name ${quote(args.pattern)} -not -path '*/.git/*' -not -path '*/node_modules/*'`;
     return runListing(env, command, context, "no files");
   },
 });

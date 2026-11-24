@@ -63,6 +63,9 @@ describe("coding extension", () => {
       ]);
       expect(stale.results[0]!.isError).toBe(true);
       expect(stale.results[0]!.text).toContain("Read the file again");
+      // find の path に式を渡しても、読むだけで何も消さない。
+      await h.call([{ name: "find", args: { pattern: "*.ts", path: "-delete" } }]);
+      expect(getOrThrow(await env.exists("src/app.ts", context))).toBe(true);
     } finally {
       await h.close();
     }
