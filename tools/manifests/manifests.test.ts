@@ -19,7 +19,8 @@ function documents(dir = deploy): Doc[] {
 }
 
 const all = documents();
-const find = (kind: string, name: string) => all.find((d) => d.kind === kind && d.metadata?.name === name);
+const find = (kind: string, name: string, namespace?: string) =>
+  all.find((d) => d.kind === kind && d.metadata?.name === name && (namespace === undefined || d.metadata?.namespace === namespace));
 
 describe("the deploy manifests", () => {
   it("open no door to the outside of the cluster", () => {
@@ -34,7 +35,7 @@ describe("the deploy manifests", () => {
   });
 
   it("run heavy sandboxes in Nitro Sandbox without any credential", () => {
-    const template = find("SandboxTemplate", "node-toolchain") as { spec: { podTemplate: { spec: Record<string, unknown> } } };
+    const template = find("SandboxTemplate", "node-toolchain", "formica-sandbox") as { spec: { podTemplate: { spec: Record<string, unknown> } } };
     const pod = template.spec.podTemplate.spec;
     expect(pod.runtimeClassName).toBe("isolated-sandbox");
     // sandbox の node は taint で sandbox の Pod だけを受け、Cluster Autoscaler が 0 から増やす。
@@ -47,10 +48,29 @@ describe("the deploy manifests", () => {
   });
 
   it("let sandboxes reach only DNS and the package registry proxy", () => {
-    const policy = find("NetworkPolicy", "sandbox-isolation") as { spec: { ingress: unknown[]; egress: { to: { podSelector?: { matchLabels: Record<string, string> } }[] }[] } };
+    const policy = find("NetworkPolicy", "sandbox-isolation", "formica-sandbox") as { spec: { ingress: unknown[]; egress: { to: { podSelector?: { matchLabels: Record<string, string> } }[] }[] } };
     expect(policy.spec.ingress).toEqual([]);
     const targets = policy.spec.egress.flatMap((rule) => rule.to.map((to) => to.podSelector?.matchLabels));
     expect(targets).toEqual([{ "k8s-app": "kube-dns" }, { "app.kubernetes.io/name": "formica-registry-proxy" }]);
+  });
+
+  it("give the evaluation jobs their own sandboxes, shaped like production's, and keep them out of production's", () => {
+    const template = (ns: string) => (find("SandboxTemplate", "node-toolchain", ns) as { spec: unknown } | undefined)?.spec;
+    expect(template("formica-evaluation-sandbox")).toEqual(template("formica-sandbox"));
+    const bindings = all.filter((d) => d.kind === "RoleBinding" && d.metadata?.namespace === "formica-sandbox");
+    for (const binding of bindings) {
+      expect(JSON.stringify(binding), binding.metadata?.name).not.toContain("formica-evaluation");
+    }
+    const config = (find("ConfigMap", "formica-evaluation") as { data: Record<string, string> }).data;
+    expect(config.FORMICA_SANDBOX_NAMESPACE).toBe("formica-evaluation-sandbox");
+  });
+
+  it("let the evaluation namespace reach only DNS, the VPC's Aurora and AWS endpoints, and Pod Identity", () => {
+    const policy = find("NetworkPolicy", "evaluation-isolation", "formica-evaluation") as { spec: { policyTypes: string[]; ingress: unknown[]; egress: { to: { ipBlock?: { cidr: string } }[] }[] } };
+    expect(policy.spec.policyTypes).toEqual(["Ingress", "Egress"]);
+    expect(policy.spec.ingress).toEqual([]);
+    const blocks = policy.spec.egress.flatMap((rule) => rule.to.flatMap((to) => (to.ipBlock === undefined ? [] : [to.ipBlock.cidr])));
+    expect(blocks).toEqual(["${VPC_CIDR}", "169.254.170.23/32"]);
   });
 
   it("define every role as an Agent the operator turns into a harness", () => {

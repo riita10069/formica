@@ -53,3 +53,8 @@ output "database_admin_secret" {
   description = "RDS が Secrets Manager に置いた Aurora の管理者の秘密。deploy/database の一度きりの Job だけが読む。"
   value       = aws_rds_cluster.this.master_user_secret[0].secret_arn
 }
+
+output "vpc_cidr" {
+  description = "formica の VPC の CIDR。評価の namespace は、ここにある Aurora と AWS の API の endpoint にだけ出る。"
+  value       = aws_vpc.this.cidr_block
+}

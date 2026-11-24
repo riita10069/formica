@@ -31,6 +31,7 @@ export function values(outputs, instance) {
     REPLAY_RULE_ARN: out("event_bus").replay_rule,
     REPLAY_QUEUE_URL: out("event_bus").replay_queue,
     AWS_REGION: out("region"),
+    VPC_CIDR: out("vpc_cidr"),
     CLUSTER_NAME: out("cluster_name"),
     DATABASE_ENDPOINT: out("database_endpoint"),
     DATABASE_ADMIN_SECRET: out("database_admin_secret"),

@@ -39,7 +39,7 @@ data:
   FORMICA_REPLAY_RULE_ARN: "${REPLAY_RULE_ARN}"
   FORMICA_REPLAY_QUEUE_URL: "${REPLAY_QUEUE_URL}"
   FORMICA_SANDBOX: agent-sandbox
-  FORMICA_SANDBOX_NAMESPACE: formica-sandbox
+  FORMICA_SANDBOX_NAMESPACE: formica-evaluation-sandbox
   FORMICA_SECRETS_DIR: /var/run/formica/secrets
   DATABASE_URL_FILE: /var/run/formica/secrets/database-url
   FORMICA_AGENT_FILE: /etc/formica/agent.json
@@ -149,27 +149,33 @@ spec:
       matchLabels:
         kubernetes.io/metadata.name: formica-evaluation
 ---
-# 評価の Job も、重い sandbox を Agent Sandbox から取る。製品のコードを評価の Pod の中で動かさないため。
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: formica-sandbox-user-evaluation
-  namespace: formica-sandbox
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: formica-sandbox-user
-subjects:
-  - { kind: ServiceAccount, name: formica-evaluation-runner, namespace: formica-evaluation }
-  - { kind: ServiceAccount, name: formica-evaluation-scorer, namespace: formica-evaluation }
----
-# 評価の namespace には、外から届く口を作らない。
+# 評価の namespace には、外から届く口を作らない。外へ出られるのも、DNS と、VPC の中の Aurora と AWS の API の endpoint と
+# Kubernetes の API だけにする。評価される候補のコードが、インターネットや本番の Pod に出ていけないようにする。
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: deny-ingress
+  name: evaluation-isolation
   namespace: formica-evaluation
 spec:
   podSelector: {}
-  policyTypes: [Ingress]
+  policyTypes: [Ingress, Egress]
   ingress: []
+  egress:
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - to:
+        - ipBlock: { cidr: "${VPC_CIDR}" }
+      ports:
+        - { protocol: TCP, port: 443 }
+        - { protocol: TCP, port: 5432 }
+    # EKS Pod Identity の agent。node の上で認証情報を渡す。
+    - to:
+        - ipBlock: { cidr: 169.254.170.23/32 }
+      ports:
+        - { protocol: TCP, port: 80 }

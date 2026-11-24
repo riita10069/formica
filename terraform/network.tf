@@ -123,6 +123,25 @@ resource "aws_vpc_endpoint" "interface" {
   tags = { Name = "${var.name}-${each.value}" }
 }
 
+# S3 にも interface endpoint を置き、private DNS で VPC の中の IP に向ける。評価の namespace は NetworkPolicy で VPC の中にしか
+# 出られないので、gateway endpoint の公開の IP では S3 に届かない。
+resource "aws_vpc_endpoint" "s3_interface" {
+  vpc_id              = aws_vpc.this.id
+  service_name        = "com.amazonaws.${var.region}.s3"
+  vpc_endpoint_type   = "Interface"
+  subnet_ids          = aws_subnet.private[*].id
+  security_group_ids  = [aws_security_group.endpoints.id]
+  private_dns_enabled = true
+
+  dns_options {
+    private_dns_only_for_inbound_resolver_endpoint = false
+  }
+
+  depends_on = [aws_vpc_endpoint.s3]
+
+  tags = { Name = "${var.name}-s3-interface" }
+}
+
 resource "aws_vpc_endpoint" "s3" {
   vpc_id            = aws_vpc.this.id
   service_name      = "com.amazonaws.${var.region}.s3"
