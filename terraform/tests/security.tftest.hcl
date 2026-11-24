@@ -224,6 +224,20 @@ run "only_the_connector_writes_event_bodies" {
     ])
     error_message = "only the runner may write a run's report"
   }
+  assert {
+    condition = anytrue([
+      for st in jsondecode(aws_s3_bucket_policy.objects.policy).Statement :
+      try(st.Sid, "") == "OnlyThePmWritesSpecs" && st.Effect == "Deny" && st.Resource == "${aws_s3_bucket.this["objects"].arn}/specs/*" && st.Condition.ArnNotEquals["aws:PrincipalArn"] == aws_iam_role.pod["pm"].arn
+    ])
+    error_message = "only the PM may write specs"
+  }
+  assert {
+    condition = alltrue([
+      for st in jsondecode(aws_iam_role_policy.pod["builder"].policy).Statement :
+      !contains(flatten([st.Action]), "s3:PutObject") || flatten([st.Resource]) == ["${aws_s3_bucket.this["objects"].arn}/bundles/builder-*"]
+    ])
+    error_message = "the builder may write only the bundles of its own work trees"
+  }
 }
 
 run "vpc_endpoints_and_dns_reach_only_what_formica_uses" {

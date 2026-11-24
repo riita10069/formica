@@ -19,6 +19,16 @@ locals {
     Action   = ["s3:GetObject", "s3:PutObject", "s3:ListBucket"]
     Resource = [local.bucket_arn["objects"], "${local.bucket_arn["objects"]}/*"]
   }
+  objects_read = {
+    Effect   = "Allow"
+    Action   = ["s3:GetObject", "s3:ListBucket"]
+    Resource = [local.bucket_arn["objects"], "${local.bucket_arn["objects"]}/*"]
+  }
+  builder_bundles = {
+    Effect   = "Allow"
+    Action   = "s3:PutObject"
+    Resource = "${local.bucket_arn["objects"]}/bundles/builder-*"
+  }
   # 評価される候補の使ったお金を数えるための、Bedrock の呼び出しの記録。
   read_usage = {
     Effect   = "Allow"
@@ -72,10 +82,11 @@ locals {
       statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw,
       { Effect = "Allow", Action = ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:ChangeMessageVisibility"], Resource = aws_sqs_queue.inbox.arn }]
     }
-    pm        = { service_account = "formica-pm", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw] }
-    qa        = { service_account = "formica-qa", statements = [local.bedrock, local.kms_use, local.read_fixed, local.append_holdout, local.list_holdout] }
-    planner   = { service_account = "formica-planner", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw] }
-    builder   = { service_account = "formica-builder", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw] }
+    pm      = { service_account = "formica-pm", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw] }
+    qa      = { service_account = "formica-qa", statements = [local.bedrock, local.kms_use, local.read_fixed, local.append_holdout, local.list_holdout] }
+    planner = { service_account = "formica-planner", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw] }
+    # builder の process では Meta が自動で merge できるコードが動く。objects は読めるが、書けるのは自分の作業ツリーの bundle だけ。
+    builder   = { service_account = "formica-builder", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_read, local.builder_bundles] }
     judge     = { service_account = "formica-judge", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw, local.read_holdout] }
     publisher = { service_account = "formica-publisher", statements = [local.kms_use, local.read_fixed, local.objects_rw] }
     outer     = { service_account = "formica-outer", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw] }

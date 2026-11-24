@@ -112,6 +112,16 @@ resource "aws_s3_bucket_policy" "objects" {
         Condition = { ArnNotEquals = { "aws:PrincipalArn" = aws_iam_role.pod["evaluation_scorer"].arn } }
       },
       {
+        # spec は PM が書き、Inner Loop が QA と planner への依頼に入れる。ほかの役割が書き換えると、固定層の QA が書く holdout の
+        # scenario を、書いた側の都合に寄せられる。
+        Sid       = "OnlyThePmWritesSpecs"
+        Effect    = "Deny"
+        Principal = "*"
+        Action    = ["s3:PutObject", "s3:DeleteObject"]
+        Resource  = "${aws_s3_bucket.this["objects"].arn}/specs/*"
+        Condition = { ArnNotEquals = { "aws:PrincipalArn" = aws_iam_role.pod["pm"].arn } }
+      },
+      {
         # 評価の一回の置き場は、評価の Job と評価を始める Outer と Meta のほかは書けない。builder のような本番の役割が、
         # 比べる相手の評価の報告や、評価の id と印を先回りして書き、採否を動かせないようにする。
         Sid       = "OnlyEvaluationsWriteRuns"
