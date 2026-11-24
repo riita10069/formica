@@ -54,7 +54,7 @@ export async function handleWebhook(
       return { status: 401, body: "invalid signature" };
     }
     const payload = JSON.parse(request.body) as Record<string, unknown>;
-    const event = normalizeSentry(request.headers["sentry-hook-resource"] ?? "", payload, now);
+    const event = normalizeSentry(request.headers["sentry-hook-resource"] ?? "", payload, now, request.headers["request-id"] ?? request.headers["sentry-hook-timestamp"] ?? "");
     if (event === undefined) return { status: 202, body: "ignored" };
     return { status: 202, body: await deps.connector.ingest(event, sentryBody(payload)) };
   }

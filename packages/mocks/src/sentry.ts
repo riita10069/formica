@@ -21,7 +21,12 @@ export class MockSentry {
     });
     const response = await fetch(this.#options.webhookUrl, {
       method: "POST",
-      headers: { "content-type": "application/json", "sentry-hook-resource": "issue", "sentry-hook-signature": signSentry(this.#options.clientSecret, body) },
+      headers: {
+        "content-type": "application/json",
+        "sentry-hook-resource": "issue",
+        "sentry-hook-signature": signSentry(this.#options.clientSecret, body),
+        "request-id": crypto.randomUUID(),
+      },
       body,
     }).catch(() => undefined);
     this.delivered.push({ resource: "issue", status: response?.status ?? 0 });

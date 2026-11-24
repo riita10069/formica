@@ -85,6 +85,9 @@ describe("normalizers", () => {
 
   it("ties Sentry issues and CloudWatch alarms to an incident key", () => {
     expect(normalizeSentry("issue", { action: "created", data: { issue: { id: "42" } } }, now)?.refs.incident).toBe("sentry:42");
+    // 同じ issue の再発は、配送ごとに別のイベントになり、二度目も triage に届く。
+    const again = (delivery: string) => normalizeSentry("issue", { action: "unresolved", data: { issue: { id: "42" } } }, now, delivery)?.id;
+    expect(again("r1")).not.toBe(again("r2"));
     expect(
       normalizeCloudWatch({ "detail-type": "CloudWatch Alarm State Change", id: "x", detail: { alarmName: "api-5xx", state: { value: "ALARM" } } }),
     ).toMatchObject({ type: "cloudwatch.alarm.alarm", refs: { incident: "alarm:api-5xx" } });
