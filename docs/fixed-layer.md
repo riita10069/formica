@@ -1,4 +1,4 @@
-固定層は人間が書く唯一の部分なので、書く形式と検証の道具を決めておきます。formica のリポジトリには schema と雛形と例だけを置き、実際に動かすときの中身は別の private な instance のリポジトリに置きます。holdout の scenario と allowlist の ID を public なリポジトリに載せないためです。
+固定層は人間が書く唯一の部分なので、書く形式と検証の道具を決めておきます。formica のリポジトリには schema と雛形と例だけを置き、実際に動かすときの中身は別の private な instance のリポジトリに置きます。formica のリポジトリは 2026-11-24 から private ですが、いずれ公開しても holdout の scenario と allowlist の ID が表に出ないよう、この分け方は変えません。
 
 | 対象 | 形式 | 道具 | いつ、どこで評価するか |
 |---|---|---|---|
@@ -20,6 +20,6 @@ Spec Kit の流れは formica の役割にそのまま当てはまります。co
 
 Promptfoo と Inspect AI は役割を分けます。Promptfoo は評価する側を試す道具で、judge の prompt が既知の良い run と悪い run を正しく採点できるか、triage が外からの文章に混ざった指示に従わないかを確かめます。Inspect AI は formica を試す道具で、ベンチマークの spec を formica に流し、judge を scorer にして結果を集め、それを OPA の採用条件に渡します。
 
-GitHub の push rulesets でファイルのパスを制限できるのは、private と internal のリポジトリだけです。public の formica ではパスで push を止められないので、CODEOWNERS と branch の ruleset で、固定層の schema に触る PR だけが Code Owner のレビューを待つようにします。それ以外の PR は Meta の改善役が自動で merge できます。設定の組み合わせは作るときに確かめます。private な instance のリポジトリでは、push rulesets で固定層のパスへの push そのものを止めます。push rulesets を使えるかは GitHub のプランによるので、使えなければ CODEOWNERS と branch の ruleset だけで守ります。どちらのリポジトリでも、formica の GitHub App は bypass の一覧に入れません。
+formica のリポジトリでは、CODEOWNERS と branch の ruleset で、固定層の schema に触る PR だけが Code Owner のレビューを待つようにします。それ以外の PR は Meta の改善役が自動で merge できます。設定の組み合わせは作るときに確かめます。GitHub の push rulesets でファイルのパスを制限できるのは private と internal のリポジトリだけなので、instance のリポジトリでは push rulesets で固定層のパスへの push そのものを止めます。push rulesets を使えるかは GitHub のプランにもよるので、使えなければ CODEOWNERS と branch の ruleset だけで守ります。formica のリポジトリを公開したあとは、push rulesets に頼れません。どちらのリポジトリでも、formica の GitHub App は bypass の一覧に入れません。
 
 コンテナのイメージは Dockerfile で書き、手元では Finch でビルドします。Promptfoo は 2026-11-24 時点で OpenAI の一部ですが、README には MIT ライセンスの OSS のまま続くと書かれています。

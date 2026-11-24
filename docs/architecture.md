@@ -1,3 +1,5 @@
+![formica のアーキテクチャ](assets/architecture.png)
+
 formica は、Anthropic が Managed Agents で示した分け方に沿って、エージェントを session、harness、sandbox の3つに分けます。session は起きたことをすべて追記していく永続的なログです。harness はモデルを呼び、モデルが出したツール呼び出しを振り分けるループです。sandbox はコードを実行し、ファイルを編集する場所です。3つは互いの中身を知らないので、どれかを差し替えても残りは変わりません。
 
 harness を sandbox の中に入れないことが、formica の構成の出発点です。エージェントが bash、read、write といったツールを呼んだときだけ、その実行を sandbox に送ります。sandbox はツールの一つにすぎず、壊れたらツールのエラーとしてモデルに返し、新しい sandbox を用意します。harness も使い捨てで、落ちた harness が持っていた session は、別の harness が開き直して続きから再開します。
@@ -34,6 +36,11 @@ Nitro Sandbox を使うには、Kubernetes 1.36 以上と、Nitro Sandbox に対
 | 信頼ポリシーの言語 | Cedar | Rego |
 | 採用条件の言語 | Rego と OPA | |
 | 固定層の置き場 | private な instance のリポジトリ。formica には schema と雛形と例だけを置く | formica のリポジトリ |
+| formica のリポジトリ | private | public |
+| エージェントの定義 | formica の CRD。Agent を YAML で書き、operator が Pi Durable の harness の Deployment を作る | コードの中の設定 |
+| harness の道具 | Oh My Pi の水準の道具を Pi Durable の extension として作り直す | Oh My Pi を sandbox の中で動かす |
+| 長い context | acp-kernel を extension に組み込む | billion-context の proxy |
+| 止まらない仕組み | Ralph の考え方を onYield と afterRun の hook で実装する | |
 | IaC | Terraform | |
 
 設計の元にした一次情報です。

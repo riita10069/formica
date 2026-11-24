@@ -1,3 +1,5 @@
+![3つのループと固定層](assets/loops.png)
+
 formica には3つのループがあり、書き換える対象で分かれます。Inner Loop は製品のコードを書き換えます。Outer Loop は Inner Loop の結果や外からの反応から問題を拾い、planner と builder の prompt、skill、tool の設定を自動で書き換えます。Harness Improvement Loop は、Outer Loop を含む formica 自身のコードを書き換える一段上のループです。
 
 ```
@@ -15,8 +17,8 @@ formica には3つのループがあり、書き換える対象で分かれま�
 ║ 反映           formica に PR を出して自動 merge し、rolling update                       ║
 ║                                                                                          ║
 ║ ╔═ Outer Loop  日 ═════════════════════════════════════════════════════════════════════╗ ║
-║ ║ 読むもの       Slack と PR レビューの反応、revert と reopen、merge 後の Sentry と    ║ ║
-║ ║                alarm、Inner の session ログ。文章は信頼する送信者のものだけ          ║ ║
+║ ║ 読むもの       閉じた PR のレビュー、Slack の反応、revert と reopen、merge 後の      ║ ║
+║ ║                Sentry と alarm、Inner の session ログ。文章は信頼する送信者の分だけ  ║ ║
 ║ ║ 書き換えるもの planner と builder の prompt、skill、tool 設定。どれもデータ          ║ ║
 ║ ║ 採用条件       QA が反応から作った回帰 scenario が通るようになり、ベンチマークで     ║ ║
 ║ ║                satisfaction が下がらず、コストが増えない                             ║ ║
@@ -39,11 +41,11 @@ Outer Loop が書き換えるのはデータなので、Pi Durable の registry 
 
 固定層は、どのループからも書き換えられない部分です。judge、scenario、ベンチマーク、採用条件のどれかをループが書き換えられると、satisfaction を上げるいちばん安い方法は採点を甘くすることになります。Harness Improvement Loop は自分自身も書き換えるので、自分の採用条件だけは自分の外に置く必要があります。この境界は prompt ではなく IAM で守ります。固定層の S3、judge と QA のイメージ、設定に書き込めるのは Terraform の apply に使う role だけで、どのループの role もそれを assume できません。人間の仕事は、固定層を Git に書いて apply することだけです。
 
-Outer Loop は、Inner Loop の session ログに加えて外からの反応を読みます。PR のレビューは merge を止める関門ではなく、merge のあとでも読む反応として扱います。
+Outer Loop は、Inner Loop の session ログに加えて外からの反応を読みます。PR のレビューは merge を止める関門ではなく、merge のあとでも読む反応として扱います。うまくいかなかった PR は人間が直さず、レビューコメントを付けて閉じます。閉じた PR の Issue は、Outer Loop が改善した harness で Inner Loop が最初から実装し直します。
 
 ```
   Slack での指摘、formica の返信への反応   ─┐
-  PR のレビューコメント                    ─┤
+  レビューコメントを付けて閉じた PR        ─┤
   revert された PR、reopen された Issue    ─┤
   merge 後に増えた Sentry のエラーと alarm ─┤
   Inner の session ログ                    ─┘

@@ -1,0 +1,62 @@
+formica の harness は Pi Durable の上に自分で作り込みます。Pi Durable は harness を作るための枠組みで、そのままではコーディングエージェントとしての道具が足りません。目標は Oh My Pi と同じ水準の道具立てです。どの Agent がどの extension を使うかは、Agent の YAML に書きます。
+
+Oh My Pi は Pi のコーディングエージェントを fork した MIT ライセンスの CLI で、hashline による編集、LSP、debugger、subagent、memory、優先度付きのレビューなどを備えています。ただし端末の中でエージェントと道具が同じ場所で動く作りなので、そのまま sandbox に入れると Agent-in-a-Sandbox に戻ります。formica は Oh My Pi を動かすのではなく、その道具の設計を Pi Durable の extension として作り直し、実行だけを sandbox に送ります。MIT なので、使えるコードは著作権表示を残して取り込みます。
+
+| extension | 中身 | 実行する場所 | 元にするもの |
+|---|---|---|---|
+| coding | read、edit、write、grep、find。read は中身を要約して返し、edit は hashline で内容のハッシュを目印に書き換える | sandbox か just-bash | Pi Durable の CodingTools と Oh My Pi |
+| lsp | 定義、参照、診断。書き込みのたびに診断を返す | sandbox で LSP サーバーを動かし、pi-env の openProcess で stdio をつなぐ | Oh My Pi |
+| mcp | MCP サーバーの道具をツールとして出す | 認証情報が要らないものは sandbox、要るものは harness 側の proxy | pi-mcp |
+| subagent | 調べものや要約を子の会話に任せ、親の context を空けておく | harness | Pi Durable の subagent の作り方、Oh My Pi の task |
+| memory | リポジトリごとに学んだことを残し、次の run で呼び出す | harness。Aurora の document に置く | Oh My Pi の retain と recall |
+| context | compress、decompress、search_context、acp_status | harness | billion-context の acp-kernel |
+| review | 優先度と確信度を付けたレビューを子の会話で行い、judge に渡す前に自分で直す | harness | Oh My Pi の review |
+| guard | Cedar の信頼ポリシーで、すべてのツール呼び出しを確かめる | harness の beforeTool hook | cedar-wasm |
+| ralph | 止まらずに作業を続けさせる | harness の hook と task | Ralph |
+
+MCP は Managed Agents の vault と proxy の形に合わせます。認証情報が要る MCP サーバーは harness 側の proxy の後ろで動かし、トークンは Secrets Manager から proxy だけが取り出します。pi-mcp には、別の場所で起動したプログラムとパイプでつなぐ stdio の transport があるので、sandbox の中の MCP サーバーとは pi-env の openProcess でつなぎます。MCP の道具も guard を通ります。
+
+長い context には、billion-context の圧縮の核である acp-kernel を使います。billion-context は、モデルが自分で compress と decompress を呼び、使い終わった範囲を要約に畳む仕組みで、畳んだ範囲は後から元に戻せます。billion-context 本体はエージェントとモデルの間に入る proxy で、Anthropic と OpenAI の通信を書き換える作りです。README に Bedrock の記述は見当たらないので、formica は proxy を使わず、依存のない acp-kernel を extension に組み込みます。Pi Durable の beforeRequest hook で畳んだ範囲を要約に置き換え、元の発言は storage に残るので、decompress は Aurora から読み戻します。Pi Durable の compaction と二重に圧縮しないよう、compaction は context があふれそうなときの最後の手段にだけ使います。acp-kernel と billion-context は、どちらも LICENSE が MIT です。
+
+常駐する triage と PM は、一本の会話を何か月も続けるので acp-kernel で畳み続けます。task ごとに動く builder は、次に書く Ralph の形で、一件ごとに新しい context から始めます。
+
+Ralph は Geoffrey Huntley が 2025-07-14 に書いた手法で、いちばん素朴な形は while :; do cat PROMPT.md | claude-code ; done という bash のループです。毎回新しい context で同じ prompt を読ませ、状態は fix_plan.md や AGENT.md や git に置き、一回のループでは一番大事な一件だけを片付けます。formica ではこのループを Pi Durable の durable task として作ります。
+
+```
+┌─ Inner Loop の task  Pi Durable の durable task ─────────────────────────────────────┐
+│                                                                                     │
+│ plan の document から次の一件を取る ◀─────────────────────────────────────┐         │
+│      │                                                                    │         │
+│      ▼                                                                    │         │
+│ builder の run  新しい context と、前の run の handoff の覚え書きで始める │         │
+│      │ 終わったと答えようとする                                           │         │
+│      ▼                                                                    │         │
+│ onYield の hook  テスト、型検査、plan の残りを確かめる                    │         │
+│      │ 残っていれば continue で builder の run に戻す                     │         │
+│      ▼                                                                    │         │
+│ afterRun の hook  テストが通れば commit して tag を打ち、plan を更新 ─────┘         │
+│      │ plan が空になった                                                            │
+│      ▼                                                                              │
+│ judge  閾値を超えたら merge。届かなければ講評を plan に足して上に戻る               │
+│                                                                                     │
+└──────────────────────────────────────────────────────────────────────────────────────┘
+  止める条件は task の予算と回数の上限だけ。超えたら task を PM に戻す
+  何回続けても plan が進まなければ、PM が plan を作り直すか task を分け直す
+```
+
+止めるかどうかはモデルに決めさせません。builder が終わったと答えても、onYield の hook がテスト、型検査、plan の残りを確かめ、残っていれば continue で run に戻します。afterRun の hook は編集のあとにテストを流し、通ったら commit して tag を打ちます。最後に止めるのは judge の satisfaction で、閾値に届かなければ講評が plan に足され、ループが続きます。
+
+Huntley が挙げた失敗には、次のように手を打ちます。
+
+| Ralph で起きること | formica の対策 |
+|---|---|
+| まだ無いと思い込んで、同じものを二度作る | grep ではなく lsp で定義と参照を確かめる |
+| 仮置きの実装で済ませる | review の子の会話と judge が見つけ、plan に戻す |
+| コンパイルエラーの大量の出力で context が埋まる | ツールの出力を切り詰め、使い終わった範囲は compress で畳む |
+| 起きたらビルドが壊れている | 最後に通った tag に戻してからやり直す |
+| plan が古くなって迷走する | 何回続けても進まなければ、PM が plan を作り直すか task を分け直す |
+| プロセスが落ちる、モデルの呼び出しが失敗する | Pi Durable の resume と retry に任せる。afterFailedRun を continue にして、失敗した run の後ろに入力が溜まったままにしない |
+
+止まらない仕組みは、止まらないままお金を使い続ける仕組みでもあります。task ごとの予算と回数の上限を固定層に置き、超えたら task を PM に戻します。
+
+Huntley は、Ralph が悪いことをするたびに指示を足して調整すると書いています。原文は "Each time Ralph does something bad, Ralph gets tuned - like a guitar." です。formica では、この調整を Outer Loop が自動で行います。
