@@ -9,5 +9,6 @@ formica は、人間がコードを書かず、レビューもしない Software
 | [docs/agents.md](docs/agents.md) | エージェントの役割と、常駐する PM |
 | [docs/events.md](docs/events.md) | イベントの取り込みと mock |
 | [docs/trust.md](docs/trust.md) | 信頼ポリシー、外への出力、権限 |
+| [docs/fixed-layer.md](docs/fixed-layer.md) | 固定層を書く形式と、検証に使う道具 |
 
 ライセンスは MIT です。

@@ -31,6 +31,9 @@ Nitro Sandbox を使うには、Kubernetes 1.36 以上と、Nitro Sandbox に対
 | harness | Pi Durable | KAgent。Session と Sandbox を自前で持ち、Agent Sandbox を使わないので、session の保存先が二つになる |
 | モデル | Pod Identity で呼ぶ Amazon Bedrock | API キーを持つ方式 |
 | 外部サービス | CloudWatch 以外は mock | 本物への接続 |
+| 信頼ポリシーの言語 | Cedar | Rego |
+| 採用条件の言語 | Rego と OPA | |
+| 固定層の置き場 | private な instance のリポジトリ。formica には schema と雛形と例だけを置く | formica のリポジトリ |
 | IaC | Terraform | |
 
 設計の元にした一次情報です。

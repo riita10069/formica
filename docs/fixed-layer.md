@@ -1,0 +1,25 @@
+固定層は人間が書く唯一の部分なので、書く形式と検証の道具を決めておきます。formica のリポジトリには schema と雛形と例だけを置き、実際に動かすときの中身は別の private な instance のリポジトリに置きます。holdout の scenario と allowlist の ID を public なリポジトリに載せないためです。
+
+| 対象 | 形式 | 道具 | いつ、どこで評価するか |
+|---|---|---|---|
+| vision、やらないこと | Markdown | Spec Kit | PM が読む |
+| 基本原則 | Markdown | Spec Kit の constitution | PM と planner が読む |
+| KPI、予算、WIP の上限 | CUE | CUE | instance の CI と terraform apply で検証して JSON に書き出す。harness はその JSON を読む |
+| 信頼ポリシーと権限 | Cedar | cedar-wasm | harness の beforeTool hook で、すべてのツール呼び出しの前に評価する。triage が候補を作るときも同じ |
+| 各ループの採用条件 | Rego | OPA | ベンチマークのあとに Job で評価し、決定ログを残す |
+| QA と judge の prompt | Markdown と YAML | Promptfoo | prompt を変えたときに instance の CI で、judge の採点が既知の合否と一致するかを確かめる |
+| 評価のルーブリック | YAML と Python | Promptfoo、Inspect AI | judge の scorer として使う |
+| rig | YAML と Dockerfile | Inspect AI、Finch | manifest を CUE の schema で検証し、イメージを作る |
+| ベンチマーク | Python と YAML | Inspect AI | Outer と Meta の採用を決めるときに Job で流す |
+| scenario | Gherkin | Cucumber、Playwright | judge が読み、rig の probe で確かめる。step definition も holdout に入れる |
+| 変更の管理 | Git | CODEOWNERS、Rulesets | 固定層の変更にだけ人間のレビューを求める |
+
+Spec Kit の流れは formica の役割にそのまま当てはまります。constitution は人間が固定層に書き、specify は PM、plan と tasks は planner、implement は builder が受け持ちます。ただし Spec Kit の spec の雛形では User Scenarios & Testing が必須の節で、その中に Given、When、Then の Acceptance Scenarios を書きます。これをそのまま使うと、PM が書いた受け入れ条件が builder に渡り、holdout が成り立ちません。formica の spec の雛形からは Acceptance Scenarios を外し、user story、機能要件、成功条件だけを残します。受け入れ条件は QA が Gherkin で書いて holdout に置きます。Gherkin も Given、When、Then の形なので、QA は PM の user story からそのまま書き起こせます。Spec Kit の README には vision のための雛形が見当たらなかったので、vision とやらないことは constitution の隣に Markdown で置きます。
+
+信頼ポリシーには Rego ではなく Cedar を使います。誰が、何を、どれに対してしてよいかという形をそのまま書けるうえ、cedar-wasm を使えば TypeScript で書く harness の中で評価できるからです。EKS の Nitro Sandbox も Pod ごとの制限に Cedar を使っているので、書く言語がそろいます。採用条件はベンチマークの結果を新旧で比べ、採否と理由を返す判断なので、Rego で書いて OPA の決定ログに残します。
+
+Promptfoo と Inspect AI は役割を分けます。Promptfoo は評価する側を試す道具で、judge の prompt が既知の良い run と悪い run を正しく採点できるか、triage が外からの文章に混ざった指示に従わないかを確かめます。Inspect AI は formica を試す道具で、ベンチマークの spec を formica に流し、judge を scorer にして結果を集め、それを OPA の採用条件に渡します。
+
+GitHub の push rulesets でファイルのパスを制限できるのは、private と internal のリポジトリだけです。public の formica ではパスで push を止められないので、CODEOWNERS と branch の ruleset で、固定層の schema に触る PR だけが Code Owner のレビューを待つようにします。それ以外の PR は Meta の改善役が自動で merge できます。設定の組み合わせは作るときに確かめます。private な instance のリポジトリでは、push rulesets で固定層のパスへの push そのものを止めます。push rulesets を使えるかは GitHub のプランによるので、使えなければ CODEOWNERS と branch の ruleset だけで守ります。どちらのリポジトリでも、formica の GitHub App は bypass の一覧に入れません。
+
+コンテナのイメージは Dockerfile で書き、手元では Finch でビルドします。Promptfoo は 2026-11-24 時点で OpenAI の一部ですが、README には MIT ライセンスの OSS のまま続くと書かれています。
