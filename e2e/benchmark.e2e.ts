@@ -4,7 +4,7 @@ import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { DirectoryObjectStore } from "@formica/adapters";
 import { MemoryObjectStore, type FormicaEvent } from "@formica/core";
-import { pinned, runBenchmark, runReplay, TOOL_CATALOG } from "@formica/harness";
+import { evaluateLocally, pinned, runBenchmark, runReplay, TOOL_CATALOG } from "@formica/harness";
 import { loadPolicyFiles, TrustPolicy } from "@formica/policy";
 import { createPool, PostgresConfigRegistry } from "@formica/storage-postgres";
 import { afterAll, describe, expect, inject, it } from "vitest";
@@ -33,18 +33,13 @@ describe("benchmark and replay on the mocks", () => {
     // Outer Loop の QA が反応から作った回帰 scenario の代わり。
     await holdout.put("holdout/regression/1/search.feature", (await fixed.get("benchmark/scenarios/search/search.feature"))!);
     await holdout.put("holdout/regression/1/search.steps.json", (await fixed.get("benchmark/scenarios/search/search.steps.json"))!);
-    const result = await runBenchmark({
-      pool,
-      schema,
-      models,
-      model,
-      rules: () => exampleRules,
-      policy: () => policy,
-      fixed,
-      holdout,
-      configs: pinned(new PostgresConfigRegistry(pool, schema), "builder", undefined),
-      regressionPrefix: "holdout/regression/1/",
-    });
+    const common = { pool, schema, models, model, rules: () => exampleRules, policy: () => policy, fixed };
+    // 流す側は judge と QA を持たず、holdout も読まない。採点する側が同じ schema の上で judge と QA を動かし、点を数える。
+    const { report, score } = await evaluateLocally(
+      (objects) => runBenchmark({ ...common, objects, configs: pinned(new PostgresConfigRegistry(pool, schema), "builder", undefined) }),
+      { ...common, kind: "benchmark", regression: { holdout, prefix: "holdout/regression/1/" } },
+    );
+    const result = { satisfaction: score.satisfaction, cost: report.cost, regression: score.regression };
     expect(result.satisfaction).toBe(1);
     expect(result.regression).toEqual({ passed: 1, total: 1 });
     expect(result.cost).toBeGreaterThanOrEqual(0);
@@ -66,18 +61,12 @@ describe("benchmark and replay on the mocks", () => {
     async function* events() {
       yield await Promise.resolve(issue);
     }
-    const result = await runReplay({
-      pool,
-      schema: `formica_replay_${Date.now()}`,
-      models,
-      model,
-      rules: () => exampleRules,
-      policy: () => policy,
-      fixed,
-      events: events(),
-      budget: 30,
-      eventBodies: new MemoryObjectStore(),
+    const common = { pool, schema: `formica_replay_${Date.now()}`, models, model, rules: () => exampleRules, policy: () => policy, fixed };
+    const { report, score } = await evaluateLocally((objects) => runReplay({ ...common, objects, events: events(), budget: 30, eventBodies: new MemoryObjectStore() }), {
+      ...common,
+      kind: "replay",
     });
-    expect(result).toMatchObject({ events: 1, budget: 30, satisfaction: 1 });
+    expect(report).toMatchObject({ events: 1, budget: 30 });
+    expect(score).toMatchObject({ satisfaction: 1, tasks: 1 });
   });
 });
