@@ -1,0 +1,123 @@
+import type { Context } from "@earendil-works/chord/context";
+import { defineExtension, defineTool } from "@earendil-works/pi-durable";
+import { arr, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
+import { CANDIDATE_KINDS, type FormicaEvent, type TaskCandidate } from "@formica/core";
+import { createContextExtension } from "../extensions/context.ts";
+import type { RoleRuntime } from "../worker.ts";
+import { asSession, openRole, type RoleDeps } from "./common.ts";
+
+const text = (value: string) => [{ type: "text" as const, text: value }];
+
+/** 同じ障害のイベントは同じ鍵にする。Sentry の issue と alarm は incident、Issue はリポジトリと番号。 */
+export function candidateKey(events: readonly FormicaEvent[], proposed: string | undefined): string {
+  const incident = events.find((e) => e.refs.incident !== undefined)?.refs.incident;
+  if (incident !== undefined) return incident;
+  if (proposed !== undefined && proposed !== "") return proposed;
+  const withIssue = events.find((e) => e.refs.repo !== undefined && e.refs.issue !== undefined);
+  if (withIssue !== undefined) return `${withIssue.refs.repo}#${withIssue.refs.issue}`;
+  const thread = events.find((e) => e.refs.channel !== undefined && e.refs.thread !== undefined);
+  if (thread !== undefined) return `slack:${thread.refs.channel}:${thread.refs.thread}`;
+  return events[0]!.id;
+}
+
+/**
+ * triage の役割。常駐する会話で、小さいモデルで動き、acp-kernel で畳み続ける。イベントの重複を除き、同じ障害のイベントを
+ * 一つの候補にまとめて PM に送る。送信元ごとに作ってよい候補の種類は Cedar のポリシーで確かめ、モデルの判断に任せない。
+ */
+export function triageRole(deps: RoleDeps): RoleRuntime {
+  return {
+    role: "triage",
+    async open(session, context: Context) {
+      const events = deps.events;
+      if (events === undefined) throw new Error("triage needs the event store");
+      const propose = defineTool({
+        name: "propose_candidate",
+        description:
+          "Propose a task candidate to the PM from one or more events about the same thing. kind must be one the senders may create.",
+        parameters: obj({
+          kind: oneOf(CANDIDATE_KINDS),
+          title: str({ minLength: 1, maxLength: 200 }),
+          summary: str({ minLength: 1, maxLength: 4000 }),
+          eventIds: arr(str(), { minItems: 1 }),
+          key: opt(str()),
+        }),
+        execute: async (args) => {
+          const found: FormicaEvent[] = [];
+          for (const id of args.eventIds) {
+            const event = await events.get(id);
+            if (event === undefined) return { output: text(`Unknown event ${id}`), isError: true };
+            found.push(event);
+          }
+          const policy = deps.policy();
+          const allowed = found.filter((e) => policy.authorizeCandidate(e.actor, args.kind, (e.labels ?? []).map((l) => l.by)).allowed);
+          if (allowed.length === 0) {
+            return { output: text(`No sender of these events may create a ${args.kind} candidate.`), isError: true };
+          }
+          const key = candidateKey(found, args.key);
+          const repo = found.find((e) => e.refs.repo !== undefined)?.refs.repo;
+          const issue = found.find((e) => e.refs.issue !== undefined)?.refs.issue;
+          const thread = found.find((e) => e.source === "slack" && e.refs.channel !== undefined && e.refs.thread !== undefined);
+          const candidate: TaskCandidate = {
+            key,
+            kind: args.kind,
+            title: args.title,
+            summary: args.summary,
+            sourceEvents: found.map((e) => ({ id: e.id, source: e.source })),
+            ...(repo === undefined ? {} : { repo }),
+            ...(issue === undefined ? {} : { issue }),
+            ...(thread === undefined ? {} : { thread: { channel: thread.refs.channel!, ts: thread.refs.thread! } }),
+          };
+          // 同じ鍵の候補は同じ requestId になり、PM の会話には一度しか入らない。
+          await session.services.directory.send(`candidate:${key}`, deps.sessions.pm, {
+            kind: "submit",
+            requestId: `candidate:${key}`,
+            content: `New ${args.kind} candidate ${key}: ${args.title}\n${args.summary}`,
+            entry: { kind: "formica.candidate", data: candidate as never },
+          });
+          return { output: text(`Sent candidate ${key} to the PM.`) };
+        },
+      });
+      const reply = defineTool({
+        name: "slack_reply",
+        description: "Reply in the Slack thread of an event from a trusted person, for example to acknowledge a report.",
+        parameters: obj({ eventId: str(), text: str({ minLength: 1, maxLength: 3000 }) }),
+        execute: async (args) => {
+          const event = await events.get(args.eventId);
+          if (event?.source !== "slack" || event.refs.channel === undefined || event.refs.thread === undefined) {
+            return { output: text("That event is not a Slack message"), isError: true };
+          }
+          const decision = deps.policy().authorizeOutput({
+            role: "triage",
+            action: "slack_post",
+            channel: event.refs.channel,
+            // 信頼する人が formica に向けて書いたスレッドは、formica が関わったスレッドとして扱う。
+            involvedThread: deps.policy().isTrusted(event.actor),
+            weeklyProgress: false,
+            consultation: false,
+          });
+          if (!decision.allowed) return { output: text("The trust policy does not allow a reply in that thread"), isError: true };
+          if (deps.slack === undefined) return { output: text("Slack is not configured"), isError: true };
+          await deps.slack.postMessage({ channel: event.refs.channel, text: args.text, thread_ts: event.refs.thread });
+          return { output: text("Replied.") };
+        },
+      });
+      const opened = await openRole(
+        session,
+        deps,
+        {
+          role: "triage",
+          loop: "inner",
+          defaultMode: "light",
+          extensions: [
+            defineExtension({ name: "formica.triage", tools: [propose, reply] }),
+            createContextExtension({ contextWindow: deps.contextWindow ?? 200_000 }),
+          ],
+          ...(deps.smallModel === undefined ? {} : { model: deps.smallModel }),
+          maxTurns: 20,
+        },
+        context,
+      );
+      return asSession(opened);
+    },
+  };
+}
