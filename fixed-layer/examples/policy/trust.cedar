@@ -1,0 +1,161 @@
+// formica の信頼ポリシーの例。Cedar は permit が一つも当たらなければ拒否するので、既定では誰も信頼しない。
+
+// allowlist の人は、機能、修正、調査を含むすべての種類の task の候補を作れる。
+@id("allowlisted-people-create-candidates")
+permit (
+  principal in Formica::Group::"allowlist",
+  action == Formica::Action::"create_candidate",
+  resource
+);
+
+// Sentry と CloudWatch はシステムなので、修正と調査の候補だけを作れる。
+@id("systems-create-fix-and-investigation")
+permit (
+  principal is Formica::System,
+  action == Formica::Action::"create_candidate",
+  resource
+)
+when { [Formica::CandidateKind::"fix", Formica::CandidateKind::"investigation"].contains(resource) };
+
+// 役割ごとに使えるツールの束。Agent の YAML で選んだツールも、ここに無ければ呼べない。
+@id("roles-call-their-tool-groups")
+permit (
+  principal,
+  action == Formica::Action::"call_tool",
+  resource
+)
+when { resource in Formica::ToolGroup::"common" };
+
+@id("builder-tools")
+permit (
+  principal == Formica::Role::"builder",
+  action == Formica::Action::"call_tool",
+  resource in Formica::ToolGroup::"coding"
+);
+
+@id("planner-tools")
+permit (
+  principal == Formica::Role::"planner",
+  action == Formica::Action::"call_tool",
+  resource in Formica::ToolGroup::"planning"
+);
+
+@id("judge-tools")
+permit (
+  principal == Formica::Role::"judge",
+  action == Formica::Action::"call_tool",
+  resource in Formica::ToolGroup::"judging"
+);
+
+@id("qa-tools")
+permit (
+  principal == Formica::Role::"qa",
+  action == Formica::Action::"call_tool",
+  resource in Formica::ToolGroup::"qa"
+);
+
+@id("triage-tools")
+permit (
+  principal == Formica::Role::"triage",
+  action == Formica::Action::"call_tool",
+  resource in Formica::ToolGroup::"triage"
+);
+
+@id("pm-tools")
+permit (
+  principal == Formica::Role::"pm",
+  action == Formica::Action::"call_tool",
+  resource in Formica::ToolGroup::"pm"
+);
+
+@id("outer-tools")
+permit (
+  principal == Formica::Role::"outer",
+  action == Formica::Action::"call_tool",
+  resource in Formica::ToolGroup::"outer"
+);
+
+@id("meta-tools")
+permit (
+  principal == Formica::Role::"meta",
+  action == Formica::Action::"call_tool",
+  resource in Formica::ToolGroup::"coding"
+);
+
+@id("meta-own-tools")
+permit (
+  principal == Formica::Role::"meta",
+  action == Formica::Action::"call_tool",
+  resource in Formica::ToolGroup::"meta"
+);
+
+// holdout を読めるのは judge だけ。builder が scenario を読めば、採点を当てにいく実装ができてしまう。
+@id("only-judge-reads-holdout")
+forbid (
+  principal,
+  action == Formica::Action::"call_tool",
+  resource
+)
+when { resource.readsHoldout }
+unless { principal == Formica::Role::"judge" };
+
+// 停止スイッチが入っているループでは、どのツールも呼べない。
+@id("stop-switch")
+forbid (
+  principal,
+  action == Formica::Action::"call_tool",
+  resource
+)
+when { context.stopped };
+
+// GitHub には allowlist のリポジトリにだけ書く。push と PR の操作は publisher だけ。
+@id("publisher-pushes-and-merges")
+permit (
+  principal == Formica::Role::"publisher",
+  action in [
+    Formica::Action::"github_push",
+    Formica::Action::"github_create_pr",
+    Formica::Action::"github_merge_pr"
+  ],
+  resource
+)
+when { resource.allowlisted };
+
+// 人間と同じように Issue を立てる。立てるのは publisher で、ほかの役割は publisher に頼む。
+@id("publisher-creates-issues")
+permit (
+  principal == Formica::Role::"publisher",
+  action == Formica::Action::"github_create_issue",
+  resource
+)
+when { resource.allowlisted };
+
+// コメントは自分の PR と元の Issue にだけ書く。
+@id("publisher-comments-own-threads")
+permit (
+  principal == Formica::Role::"publisher",
+  action == Formica::Action::"github_comment",
+  resource
+)
+when { resource.allowlisted && (context.ownPullRequest || context.originIssue) };
+
+// Slack では allowlist のチャンネルで、formica が関わったスレッドへの返信、週に一度の進捗、相談のスレッドだけを書く。
+@id("slack-posts")
+permit (
+  principal,
+  action == Formica::Action::"slack_post",
+  resource
+)
+when {
+  [Formica::Role::"triage", Formica::Role::"pm"].contains(principal) &&
+  resource.allowlisted &&
+  (context.involvedThread || context.weeklyProgress || context.consultation)
+};
+
+// Outlook は読むだけで、送らない。permit が無いので拒否されるが、意図を残すため明示する。
+@id("never-send-mail")
+forbid (
+  principal,
+  action == Formica::Action::"outlook_send",
+  resource
+);
