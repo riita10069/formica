@@ -253,6 +253,12 @@ run "the_holdout_only_grows_and_only_the_judge_reads_it" {
     ])
     error_message = "the evaluated formica must not read or delete the scorer's replay"
   }
+  assert {
+    condition = alltrue([
+      for st in jsondecode(aws_iam_role_policy.pod["evaluation_runner"].policy).Statement : !contains(flatten([st.Action]), "events:StartReplay")
+    ])
+    error_message = "only the scorer may start a replay, so the evaluated formica cannot flood the scorer's queue"
+  }
 }
 
 run "the_sandbox_gets_no_aws_identity" {

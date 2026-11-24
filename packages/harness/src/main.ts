@@ -107,6 +107,17 @@ async function runMock(name: string, secrets: FileSecretSource, host: string, po
   log("mock started", { name, host, port });
 }
 
+/** 採点する側が始めた再生の名前を待つ。 */
+async function replayName(run: ObjectStore, timeoutMs = 30 * 60 * 1000): Promise<string> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const text = textOf(await run.get("replay.json"));
+    if (text !== undefined) return (JSON.parse(text) as { name: string }).name;
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+  }
+  throw new Error("the scorer did not start the replay");
+}
+
 /** 評価の一回で使う設定。始めた側が評価の置き場に写したものを読む。 */
 async function runConfigs(run: ObjectStore): Promise<SnapshotConfigs> {
   const text = textOf(await run.get("configs.json"));
@@ -270,8 +281,20 @@ async function main(): Promise<void> {
           }
           const target = await bus({ ...config, bus: { ...config.bus, replay: { ...config.bus.replay, ruleArn: rule, queueUrl: queue } } });
           if (target === undefined) throw new Error("the scorer needs FORMICA_BUS with an archive to count the replayed work");
+          // 再生を始めるのは採点する側だけ。同じ一つの再生を流す側の rule にも当て、その名前を流す側に知らせる。流す側は再生を
+          // 始められないので、採点する側の queue に別の再生を流し込んで、数える仕事を減らすことはできない。
           const events: FormicaEvent[] = [];
-          for await (const event of target.replay({ from: flag(argv, "from") ?? "", to: flag(argv, "to") ?? "" })) events.push(event);
+          const runnerRule = config.bus.replay.ruleArn;
+          for await (const event of target.replay(
+            { from: flag(argv, "from") ?? "", to: flag(argv, "to") ?? "" },
+            {
+              alsoTo: [runnerRule],
+              onStart: async (name) => {
+                if (!(await run.putIfAbsent("replay.json", JSON.stringify({ name })))) throw new Error("replay.json existed before the scorer started the replay");
+              },
+            },
+          ))
+            events.push(event);
           return events;
         },
         report: async () => {
@@ -323,7 +346,8 @@ async function main(): Promise<void> {
       const report = await runReplay({
         ...common,
         objects: run,
-        events: target.replay({ from: flag(argv, "from") ?? "", to: flag(argv, "to") ?? "" }),
+        // 流す側は再生を始めず、採点する側が始めた再生の名前を待って、それを受け取る。
+        events: target.replay({ from: flag(argv, "from") ?? "", to: flag(argv, "to") ?? "" }, { join: await replayName(run) }),
         budget: Number(flag(argv, "budget") ?? "0"),
         eventBodies: objects,
         configs: await runConfigs(run),

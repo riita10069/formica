@@ -43,15 +43,16 @@ locals {
   evaluation_scorer_objects = [
     # 提案した commit の bundle も読み、土台からの変更した path を自分で数える。
     { Effect = "Allow", Action = "s3:GetObject", Resource = ["${local.bucket_arn["objects"]}/evaluations/runs/*", "${local.bucket_arn["objects"]}/evaluations/scores/*", "${local.bucket_arn["objects"]}/bundles/*", "${local.bucket_arn["objects"]}/events/*"] },
-    { Effect = "Allow", Action = "s3:PutObject", Resource = "${local.bucket_arn["objects"]}/evaluations/scores/*" },
+    { Effect = "Allow", Action = "s3:PutObject", Resource = ["${local.bucket_arn["objects"]}/evaluations/scores/*", "${local.bucket_arn["objects"]}/evaluations/runs/*/replay.json"] },
     { Effect = "Allow", Action = "s3:ListBucket", Resource = local.bucket_arn["objects"], Condition = { StringLike = { "s3:prefix" = ["evaluations/runs/*", "evaluations/scores/*"] } } },
   ]
 
   # archive の再生。同時に走るほかの再生のイベントは、消さずに見えるように返すので ChangeMessageVisibility も要る。
+  # 再生を始められるのは採点する側だけ。流す側は、採点する側が始めた再生の様子を読み、自分の queue から受け取るだけ。
   replay_archive = [
-    { Effect = "Allow", Action = "events:StartReplay", Resource = aws_cloudwatch_event_archive.formica.arn },
     { Effect = "Allow", Action = "events:DescribeReplay", Resource = "arn:${data.aws_partition.current.partition}:events:${var.region}:${data.aws_caller_identity.current.account_id}:replay/formica-*" },
   ]
+  replay_start = { Effect = "Allow", Action = "events:StartReplay", Resource = aws_cloudwatch_event_archive.formica.arn }
   # 再生を読む queue は、流す側と採点する側で分ける。片方がもう片方の再生のイベントを消せないようにする。
   replay_queue = {
     runner = { Effect = "Allow", Action = ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:ChangeMessageVisibility"], Resource = aws_sqs_queue.replay.arn }
@@ -90,7 +91,7 @@ locals {
       service_account = "formica-evaluation-scorer"
       namespace       = "formica-evaluation"
       # 再生では、採点する側も同じ範囲を自分で archive から読み、仕事の数を決める。
-      statements = concat([local.bedrock, local.kms_use, local.read_fixed, local.read_holdout, local.append_holdout], local.evaluation_scorer_objects, local.replay_archive, [local.replay_queue["scorer"]])
+      statements = concat([local.bedrock, local.kms_use, local.read_fixed, local.read_holdout, local.append_holdout], local.evaluation_scorer_objects, local.replay_archive, [local.replay_start, local.replay_queue["scorer"]])
     }
   }
 }
