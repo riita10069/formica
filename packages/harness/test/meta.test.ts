@@ -12,7 +12,9 @@ import { exampleRules } from "../../core/test/rules.ts";
 import { TOOL_CATALOG } from "../src/catalog.ts";
 import { sh } from "../src/checks.ts";
 import { OpaAdoption } from "../src/loops/adoption.ts";
-import type { Evaluations } from "../src/loops/evaluation.ts";
+import { JobEvaluations, type Evaluations } from "../src/loops/evaluation.ts";
+import { decideMeta } from "../src/loops/scorer.ts";
+import { tmpdir } from "node:os";
 import { createRemoteReplyTask } from "../src/remote.ts";
 import { MetaDoc, metaRole } from "../src/roles/meta.ts";
 import { RemoteSettled } from "../src/signals.ts";
@@ -51,13 +53,27 @@ async function runWeek(path: string, sneak?: string, move?: string) {
     },
   } as unknown as SessionDirectory;
   const order: string[] = [];
+  const adoption = new OpaAdoption({ policies, log: objects });
+  let candidate: { sha: string; bundleKey: string; base: string; against: string } | undefined;
+  // 採点する Job の代わり。点と報告を置き、採否は本物の decideMeta が固定層の Rego と bundle の差分から決める。
   const evaluations: Evaluations = {
     startBenchmark: () => Promise.resolve(),
     benchmarkResult: () => Promise.resolve(undefined),
-    startReplay: (id) => (order.push(`start ${id.split("-").at(-1)!}`), Promise.resolve()),
+    startReplay: async (id, variant) => {
+      order.push(`start ${id.split("-").at(-1)!}`);
+      const run = JobEvaluations.runId(id);
+      const old = id.endsWith("old");
+      await objects.put(`evaluations/runs/${run}/report.json`, JSON.stringify({ cost: old ? 30 : 29, budget: 30, events: 40, mains: [] }));
+      await objects.put(`evaluations/scores/${run}/score.json`, JSON.stringify({ satisfaction: old ? 0.6 : 0.7, tasks: 1, regression: { passed: 0, total: 0 } }));
+      if ("candidate" in variant) candidate = variant.candidate;
+    },
     replayResult: (id) => {
       order.push(`result ${id.split("-").at(-1)!}`);
       return Promise.resolve(id.endsWith("old") ? { satisfaction: 0.6, cost: 30, budget: 30, events: 40 } : { satisfaction: 0.7, cost: 29, budget: 30, events: 40 });
+    },
+    metaDecision: async (id) => {
+      const c = candidate!;
+      return { sha: c.sha, ...(await decideMeta({ objects, adoption, run: JobEvaluations.runId(id), change: { ...c, against: JobEvaluations.runId(c.against) }, workDir: tmpdir() })) };
     },
   };
   const faux = fauxProvider({ provider: "faux-meta" });
@@ -83,7 +99,6 @@ async function runWeek(path: string, sneak?: string, move?: string) {
     router,
     configs: { active: () => Promise.resolve(undefined), history: () => Promise.resolve([]) } as never,
     sessions: { pm: "pm", triage: "triage", publisher: "publisher" },
-    adoption: new OpaAdoption({ policies, log: objects }),
     evaluations,
     innerResults: () => Promise.resolve([]),
     formicaRepo: "acme/formica",

@@ -8,8 +8,7 @@ import { RequestDoc } from "../docs.ts";
 import { CodingExtension } from "../extensions/coding.ts";
 import { createContextExtension } from "../extensions/context.ts";
 import { createReviewExtension } from "../extensions/review.ts";
-import type { Adoption } from "../loops/adoption.ts";
-import type { Evaluations } from "../loops/evaluation.ts";
+import { JobEvaluations, type Evaluations } from "../loops/evaluation.ts";
 import { readRemote, sendRemote } from "../remote.ts";
 import { ProvisionExtension } from "../sandbox-env.ts";
 import { RemoteSettled } from "../signals.ts";
@@ -22,7 +21,7 @@ const text = (value: string) => [{ type: "text" as const, text: value }];
 const POLL_MS = 60_000;
 const DAY = 24 * 60 * 60 * 1000;
 
-type Change = { at: number; sha: string; bundleKey: string; title: string; body: string; paths: string[] };
+type Change = { at: number; sha: string; base: string; bundleKey: string; title: string; body: string; paths: string[] };
 
 /** Harness Improvement Loop の記録。出した変更と、その採否。 */
 export const MetaDoc = defineDoc<{ changes: Change[]; decisions: { at: number; sha: string; allow: boolean; reasons: string[] }[] }>({
@@ -33,8 +32,8 @@ export const MetaDoc = defineDoc<{ changes: Change[]; decisions: { at: number; s
   checkpointWhen: () => false,
 });
 
+/** Meta の改善役の依存。採否を決める道具は持たない。採否は固定層のイメージの採点する Job が決める。 */
 export interface MetaDeps extends RoleDeps {
-  readonly adoption: Adoption;
   readonly evaluations: Evaluations;
   readonly innerResults: () => Promise<readonly InnerResult[]>;
   /** formica 自身のリポジトリ。Meta の改善役が PR を出す先。 */
@@ -101,7 +100,7 @@ export function metaRole(deps: MetaDeps): RoleRuntime {
           const changed = diff.output.split("\n").filter((p) => p !== "");
           const snapshot = await snapshotWorktree(env, deps.objects, { workdir: env.cwd, prefix: `bundles/${session.sessionId}` }, ctx);
           await api.commit(async (tx) => {
-            (await tx.doc(MetaDoc)).changes.push({ at: api.now(), sha: snapshot.sha, bundleKey: snapshot.bundleKey, title: args.title, body: args.body, paths: changed });
+            (await tx.doc(MetaDoc)).changes.push({ at: api.now(), sha: snapshot.sha, base, bundleKey: snapshot.bundleKey, title: args.title, body: args.body, paths: changed });
           }, ctx);
           return { output: text(`Proposed ${snapshot.sha.slice(0, 12)} touching ${changed.length} file(s).`) };
         },
@@ -184,17 +183,23 @@ export function metaRole(deps: MetaDeps): RoleRuntime {
               const proposed = ((await runtime.snapshot(MetaDoc, ctx))?.changes ?? []).filter((c) => c.at >= at).at(-1)!;
               const budget = deps.rules().budgets.benchmark.maxCostUsd;
               const range = { from: new Date(at - 7 * DAY).toISOString(), to: new Date(at).toISOString() };
-              await deps.evaluations.startReplay(`meta-${at}-new`, { candidate: { sha: proposed.sha, bundleKey: proposed.bundleKey }, ...range, budget });
+              // 採否は、候補の再生を採点する固定層の Job が、今の版の点と自分で数えた変更の path から決める。
+              await deps.evaluations.startReplay(`meta-${at}-new`, {
+                candidate: { sha: proposed.sha, bundleKey: proposed.bundleKey, base: proposed.base, against: `meta-${at}-old` },
+                ...range,
+                budget,
+              });
               await runtime.memo(`new-started-${at}`, true, ctx);
             }
-            const neu = await deps.evaluations.replayResult(`meta-${at}-new`);
-            if (neu === undefined) return void (await runtime.sleepUntil(runtime.now() + POLL_MS, { phase: "decide", at }, ctx));
+            const judged = await deps.evaluations.metaDecision(`meta-${at}-new`);
+            if (judged === undefined) return void (await runtime.sleepUntil(runtime.now() + POLL_MS, { phase: "decide", at }, ctx));
             const change = ((await runtime.snapshot(MetaDoc, ctx))?.changes ?? []).filter((c) => c.at >= at).at(-1)!;
-            const published = (await readRemote(runtime, `publish-${at}`, ctx))?.result;
-            const pr = published?.pr;
-            const ci = published?.ci;
-            const failed = { satisfaction: 0, cost: Number.MAX_SAFE_INTEGER, budget: 0, events: 0 };
-            const decision = await deps.adoption.decide("meta", { old: old === "failed" ? failed : old, new: neu === "failed" ? failed : neu, change: { sha: change.sha, paths: change.paths, ci: typeof ci === "string" ? ci : "missing" } });
+            const pr = (await readRemote(runtime, `publish-${at}`, ctx))?.result?.pr;
+            // Meta は自分で採否を決めない。採点する Job の決定が、この commit を採るとなっているときだけ merge を頼む。
+            const decision =
+              judged === "failed" || judged.sha !== change.sha
+                ? { allow: false, reasons: [judged === "failed" ? "the evaluation failed" : "the decision is about another commit"] }
+                : { allow: judged.allow, reasons: [...judged.reasons] };
             await runtime.commit(async (tx) => {
               (await tx.doc(MetaDoc)).decisions.push({ at, sha: change.sha, allow: decision.allow, reasons: [...decision.reasons] });
               return undefined;
@@ -207,7 +212,7 @@ export function metaRole(deps: MetaDeps): RoleRuntime {
                 requestId: `meta-merge:${at}`,
                 key: `merge-${at}`,
                 content: "Merge the adopted change",
-                data: { op: "merge", repo: deps.formicaRepo, pr, sha: change.sha },
+                data: { op: "merge", repo: deps.formicaRepo, pr, sha: change.sha, decisionKey: `evaluations/scores/${JobEvaluations.runId(`meta-${at}-new`)}/decision.json` },
               });
               await runtime.commit(() => ({ status: "sleeping", signals: [RemoteSettled.key(`merge-${at}`)], checkpoint: { phase: "merged", at } }), ctx);
               return;
