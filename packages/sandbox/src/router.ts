@@ -6,6 +6,17 @@ import type { SandboxProvider } from "./provider.ts";
 
 export type SandboxMode = "light" | "heavy";
 
+const TRACK = Symbol.for("formica.sandbox.track");
+
+/**
+ * env の connection を直に使う長い仕事を、sandbox を使っている時間に数える。MCP のサーバーのように env の関数を通らずに
+ * daemon と話すものは、数えないと仕事の途中で暇とみなされ、pause される。router の env でなければそのまま動かす。
+ */
+export function trackUse<T>(env: unknown, run: () => Promise<T>): Promise<T> {
+  const track = (env as Record<symbol, unknown> | undefined)?.[TRACK] as ((run: () => Promise<T>) => Promise<T>) | undefined;
+  return track === undefined ? run() : track(run);
+}
+
 interface HeavyEntry {
   readonly env: RemoteExecutionEnv;
   readonly connection: Connection;
@@ -122,6 +133,20 @@ export class SandboxRouter {
     };
     return new Proxy(entry.env, {
       get(target, property, receiver) {
+        if (property === TRACK) {
+          return async <T>(run: () => Promise<T>): Promise<T> => {
+            touch();
+            entry.inflight++;
+            try {
+              return await run();
+            } catch (error) {
+              await check(error);
+              throw error;
+            } finally {
+              done();
+            }
+          };
+        }
         const value = Reflect.get(target, property, receiver) as unknown;
         if (typeof value !== "function") return value;
         return (...args: unknown[]) => {

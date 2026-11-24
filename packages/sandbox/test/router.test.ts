@@ -8,6 +8,7 @@ import {
   restoreWorktree,
   SandboxRouter,
   snapshotWorktree,
+  trackUse,
   type SandboxHandle,
   type SandboxProvider,
 } from "../src/index.ts";
@@ -135,6 +136,20 @@ describe("SandboxRouter", () => {
     expect(await router.sweep()).toEqual([]);
     now = 10_000;
     expect(await router.sweep()).toEqual(["task-4"]);
+  });
+
+  it("does not pause a sandbox while something talks to its daemon directly, as an MCP server does", async () => {
+    let now = 0;
+    const router = newRouter(new LocalDaemonProvider(), () => now);
+    const { env } = await router.heavy("task-mcp");
+    let finish: () => void = () => undefined;
+    const talking = trackUse(env, () => new Promise<void>((resolve) => (finish = resolve)));
+    now = 5000;
+    expect(await router.sweep()).toEqual([]);
+    finish();
+    await talking;
+    now = 10_000;
+    expect(await router.sweep()).toEqual(["task-mcp"]);
   });
 
   it("prepares a new sandbox once, before any call can use it", async () => {
