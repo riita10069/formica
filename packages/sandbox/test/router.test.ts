@@ -1,0 +1,110 @@
+import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
+import { getOrThrow } from "@earendil-works/pi-durable/env";
+import { registerEnvConformance } from "@earendil-works/pi-durable/testing";
+import { MemoryObjectStore } from "@formica/core";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  LocalDaemonProvider,
+  restoreWorktree,
+  SandboxRouter,
+  snapshotWorktree,
+  type SandboxHandle,
+  type SandboxProvider,
+} from "../src/index.ts";
+
+const routers: SandboxRouter[] = [];
+afterEach(async () => {
+  for (const router of routers.splice(0)) await router.close(context);
+});
+
+const newRouter = (provider: SandboxProvider, now?: () => number) => {
+  const router = new SandboxRouter({ provider, pool: "node", idleMs: 1000, ...(now === undefined ? {} : { now }) });
+  routers.push(router);
+  return router;
+};
+
+const sh = async (env: Awaited<ReturnType<SandboxRouter["heavy"]>>["env"], script: string) => {
+  let out = "";
+  const result = getOrThrow(await env.exec(["sh", "-c", script], { onOutput: (t) => (out += t) }, context));
+  return { exitCode: result.exitCode, out };
+};
+
+describe("SandboxRouter", () => {
+  it("keeps one light sandbox per conversation and never shares files between them", async () => {
+    const router = newRouter(new LocalDaemonProvider());
+    const a = router.light("conv-a");
+    getOrThrow(await a.writeFile("spec.md", "A", context));
+    expect(router.light("conv-a")).toBe(a);
+    expect(getOrThrow(await router.light("conv-b").exists("spec.md", context))).toBe(false);
+  });
+
+  it("restores the worktree from the git bundle into a new sandbox", async () => {
+    const provider = new LocalDaemonProvider();
+    const router = newRouter(provider);
+    const objects = new MemoryObjectStore();
+    const { env, fresh } = await router.heavy("task-1");
+    expect(fresh).toBe(true);
+    const workdir = env.cwd;
+    expect(
+      (await sh(env, "git init -q . && git config user.email f@x && git config user.name f && echo hi > a.txt && git add . && git commit -qm one")).exitCode,
+    ).toBe(0);
+    const snapshot = await snapshotWorktree(env, objects, { workdir, prefix: "bundles/task-1", tag: "ralph-1" }, context);
+    expect(snapshot.sha).toMatch(/^[0-9a-f]{40}$/);
+
+    // EBS ごと sandbox が消えた場合。新しい sandbox は空なので、bundle から戻す。
+    await router.release("task-1");
+    const again = await router.heavy("task-1");
+    expect(again.fresh).toBe(true);
+    expect(await restoreWorktree(again.env, objects, snapshot, again.env.cwd, context)).toBe("restored");
+    expect(getOrThrow(await again.env.readTextFile("a.txt", context))).toBe("hi\n");
+    expect(await restoreWorktree(again.env, objects, snapshot, again.env.cwd, context)).toBe("present");
+  });
+
+  it("turns a lost sandbox into a tool error and claims a new one on the next call", async () => {
+    const inner = new LocalDaemonProvider();
+    let breakNext = true;
+    const flaky: SandboxProvider = {
+      async claim(key, options) {
+        const handle = await inner.claim(key, options);
+        if (!breakNext) return handle;
+        breakNext = false;
+        // daemon がすぐに終わる sandbox。Pod が落ちたのと同じく、接続が切れる。
+        return { ...handle, daemonCommand: () => Promise.resolve(["sh", "-c", "exit 1"]) } satisfies SandboxHandle;
+      },
+      pause: (key) => inner.pause(key),
+      release: (key) => inner.release(key),
+    };
+    const router = newRouter(flaky);
+    const first = await router.heavy("task-2");
+    const failed = await first.env.exec(["true"], undefined, context);
+    expect(failed.ok).toBe(false);
+    const second = await router.heavy("task-2");
+    expect(second.fresh).toBe(true);
+    expect(getOrThrow(await second.env.exec(["true"], undefined, context)).exitCode).toBe(0);
+  });
+
+  it("pauses heavy sandboxes nobody used for a while", async () => {
+    let now = 0;
+    const provider = new LocalDaemonProvider();
+    const router = newRouter(provider, () => now);
+    await router.heavy("task-3");
+    now = 500;
+    expect(await router.sweep()).toEqual([]);
+    now = 5000;
+    expect(await router.sweep()).toEqual(["task-3"]);
+    expect(provider.isPaused("task-3")).toBe(true);
+  });
+});
+
+// 重い sandbox の env も、軽い sandbox と同じ conformance を通る。
+registerEnvConformance(
+  { describe, expect, it },
+  "heavy sandbox through SandboxRouter",
+  async (use) => {
+    const router = newRouter(new LocalDaemonProvider());
+    const { env } = await router.heavy(`conformance-${Math.random()}`);
+    await use(env);
+    await router.close(context);
+  },
+  { shell: ["sh", "-c"] },
+);
