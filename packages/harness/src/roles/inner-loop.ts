@@ -1,7 +1,7 @@
 import type { Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import { defineDoc, defineTask, type ConversationId, type TaskRuntime } from "@earendil-works/pi-durable";
-import { isStopped, textOf, type CandidateKind, type RigManifest } from "@formica/core";
+import { isStopped, textOf, type CandidateKind, type FixedLayerRules, type RigManifest } from "@formica/core";
 import { abortOwnedSessions, readRemote, sendRemote, type RemoteRequest, type SessionServices } from "../remote.ts";
 import { RemoteSettled } from "../signals.ts";
 import { BacklogDoc } from "./backlog.ts";
@@ -66,8 +66,21 @@ export const PlanDoc = defineDoc<{ items: PlanItem[] }>({
 
 export type InnerLoopResult = { outcome: "merged" | "reported" | "returned"; reason?: string; pr?: number; satisfaction?: number };
 
+/**
+ * task を PM に戻す理由。止める条件は固定層の予算と回数の上限と停止スイッチだけで、モデルには決めさせない。
+ * どれにも当たらなければ undefined を返し、ループは続く。
+ */
+export function overBudget(rules: FixedLayerRules, progress: { readonly cost: number; readonly builds: number; readonly rounds: number }): string | undefined {
+  const budget = rules.budgets.task;
+  if (progress.cost > budget.maxCostUsd) return `the task spent ${progress.cost.toFixed(2)} USD, over its budget of ${budget.maxCostUsd} USD`;
+  if (progress.builds >= budget.maxBuilderRuns) return `the builder ran ${progress.builds} times, the limit is ${budget.maxBuilderRuns}`;
+  if (progress.rounds > budget.maxJudgeRounds) return `the judge was asked ${progress.rounds} times, the limit is ${budget.maxJudgeRounds}`;
+  if (isStopped(rules, "inner")) return "the Inner Loop was stopped by the fixed layer";
+  return undefined;
+}
+
 /** 連続してこれだけ build が通らなければ、plan が古くなったとみなして PM に戻す。 */
-const MAX_CONSECUTIVE_FAILURES = 3;
+export const MAX_CONSECUTIVE_FAILURES = 3;
 
 /**
  * Inner Loop の task。PM の spec を planner が手順に分け、builder が一件ずつ sandbox で実装し、judge が新しい sandbox で
@@ -88,14 +101,7 @@ export function createInnerLoopTask(deps: RoleDeps, owner: SessionServices) {
   const giveBack = (runtime: Runtime, progress: Progress, reason: string, context: Context) =>
     go(runtime, { ...progress, phase: "report", outcome: "returned", reason }, context);
 
-  const withinBudget = (progress: Progress): string | undefined => {
-    const budget = deps.rules().budgets.task;
-    if (progress.cost > budget.maxCostUsd) return `the task spent ${progress.cost.toFixed(2)} USD, over its budget of ${budget.maxCostUsd} USD`;
-    if (progress.builds >= budget.maxBuilderRuns) return `the builder ran ${progress.builds} times, the limit is ${budget.maxBuilderRuns}`;
-    if (progress.rounds > budget.maxJudgeRounds) return `the judge was asked ${progress.rounds} times, the limit is ${budget.maxJudgeRounds}`;
-    if (isStopped(deps.rules(), "inner")) return "the Inner Loop was stopped by the fixed layer";
-    return undefined;
-  };
+  const withinBudget = (progress: Progress): string | undefined => overBudget(deps.rules(), progress);
 
   const spec = async (key: string) => textOf(await deps.objects.get(key)) ?? "";
 
