@@ -1,0 +1,47 @@
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { flag, parseAgentConfig, parseProcessConfig, parseStoreLocation } from "../src/config.ts";
+
+describe("process config", () => {
+  const dir = mkdtempSync(join(tmpdir(), "config-"));
+  writeFileSync(join(dir, "db"), "postgresql://formica@aurora/formica\n");
+  const base = { DATABASE_URL_FILE: join(dir, "db"), FORMICA_OBJECTS: "s3://formica-objects/prod", FORMICA_FIXED: "s3://formica-fixed" };
+
+  it("reads secrets from files and binds to loopback unless told otherwise", () => {
+    const config = parseProcessConfig(["worker"], base);
+    expect(config.databaseUrl).toBe("postgresql://formica@aurora/formica");
+    expect(config.bindHost).toBe("127.0.0.1");
+    expect(config.objects).toEqual({ kind: "s3", bucket: "formica-objects", prefix: "prod" });
+    expect(config.sandbox).toEqual({ kind: "local" });
+    expect(config.bus).toEqual({ kind: "none" });
+  });
+
+  it("chooses the bus and the sandbox provider from the environment", () => {
+    const config = parseProcessConfig(["worker"], {
+      ...base,
+      FORMICA_BUS: "eventbridge",
+      FORMICA_EVENT_BUS: "formica",
+      FORMICA_INBOX_QUEUE_URL: "https://sqs/inbox",
+      FORMICA_SANDBOX: "agent-sandbox",
+      FORMICA_SANDBOX_NAMESPACE: "formica-sandbox",
+    });
+    expect(config.bus).toMatchObject({ kind: "eventbridge", eventBusName: "formica" });
+    expect(config.sandbox).toEqual({ kind: "agent-sandbox", namespace: "formica-sandbox" });
+    expect(parseProcessConfig(["worker"], { ...base, FORMICA_BUS: "nats", FORMICA_NATS_URL: "nats://nats:4222" }).bus).toEqual({ kind: "nats", servers: "nats://nats:4222", stream: "formica" });
+  });
+
+  it("refuses missing settings and unknown commands", () => {
+    expect(() => parseProcessConfig(["worker"], { FORMICA_OBJECTS: "s3://x", FORMICA_FIXED: "s3://y" })).toThrow(/DATABASE_URL/);
+    expect(() => parseProcessConfig(["serve-everything"], base)).toThrow(/Unknown command/);
+    expect(() => parseStoreLocation("http://bucket")).toThrow(/s3:\/\/ or file:\/\//);
+  });
+
+  it("reads the Agent config the operator writes", () => {
+    const agent = parseAgentConfig(JSON.stringify({ role: "builder", model: { provider: "amazon-bedrock", modelId: "anthropic.claude" }, extensions: ["coding", "ralph"] }));
+    expect(agent.extensions).toEqual(["coding", "ralph"]);
+    expect(() => parseAgentConfig(JSON.stringify({ role: "root", model: { provider: "x", modelId: "y" } }))).toThrow(/unknown role/);
+    expect(flag(["benchmark", "--out", "evaluations/x.json"], "out")).toBe("evaluations/x.json");
+  });
+});
