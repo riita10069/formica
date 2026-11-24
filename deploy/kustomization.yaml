@@ -1,0 +1,20 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - base/namespaces.yaml
+  - base/network-policy.yaml
+  - operator/crd.yaml
+  - operator/role.yaml
+  - operator/rbac.yaml
+  - operator/deployment.yaml
+  - sandbox/template.yaml
+  - sandbox/network-policy.yaml
+  - sandbox/rbac.yaml
+  - registry-proxy/proxy.yaml
+  - secrets/external-secrets.yaml
+  - keda/trigger-authentication.yaml
+  - jobs/evaluation.yaml
+  - connector/connector.yaml
+  - mcp-proxy/mcp-proxy.yaml
+  - mocks/mocks.yaml
+  - agents/agents.yaml
