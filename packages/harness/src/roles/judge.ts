@@ -172,6 +172,16 @@ export async function runDefinedSteps(
 }
 
 /**
+ * 観察した失敗の理由から、製品の出力を外す。出力は builder の作った製品が書くので、probe に渡した scenario の値を
+ * base64 や逆順に変えて載せれば、scrub の照らし合わせをすり抜けて holdout の値を builder に運べる。probe の名前と
+ * exit と status は rig と製品の振る舞いから決まり、scenario の値を運ばない。
+ */
+export function critiqueReason(reason: string): string {
+  const cut = reason.indexOf(", output: ");
+  return cut < 0 ? reason : reason.slice(0, cut);
+}
+
+/**
  * rig の launch で製品を起動し、ready の検査が通るまで待つ。judge と、Outer の回帰を確かめる採点する Job が同じやり方で起動する。
  */
 export async function launchProduct(env: ExecutionEnv, rig: RigManifest, ctx: Context): Promise<void> {
@@ -276,7 +286,7 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
             critique: scrub(
               Object.values(verdicts)
                 .filter((v) => !v.satisfied)
-                .map((v) => `- ${v.observed === true ? v.reason : "the judge found observed behavior that does not satisfy the acceptance criteria; probe the product's behavior again"}`)
+                .map((v) => `- ${v.observed === true ? critiqueReason(v.reason) : "the judge found observed behavior that does not satisfy the acceptance criteria; probe the product's behavior again"}`)
                 .join("\n"),
               scenarios,
               expected,

@@ -4,7 +4,7 @@ import { applyBacklogEntry, slackPostFacts, statusChangeRefusal, type BacklogIte
 import { HARNESS_SETTINGS } from "../src/roles/common.ts";
 import { afterBuild, MAX_CONSECUTIVE_FAILURES, overBudget } from "../src/roles/inner-loop.ts";
 import { tail } from "../src/checks.ts";
-import { loadScenarios, rigOf, scrub, stepValues, verdictRefusal } from "../src/roles/judge.ts";
+import { critiqueReason, loadScenarios, rigOf, scrub, stepValues, verdictRefusal } from "../src/roles/judge.ts";
 import { reserveScenarioNames } from "../src/roles/qa.ts";
 import { MemoryObjectStore } from "@formica/core";
 import { spentToday } from "../src/roles/outer.ts";
@@ -44,6 +44,12 @@ describe("the judge's critique", () => {
     const values = stepValues(scenarios, [{ pattern: "^When I GET (\\S+)$", probe: "http", args: ["$1"] }]);
     expect(values).toContain("/cart/discount");
     expect(scrub("- the http probe observed exit 0, status 404, output: Cannot GET /cart/discount", scenarios, values)).not.toContain("/cart/discount");
+  });
+
+  it("leaves the product's output out, since the product can encode the scenario's values in it", () => {
+    const reason = "the search probe observed exit 1, status 404, output: L2NhcnQvZGlzY291bnQ=";
+    expect(critiqueReason(reason)).toBe("the search probe observed exit 1, status 404");
+    expect(critiqueReason("exit 1")).toBe("exit 1");
   });
 
   it("never carries the scenario's own words back to the builder", () => {
