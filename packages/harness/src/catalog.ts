@@ -45,6 +45,7 @@ export const TOOL_CATALOG: readonly ToolDescriptor[] = [
   { name: "dispatch", group: "pm", location: "harness", readsHoldout: false },
   { name: "slack_post", group: "pm", location: "harness", readsHoldout: false },
   { name: "open_issue", group: "pm", location: "harness", readsHoldout: false },
+  { name: "recent_signals", group: "pm", location: "harness", readsHoldout: false },
   // Outer の改善役の道具。書けるのは planner と builder の設定の新しい版だけ。
   { name: "list_reactions", group: "outer", location: "harness", readsHoldout: false },
   { name: "record_hypothesis", group: "outer", location: "harness", readsHoldout: false },

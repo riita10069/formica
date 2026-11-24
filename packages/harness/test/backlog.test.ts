@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dispatchRefusal, leaksScenarios, renderSpec, type BacklogItem } from "../src/roles/backlog.ts";
+import { dispatchRefusal, leaksScenarios, renderSpec, summarizeSignals, type BacklogItem } from "../src/roles/backlog.ts";
 import { candidateKey } from "../src/roles/triage.ts";
 import { nextHour, nextWeekday } from "../src/roles/schedule.ts";
 
@@ -78,5 +78,19 @@ describe("spec template file", () => {
     const rendered = renderSpec("x", { userStories: ["a"], requirements: ["b"], successCriteria: ["c"] });
     expect(headings(rendered)).toEqual(headings(template));
     expect(template).not.toMatch(/^##+ .*Acceptance/m);
+  });
+});
+
+describe("summarizeSignals", () => {
+  it("counts Sentry errors, alarms and reactions per incident without passing any text", () => {
+    const base = { occurredAt: "2026-11-24T00:00:00Z", bodyRef: "events/secret" };
+    const summary = summarizeSignals([
+      { ...base, id: "1", source: "sentry", type: "sentry.issue.created", actor: { kind: "system", name: "sentry" }, refs: { incident: "sentry:42" } },
+      { ...base, id: "2", source: "sentry", type: "sentry.issue.created", actor: { kind: "system", name: "sentry" }, refs: { incident: "sentry:42" } },
+      { ...base, id: "3", source: "cloudwatch", type: "cloudwatch.alarm.alarm", actor: { kind: "system", name: "cloudwatch" }, refs: { alarm: "api-5xx", incident: "alarm:api-5xx" } },
+      { ...base, id: "4", source: "github", type: "github.pull_request.reverted", actor: { kind: "person", github: "mallory" }, refs: { repo: "acme/shop", pullRequest: 7 } },
+    ]);
+    expect(summary.split("\n")).toEqual(["2\tsentry sentry.issue.created sentry:42", "1\tcloudwatch cloudwatch.alarm.alarm alarm:api-5xx", "1\tgithub github.pull_request.reverted acme/shop#7"]);
+    expect(summarizeSignals([])).toContain("No Sentry errors");
   });
 });

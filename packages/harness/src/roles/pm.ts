@@ -5,7 +5,7 @@ import { CANDIDATE_KINDS, isStopped, parseRigManifest, textOf, type RigManifest 
 import { createContextExtension } from "../extensions/context.ts";
 import { sendRemote } from "../remote.ts";
 import type { RoleRuntime } from "../worker.ts";
-import { BacklogDoc, dispatchRefusal, leaksScenarios, renderSpec, type BacklogItem } from "./backlog.ts";
+import { BacklogDoc, dispatchRefusal, leaksScenarios, renderSpec, summarizeSignals, type BacklogItem } from "./backlog.ts";
 import { asSession, openRole, type RoleDeps } from "./common.ts";
 import { createInnerLoopTask } from "./inner-loop.ts";
 import { nextHour, nextWeekday } from "./schedule.ts";
@@ -242,6 +242,17 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
         },
       });
 
+      const recentSignals = defineTool({
+        name: "recent_signals",
+        description: "Count Sentry errors, alarms and reactions to formica's work in the last hours, grouped by source, type and incident. Returns counts only, never text.",
+        parameters: obj({ hours: int({ minimum: 1, maximum: 24 * 14 }) }),
+        execute: async (args) => {
+          if (deps.events === undefined) return { output: text("No event store is connected."), isError: true };
+          const since = new Date((deps.now ?? Date.now)() - args.hours * 60 * 60 * 1000).toISOString();
+          return { output: text(summarizeSignals(await deps.events.since(since, 1000))) };
+        },
+      });
+
       const vision = textOf(await fixed?.get("vision.md")) ?? "";
       const constitution = textOf(await fixed?.get("constitution.md")) ?? "";
       const kpis = deps.rules().kpi.map((k) => `- ${k.name}: target ${k.target} ${k.unit}`).join("\n");
@@ -256,7 +267,7 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
           extensions: [
             defineExtension({
               name: "formica.pm",
-              tools: [backlogAdd, backlogUpdate, writeSpec, dispatch, slackPost, openIssue],
+              tools: [backlogAdd, backlogUpdate, writeSpec, dispatch, slackPost, openIssue, recentSignals],
             }),
             defineExtension({
               name: "formica.pm-context",

@@ -1,5 +1,5 @@
 import { defineDoc } from "@earendil-works/pi-durable";
-import type { CandidateKind } from "@formica/core";
+import type { CandidateKind, FormicaEvent } from "@formica/core";
 
 export type BacklogStatus = "new" | "spec" | "running" | "done" | "failed" | "dropped" | "waiting-harness";
 
@@ -102,4 +102,22 @@ export function dispatchRefusal(items: readonly BacklogItem[], key: string, limi
   const pending = item.dependsOn.filter((dep) => items.find((i) => i.key === dep)?.status !== "done");
   if (pending.length > 0) return `It waits for the merge of ${pending.join(", ")}.`;
   return undefined;
+}
+
+/**
+ * PM が見る Sentry と alarm と反応の集計。文章は入れず、送信元、種類、障害の鍵ごとの件数だけを返す。
+ * 信頼しない送信者の文章を PM の会話に入れないためと、件数の推移だけで優先度を決められるようにするため。
+ */
+export function summarizeSignals(events: readonly FormicaEvent[]): string {
+  const counts = new Map<string, number>();
+  for (const event of events) {
+    const subject = event.refs.incident ?? (event.refs.pullRequest === undefined ? undefined : `${String(event.refs.repo)}#${String(event.refs.pullRequest)}`) ?? "-";
+    const key = `${event.source} ${event.type} ${String(subject)}`;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  if (counts.size === 0) return "No Sentry errors, alarms or reactions in this period.";
+  return [...counts.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([key, count]) => `${count}\t${key}`)
+    .join("\n");
 }
