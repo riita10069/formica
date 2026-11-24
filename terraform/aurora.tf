@@ -1,4 +1,6 @@
-# session の保存先の Aurora PostgreSQL。Serverless v2 で、使わないときは 0 ACU まで縮めて止める。
+# session の保存先の Aurora PostgreSQL。Serverless v2 で、負荷に合わせて ACU を増減する。
+# 常駐する triage と PM と KEDA の問い合わせが接続を持ち続けるので、formica が動いている間は止まらず、いちばん小さい ACU まで縮む。
+# formica を止めて接続が無くなったときだけ、0 ACU まで縮めて止まる。
 # node の security group からだけ届き、インターネットには出さない。
 resource "aws_db_subnet_group" "this" {
   name       = var.name

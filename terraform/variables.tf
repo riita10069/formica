@@ -51,7 +51,7 @@ variable "sandbox_max_nodes" {
 }
 
 variable "aurora_max_capacity" {
-  description = "Aurora Serverless v2 の上限の ACU。使わないときは 0 まで縮めて止める。"
+  description = "Aurora Serverless v2 の上限の ACU。"
   type        = number
   default     = 8
 }

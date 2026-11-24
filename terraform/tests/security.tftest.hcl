@@ -244,7 +244,7 @@ run "unused_capacity_scales_to_zero" {
   }
   assert {
     condition     = aws_rds_cluster.this.serverlessv2_scaling_configuration[0].min_capacity == 0
-    error_message = "Aurora must pause when nobody uses it"
+    error_message = "Aurora must be able to pause once formica is stopped and nobody is connected"
   }
 }
 

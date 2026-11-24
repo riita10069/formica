@@ -21,7 +21,7 @@ Nitro Sandbox を使うには、Kubernetes 1.36 以上と、Nitro Sandbox に対
 
 スケーリングでは、すべてのエージェントに重い sandbox を持たせません。仕様を読む、ログを grep する、diff を見るといった作業は just-bash で済ませ、ビルドやテストが要るときだけ重い sandbox を取ります。Pi Durable の env 関数はツール呼び出しのたびに会話の ID を受け取るので、どちらで動かすかをそこで振り分けます。
 
-コストは sandbox を消せるようにして抑えます。一定時間使われていない sandbox は pause して計算資源を手放し、作業領域の EBS だけを残します。作業ツリーは git bundle にして S3 にも置き、その SHA を Pi Durable の document に記録するので、EBS を消したあとでも新しい sandbox で作業ツリーを戻せます。session は Aurora にあるので、sandbox を何度消しても会話は残ります。
+コストは sandbox を消せるようにして抑えます。一定時間使われていない sandbox は pause して計算資源を手放し、作業領域の EBS だけを残します。作業ツリーは git bundle にして S3 にも置き、その SHA を Pi Durable の document に記録するので、EBS を消したあとでも新しい sandbox で作業ツリーを戻せます。session は Aurora にあるので、sandbox を何度消しても会話は残ります。Aurora は Serverless v2 で負荷に合わせて縮みますが、常駐する triage と PM と、役割を 0 から起こす KEDA の問い合わせが接続を持ち続けるので、formica が動いている間は止まりません。止まるのは formica そのものを止めて接続が無くなったときだけです。役割を起こすまでの遅れを短く保つ方を選びました。
 
 AWS の製品は、EKS を動かす基盤そのものか、formica の側に差し替え用のインターフェースを置けるものだけを使います。アプリのコードが製品固有の API に直接縛られないようにしておけば、あとからオープンな部品に移せます。
 
