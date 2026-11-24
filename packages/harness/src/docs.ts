@@ -47,3 +47,14 @@ export const ResultDoc = defineDoc<{ value: Record<string, JsonValue> }>({
   initial: () => ({ value: {} }),
   checkpointWhen: never,
 });
+
+/** 依頼に付いてきたデータ。リポジトリ、rig、作業ツリーの bundle のように、モデルに読ませずにツールと hook が使うもの。 */
+export const RequestDoc = defineDoc<{ data: Record<string, JsonValue> }>({
+  kind: "formica.request",
+  version: 1,
+  scope: "conversation",
+  history: "latest",
+  fork: "initial",
+  initial: () => ({ data: {} }),
+  checkpointWhen: never,
+});

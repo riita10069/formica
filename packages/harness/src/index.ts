@@ -1,10 +1,12 @@
-export { MailboxDoc, ResultDoc, SandboxDoc, WorktreeDoc } from "./docs.ts";
+export { MailboxDoc, RequestDoc, ResultDoc, SandboxDoc, WorktreeDoc } from "./docs.ts";
 export { deliverMailbox, type MailboxHandlers } from "./mailbox.ts";
 export {
   abortOwnedSessions,
   answerText,
   createRemoteReplyTask,
   readRemote,
+  replyToRemote,
+  type RemoteReply,
   sendRemote,
   type RemoteReplyInput,
   type RemoteRequest,
