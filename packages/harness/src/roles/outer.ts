@@ -207,7 +207,7 @@ export function outerRole(deps: OuterDeps): RoleRuntime {
               const input = {
                 role: p.role,
                 version: p.version,
-                baseline: baseline === "failed" ? { satisfaction: 1, cost: 0 } : baseline,
+                baseline: baseline === "failed" ? { satisfaction: 1, cost: 0, regression: { passed: Number.MAX_SAFE_INTEGER, total: 0 } } : baseline,
                 candidate: candidate === "failed" ? { satisfaction: 0, cost: Number.MAX_SAFE_INTEGER, regression: { passed: 0, total: 0 } } : candidate,
               };
               const decision = await deps.adoption.decide("outer", input);

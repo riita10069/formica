@@ -16,7 +16,7 @@ describe("OpaAdoption", () => {
     const log = new MemoryObjectStore();
     const adoption = new OpaAdoption({ policies, log, now: () => new Date("2026-11-24T00:00:00Z") });
     const good = await adoption.decide("outer", {
-      baseline: { satisfaction: 0.8, cost: 10 },
+      baseline: { satisfaction: 0.8, cost: 10, regression: { passed: 0, total: 1 } },
       candidate: { satisfaction: 0.9, cost: 10, regression: { passed: 1, total: 1 } },
     });
     expect(good).toEqual({ allow: true, reasons: [] });

@@ -20,6 +20,13 @@ deny contains "there are no regression scenarios to show the change fixes anythi
 	input.candidate.regression.total == 0
 }
 
+# 通るようになる、なので、今の版で落ちていた回帰 scenario がなければ、何も直していない変更とみなす。
+# 今の版の結果が無いときは、直したことを示せないので採用しない。
+deny contains "the regression scenarios already passed before the change" if {
+	input.candidate.regression.total > 0
+	object.get(input.baseline, ["regression", "passed"], input.candidate.regression.total) >= input.candidate.regression.total
+}
+
 # 固定のベンチマークで satisfaction が下がらない。
 deny contains sprintf("satisfaction fell from %v to %v", [input.baseline.satisfaction, input.candidate.satisfaction]) if {
 	input.candidate.satisfaction < input.baseline.satisfaction
