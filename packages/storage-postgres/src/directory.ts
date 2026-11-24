@@ -143,13 +143,19 @@ export class PostgresSessionDirectory implements SessionDirectory {
     return result.rows.map((row) => row.session_id);
   }
 
-  /** Harness の onWake の知らせを記録する。眠った session は wake_at か mailbox の指示で起こされる。 */
-  async setWake(sessionId: string, wake: { active: boolean; at?: number }): Promise<void> {
-    await this.#pool.query(`UPDATE ${this.#sessions} SET active = $2, wake_at = $3 WHERE session_id = $1`, [
+  /**
+   * Harness の onWake の知らせを記録する。眠った session は wake_at か mailbox の指示で起こされる。lease を渡すと、その lease が
+   * 今も持ち主であるときだけ書く。lease を失った Pod が、新しい持ち主の session の眠りを上書きしないようにする。
+   */
+  async setWake(sessionId: string, wake: { active: boolean; at?: number }, lease?: { readonly holder: string; readonly token: number }): Promise<boolean> {
+    const fenced = lease === undefined ? "" : ` AND EXISTS (SELECT 1 FROM ${this.#leases} l WHERE l.session_id = $1 AND l.holder = $4 AND l.token = $5)`;
+    const result = await this.#pool.query(`UPDATE ${this.#sessions} SET active = $2, wake_at = $3 WHERE session_id = $1${fenced}`, [
       sessionId,
       wake.active,
       wake.at === undefined ? null : new Date(wake.at),
+      ...(lease === undefined ? [] : [lease.holder, lease.token]),
     ]);
+    return (result.rowCount ?? 0) > 0;
   }
 
   /** 次に眠りから覚める session の時刻。worker はそこまでを上限に待つ。 */
