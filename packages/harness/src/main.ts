@@ -223,7 +223,16 @@ async function main(): Promise<void> {
     if (id === undefined || !/^[a-z0-9-]{1,40}$/.test(id)) throw new Error("--run must be a short lowercase id");
     const schema = `${config.schema}_eval_${id.replace(/-/g, "_")}`;
     const run = new PrefixedObjectStore(objects, `evaluations/runs/${id}/`);
-    const common = { pool, schema, models, model: agent.model, rules: layer.rules, policy: layer.policy, fixed, sandboxes: await sandboxProvider(config), log };
+    // 採点する Job は、流す Job とは別の namespace から重い sandbox を取る。評価される候補のコードが judge の sandbox に触れないようにする。
+    const scorerNamespace = process.env.FORMICA_SCORER_SANDBOX_NAMESPACE;
+    const sandboxConfig =
+      config.command === "score" && config.sandbox.kind === "agent-sandbox"
+        ? (() => {
+            if (scorerNamespace === undefined || scorerNamespace === "") throw new Error("the scorer needs FORMICA_SCORER_SANDBOX_NAMESPACE");
+            return { ...config, sandbox: { ...config.sandbox, namespace: scorerNamespace } };
+          })()
+        : config;
+    const common = { pool, schema, models, model: agent.model, rules: layer.rules, policy: layer.policy, fixed, sandboxes: await sandboxProvider(sandboxConfig), log };
     if (config.command === "score") {
       // 採点する側。固定層のイメージで、holdout を読める ServiceAccount で動く。流す側はここに書けない。
       if (config.holdout === undefined) throw new Error("the scorer needs FORMICA_HOLDOUT");

@@ -1,0 +1,189 @@
+# 評価の採点する Job の judge だけが使う重い sandbox。流す Job の ServiceAccount はこの namespace に何もできない。本番の sandbox と同じ形で、namespace だけを分ける。評価される formica の
+# ServiceAccount は、本番の builder の sandbox に exec したり、本番の SandboxTemplate を書き換えたりできない。
+# 本番の形を変えたら、こちらも合わせる。tools/manifests/manifests.test.ts が二つの Pod の形の一致を確かめる。
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: formica-scorer-sandbox
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: formica-sandbox
+  namespace: formica-scorer-sandbox
+automountServiceAccountToken: false
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
+metadata:
+  name: node-toolchain
+  namespace: formica-scorer-sandbox
+spec:
+  service: false
+  networkPolicyManagement: Unmanaged
+  podTemplate:
+    metadata:
+      labels:
+        app.kubernetes.io/name: formica-sandbox
+    spec:
+      runtimeClassName: isolated-sandbox
+      nodeSelector:
+        formica.dev/pool: sandbox
+      tolerations:
+        - key: formica.dev/sandbox
+          operator: Equal
+          value: "true"
+          effect: NoSchedule
+      serviceAccountName: formica-sandbox
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: sandbox
+          image: ${IMAGE_SANDBOX}
+          command:
+            - sleep
+            - infinity
+          workingDir: /workspace
+          env:
+            - name: HTTPS_PROXY
+              value: http://formica-registry-proxy.formica-sandbox.svc:3128
+            - name: HTTP_PROXY
+              value: http://formica-registry-proxy.formica-sandbox.svc:3128
+            - name: NO_PROXY
+              value: localhost,127.0.0.1
+          resources:
+            requests:
+              cpu: "1"
+              memory: 2Gi
+            limits:
+              memory: 4Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: workspace
+              mountPath: /workspace
+  volumeClaimTemplates:
+    - metadata:
+        name: workspace
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        storageClassName: gp3
+        resources:
+          requests:
+            storage: 20Gi
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxWarmPool
+metadata:
+  name: node
+  namespace: formica-scorer-sandbox
+spec:
+  replicas: 1
+  sandboxTemplateRef:
+    name: node-toolchain
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sandbox-isolation
+  namespace: formica-scorer-sandbox
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: formica-sandbox
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress: []
+  egress:
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: formica-registry-proxy
+          namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: formica-sandbox
+      ports:
+        - protocol: TCP
+          port: 3128
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: formica-sandbox-user
+  namespace: formica-scorer-sandbox
+rules:
+  - apiGroups:
+      - extensions.agents.x-k8s.io
+    resources:
+      - sandboxclaims
+    verbs:
+      - get
+      - create
+      - delete
+  - apiGroups:
+      - agents.x-k8s.io
+    resources:
+      - sandboxes
+    verbs:
+      - get
+      - patch
+  - apiGroups:
+      - ""
+    resources:
+      - pods
+    verbs:
+      - get
+  - apiGroups:
+      - ""
+    resources:
+      - pods/exec
+    verbs:
+      - create
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: formica-sandbox-user
+  namespace: formica-scorer-sandbox
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: formica-sandbox-user
+subjects:
+  - kind: ServiceAccount
+    name: formica-evaluation-scorer
+    namespace: formica-evaluation
+---
+# 既定ではどの Pod も外へ出られない。sandbox の label を外した Pod も、ここで止まる。
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-egress
+  namespace: formica-scorer-sandbox
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress: []

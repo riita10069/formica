@@ -26,3 +26,14 @@ spec:
               app.kubernetes.io/name: formica-registry-proxy
       ports:
         - { protocol: TCP, port: 3128 }
+---
+# 既定ではどの Pod も外へ出られない。sandbox の label を外した Pod も、ここで止まる。
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-egress
+  namespace: formica-sandbox
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress: []

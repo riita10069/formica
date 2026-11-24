@@ -57,6 +57,14 @@ describe("the deploy manifests", () => {
   it("give the evaluation jobs their own sandboxes, shaped like production's, and keep them out of production's", () => {
     const template = (ns: string) => (find("SandboxTemplate", "node-toolchain", ns) as { spec: unknown } | undefined)?.spec;
     expect(template("formica-evaluation-sandbox")).toEqual(template("formica-sandbox"));
+    expect(template("formica-scorer-sandbox")).toEqual(template("formica-sandbox"));
+    // 流す Job と採点する Job は、互いの sandbox の namespace に何もできない。
+    const subjects = (ns: string) => all.filter((d) => d.kind === "RoleBinding" && d.metadata?.namespace === ns).flatMap((d) => (d as unknown as { subjects: { name: string }[] }).subjects.map((x) => x.name));
+    expect(subjects("formica-evaluation-sandbox")).toEqual(["formica-evaluation-runner"]);
+    expect(subjects("formica-scorer-sandbox")).toEqual(["formica-evaluation-scorer"]);
+    for (const ns of ["formica-sandbox", "formica-evaluation-sandbox", "formica-scorer-sandbox"]) {
+      expect((find("NetworkPolicy", "default-deny-egress", ns) as { spec: unknown } | undefined)?.spec, ns).toEqual({ podSelector: {}, policyTypes: ["Egress"], egress: [] });
+    }
     const bindings = all.filter((d) => d.kind === "RoleBinding" && d.metadata?.namespace === "formica-sandbox");
     for (const binding of bindings) {
       expect(JSON.stringify(binding), binding.metadata?.name).not.toContain("formica-evaluation");

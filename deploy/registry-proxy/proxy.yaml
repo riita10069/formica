@@ -99,6 +99,12 @@ spec:
           podSelector:
             matchLabels:
               app.kubernetes.io/name: formica-sandbox
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: formica-scorer-sandbox
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: formica-sandbox
       ports:
         - { protocol: TCP, port: 3128 }
   egress:

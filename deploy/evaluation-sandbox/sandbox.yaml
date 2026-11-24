@@ -1,4 +1,5 @@
-# 評価の Job だけが使う重い sandbox。本番の sandbox と同じ形で、namespace だけを分ける。評価される formica の
+# 評価の流す Job だけが使う重い sandbox。採点する Job の sandbox とは namespace を分け、評価される候補のコードが judge の sandbox に
+# exec できないようにする。本番の sandbox と同じ形で、namespace だけを分ける。評価される formica の
 # ServiceAccount は、本番の builder の sandbox に exec したり、本番の SandboxTemplate を書き換えたりできない。
 # 本番の形を変えたら、こちらも合わせる。tools/manifests/manifests.test.ts が二つの Pod の形の一致を確かめる。
 apiVersion: v1
@@ -176,6 +177,14 @@ subjects:
   - kind: ServiceAccount
     name: formica-evaluation-runner
     namespace: formica-evaluation
-  - kind: ServiceAccount
-    name: formica-evaluation-scorer
-    namespace: formica-evaluation
+---
+# 既定ではどの Pod も外へ出られない。sandbox の label を外した Pod も、ここで止まる。
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-egress
+  namespace: formica-evaluation-sandbox
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress: []
