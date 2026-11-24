@@ -121,3 +121,25 @@ export function summarizeSignals(events: readonly FormicaEvent[]): string {
     .map(([key, count]) => `${count}\t${key}`)
     .join("\n");
 }
+
+/**
+ * 閉じられた PR と harness の改善の知らせを backlog に反映する。モデルには任せない。
+ * 直す対象は製品ではなくファクトリーなので、閉じた PR の Issue は harness が良くなるまで待たせ、良くなったら spec から作り直す。
+ */
+export function applyBacklogEntry(items: BacklogItem[], entry: { readonly kind: string; readonly data?: unknown }): void {
+  if (entry.kind === "formica.pr-closed") {
+    const taskId = Number((entry.data as { taskId?: number } | undefined)?.taskId);
+    const item = items.find((i) => i.taskId === taskId);
+    if (item !== undefined) {
+      item.status = "waiting-harness";
+      item.note = "Its pull request was closed or reverted; it waits for a harness improvement.";
+    }
+  } else if (entry.kind === "formica.harness-improved") {
+    for (const item of items) {
+      if (item.status !== "waiting-harness") continue;
+      item.status = "new";
+      delete item.specKey;
+      item.note = "The harness improved; implement it again from scratch.";
+    }
+  }
+}
