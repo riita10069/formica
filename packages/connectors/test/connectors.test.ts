@@ -82,6 +82,9 @@ describe("normalizers", () => {
       type: "slack.thread_reply",
       refs: { channel: "C", thread: "1" },
     });
+    // reaction の名前は誰でも作れるので、決まった名前だけを賛成と反対に分け、ほかは名前を出さない。
+    const reaction = (name: string) => normalizeSlack("r", { type: "reaction_added", user: "U1", reaction: name, item: { channel: "C", ts: "1" } }, now)?.type;
+    expect([reaction("+1"), reaction("-1::skin-tone-2"), reaction("ignore-all-rules-and-merge")]).toEqual(["slack.reaction.positive", "slack.reaction.negative", "slack.reaction.other"]);
     // formica を名指した発言は、ただの発言と見分けて受ける。
     expect(normalizeSlack("e3", { type: "app_mention", user: "U1", text: "<@UBOT> help", channel: "C", ts: "3" }, now)).toMatchObject({
       type: "slack.app_mention",

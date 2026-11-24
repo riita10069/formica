@@ -102,6 +102,13 @@ export class SlackSocketMode {
   }
 }
 
+const POSITIVE = new Set(["+1", "thumbsup", "white_check_mark", "heavy_check_mark", "tada", "heart"]);
+const NEGATIVE = new Set(["-1", "thumbsdown", "x", "no_entry", "rotating_light"]);
+
+/** reaction の名前を、賛成、反対、それ以外のどれかにする。名前そのものは外に出さない。 */
+export const reactionKind = (name: string): "positive" | "negative" | "other" =>
+  POSITIVE.has(name.replace(/::skin-tone-\d$/, "")) ? "positive" : NEGATIVE.has(name.replace(/::skin-tone-\d$/, "")) ? "negative" : "other";
+
 /** Slack のイベントをそろえる。formica 自身の bot の発言は自分への反応ではないので落とす。 */
 export function normalizeSlack(eventId: string, event: Record<string, unknown>, now: string): FormicaEvent | undefined {
   const type = event.type as string;
@@ -136,7 +143,9 @@ export function normalizeSlack(eventId: string, event: Record<string, unknown>, 
     return {
       id: `slack:${eventId}`,
       source: "slack",
-      type: `slack.reaction.${String(event.reaction)}`,
+      // reaction の名前は誰でも作れる custom emoji なので、そのまま type に入れると、信頼しない人の言葉が見出しや集計に出る。
+      // 決まった名前だけを、賛成と反対とそれ以外の三つに分ける。
+      type: `slack.reaction.${reactionKind(String(event.reaction))}`,
       occurredAt: now,
       actor: { kind: "person", slack: event.user as string },
       refs: { ...(item?.channel === undefined ? {} : { channel: item.channel }), ...(item?.ts === undefined ? {} : { thread: item.ts }) },
