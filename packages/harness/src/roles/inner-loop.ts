@@ -4,6 +4,7 @@ import type { JsonValue } from "@earendil-works/chord/json";
 import { defineDoc, defineTask, type ConversationId, type TaskRuntime } from "@earendil-works/pi-durable";
 import { isStopped, textOf, type CandidateKind, type FixedLayerRules, type RigManifest } from "@formica/core";
 import { abortOwnedSessions, ownedCost, readRemote, sendRemote, type RemoteRequest, type SessionServices } from "../remote.ts";
+import { withRetries } from "../phases.ts";
 import { RemoteSettled } from "../signals.ts";
 import { BacklogDoc } from "./backlog.ts";
 import type { RoleDeps } from "./common.ts";
@@ -124,7 +125,7 @@ export function createInnerLoopTask(deps: RoleDeps, owner: SessionServices) {
 
   const spec = async (key: string) => textOf(await deps.objects.get(key)) ?? "";
 
-  return defineTask<InnerLoopInput, State, InnerLoopResult>({
+  return withRetries(defineTask<InnerLoopInput, State, InnerLoopResult>({
     name: "formica.inner-loop",
     version: 1,
     initial: () => ({ phase: "base", index: 0, builds: 0, failures: 0, rounds: 0, cost: 0 }),
@@ -376,5 +377,24 @@ export function createInnerLoopTask(deps: RoleDeps, owner: SessionServices) {
         return { status: "terminal", outcome: { status: "aborted" } };
       }, context);
     },
+  }), {
+    // 何度やり直しても進めない task は、PM に戻す。running のまま残すと WIP の枠を占め続け、PM にも直せない。
+    giveUp: async (task, runtime, error, context) => {
+      const { phase, ...progress } = task.state.checkpoint;
+      const reason = `the task failed in ${phase}: ${String(error).slice(0, 300)}`;
+      await abortOwnedSessions(services(), task.id, reason);
+      if (phase !== "report") return void (await giveBack(runtime, progress, reason, context));
+      // 報告の段そのものが進めないときは、ここで backlog に戻して終える。
+      await runtime.commit(async (tx) => {
+        const backlog = await tx.doc(BacklogDoc, task.input.pmConversation as ConversationId);
+        const item = backlog.items.find((i) => i.key === task.input.key);
+        if (item !== undefined) {
+          item.status = "failed";
+          item.note = reason;
+        }
+        return { status: "terminal", outcome: { status: "completed", result: { outcome: "returned", reason } } };
+      }, context);
+    },
+    ...(deps.log === undefined ? {} : { log: deps.log }),
   });
 }
