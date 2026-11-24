@@ -1,0 +1,166 @@
+# 役割ごとの IAM role。EKS Pod Identity で、役割の ServiceAccount にだけ関連付ける。権限は trust.md の表のとおり最小にする。
+# sandbox の ServiceAccount には何も関連付けない。isolated-sandbox のモードでは guest から Pod Identity と IMDS が使えるため。
+locals {
+  bucket_arn = { for k, v in aws_s3_bucket.this : k => v.arn }
+
+  bedrock = {
+    Effect   = "Allow"
+    Action   = ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream", "bedrock:Converse", "bedrock:ConverseStream"]
+    Resource = ["arn:${data.aws_partition.current.partition}:bedrock:*::foundation-model/*", "arn:${data.aws_partition.current.partition}:bedrock:*:${data.aws_caller_identity.current.account_id}:inference-profile/*"]
+  }
+  kms_use = { Effect = "Allow", Action = ["kms:Decrypt", "kms:GenerateDataKey"], Resource = aws_kms_key.this.arn }
+  read_fixed = {
+    Effect   = "Allow"
+    Action   = ["s3:GetObject", "s3:ListBucket"]
+    Resource = [local.bucket_arn["fixed"], "${local.bucket_arn["fixed"]}/*"]
+  }
+  objects_rw = {
+    Effect   = "Allow"
+    Action   = ["s3:GetObject", "s3:PutObject", "s3:ListBucket"]
+    Resource = [local.bucket_arn["objects"], "${local.bucket_arn["objects"]}/*"]
+  }
+  read_holdout = {
+    Effect   = "Allow"
+    Action   = ["s3:GetObject", "s3:ListBucket"]
+    Resource = [local.bucket_arn["holdout"], "${local.bucket_arn["holdout"]}/*"]
+  }
+  # QA は holdout に足すだけ。既に無いキーへの条件付き書き込みだけを許し、上書きと削除はできない。
+  append_holdout = {
+    Effect    = "Allow"
+    Action    = ["s3:PutObject"]
+    Resource  = "${local.bucket_arn["holdout"]}/*"
+    Condition = { StringEquals = { "s3:if-none-match" = "*" } }
+  }
+  list_holdout = { Effect = "Allow", Action = ["s3:ListBucket"], Resource = local.bucket_arn["holdout"] }
+
+  # 役割の ServiceAccount と、その役割に許す操作。
+  pod_roles = {
+    triage = {
+      service_account = "formica-triage"
+      statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw,
+      { Effect = "Allow", Action = ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:ChangeMessageVisibility"], Resource = aws_sqs_queue.inbox.arn }]
+    }
+    pm        = { service_account = "formica-pm", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw] }
+    qa        = { service_account = "formica-qa", statements = [local.bedrock, local.kms_use, local.read_fixed, local.append_holdout, local.list_holdout] }
+    planner   = { service_account = "formica-planner", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw] }
+    builder   = { service_account = "formica-builder", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw] }
+    judge     = { service_account = "formica-judge", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw, local.read_holdout] }
+    publisher = { service_account = "formica-publisher", statements = [local.kms_use, local.read_fixed, local.objects_rw] }
+    outer     = { service_account = "formica-outer", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw] }
+    meta      = { service_account = "formica-meta", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw] }
+    connector = {
+      service_account = "formica-connector"
+      statements = [local.kms_use, local.objects_rw,
+        { Effect = "Allow", Action = "events:PutEvents", Resource = aws_cloudwatch_event_bus.formica.arn },
+      { Effect = "Allow", Action = ["sqs:ReceiveMessage", "sqs:DeleteMessage"], Resource = aws_sqs_queue.alarms.arn }]
+    }
+    # ベンチマークと再生の Job。回帰 scenario を確かめるので holdout を読み、archive を再生する。
+    evaluation = {
+      service_account = "formica-evaluation"
+      statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw, local.read_holdout,
+        { Effect = "Allow", Action = ["events:StartReplay", "events:DescribeReplay"], Resource = "*" },
+      { Effect = "Allow", Action = ["sqs:ReceiveMessage", "sqs:DeleteMessage"], Resource = aws_sqs_queue.replay.arn }]
+    }
+  }
+}
+
+data "aws_iam_policy_document" "pod_identity" {
+  statement {
+    effect  = "Allow"
+    actions = ["sts:AssumeRole", "sts:TagSession"]
+    principals {
+      type        = "Service"
+      identifiers = ["pods.eks.amazonaws.com"]
+    }
+  }
+}
+
+resource "aws_iam_role" "pod" {
+  for_each           = local.pod_roles
+  name               = "${var.name}-${each.key}"
+  assume_role_policy = data.aws_iam_policy_document.pod_identity.json
+}
+
+resource "aws_iam_role_policy" "pod" {
+  for_each = local.pod_roles
+  role     = aws_iam_role.pod[each.key].id
+  policy   = jsonencode({ Version = "2012-10-17", Statement = each.value.statements })
+}
+
+resource "aws_eks_pod_identity_association" "pod" {
+  for_each        = local.pod_roles
+  cluster_name    = aws_eks_cluster.this.name
+  namespace       = "formica"
+  service_account = each.value.service_account
+  role_arn        = aws_iam_role.pod[each.key].arn
+}
+
+# External Secrets Operator だけが formica の秘密を読む。harness は Secret をファイルとして読むだけで、Secrets Manager を知らない。
+resource "aws_iam_role" "external_secrets" {
+  name               = "${var.name}-external-secrets"
+  assume_role_policy = data.aws_iam_policy_document.pod_identity.json
+}
+
+resource "aws_iam_role_policy" "external_secrets" {
+  role = aws_iam_role.external_secrets.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      { Effect = "Allow", Action = ["secretsmanager:GetSecretValue", "secretsmanager:DescribeSecret"], Resource = "arn:${data.aws_partition.current.partition}:secretsmanager:${var.region}:${data.aws_caller_identity.current.account_id}:secret:${var.name}/*" },
+      local.kms_use,
+    ]
+  })
+}
+
+resource "aws_eks_pod_identity_association" "external_secrets" {
+  cluster_name    = aws_eks_cluster.this.name
+  namespace       = "external-secrets"
+  service_account = "external-secrets"
+  role_arn        = aws_iam_role.external_secrets.arn
+}
+
+resource "aws_iam_role" "ebs_csi" {
+  name               = "${var.name}-ebs-csi"
+  assume_role_policy = data.aws_iam_policy_document.pod_identity.json
+}
+
+resource "aws_iam_role_policy_attachment" "ebs_csi" {
+  role       = aws_iam_role.ebs_csi.name
+  policy_arn = "arn:${data.aws_partition.current.partition}:iam::aws:policy/service-role/AmazonEBSCSIDriverPolicy"
+}
+
+# 固定層に書き込める唯一の role。人間が固定層を Git に書いて apply する CI の principal だけが assume でき、
+# どのループの role も assume できない。ループの role の policy には sts:AssumeRole を与えていない。
+data "aws_iam_policy_document" "fixed_layer_apply_trust" {
+  statement {
+    effect  = "Allow"
+    actions = ["sts:AssumeRole"]
+    principals {
+      type        = "AWS"
+      identifiers = length(var.fixed_layer_apply_principals) > 0 ? var.fixed_layer_apply_principals : ["arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:root"]
+    }
+    condition {
+      test     = "ArnNotLike"
+      variable = "aws:PrincipalArn"
+      values   = [for role in aws_iam_role.pod : role.arn]
+    }
+  }
+}
+
+resource "aws_iam_role" "fixed_layer_apply" {
+  name               = "${var.name}-fixed-layer-apply"
+  assume_role_policy = data.aws_iam_policy_document.fixed_layer_apply_trust.json
+}
+
+resource "aws_iam_role_policy" "fixed_layer_apply" {
+  role = aws_iam_role.fixed_layer_apply.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      { Effect = "Allow", Action = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:ListBucket"], Resource = [local.bucket_arn["fixed"], "${local.bucket_arn["fixed"]}/*"] },
+      { Effect = "Allow", Action = ["s3:GetObject", "s3:PutObject", "s3:ListBucket"], Resource = [local.bucket_arn["holdout"], "${local.bucket_arn["holdout"]}/*"] },
+      { Effect = "Allow", Action = ["ecr:PutImage", "ecr:InitiateLayerUpload", "ecr:UploadLayerPart", "ecr:CompleteLayerUpload", "ecr:BatchCheckLayerAvailability"], Resource = aws_ecr_repository.fixed["judge"].arn },
+      local.kms_use,
+    ]
+  })
+}
