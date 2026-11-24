@@ -259,3 +259,50 @@ export async function decideMeta(options: {
   await options.objects.put(`evaluations/scores/${options.run}/decision.json`, JSON.stringify({ sha: options.change.sha, ...decision }));
   return decision;
 }
+
+/** Outer の候補の採否を決めるための入力。どれも採点する Job の引数で受け取る。 */
+export interface OuterChange {
+  /** 比べる今の版のベンチマークの id。 */
+  readonly against: string;
+  readonly role: string;
+  readonly version: number;
+}
+
+/**
+ * Outer の候補の版を採るかを、固定層の Rego で決める。採点する Job が、今の版の点が出るまで待ち、両方の点と回帰 scenario の
+ * 結果を Rego に渡して、決定を点の置き場に書く。fixed-layer.md のとおり、採用条件はベンチマークのあとに Job で評価する。
+ */
+export async function decideOuter(options: {
+  readonly objects: ObjectStore;
+  readonly adoption: Adoption;
+  readonly run: string;
+  readonly change: OuterChange;
+  readonly pollMs?: number;
+  readonly deadlineMs?: number;
+}): Promise<AdoptionDecision> {
+  const read = async <T>(key: string): Promise<T | undefined> => {
+    const text = textOf(await options.objects.get(key));
+    return text === undefined ? undefined : (JSON.parse(text) as T);
+  };
+  const deadline = Date.now() + (options.deadlineMs ?? 4 * 60 * 60 * 1000);
+  let baseline: Score | undefined;
+  while ((baseline = await read<Score>(`evaluations/scores/${options.change.against}/score.json`)) === undefined && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, options.pollMs ?? 10_000));
+  }
+  const candidate = await read<Score>(`evaluations/scores/${options.run}/score.json`);
+  const cost = async (id: string) => (await read<RunnerReport>(`evaluations/runs/${id}/report.json`))?.cost ?? Number.MAX_SAFE_INTEGER;
+  const decision = await options.adoption.decide("outer", {
+    role: options.change.role,
+    version: options.change.version,
+    baseline:
+      baseline === undefined
+        ? { satisfaction: 1, cost: 0, regression: { passed: Number.MAX_SAFE_INTEGER, total: 0 } }
+        : { satisfaction: baseline.satisfaction, cost: await cost(options.change.against), regression: baseline.regression },
+    candidate:
+      candidate === undefined
+        ? { satisfaction: 0, cost: Number.MAX_SAFE_INTEGER, regression: { passed: 0, total: 0 } }
+        : { satisfaction: candidate.satisfaction, cost: await cost(options.run), regression: candidate.regression },
+  });
+  await options.objects.put(`evaluations/scores/${options.run}/decision.json`, JSON.stringify({ role: options.change.role, version: options.change.version, ...decision }));
+  return decision;
+}
