@@ -55,6 +55,10 @@ describe("JobEvaluations", () => {
     await objects.put("evaluations/runs/outer-1-builder-2/report.json", JSON.stringify({ cost: 4, mains: [], satisfaction: 1 }));
     await objects.put("evaluations/scores/outer-1-builder-2/score.json", JSON.stringify({ satisfaction: 0.5, tasks: 2, regression: { passed: 1, total: 1 } }));
     expect(await evaluations.benchmarkResult("outer-1-builder-2")).toEqual({ satisfaction: 0.5, cost: 4, regression: { passed: 1, total: 1 } });
+    // 終わった Job が ttlSecondsAfterFinished で消えたあとも、結果は置き場から読める。
+    states.set("formica-outer-1-builder-2-run", "gone");
+    states.set("formica-outer-1-builder-2-score", "gone");
+    expect(await evaluations.benchmarkResult("outer-1-builder-2")).toEqual({ satisfaction: 0.5, cost: 4, regression: { passed: 1, total: 1 } });
     states.set("formica-outer-1-builder-2-score", "failed");
     expect(await evaluations.benchmarkResult("outer-1-builder-2")).toBe("failed");
   });

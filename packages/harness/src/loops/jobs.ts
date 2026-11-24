@@ -1,7 +1,7 @@
 import * as k8s from "@kubernetes/client-node";
 
-/** Job の状態。succeeded と failed は終わったことを示す。 */
-export type JobState = "running" | "succeeded" | "failed";
+/** Job の状態。succeeded と failed は終わったことを示す。gone は、終わった Job が ttlSecondsAfterFinished で消えたあと。 */
+export type JobState = "running" | "succeeded" | "failed" | "gone";
 
 /** ベンチマークと再生を Kubernetes の Job で流す口。テストでは偽物を渡す。 */
 export interface JobRunner {
@@ -89,7 +89,14 @@ export class KubeJobRunner implements JobRunner {
   }
 
   async state(name: string): Promise<JobState> {
-    const job = await this.#api.readNamespacedJob({ name, namespace: this.#namespace });
+    let job: k8s.V1Job;
+    try {
+      job = await this.#api.readNamespacedJob({ name, namespace: this.#namespace });
+    } catch (error) {
+      // 終わった Job は一時間で消える。消えたあとは、結果の置き場を見て判断してもらう。
+      if ((error as { code?: number }).code === 404) return "gone";
+      throw error;
+    }
     if ((job.status?.succeeded ?? 0) > 0) return "succeeded";
     if ((job.status?.failed ?? 0) > 0) return "failed";
     return "running";

@@ -179,6 +179,7 @@ export class JobEvaluations implements Evaluations {
     const states: JobState[] = [await this.#options.jobs.state(JobEvaluations.jobName(id, "run")), await this.#options.jobs.state(JobEvaluations.jobName(id, "score"))];
     if (states.includes("failed")) return "failed";
     if (states.includes("running")) return undefined;
+    // 消えた Job は、終わったあとに消えたもの。結果の置き場に点と報告があれば終わっていて、無ければ失敗とみなす。
     const run = JobEvaluations.runId(id);
     const report = textOf(await this.#options.objects.get(`evaluations/runs/${run}/report.json`));
     const score = textOf(await this.#options.objects.get(`evaluations/scores/${run}/score.json`));
