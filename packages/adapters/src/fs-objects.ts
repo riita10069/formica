@@ -11,6 +11,8 @@ export class DirectoryObjectStore implements ObjectStore {
   }
 
   #path(key: string): string {
+    // S3 と同じく、key をそのまま一つの名前として扱う。.. を畳ませると、ある置き場の key で別の置き場を書き換えられる。
+    if (key.split("/").some((part) => part === ".." || part === ".")) throw new Error(`Key has a relative segment: ${key}`);
     const path = resolve(this.#root, key);
     // キーで root の外を指せないようにする。
     if (path !== this.#root && !path.startsWith(this.#root + sep)) throw new Error(`Key escapes the store: ${key}`);

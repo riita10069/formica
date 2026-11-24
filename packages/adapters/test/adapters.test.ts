@@ -136,7 +136,9 @@ describe("DirectoryObjectStore", () => {
     expect(await store.putIfAbsent("x/y.txt", "1")).toBe(true);
     expect(await store.putIfAbsent("x/y.txt", "2")).toBe(false);
     expect(await store.list("x/")).toEqual(["x/y.txt"]);
-    await expect(store.put("../escape", "z")).rejects.toThrow(/escapes/);
+    await expect(store.put("../escape", "z")).rejects.toThrow(/relative segment/);
+    // 中で畳まれる .. も通さない。ある置き場の key で、別の置き場を書き換えさせない。
+    await expect(store.put("bundles/x/../../events/e1", "z")).rejects.toThrow(/relative segment/);
   });
 });
 
