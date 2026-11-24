@@ -154,7 +154,7 @@ export class JobEvaluations implements Evaluations {
     const scorer = ["score", "--run", run, "--kind", "replay", "--from", variant.from, "--to", variant.to];
     if ("candidate" in variant) {
       const c = variant.candidate;
-      scorer.push("--adopt", "meta", "--against", JobEvaluations.runId(c.against), "--bundle", c.bundleKey, "--sha", c.sha, "--base", c.base);
+      scorer.push("--adopt", "meta", "--against", JobEvaluations.runId(c.against), "--bundle", c.bundleKey, "--sha", c.sha, "--base", c.base, "--budget", String(variant.budget));
     }
     await this.#start(id, runner, scorer);
   }

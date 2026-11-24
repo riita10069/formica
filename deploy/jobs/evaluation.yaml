@@ -123,7 +123,7 @@ spec:
     # 採点する Job が受け付ける引数は、採点の一回を名指すものだけ。固定層のイメージで別の command を動かさせない。
     - expression: >-
         !variables.scorer || (has(variables.pod.containers[0].args) &&
-        variables.pod.containers[0].args.size() in [5, 7, 9, 13, 15, 19] &&
+        variables.pod.containers[0].args.size() in [5, 7, 9, 13, 15, 21] &&
         variables.pod.containers[0].args[0] == 'score' && variables.pod.containers[0].args[1] == '--run' &&
         variables.pod.containers[0].args[2].matches('^[a-z0-9-]{1,40}$') && variables.pod.containers[0].args[3] == '--kind' &&
         variables.pod.containers[0].args[4] in ['benchmark', 'replay'] &&
@@ -141,7 +141,8 @@ spec:
         variables.pod.containers[0].args[11] == '--against' && variables.pod.containers[0].args[12].matches('^[a-z0-9-]{1,40}$') &&
         variables.pod.containers[0].args[13] == '--bundle' && variables.pod.containers[0].args[14].matches('^bundles/[A-Za-z0-9._/-]{1,200}$') &&
         variables.pod.containers[0].args[15] == '--sha' && variables.pod.containers[0].args[16].matches('^[0-9a-f]{40}$') &&
-        variables.pod.containers[0].args[17] == '--base' && variables.pod.containers[0].args[18].matches('^[0-9a-f]{40}$'))))))
+        variables.pod.containers[0].args[17] == '--base' && variables.pod.containers[0].args[18].matches('^[0-9a-f]{40}$') &&
+        variables.pod.containers[0].args[19] == '--budget' && variables.pod.containers[0].args[20].matches('^[0-9]{1,9}(\\.[0-9]{1,6})?$'))))))
       message: the scorer only scores one evaluation run
     - expression: "variables.scorer || (has(variables.pod.containers[0].args) && variables.pod.containers[0].args.size() > 0 && variables.pod.containers[0].args[0] in ['benchmark', 'replay', 'candidate'])"
       message: the runner only runs a benchmark or a replay

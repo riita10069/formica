@@ -31,6 +31,8 @@ export interface RunnerReport {
 export interface Score {
   readonly satisfaction: number;
   readonly tasks: number;
+  /** 再生で、採点する側が自分で archive から読んだイベントの数。 */
+  readonly events?: number;
   readonly regression: { readonly passed: number; readonly total: number };
 }
 
@@ -125,14 +127,12 @@ export async function runScorer(options: ScoreOptions): Promise<Score> {
   const verdicts = await judged(options.verdicts);
   // ベンチマークは固定の case ごとに、再生は再生したイベントから生まれるはずの仕事ごとに数える。どちらも評価される側の
   // spec や backlog には頼らないので、易しい仕事に替えたり、仕事を減らしたりしても点は上がらない。
-  const work =
-    options.kind === "benchmark"
-      ? caseKeys(cases).map((key, i) => ({ repo: cases[i]!.repo, key }))
-      : expectedWork(await (options.replayed?.() ?? Promise.resolve([])), options.policy());
+  const replayed = options.kind === "replay" ? await (options.replayed?.() ?? Promise.resolve([])) : [];
+  const work = options.kind === "benchmark" ? caseKeys(cases).map((key, i) => ({ repo: cases[i]!.repo, key })) : expectedWork(replayed, options.policy());
   const total = work.reduce((sum, w) => sum + scoreOf(verdicts, w), 0);
   const tasks = work.length;
   const regression = options.regression === undefined ? { passed: 0, total: 0 } : await checkRegressions(options, cases, report, sandboxes);
-  return { satisfaction: tasks === 0 ? 0 : total / tasks, tasks, regression };
+  return { satisfaction: tasks === 0 ? 0 : total / tasks, tasks, regression, ...(options.kind === "replay" ? { events: replayed.length } : {}) };
 }
 
 /** judge が残した判定を、リポジトリと task の key ごとにまとめ、最後の採点の satisfaction を返す。 */
@@ -209,6 +209,8 @@ export interface MetaChange {
   readonly sha: string;
   /** 候補の土台の commit。変更した path は、ここからの差分で数える。 */
   readonly base: string;
+  /** 新旧に同じく与えた予算。始めた側が決め、引数で渡す。 */
+  readonly budget: number;
 }
 
 /** 候補の bundle から、土台からの変更した path を git で数える。rename は両方の path として数える。 */
@@ -248,7 +250,8 @@ export async function decideMeta(options: {
     const report = await read<RunnerReport>(`evaluations/runs/${id}/report.json`);
     return score === undefined || report === undefined
       ? { satisfaction: 0, cost: Number.MAX_SAFE_INTEGER, budget: 0, events: 0 }
-      : { satisfaction: score.satisfaction, cost: report.cost, budget: report.budget ?? 0, events: report.events ?? 0 };
+      : // 予算は引数で受け、イベントの数は採点する側が自分で数えた値を使う。流す側の報告から取るのはお金だけ。
+        { satisfaction: score.satisfaction, cost: report.cost, budget: options.change.budget, events: score.events ?? 0 };
   };
   const paths = await changedPaths(options.objects, options.change, options.workDir);
   const decision = await options.adoption.decide("meta", {

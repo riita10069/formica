@@ -107,7 +107,7 @@ func TestEvaluationJobsKeepTheirFixedShape(t *testing.T) {
 	sha := strings.Repeat("a", 40)
 	adopting := evaluationJob(t, "adopting")
 	adopting.Spec.Template.Spec.Containers[0].Args = []string{"score", "--run", "meta-1-new", "--kind", "replay", "--from", "2026-11-17T00:00:00.000Z", "--to", "2026-11-24T00:00:00.000Z",
-		"--adopt", "meta", "--against", "meta-1-old", "--bundle", "bundles/meta/a.bundle", "--sha", sha, "--base", strings.Repeat("b", 40)}
+		"--adopt", "meta", "--against", "meta-1-old", "--bundle", "bundles/meta/a.bundle", "--sha", sha, "--base", strings.Repeat("b", 40), "--budget", "30"}
 	if err := c.Create(ctx, adopting); err != nil {
 		t.Fatalf("the scorer that decides a Meta change must be allowed: %v", err)
 	}

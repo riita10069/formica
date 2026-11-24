@@ -270,12 +270,15 @@ async function main(): Promise<void> {
         const bundleKey = flag(argv, "bundle");
         const sha = flag(argv, "sha");
         const base = flag(argv, "base");
-        if (against === undefined || bundleKey === undefined || sha === undefined || base === undefined) throw new Error("--adopt meta needs --against, --bundle, --sha and --base");
+        const budget = Number(flag(argv, "budget"));
+        if (against === undefined || bundleKey === undefined || sha === undefined || base === undefined || !Number.isFinite(budget)) {
+          throw new Error("--adopt meta needs --against, --bundle, --sha, --base and --budget");
+        }
         await decideMeta({
           objects,
           adoption: new OpaAdoption({ policies: async () => ({ "meta.rego": textOf(await fixed.get("adoption/meta.rego")) ?? "" }), log: new PrefixedObjectStore(objects, `evaluations/scores/${id}/`) }),
           run: id,
-          change: { against, bundleKey, sha, base },
+          change: { against, bundleKey, sha, base, budget },
           workDir: process.env.TMPDIR ?? "/tmp",
         });
       }

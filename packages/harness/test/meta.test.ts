@@ -64,7 +64,7 @@ async function runWeek(path: string, sneak?: string, move?: string) {
       const run = JobEvaluations.runId(id);
       const old = id.endsWith("old");
       await objects.put(`evaluations/runs/${run}/report.json`, JSON.stringify({ cost: old ? 30 : 29, budget: 30, events: 40, mains: [] }));
-      await objects.put(`evaluations/scores/${run}/score.json`, JSON.stringify({ satisfaction: old ? 0.6 : 0.7, tasks: 1, regression: { passed: 0, total: 0 } }));
+      await objects.put(`evaluations/scores/${run}/score.json`, JSON.stringify({ satisfaction: old ? 0.6 : 0.7, tasks: 1, events: 40, regression: { passed: 0, total: 0 } }));
       if ("candidate" in variant) candidate = variant.candidate;
     },
     replayResult: (id) => {
@@ -74,7 +74,7 @@ async function runWeek(path: string, sneak?: string, move?: string) {
     outerDecision: () => Promise.resolve(undefined),
     metaDecision: async (id) => {
       const c = candidate!;
-      return { sha: c.sha, ...(await decideMeta({ objects, adoption, run: JobEvaluations.runId(id), change: { ...c, against: JobEvaluations.runId(c.against) }, workDir: tmpdir() })) };
+      return { sha: c.sha, ...(await decideMeta({ objects, adoption, run: JobEvaluations.runId(id), change: { ...c, against: JobEvaluations.runId(c.against), budget: 30 }, workDir: tmpdir() })) };
     },
   };
   const faux = fauxProvider({ provider: "faux-meta" });
