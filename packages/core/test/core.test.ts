@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { FileSecretSource, isStopped, MemoryBus, MemoryObjectStore, parseFixedLayerRules } from "../src/index.ts";
+import { FileSecretSource, isStopped, MemoryBus, MemoryObjectStore, parseFixedLayerRules, PrefixedObjectStore } from "../src/index.ts";
 import { exampleRules } from "./rules.ts";
 
 describe("MemoryObjectStore", () => {
@@ -59,5 +59,18 @@ describe("FileSecretSource", () => {
     const secrets = new FileSecretSource(dir);
     expect(await secrets.get("github-token")).toBe("t0ken");
     await expect(secrets.get("../etc/passwd")).rejects.toThrow();
+  });
+});
+
+describe("PrefixedObjectStore", () => {
+  it("keeps one evaluation's objects under its prefix and never lets a key climb out", async () => {
+    const inner = new MemoryObjectStore();
+    const run = new PrefixedObjectStore(inner, "evaluations/runs/7/");
+    await run.put("holdout/tasks/a.feature", "Feature: a");
+    expect(await inner.list("")).toEqual(["evaluations/runs/7/holdout/tasks/a.feature"]);
+    expect(await run.list("holdout/")).toEqual(["holdout/tasks/a.feature"]);
+    expect(await run.putIfAbsent("holdout/tasks/a.feature", "again")).toBe(false);
+    expect(() => run.get("../8/secret")).toThrow(/Refusing/);
+    expect(() => run.get("/etc/passwd")).toThrow(/Refusing/);
   });
 });

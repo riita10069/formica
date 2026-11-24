@@ -15,3 +15,39 @@ export interface ObjectStore {
 
 export const textOf = (body: Uint8Array | undefined): string | undefined =>
   body === undefined ? undefined : new TextDecoder().decode(body);
+
+/**
+ * 別の置き場の中の、決まった前置きの下だけを見せる置き場。評価の一回ごとの holdout や作業ツリーを、本番の置き場と混ぜずに
+ * 同じ bucket に置くのに使う。キーに .. や先頭の / があれば拒み、前置きの外には出さない。
+ */
+export class PrefixedObjectStore implements ObjectStore {
+  readonly #inner: ObjectStore;
+  readonly #prefix: string;
+
+  constructor(inner: ObjectStore, prefix: string) {
+    if (prefix !== "" && !prefix.endsWith("/")) throw new Error(`The prefix ${prefix} must end with /`);
+    this.#inner = inner;
+    this.#prefix = prefix;
+  }
+
+  #key(key: string): string {
+    if (key.startsWith("/") || key.split("/").includes("..")) throw new Error(`Refusing the key ${key}`);
+    return `${this.#prefix}${key}`;
+  }
+
+  get(key: string): Promise<Uint8Array | undefined> {
+    return this.#inner.get(this.#key(key));
+  }
+
+  put(key: string, body: Uint8Array | string): Promise<void> {
+    return this.#inner.put(this.#key(key), body);
+  }
+
+  putIfAbsent(key: string, body: Uint8Array | string): Promise<boolean> {
+    return this.#inner.putIfAbsent(this.#key(key), body);
+  }
+
+  async list(prefix: string): Promise<readonly string[]> {
+    return (await this.#inner.list(this.#key(prefix))).map((key) => key.slice(this.#prefix.length));
+  }
+}

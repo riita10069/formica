@@ -17,5 +17,5 @@ export type { MemoryStore } from "./memory-store.ts";
 export type { CorrelationStore, EventStore, ReactionStore } from "./stores.ts";
 export { OUTER_WRITABLE, type ConfigRegistry, type ConfigVersion, type RoleConfig } from "./configs.ts";
 export { parseRigManifest, type Probe, type RigManifest } from "./rig.ts";
-export { textOf, type ObjectStore } from "./objects.ts";
+export { PrefixedObjectStore, textOf, type ObjectStore } from "./objects.ts";
 export { FileSecretSource, type SecretSource } from "./secrets.ts";
