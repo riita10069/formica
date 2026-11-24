@@ -1,5 +1,7 @@
 # 役割ごとの Agent。operator がこれを読んで、役割ごとの Deployment と ServiceAccount を作る。
 # Pod Identity の関連付けは Terraform が ServiceAccount の名前で作り、役割ごとに IAM role を分ける。
+# judge と QA は固定層のイメージで動く。Meta が書き換える harness のイメージとは別で、置けるのは Terraform の apply role だけ。
+# ${...} の値は tools/manifests/render.mjs が Terraform の出力と instance の設定から差し込む。
 apiVersion: formica.dev/v1alpha1
 kind: Agent
 metadata:
@@ -7,7 +9,7 @@ metadata:
   namespace: formica
 spec:
   role: triage
-  image: formica/harness:dev
+  image: ${IMAGE_HARNESS}
   model:
     provider: amazon-bedrock
     modelId: global.anthropic.claude-haiku-4-5-20251001-v1:0
@@ -24,17 +26,17 @@ spec:
       memory: 1Gi
   env:
     - name: FORMICA_OBJECTS
-      value: s3://formica-objects
+      value: s3://${OBJECTS_BUCKET}
     - name: FORMICA_FIXED
-      value: s3://formica-fixed
+      value: s3://${FIXED_BUCKET}
     - name: FORMICA_SLACK_URL
       value: http://mock-slack.formica-mocks.svc:8080/api
     - name: FORMICA_BUS
       value: eventbridge
     - name: FORMICA_EVENT_BUS
-      value: formica
+      value: ${EVENT_BUS}
     - name: FORMICA_INBOX_QUEUE_URL
-      value: https://sqs.ap-northeast-1.amazonaws.com/000000000000/formica-inbox
+      value: ${INBOX_QUEUE_URL}
   secretNames:
     - formica-database
     - formica-slack
@@ -46,7 +48,7 @@ metadata:
   namespace: formica
 spec:
   role: pm
-  image: formica/harness:dev
+  image: ${IMAGE_HARNESS}
   model:
     provider: amazon-bedrock
     modelId: global.anthropic.claude-sonnet-4-5-20250929-v1:0
@@ -66,9 +68,9 @@ spec:
       memory: 1Gi
   env:
     - name: FORMICA_OBJECTS
-      value: s3://formica-objects
+      value: s3://${OBJECTS_BUCKET}
     - name: FORMICA_FIXED
-      value: s3://formica-fixed
+      value: s3://${FIXED_BUCKET}
     - name: FORMICA_SLACK_URL
       value: http://mock-slack.formica-mocks.svc:8080/api
   secretNames:
@@ -82,7 +84,7 @@ metadata:
   namespace: formica
 spec:
   role: qa
-  image: formica/harness:dev
+  image: ${IMAGE_EVALUATOR}
   model:
     provider: amazon-bedrock
     modelId: global.anthropic.claude-sonnet-4-5-20250929-v1:0
@@ -100,11 +102,11 @@ spec:
       memory: 1Gi
   env:
     - name: FORMICA_OBJECTS
-      value: s3://formica-objects
+      value: s3://${OBJECTS_BUCKET}
     - name: FORMICA_FIXED
-      value: s3://formica-fixed
+      value: s3://${FIXED_BUCKET}
     - name: FORMICA_HOLDOUT
-      value: s3://formica-holdout
+      value: s3://${HOLDOUT_BUCKET}
   secretNames:
     - formica-database
 ---
@@ -115,7 +117,7 @@ metadata:
   namespace: formica
 spec:
   role: planner
-  image: formica/harness:dev
+  image: ${IMAGE_HARNESS}
   model:
     provider: amazon-bedrock
     modelId: global.anthropic.claude-sonnet-4-5-20250929-v1:0
@@ -135,9 +137,9 @@ spec:
       memory: 1Gi
   env:
     - name: FORMICA_OBJECTS
-      value: s3://formica-objects
+      value: s3://${OBJECTS_BUCKET}
     - name: FORMICA_FIXED
-      value: s3://formica-fixed
+      value: s3://${FIXED_BUCKET}
   secretNames:
     - formica-database
 ---
@@ -148,7 +150,7 @@ metadata:
   namespace: formica
 spec:
   role: builder
-  image: formica/harness:dev
+  image: ${IMAGE_HARNESS}
   model:
     provider: amazon-bedrock
     modelId: global.anthropic.claude-sonnet-4-5-20250929-v1:0
@@ -187,9 +189,9 @@ spec:
       memory: 1Gi
   env:
     - name: FORMICA_OBJECTS
-      value: s3://formica-objects
+      value: s3://${OBJECTS_BUCKET}
     - name: FORMICA_FIXED
-      value: s3://formica-fixed
+      value: s3://${FIXED_BUCKET}
     - name: FORMICA_SANDBOX
       value: agent-sandbox
     - name: FORMICA_SANDBOX_NAMESPACE
@@ -204,7 +206,7 @@ metadata:
   namespace: formica
 spec:
   role: judge
-  image: formica/harness:dev
+  image: ${IMAGE_EVALUATOR}
   model:
     provider: amazon-bedrock
     modelId: global.anthropic.claude-sonnet-4-5-20250929-v1:0
@@ -225,11 +227,11 @@ spec:
       memory: 1Gi
   env:
     - name: FORMICA_OBJECTS
-      value: s3://formica-objects
+      value: s3://${OBJECTS_BUCKET}
     - name: FORMICA_FIXED
-      value: s3://formica-fixed
+      value: s3://${FIXED_BUCKET}
     - name: FORMICA_HOLDOUT
-      value: s3://formica-holdout
+      value: s3://${HOLDOUT_BUCKET}
     - name: FORMICA_SANDBOX
       value: agent-sandbox
     - name: FORMICA_SANDBOX_NAMESPACE
@@ -244,7 +246,7 @@ metadata:
   namespace: formica
 spec:
   role: publisher
-  image: formica/harness:dev
+  image: ${IMAGE_HARNESS}
   model:
     provider: amazon-bedrock
     modelId: global.anthropic.claude-sonnet-4-5-20250929-v1:0
@@ -262,9 +264,9 @@ spec:
       memory: 1Gi
   env:
     - name: FORMICA_OBJECTS
-      value: s3://formica-objects
+      value: s3://${OBJECTS_BUCKET}
     - name: FORMICA_FIXED
-      value: s3://formica-fixed
+      value: s3://${FIXED_BUCKET}
     - name: FORMICA_GITHUB_URL
       value: http://mock-github.formica-mocks.svc:8080
     - name: FORMICA_GIT_URL
@@ -280,7 +282,7 @@ metadata:
   namespace: formica
 spec:
   role: outer
-  image: formica/harness:dev
+  image: ${IMAGE_HARNESS}
   model:
     provider: amazon-bedrock
     modelId: global.anthropic.claude-sonnet-4-5-20250929-v1:0
@@ -300,19 +302,21 @@ spec:
       memory: 1Gi
   env:
     - name: FORMICA_OBJECTS
-      value: s3://formica-objects
+      value: s3://${OBJECTS_BUCKET}
     - name: FORMICA_FIXED
-      value: s3://formica-fixed
+      value: s3://${FIXED_BUCKET}
     - name: FORMICA_REPO
-      value: acme/formica
+      value: ${FORMICA_REPO}
     - name: FORMICA_JOB_IMAGE
-      value: formica/harness:dev
+      value: ${IMAGE_HARNESS}
     - name: FORMICA_JOB_NAMESPACE
-      value: formica
-    - name: FORMICA_JOB_SERVICE_ACCOUNT
       value: formica-evaluation
-    - name: FORMICA_HOLDOUT
-      value: s3://formica-holdout
+    - name: FORMICA_JOB_SERVICE_ACCOUNT
+      value: formica-evaluation-runner
+    - name: FORMICA_SCORER_SERVICE_ACCOUNT
+      value: formica-evaluation-scorer
+    - name: FORMICA_SCORER_IMAGE
+      value: ${IMAGE_EVALUATOR}
   secretNames:
     - formica-database
 ---
@@ -323,7 +327,7 @@ metadata:
   namespace: formica
 spec:
   role: meta
-  image: formica/harness:dev
+  image: ${IMAGE_HARNESS}
   model:
     provider: amazon-bedrock
     modelId: global.anthropic.claude-sonnet-4-5-20250929-v1:0
@@ -349,20 +353,24 @@ spec:
       memory: 1Gi
   env:
     - name: FORMICA_OBJECTS
-      value: s3://formica-objects
+      value: s3://${OBJECTS_BUCKET}
     - name: FORMICA_FIXED
-      value: s3://formica-fixed
+      value: s3://${FIXED_BUCKET}
     - name: FORMICA_REPO
-      value: acme/formica
+      value: ${FORMICA_REPO}
     - name: FORMICA_JOB_IMAGE
-      value: formica/harness:dev
+      value: ${IMAGE_HARNESS}
     - name: FORMICA_JOB_NAMESPACE
-      value: formica
-    - name: FORMICA_JOB_SERVICE_ACCOUNT
       value: formica-evaluation
+    - name: FORMICA_JOB_SERVICE_ACCOUNT
+      value: formica-evaluation-runner
     - name: FORMICA_SANDBOX
       value: agent-sandbox
     - name: FORMICA_SANDBOX_NAMESPACE
       value: formica-sandbox
+    - name: FORMICA_SCORER_SERVICE_ACCOUNT
+      value: formica-evaluation-scorer
+    - name: FORMICA_SCORER_IMAGE
+      value: ${IMAGE_EVALUATOR}
   secretNames:
     - formica-database
