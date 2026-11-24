@@ -8,9 +8,9 @@ import { S3Client } from "@aws-sdk/client-s3";
 import { SQSClient } from "@aws-sdk/client-sqs";
 import { DirectoryObjectStore, EventBridgeSqsBus, NatsJetStreamBus, S3ObjectStore } from "@formica/adapters";
 import { AlarmQueuePoller, Connector, GitHubClient, OutlookDeltaPoller, SlackClient, SlackSocketMode, slackBody, startWebhookServer } from "@formica/connectors";
-import { FileSecretSource, parseFixedLayerRules, textOf, type Bus, type FixedLayerRules, type ObjectStore, type Role } from "@formica/core";
+import { FileSecretSource, parseFixedLayerRules, PrefixedObjectStore, textOf, type Bus, type FixedLayerRules, type ObjectStore, type Role } from "@formica/core";
 import { loadPolicyFiles, TrustPolicy, type ToolDescriptor } from "@formica/policy";
-import { AgentSandboxProvider, kubeObjects, LocalDaemonProvider } from "@formica/sandbox";
+import { AgentSandboxProvider, kubeObjects, LocalDaemonProvider, type SandboxProvider } from "@formica/sandbox";
 import { createPool, PostgresConfigRegistry } from "@formica/storage-postgres";
 import { TOOL_CATALOG } from "./catalog.ts";
 import { flag, parseAgentConfig, parseProcessConfig, parseServeConfig, type ProcessConfig, type StoreLocation } from "./config.ts";
@@ -19,6 +19,7 @@ import { pinned, runBenchmark, runReplay } from "./loops/benchmark.ts";
 import { readSession } from "./loops/costs.ts";
 import { JobEvaluations } from "./loops/evaluation.ts";
 import { KubeJobRunner } from "./loops/jobs.ts";
+import { runScorer, type RunnerReport } from "./loops/scorer.ts";
 import { startFormica } from "./runtime.ts";
 import { createMcpExtension } from "./extensions/mcp.ts";
 import { proxyFetch, startMcpProxy, TokenReviewVerifier, type ProxiedServer } from "./mcp-proxy.ts";
@@ -104,6 +105,21 @@ async function runMock(name: string, secrets: FileSecretSource, host: string, po
   log("mock started", { name, host, port });
 }
 
+/** 重い sandbox の provider。本番では Agent Sandbox で、手元ではこの process の中の daemon。 */
+function sandboxProvider(config: ProcessConfig): Promise<SandboxProvider> {
+  return Promise.resolve(
+    config.sandbox.kind === "agent-sandbox"
+      ? new AgentSandboxProvider({
+          api: kubeObjects(config.sandbox.namespace),
+          namespace: config.sandbox.namespace,
+          daemonPath: "/usr/local/bin/sandboxd",
+          workdir: "/workspace",
+          container: "sandbox",
+        })
+      : new LocalDaemonProvider(),
+  );
+}
+
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
   // mock と MCP の proxy は session も store も使わないので、データベースの設定を求めずに起動する。
@@ -175,36 +191,51 @@ async function main(): Promise<void> {
   // MCP の道具も、一覧に足して Cedar の判定に載せる。
   const layer = await fixedLayer(fixed, [...TOOL_CATALOG, ...(mcp?.descriptors ?? [])]);
 
-  if (config.command === "benchmark" || config.command === "replay") {
-    const out = flag(argv, "out");
-    if (out === undefined) throw new Error("--out is required");
-    const configs = new PostgresConfigRegistry(pool, config.schema);
-    const schema = `${config.schema}_eval_${Date.now()}`;
-    const common = { pool, schema, models, model: agent.model, rules: layer.rules, policy: layer.policy, fixed, log };
-    if (config.command === "benchmark") {
+  if (config.command === "benchmark" || config.command === "replay" || config.command === "score") {
+    // 評価の一回は、流す側の Job と採点する側の Job が同じ schema と同じ置き場を分け合う。どちらも --run で同じ id を受け取る。
+    const id = flag(argv, "run");
+    if (id === undefined || !/^[a-z0-9-]{1,40}$/.test(id)) throw new Error("--run must be a short lowercase id");
+    const schema = `${config.schema}_eval_${id.replace(/-/g, "_")}`;
+    const run = new PrefixedObjectStore(objects, `evaluations/runs/${id}/`);
+    const common = { pool, schema, models, model: agent.model, rules: layer.rules, policy: layer.policy, fixed, sandboxes: await sandboxProvider(config), log };
+    if (config.command === "score") {
+      // 採点する側。固定層のイメージで、holdout を読める ServiceAccount で動く。流す側はここに書けない。
+      if (config.holdout === undefined) throw new Error("the scorer needs FORMICA_HOLDOUT");
+      const holdout = store(config.holdout);
+      const regression = flag(argv, "regression");
+      const score = await runScorer({
+        ...common,
+        objects: run,
+        holdout: new PrefixedObjectStore(holdout, `evaluations/${id}/`),
+        verdicts: new PrefixedObjectStore(objects, `evaluations/scores/${id}/verdicts/`),
+        kind: flag(argv, "kind") === "replay" ? "replay" : "benchmark",
+        ...(regression === undefined ? {} : { regression: { holdout, prefix: regression } }),
+        report: async () => {
+          const text = textOf(await run.get("report.json"));
+          return text === undefined ? undefined : (JSON.parse(text) as RunnerReport);
+        },
+        pollMs: 2_000,
+      });
+      await objects.put(`evaluations/scores/${id}/score.json`, JSON.stringify(score));
+    } else if (config.command === "benchmark") {
+      // 流す側。judge と QA を持たず、holdout を読めない ServiceAccount で動く。
       const role = (flag(argv, "role") ?? "builder") as Role;
       const version = flag(argv, "version");
-      const regression = flag(argv, "regression");
-      const holdout = config.holdout === undefined ? undefined : store(config.holdout);
-      if (holdout === undefined) throw new Error("benchmarks need FORMICA_HOLDOUT to check regression scenarios");
-      const result = await runBenchmark({
-        ...common,
-        holdout,
-        configs: pinned(configs, role, version === undefined ? undefined : Number(version)),
-        ...(regression === undefined ? {} : { regressionPrefix: regression }),
-      });
-      await objects.put(out, JSON.stringify(result));
+      const configs = new PostgresConfigRegistry(pool, config.schema);
+      const report = await runBenchmark({ ...common, objects: run, configs: pinned(configs, role, version === undefined ? undefined : Number(version)) });
+      await run.put("report.json", JSON.stringify(report));
     } else {
       const target = await bus(config);
       if (target === undefined) throw new Error("replays need FORMICA_BUS with an archive");
-      const result = await runReplay({
+      const report = await runReplay({
         ...common,
+        objects: run,
         events: target.replay({ from: flag(argv, "from") ?? "", to: flag(argv, "to") ?? "" }),
         budget: Number(flag(argv, "budget") ?? "0"),
         eventBodies: objects,
-        configs,
+        configs: new PostgresConfigRegistry(pool, config.schema),
       });
-      await objects.put(out, JSON.stringify(result));
+      await run.put("report.json", JSON.stringify(report));
     }
     await pool.end();
     return;
@@ -222,16 +253,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  const sandboxes =
-    config.sandbox.kind === "agent-sandbox"
-      ? new AgentSandboxProvider({
-          api: kubeObjects(config.sandbox.namespace),
-          namespace: config.sandbox.namespace,
-          daemonPath: "/usr/local/bin/sandboxd",
-          workdir: "/workspace",
-          container: "sandbox",
-        })
-      : new LocalDaemonProvider();
+  const sandboxes = await sandboxProvider(config);
   const holdout = config.holdout === undefined ? undefined : store(config.holdout);
   const github = config.github;
   const formica = await startFormica({

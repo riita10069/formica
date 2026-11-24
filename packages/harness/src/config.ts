@@ -41,7 +41,7 @@ export type BusLocation =
   | { readonly kind: "none" };
 
 export interface ProcessConfig {
-  readonly command: "worker" | "connector" | "benchmark" | "replay" | "watch" | "mcp-proxy" | "mock";
+  readonly command: "worker" | "connector" | "benchmark" | "replay" | "score" | "watch" | "mcp-proxy" | "mock";
   readonly databaseUrl: string;
   readonly schema: string;
   readonly holder: string;
@@ -81,7 +81,7 @@ const secretOrFile = (env: Env, name: string): string => {
  */
 export function parseProcessConfig(argv: readonly string[], env: Env): ProcessConfig {
   const command = (argv[0] ?? "worker") as ProcessConfig["command"];
-  if (!["worker", "connector", "benchmark", "replay", "watch", "mcp-proxy", "mock"].includes(command)) throw new Error(`Unknown command ${command}`);
+  if (!["worker", "connector", "benchmark", "replay", "score", "watch", "mcp-proxy", "mock"].includes(command)) throw new Error(`Unknown command ${command}`);
   const busKind = env.FORMICA_BUS ?? "none";
   const bus: BusLocation =
     busKind === "eventbridge"
