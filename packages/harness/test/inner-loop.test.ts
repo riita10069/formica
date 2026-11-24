@@ -58,9 +58,11 @@ describe("the judge's critique", () => {
 describe("the judge's verdicts", () => {
   it("cannot overturn what the step definitions observed, only decide the rest", () => {
     const verdicts = { observed: { satisfied: false, reason: "exit 1", observed: true }, open: { satisfied: false, reason: "pending", observed: false } };
-    expect(verdictRefusal(verdicts, "observed")).toContain("cannot be changed");
-    expect(verdictRefusal(verdicts, "open")).toBeUndefined();
-    expect(verdictRefusal(verdicts, "new")).toBeUndefined();
+    expect(verdictRefusal(verdicts, "observed", ["open"])).toContain("cannot be changed");
+    expect(verdictRefusal(verdicts, "open", ["open"])).toBeUndefined();
+    // run_scenarios を流す前や、step definition で決まらなかったと言われていない scenario は、モデルが決められない。
+    expect(verdictRefusal(verdicts, "new")).toContain("run it first");
+    expect(verdictRefusal(verdicts, "open", [])).toContain("run it first");
   });
 });
 

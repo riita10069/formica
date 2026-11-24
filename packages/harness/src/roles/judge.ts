@@ -97,13 +97,13 @@ export function stepValues(scenarios: readonly ScenarioText[], steps: readonly S
 }
 
 /** judge の会話の判定。scenario の名前を鍵に持つので、依頼した側には返さない。 */
-export const VerdictDoc = defineDoc<{ verdicts: Record<string, Verdict> }>({
+export const VerdictDoc = defineDoc<{ verdicts: Record<string, Verdict>; undecided: string[] }>({
   kind: "formica.judge-verdicts",
   version: 1,
   scope: "conversation",
   history: "latest",
   fork: "initial",
-  initial: () => ({ verdicts: {} }),
+  initial: () => ({ verdicts: {}, undecided: [] }),
   checkpointWhen: () => true,
 });
 
@@ -194,8 +194,11 @@ export type Verdict = {
  * モデルが scenario の判定を書いてよいか。probe の出力は builder が作った製品の出力なので、そこに仕込まれた文章で
  * judge を誘導できる。step definition で観察して決まった結果は覆させず、モデルが決めるのは決まっていない scenario だけにする。
  */
-export function verdictRefusal(verdicts: Readonly<Record<string, Verdict>>, scenario: string): string | undefined {
-  return verdicts[scenario]?.observed === true ? `${scenario} was decided by its step definitions and cannot be changed.` : undefined;
+export function verdictRefusal(verdicts: Readonly<Record<string, Verdict>>, scenario: string, undecided: readonly string[] = []): string | undefined {
+  if (verdicts[scenario]?.observed === true) return `${scenario} was decided by its step definitions and cannot be changed.`;
+  // run_scenarios を流す前に判定を書かせない。モデルが決めてよいのは、step definition で決まらなかった scenario だけ。
+  if (!undecided.includes(scenario)) return `${scenario} has not been left undecided by run_scenarios; run it first.`;
+  return undefined;
 }
 
 /**
@@ -313,6 +316,9 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
             else if (outcome.result === "passed") decided[outcome.scenario] = { satisfied: true, reason: "every step was observed", observed: true };
           }
           await writeVerdicts(api, loaded, (v) => Object.assign(v, decided), ctx);
+          await api.commit(async (tx) => {
+            (await tx.doc(VerdictDoc, api.conversationId)).undecided = outcomes.filter((o) => o.result === "undecided").map((o) => o.scenario);
+          }, ctx);
           await recordScoring(api.env, loaded.prefix, rig, ctx);
           const lines = outcomes.map((o) => `${o.scenario}: ${o.result === "failed" ? `failed (${o.reason})` : o.result === "undecided" ? "needs your judgement for undefined steps" : "passed"}`);
           return { output: [{ type: "text", text: lines.join("\n") || "No scenarios." }] };
@@ -343,8 +349,9 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
           const { scenarios } = loaded;
           if (!scenarios.some((s) => s.name === args.scenario)) return { output: [{ type: "text", text: `No scenario named ${args.scenario}` }], isError: true };
           let refusal: string | undefined;
+          const undecided = (await api.snapshot(VerdictDoc, api.conversationId, ctx))?.undecided ?? [];
           await writeVerdicts(api, loaded, (v) => {
-            refusal = verdictRefusal(v, args.scenario);
+            refusal = verdictRefusal(v, args.scenario, undecided);
             if (refusal === undefined) v[args.scenario] = { satisfied: args.satisfied, reason: args.reason, observed: false };
           }, ctx);
           if (refusal !== undefined) return { output: [{ type: "text", text: refusal }], isError: true };
