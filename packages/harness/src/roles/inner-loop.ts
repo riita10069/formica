@@ -362,7 +362,9 @@ export function createInnerLoopTask(deps: RoleDeps, owner: SessionServices) {
             : outcome === "reported"
               ? `Finished the investigation ${task.input.title}.`
               : `Returned ${task.input.title} to the PM: ${progress.reason ?? "unknown reason"}.`;
-        if (task.input.thread !== undefined && deps.slack !== undefined) {
+        // 停止スイッチが入っている間は Slack に書かない。この段は guard を通らないので、ここで確かめないと、止めた直後に
+        // 戻した task の数だけスレッドに投稿が出る。結果は PM の backlog に残る。
+        if (task.input.thread !== undefined && deps.slack !== undefined && !isStopped(deps.rules(), "inner")) {
           const decision = deps.policy().authorizeOutput({
             role: "pm",
             action: "slack_post",
