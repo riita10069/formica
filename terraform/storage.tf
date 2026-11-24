@@ -151,13 +151,23 @@ resource "aws_s3_bucket_policy" "objects" {
         Condition = { ArnNotEquals = { "aws:PrincipalArn" = [for r in ["outer", "meta"] : aws_iam_role.pod[r].arn] } }
       },
       {
-        # 流す Job の報告は流す Job だけが、再生の名前は採点する Job だけが書く。評価を始める側も書けない。
+        # 流す Job の報告は流す Job だけが書く。評価を始める側も書けない。
         Sid       = "OnlyTheRunnerReports"
         Effect    = "Deny"
         Principal = "*"
         Action    = "s3:PutObject"
         Resource  = "${aws_s3_bucket.this["objects"].arn}/evaluations/runs/*/report.json"
         Condition = { ArnNotEquals = { "aws:PrincipalArn" = aws_iam_role.pod["evaluation_runner"].arn } }
+      },
+      {
+        # 再生の名前は採点する Job だけが書く。流す Job で動く builder のコードが先に置くと、採点する Job が再生を始められず、
+        # 今の版の再生が毎週失敗して候補を流せなくなる。
+        Sid       = "OnlyTheScorerNamesReplays"
+        Effect    = "Deny"
+        Principal = "*"
+        Action    = "s3:PutObject"
+        Resource  = "${aws_s3_bucket.this["objects"].arn}/evaluations/runs/*/replay.json"
+        Condition = { ArnNotEquals = { "aws:PrincipalArn" = aws_iam_role.pod["evaluation_scorer"].arn } }
       },
       {
         # イベントの本文は、信頼する人の言葉として triage や Outer に読まれる。書けるのは受け口だけにし、builder のような
