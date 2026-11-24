@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { Context } from "@earendil-works/chord/context";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import type { ObjectStore } from "@formica/core";
@@ -29,7 +30,8 @@ export async function snapshotWorktree(
   context: Context,
 ): Promise<WorktreeSnapshot> {
   const sha = await run(env, ["git", "rev-parse", "HEAD"], options.workdir, context);
-  const path = `/tmp/formica-${sha}.bundle`;
+  // 同じ commit を二つの sandbox が同時に包んでも、/tmp を共有する手元の daemon で互いの bundle を消さないよう、名前に乱数を入れる。
+  const path = `/tmp/formica-${sha}-${randomUUID()}.bundle`;
   await run(env, ["git", "bundle", "create", path, "--all"], options.workdir, context);
   const bytes = await env.readBinaryFile(path, context);
   if (!bytes.ok) throw bytes.error;
@@ -55,7 +57,7 @@ export async function restoreWorktree(
   }
   const bundle = await objects.get(snapshot.bundleKey);
   if (bundle === undefined) throw new Error(`Worktree bundle ${snapshot.bundleKey} is missing`);
-  const path = `/tmp/formica-restore-${snapshot.sha}.bundle`;
+  const path = `/tmp/formica-restore-${snapshot.sha}-${randomUUID()}.bundle`;
   const written = await env.writeFile(path, bundle, context);
   if (!written.ok) throw written.error;
   await env.remove(workdir, { recursive: true, force: true }, context);
