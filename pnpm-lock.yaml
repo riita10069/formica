@@ -187,6 +187,46 @@ importers:
 
   packages/core: {}
 
+  packages/harness:
+    dependencies:
+      '@earendil-works/chord':
+        specifier: 1.6.0
+        version: 1.6.0(ws@8.23.0)
+      '@earendil-works/pi-ai':
+        specifier: 1.6.0
+        version: 1.6.0(@aws-sdk/credential-provider-node@3.972.98)(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@7.29.0)(ws@8.23.0)
+      '@earendil-works/pi-durable':
+        specifier: 1.6.0
+        version: 1.6.0(@aws-sdk/credential-provider-node@3.972.98)(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@7.29.0)(ws@8.23.0)
+      '@earendil-works/pi-env':
+        specifier: 1.6.0
+        version: 1.6.0(@aws-sdk/credential-provider-node@3.972.98)(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@7.29.0)(ws@8.23.0)
+      '@earendil-works/pi-schema':
+        specifier: 1.6.0
+        version: 1.6.0
+      '@formica/core':
+        specifier: workspace:*
+        version: link:../core
+      '@formica/policy':
+        specifier: workspace:*
+        version: link:../policy
+      '@formica/sandbox':
+        specifier: workspace:*
+        version: link:../sandbox
+      '@formica/storage-postgres':
+        specifier: workspace:*
+        version: link:../storage-postgres
+      acp-kernel:
+        specifier: 0.0.101
+        version: 0.0.101
+      pg:
+        specifier: ^8.23.1
+        version: 8.23.1
+    devDependencies:
+      '@types/pg':
+        specifier: ^8.23.1
+        version: 8.23.1
+
   packages/policy:
     dependencies:
       '@cedar-policy/cedar-wasm':
@@ -811,6 +851,10 @@ packages:
     resolution: {integrity: sha512-oJlA3XiRm7Cyk6qFD2Jn8ak9B7jSy0qy00ADO3+8dpT0LSjFihQYv4C02LFCSYJV3Q37xYwwRy5m+IpIiUzqWw==}
     engines: {node: '>=0.4.0'}
     hasBin: true
+
+  acp-kernel@0.0.101:
+    resolution: {integrity: sha512-zKqi1mW+oTcpSY79lKkQXdz9AXFrmRj7JL6Mfpuo6JXM0WqRebXHBkQUZz9VGGi1SsOOjK0D9NghZ1/mIakdAA==}
+    engines: {node: '>=20'}
 
   agent-base@7.1.4:
     resolution: {integrity: sha512-MnA+YT8fwfJPgBx3m60MNqakm30XOkyIoH1y6huTQvC0PwZG7ki8NacLBcrPbNoo8vEZy7Jpuk7+jMO+CUovTQ==}
@@ -2698,6 +2742,8 @@ snapshots:
       acorn: 8.19.0
 
   acorn@8.19.0: {}
+
+  acp-kernel@0.0.101: {}
 
   agent-base@7.1.4: {}
 

@@ -1,0 +1,26 @@
+{
+  "name": "@formica/harness",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@earendil-works/chord": "1.6.0",
+    "@earendil-works/pi-ai": "1.6.0",
+    "@earendil-works/pi-durable": "1.6.0",
+    "@earendil-works/pi-env": "1.6.0",
+    "@earendil-works/pi-schema": "1.6.0",
+    "@formica/core": "workspace:*",
+    "@formica/policy": "workspace:*",
+    "@formica/sandbox": "workspace:*",
+    "@formica/storage-postgres": "workspace:*",
+    "acp-kernel": "0.0.101",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@types/pg": "^8.23.1"
+  }
+}
