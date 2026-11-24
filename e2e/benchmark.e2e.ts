@@ -65,6 +65,7 @@ describe("benchmark and replay on the mocks", () => {
     const { report, score } = await evaluateLocally((objects) => runReplay({ ...common, objects, events: events(), budget: 30, eventBodies: new MemoryObjectStore() }), {
       ...common,
       kind: "replay",
+      replayed: () => Promise.resolve([issue]),
     });
     expect(report).toMatchObject({ events: 1, budget: 30 });
     expect(score).toMatchObject({ satisfaction: 1, tasks: 1 });

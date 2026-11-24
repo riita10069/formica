@@ -85,7 +85,7 @@ export class JobEvaluations implements Evaluations {
     const replay = ["replay", "--run", run, "--from", variant.from, "--to", variant.to, "--budget", String(variant.budget)];
     // 提案した commit は、今のイメージの依存を借りて、ソースだけを commit のものに替えて流す。
     const runner = "candidate" in variant ? ["candidate", "--bundle", variant.candidate.bundleKey, "--sha", variant.candidate.sha, "--", ...replay] : replay;
-    await this.#start(id, runner, ["score", "--run", run, "--kind", "replay"]);
+    await this.#start(id, runner, ["score", "--run", run, "--kind", "replay", "--from", variant.from, "--to", variant.to]);
   }
 
   async replayResult(id: string): Promise<ReplayResult | "failed" | undefined> {

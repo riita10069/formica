@@ -1,0 +1,33 @@
+import type { FormicaEvent } from "@formica/core";
+import { loadPolicyFiles, TrustPolicy } from "@formica/policy";
+import { describe, expect, it } from "vitest";
+import { exampleRules } from "../../core/test/rules.ts";
+import { TOOL_CATALOG } from "../src/catalog.ts";
+import { parseTaskPrefix, taskPrefix } from "../src/holdout.ts";
+import { expectedWork } from "../src/loops/scorer.ts";
+
+const base = { source: "github" as const, occurredAt: "2026-11-24T00:00:00Z" };
+
+describe("the work a replay should produce", () => {
+  it("comes from the replayed events and the trust policy, not from what the evaluated formica put in its backlog", async () => {
+    const files = await loadPolicyFiles();
+    const policy = TrustPolicy.load({ policies: files.examplePolicies, schema: files.schema, rules: exampleRules, tools: TOOL_CATALOG });
+    const events: FormicaEvent[] = [
+      { ...base, id: "a", type: "github.issues.opened", actor: { kind: "person", github: "alice" }, refs: { repo: "acme/shop", issue: 1 } },
+      // 信頼しない人の Issue は仕事にならない。
+      { ...base, id: "b", type: "github.issues.opened", actor: { kind: "person", github: "mallory" }, refs: { repo: "acme/shop", issue: 2 } },
+      // 同じ Issue の知らせは一つにまとめる。
+      { ...base, id: "c", type: "github.issues.reopened", actor: { kind: "person", github: "alice" }, refs: { repo: "acme/shop", issue: 1 } },
+      { ...base, id: "d", source: "sentry", type: "sentry.issue.created", actor: { kind: "system", name: "sentry" }, refs: { incident: "sentry:42" } },
+      // 会話は数えない。
+      { ...base, id: "e", source: "slack", type: "slack.message", actor: { kind: "person", slack: "UALICE" }, refs: { channel: "C1", thread: "1.1" } },
+    ];
+    expect(expectedWork(events, policy)).toEqual([{ repo: "acme/shop", key: "acme/shop#1" }, { key: "sentry:42" }]);
+  });
+
+  it("places each task's scenarios under its repository so the judge can find the fixed rig", () => {
+    expect(taskPrefix("acme/shop", "sentry:42")).toBe("holdout/tasks/acme/shop/sentry:42/");
+    expect(parseTaskPrefix("holdout/tasks/acme/shop/acme/shop#1/")).toEqual({ repo: "acme/shop", key: "acme/shop#1" });
+    expect(parseTaskPrefix("holdout/regression/1/")).toBeUndefined();
+  });
+});

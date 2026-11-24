@@ -9,7 +9,7 @@ import { S3Client } from "@aws-sdk/client-s3";
 import { SQSClient } from "@aws-sdk/client-sqs";
 import { DirectoryObjectStore, EventBridgeSqsBus, NatsJetStreamBus, S3ObjectStore } from "@formica/adapters";
 import { AlarmQueuePoller, Connector, GitHubClient, OutlookDeltaPoller, SlackClient, SlackSocketMode, slackBody, startWebhookServer } from "@formica/connectors";
-import { FileSecretSource, parseFixedLayerRules, PrefixedObjectStore, textOf, type Bus, type FixedLayerRules, type ObjectStore, type Role } from "@formica/core";
+import { FileSecretSource, parseFixedLayerRules, PrefixedObjectStore, textOf, type Bus, type FormicaEvent, type FixedLayerRules, type ObjectStore, type Role } from "@formica/core";
 import { loadPolicyFiles, TrustPolicy, type ToolDescriptor } from "@formica/policy";
 import { AgentSandboxProvider, kubeObjects, LocalDaemonProvider, type SandboxProvider } from "@formica/sandbox";
 import { createPool, PostgresConfigRegistry } from "@formica/storage-postgres";
@@ -229,6 +229,14 @@ async function main(): Promise<void> {
         verdicts: new PrefixedObjectStore(objects, `evaluations/scores/${id}/verdicts/`),
         kind: flag(argv, "kind") === "replay" ? "replay" : "benchmark",
         ...(regression === undefined ? {} : { regression: { holdout, prefix: regression } }),
+        // 再生では、採点する側も同じ範囲を自分で archive から読み、そこから仕事の数を決める。
+        replayed: async () => {
+          const target = await bus(config);
+          if (target === undefined) throw new Error("the scorer needs FORMICA_BUS with an archive to count the replayed work");
+          const events: FormicaEvent[] = [];
+          for await (const event of target.replay({ from: flag(argv, "from") ?? "", to: flag(argv, "to") ?? "" })) events.push(event);
+          return events;
+        },
         report: async () => {
           const text = textOf(await run.get("report.json"));
           return text === undefined ? undefined : (JSON.parse(text) as RunnerReport);
