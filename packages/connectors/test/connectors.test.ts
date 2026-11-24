@@ -104,11 +104,16 @@ describe("Connector", () => {
     const own = normalizeGitHub("issue_comment", "d-own", { action: "created", sender: { login: "formica[bot]", type: "Bot" }, issue: { number: 3, pull_request: {} }, repository: { full_name: "acme/shop" } }, now);
     expect(own?.actor).toEqual({ kind: "system", name: "github", login: "formica[bot]" });
     expect(await c.ingest(own!, "merged")).toBe("dropped");
+    // formica が立てた issue に人が label を付けたのは人の反応なので落とさない。formica 自身が付けた label は落とす。
+    const labeled = (login: string, type: string) =>
+      normalizeGitHub("issues", `d-label-${login}`, { action: "labeled", label: { name: "formica" }, sender: { login, type }, issue: { number: 4, user: { login: "formica[bot]", type: "Bot" } }, repository: { full_name: "acme/shop" } }, now)!;
+    expect(await c.ingest(labeled("alice", "User"), undefined)).toBe("published");
+    expect(await c.ingest(labeled("formica[bot]", "Bot"), undefined)).toBe("dropped");
     // CI の結果は、formica の App が送り手でも落とさない。PR を待つ task に届けるため。
     const ci = normalizeGitHub("check_suite", "d-ci", { action: "completed", sender: { login: "formica[bot]", type: "Bot" }, check_suite: { conclusion: "success", head_sha: "abc", pull_requests: [{ number: 3 }] }, repository: { full_name: "acme/shop" } }, now);
     expect(ci?.type).toBe("github.check_suite.success");
     expect(await c.ingest(ci!, undefined)).toBe("published");
-    const [delivery] = await bus.receive(10, 10);
+    const [delivery] = (await bus.receive(10, 10)).filter((d) => d.event.id === "b");
     expect(delivery!.event.bodyRef).toBe("events/b");
     expect(new TextDecoder().decode(await objects.get("events/b"))).toBe("please fix");
   });

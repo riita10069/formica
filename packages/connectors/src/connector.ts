@@ -25,7 +25,9 @@ export class Connector {
   }
 
   dropped(event: FormicaEvent): boolean {
-    const { actor } = event;
+    // label を付けたイベントの actor は issue の作者で、formica が立てた issue なら formica になる。人が label を付けた
+    // 反応なので、付けた人で照らす。
+    const actor = event.labels?.[0]?.by ?? event.actor;
     // formica の GitHub App は Bot として届くので、人と bot のどちらの login も照らす。
     // CI の結果は formica の PR を待つ task に届けるものなので、送信者が formica でも落とさない。
     const github = actor.kind === "person" ? actor.github : actor.name === "github" ? actor.login : undefined;
