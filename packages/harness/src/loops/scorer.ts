@@ -23,7 +23,7 @@ import type { TrustPolicy } from "@formica/policy";
 import { LocalDaemonProvider, restoreWorktree, SandboxRouter, type SandboxProvider } from "@formica/sandbox";
 import type { Pool } from "pg";
 import { sh } from "../checks.ts";
-import { loadScenarios, runDefinedSteps } from "../roles/judge.ts";
+import { launchProduct, loadScenarios, runDefinedSteps } from "../roles/judge.ts";
 import { startFormica } from "../runtime.ts";
 import type { BenchmarkCase } from "./benchmark.ts";
 
@@ -305,7 +305,9 @@ async function checkRegressions(options: ScoreOptions, cases: readonly Benchmark
   const { scenarios, steps } = await loadScenarios(regression.holdout, regression.prefix);
   if (scenarios.length === 0) return { passed: 0, total: 0 };
   const router = new SandboxRouter({ provider: sandboxes, pool: "node", idleMs: 60_000 });
-  let passed = 0;
+  // 回帰 scenario は、どのリポジトリの反応から作ったかを持たない。どのリポジトリの rig でも流し、どれか一つで通れば通ったとする。
+  // 別のリポジトリの rig には同じ probe が無いので、そこで落ちても数えない。
+  const passed = new Set<string>();
   try {
     for (const c of cases) {
       const main = report.mains.find((m) => m.repo === c.repo);
@@ -314,13 +316,15 @@ async function checkRegressions(options: ScoreOptions, cases: readonly Benchmark
       const { env } = await router.heavy(`regression-${c.repo}`);
       await restoreWorktree(env, options.objects, { sha: main.sha, bundleKey: main.bundleKey }, env.cwd, BACKGROUND_CONTEXT);
       for (const command of rig.setup) await sh(env, command, BACKGROUND_CONTEXT);
+      // judge と同じく、製品を起動してから probe を流す。
+      await launchProduct(env, rig, BACKGROUND_CONTEXT);
       const outcomes = await runDefinedSteps(env, rig, scenarios, steps, BACKGROUND_CONTEXT);
-      passed += outcomes.filter((o) => o.result === "passed").length;
+      for (const o of outcomes) if (o.result === "passed") passed.add(o.scenario);
     }
   } finally {
     await router.close(BACKGROUND_CONTEXT);
   }
-  return { passed, total: scenarios.length * cases.length };
+  return { passed: passed.size, total: scenarios.length };
 }
 
 /** Meta の候補の採否を決めるための入力。どれも採点する Job の引数で受け取り、評価される側が書ける置き場からは読まない。 */

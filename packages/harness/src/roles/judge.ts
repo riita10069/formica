@@ -171,6 +171,21 @@ export async function runDefinedSteps(
   return outcomes;
 }
 
+/**
+ * rig の launch で製品を起動し、ready の検査が通るまで待つ。judge と、Outer の回帰を確かめる採点する Job が同じやり方で起動する。
+ */
+export async function launchProduct(env: ExecutionEnv, rig: RigManifest, ctx: Context): Promise<void> {
+  if (rig.launch === undefined) return;
+  const log = `/tmp/formica-launch-${randomUUID()}.log`;
+  await sh(env, `nohup sh -c ${quote(rig.launch.command)} > ${log} 2>&1 &`, ctx);
+  if (rig.launch.ready === undefined) return;
+  const deadline = Date.now() + (rig.launch.timeoutSeconds ?? 60) * 1000;
+  while ((await sh(env, rig.launch.ready, ctx)).exitCode !== 0) {
+    if (Date.now() > deadline) throw new Error(`The product did not become ready: ${tail((await sh(env, `cat ${log}`, ctx)).output, 1000)}`);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+}
+
 /** holdout の置き場から scenario と step definition を読む。 */
 export async function loadScenarios(holdout: ObjectStore, prefix: string): Promise<{ scenarios: ScenarioText[]; steps: StepDefinition[] }> {
   const scenarios: ScenarioText[] = [];
@@ -230,15 +245,7 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
 
       const ensureLaunched = async (env: ExecutionEnv, rig: RigManifest, ctx: Context) => {
         if (rig.launch === undefined || launched.has(env.id)) return;
-        const log = `/tmp/formica-launch-${randomUUID()}.log`;
-        await sh(env, `nohup sh -c ${quote(rig.launch.command)} > ${log} 2>&1 &`, ctx);
-        if (rig.launch.ready !== undefined) {
-          const deadline = Date.now() + (rig.launch.timeoutSeconds ?? 60) * 1000;
-          while ((await sh(env, rig.launch.ready, ctx)).exitCode !== 0) {
-            if (Date.now() > deadline) throw new Error(`The product did not become ready: ${tail((await sh(env, `cat ${log}`, ctx)).output, 1000)}`);
-            await new Promise((resolve) => setTimeout(resolve, 200));
-          }
-        }
+        await launchProduct(env, rig, ctx);
         launched.add(env.id);
       };
 
