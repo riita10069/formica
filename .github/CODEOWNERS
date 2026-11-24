@@ -1,5 +1,11 @@
-# 固定層の schema は人間だけが書き換える。ここに触る PR だけが Code Owner のレビューを待ち、
-# それ以外の PR は Meta の改善役が自動で merge できる。formica の GitHub App は owner に入れない。
-/fixed-layer/schema/ @riita10069
-/.github/CODEOWNERS @riita10069
-/.github/rulesets/ @riita10069
+# 固定層と、権限と、評価の境界を決めるところは人間だけが書き換える。ここに触る PR だけが Code Owner のレビューを待ち、
+# それ以外の PR は Meta の改善役が自動で merge できる。fixed-layer/examples/adoption/meta.rego の protected と同じ範囲にする。
+# formica の GitHub App は owner に入れない。
+/fixed-layer/ @riita10069
+/terraform/ @riita10069
+/deploy/ @riita10069
+/operator/ @riita10069
+/images/ @riita10069
+/.github/ @riita10069
+/packages/policy/ @riita10069
+/tools/manifests/ @riita10069
