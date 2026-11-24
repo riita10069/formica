@@ -39,4 +39,4 @@ formica はイベントで動きます。Slack、GitHub の Issue と PR、Sentr
 
 本物の GitHub と Sentry は webhook で受ける設計にします。webhook を受けるにはインターネットに公開した HTTPS の口が要るので、Terraform の変数 enable_public_webhooks を既定で false にし、既定では公開口を作りません。true にすると API Gateway と Lambda が作られ、Lambda が GitHub の X-Hub-Signature-256 や Sentry の署名を確かめ、通ったものだけを EventBridge に入れます。署名のない要求はバスに入る前に捨てます。Slack は Socket Mode で formica から外へつなぎ、Outlook は Graph の delta query で取りに行くので、どちらも公開口は要りません。
 
-イベントの本文は S3 に置き、バスと Pi Durable には参照だけを流します。Pi Durable の signal の値は task の記録に入るので、大きなものは参照で送るよう README に書かれています。EventBridge の archive には全部のイベントが残るので、過去のイベントの流れを新旧の formica に流し直して比べられます。Harness Improvement Loop の採用条件はこの再生を使います。
+connector と inbox は EventBridge や SQS の API を直接呼ばず、formica の bus インターフェースを通します。いまの実装は EventBridge と SQS で、NATS JetStream に差し替えられるようにしておきます。イベントの本文は S3 に置き、バスと Pi Durable には参照だけを流します。Pi Durable の signal の値は task の記録に入るので、大きなものは参照で送るよう README に書かれています。EventBridge の archive には全部のイベントが残るので、過去のイベントの流れを新旧の formica に流し直して比べられます。Harness Improvement Loop の採用条件はこの再生を使います。

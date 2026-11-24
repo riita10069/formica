@@ -23,6 +23,18 @@ Nitro Sandbox を使うには、Kubernetes 1.36 以上と、Nitro Sandbox に対
 
 コストは sandbox を消せるようにして抑えます。一定時間使われていない sandbox は pause して計算資源を手放し、作業領域の EBS だけを残します。作業ツリーは git bundle にして S3 にも置き、その SHA を Pi Durable の document に記録するので、EBS を消したあとでも新しい sandbox で作業ツリーを戻せます。session は Aurora にあるので、sandbox を何度消しても会話は残ります。
 
+AWS の製品は、EKS を動かす基盤そのものか、formica の側に差し替え用のインターフェースを置けるものだけを使います。アプリのコードが製品固有の API に直接縛られないようにしておけば、あとからオープンな部品に移せます。
+
+| AWS の製品 | 使い方 | 差し替え先 |
+|---|---|---|
+| EKS、EC2 の Nitro Sandbox、EBS、IAM、KMS、VPC | EKS を動かす基盤としてそのまま使う | |
+| Aurora PostgreSQL | PostgreSQL として使う | CloudNativePG |
+| S3 | S3 の API として使う | S3 互換のオブジェクトストレージ |
+| EventBridge と SQS | formica の bus インターフェースの裏に置く | NATS JetStream |
+| Secrets Manager | External Secrets Operator 越しに使う | External Secrets Operator が対応するほかの保管先 |
+| Amazon Bedrock | pi-ai の provider 越しに使う | pi-ai が対応するほかの provider |
+| CloudWatch | alarm の状態変化を EventBridge に流す | Prometheus と Alertmanager |
+
 2026-11-24 までに決めたことは次のとおりです。
 
 | 決めたこと | 選んだもの | 選ばなかったもの |
