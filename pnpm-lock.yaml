@@ -220,6 +220,12 @@ importers:
 
   packages/harness:
     dependencies:
+      '@cucumber/gherkin':
+        specifier: 43.0.0
+        version: 43.0.0
+      '@cucumber/messages':
+        specifier: ^35.0.0
+        version: 35.0.0
       '@earendil-works/chord':
         specifier: 1.6.0
         version: 1.6.0(ws@8.23.0)
@@ -238,6 +244,12 @@ importers:
       '@earendil-works/pi-schema':
         specifier: 1.6.0
         version: 1.6.0
+      '@formica/adapters':
+        specifier: workspace:*
+        version: link:../adapters
+      '@formica/connectors':
+        specifier: workspace:*
+        version: link:../connectors
       '@formica/core':
         specifier: workspace:*
         version: link:../core
@@ -459,6 +471,12 @@ packages:
 
   '@cedar-policy/cedar-wasm@4.15.0':
     resolution: {integrity: sha512-j/5dIUzaEy9MsCOGiFewmeptRTmS3lrnZSYIZlPKw6123725oLHFkIaxVSNJXkmxLNcOT/uMLYQl94RYf4i2og==}
+
+  '@cucumber/gherkin@43.0.0':
+    resolution: {integrity: sha512-WaEgGoOVJ8yU2kyMBLxhdlSXmF/zOjdH6EUIzxEZV1UrgAekuOFjDzqYoC5LuN3PGWjjBYX9pu8l9MBn6mFMow==}
+
+  '@cucumber/messages@35.0.0':
+    resolution: {integrity: sha512-lubB5srgXxXwz9uVIJXdk4dm+CdKj7qfrGNHqFvlBtt4wrUb9413KBOJUpdUWTasJmQe9pYAa2rYNIl3yfW4Ag==}
 
   '@earendil-works/chord@1.6.0':
     resolution: {integrity: sha512-8dQXEKUR6qQPc4zNEblmv6hEfr2JAAU+nUprt+mhtdfRRZzl1At5ZhnJqTqesElAdR7RpAyaRIAilyteNHzyWA==}
@@ -2389,6 +2407,12 @@ snapshots:
       keyv: 5.6.0
 
   '@cedar-policy/cedar-wasm@4.15.0': {}
+
+  '@cucumber/gherkin@43.0.0':
+    dependencies:
+      '@cucumber/messages': 35.0.0
+
+  '@cucumber/messages@35.0.0': {}
 
   '@earendil-works/chord@1.6.0(ws@8.23.0)':
     dependencies:
