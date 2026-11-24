@@ -34,6 +34,17 @@ resource "aws_kms_key_policy" "this" {
         Action    = ["kms:Decrypt", "kms:GenerateDataKey"]
         Resource  = "*"
       },
+      {
+        # CloudWatch Logs は、key policy に書かれた log group のためにしか鍵を使えない。formica の log group に絞って許す。
+        Sid       = "LogsEncryptFormicaLogGroups"
+        Effect    = "Allow"
+        Principal = { Service = "logs.${var.region}.amazonaws.com" }
+        Action    = ["kms:Encrypt*", "kms:Decrypt*", "kms:ReEncrypt*", "kms:GenerateDataKey*", "kms:Describe*"]
+        Resource  = "*"
+        Condition = {
+          ArnLike = { "kms:EncryptionContext:aws:logs:arn" = "arn:${data.aws_partition.current.partition}:logs:${var.region}:${data.aws_caller_identity.current.account_id}:log-group:/aws/lambda/${var.name}-*" }
+        }
+      },
     ]
   })
 }
