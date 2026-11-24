@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { Context } from "@earendil-works/chord/context";
 import { AstBuilder, GherkinClassicTokenMatcher, Parser } from "@cucumber/gherkin";
 import { IdGenerator } from "@cucumber/messages";
@@ -33,7 +34,8 @@ export async function runProbe(env: ExecutionEnv, probe: Probe, args: readonly s
     return { exitCode: result.exitCode, status: undefined, output: result.output };
   }
   const url = `${probe.baseUrl.replace(/\/$/, "")}${args[0] ?? "/"}`;
-  const result = await sh(env, `curl -s -o /tmp/formica-probe.out -w '%{http_code}' ${quote(url)}; echo; cat /tmp/formica-probe.out`, context);
+  // 応答の置き場は呼び出しごとに mktemp で作り、並んで走る probe と取り合わない。
+  const result = await sh(env, `out=$(mktemp); curl -s -o "$out" -w '%{http_code}' ${quote(url)}; echo; cat "$out"; rm -f "$out"`, context);
   const [status, ...body] = result.output.split("\n");
   return { exitCode: result.exitCode, status: Number(status), output: body.join("\n") };
 }
@@ -139,11 +141,12 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
 
       const ensureLaunched = async (env: ExecutionEnv, rig: RigManifest, ctx: Context) => {
         if (rig.launch === undefined || launched.has(env.id)) return;
-        await sh(env, `nohup sh -c ${quote(rig.launch.command)} > /tmp/formica-launch.log 2>&1 &`, ctx);
+        const log = `/tmp/formica-launch-${randomUUID()}.log`;
+        await sh(env, `nohup sh -c ${quote(rig.launch.command)} > ${log} 2>&1 &`, ctx);
         if (rig.launch.ready !== undefined) {
           const deadline = Date.now() + (rig.launch.timeoutSeconds ?? 60) * 1000;
           while ((await sh(env, rig.launch.ready, ctx)).exitCode !== 0) {
-            if (Date.now() > deadline) throw new Error(`The product did not become ready: ${tail((await sh(env, "cat /tmp/formica-launch.log", ctx)).output, 1000)}`);
+            if (Date.now() > deadline) throw new Error(`The product did not become ready: ${tail((await sh(env, `cat ${log}`, ctx)).output, 1000)}`);
             await new Promise((resolve) => setTimeout(resolve, 200));
           }
         }
