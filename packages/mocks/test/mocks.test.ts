@@ -62,9 +62,17 @@ describe("mock-github", () => {
       const seen = await events(2);
       // formica 自身の PR の知らせは落ち、CI の結果だけが system のイベントとして残る。
       expect(seen.map((e) => e.type)).toEqual(["github.issues.opened", "github.check_suite.success"]);
-      await client.mergePullRequest("acme/shop", pr.number, pr.head.sha);
+      // CI が落ちたあとのやり直しのように、同じ branch に push し直すと、PR の head が進み、新しい commit の CI が届く。
+      writeFileSync(join(work, "search.txt"), "search v2\n");
+      await g("commit", "-qam", "again");
+      await g("push", "-q", "origin", "formica/search");
+      const again = (await g("rev-parse", "HEAD")).stdout.trim();
+      const rerun = await events(1);
+      expect(rerun[0]).toMatchObject({ type: "github.check_suite.success", refs: { commit: again, ciApp: "github-actions" } });
+      await expect(client.mergePullRequest("acme/shop", pr.number, pr.head.sha)).rejects.toThrow(/409/);
+      await client.mergePullRequest("acme/shop", pr.number, again);
       await client.createIssueComment("acme/shop", number, "merged");
-      expect(github.fileOnBranch("acme/shop", "main", "search.txt")).toBe("search");
+      expect(github.fileOnBranch("acme/shop", "main", "search.txt")).toBe("search v2");
       expect(github.recorded.map((r) => r.action)).toEqual(["pull_request.create", "pull_request.merge", "issue.comment"]);
       expect(github.deliveries.every((d) => d.status === 202)).toBe(true);
       // merge とコメントも formica 自身の発言なので、バスには入らない。

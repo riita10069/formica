@@ -349,8 +349,29 @@ export class MockGitHub {
       response.writeHead(status, headers);
       response.write(header.subarray(end + 4));
     });
-    child.on("close", () => response.end());
+    child.on("close", () => {
+      response.end();
+      // 開いている PR の branch に push されたら、本物の GitHub と同じく PR の head を進め、新しい commit の CI を流す。
+      const pushed = /^\/([\w.-]+\/[\w.-]+)\.git\/git-receive-pack$/.exec(url.pathname)?.[1];
+      if (pushed !== undefined) this.#afterPush(pushed);
+    });
     return true;
+  }
+
+  #afterPush(repo: string): void {
+    for (const pr of this.issues(repo)) {
+      if (pr.pull_request === undefined || pr.state !== "open" || pr.pull_request.merged) continue;
+      let sha: string;
+      try {
+        sha = this.head(repo, pr.pull_request.head);
+      } catch {
+        continue;
+      }
+      if (sha === pr.pull_request.head_sha) continue;
+      pr.pull_request.head_sha = sha;
+      void this.#webhook("pull_request", { action: "synchronize", pull_request: { number: pr.number, title: pr.title, head: { sha, ref: pr.pull_request.head } }, sender: { login: this.#options.appLogin, type: "Bot" }, repository: this.#repoPayload(repo) });
+      void this.#ci(repo, pr.number, sha);
+    }
   }
 
   async close(): Promise<void> {
