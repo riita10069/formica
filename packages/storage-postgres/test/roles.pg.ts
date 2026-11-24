@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterAll, describe, expect, inject, it } from "vitest";
-import { createPool, createSchemaExclusively, dropEvaluationSchema, confineRole, grantCandidate, migrate, migrateConfigs, shareSchema, waitForSchema } from "../src/index.ts";
+import { applyGrants, createPool, createSchemaExclusively, dropEvaluationSchema, confineRole, grantCandidate, migrate, migrateConfigs, shareSchema, waitForSchema } from "../src/index.ts";
 
 const admin = createPool({ connectionString: inject("pgUrl") });
 afterAll(() => admin.end());
@@ -96,7 +96,16 @@ describe("the database roles", () => {
     try {
       await confiner.query(`INSERT INTO ${production}.sessions (session_id, role, status) VALUES ('pm', 'pm', 'open'), ('publisher', 'publisher', 'open') ON CONFLICT DO NOTHING`);
       await confiner.query(`INSERT INTO ${production}.sessions (session_id, role, owner, status) VALUES ('builder-pm-1', 'builder', '{"sessionId":"pm","taskId":1}', 'open')`);
-      await confineRole(confiner as never, production, { user: "formica_builder", role: "builder", replies: { to: "pm", keyPrefix: "build-" } }, ["formica_outer"]);
+      const grants = { shareWith: ["formica_outer"], confine: [{ user: "formica_builder", role: "builder", replies: { to: "pm", keyPrefix: "build-" } }] };
+      await applyGrants(confiner as never, production, grants);
+      // 同じ形をもう一度入れても policy を作り直さない。作り直すと表に ACCESS EXCLUSIVE の lock を取るので、Pod の起動のたびに
+      // 動いている session の書き込みを止めてしまう。
+      const policies = `SELECT oid FROM pg_policy WHERE polrelid = '${production}.mailbox'::regclass ORDER BY oid`;
+      const before = (await confiner.query(policies)).rows;
+      await applyGrants(confiner as never, production, grants);
+      expect((await confiner.query(policies)).rows).toEqual(before);
+      await confineRole(confiner as never, production, grants.confine[0]!, grants.shareWith);
+      expect((await confiner.query(policies)).rows).not.toEqual(before);
     } finally {
       await confiner.end();
     }

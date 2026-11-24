@@ -11,9 +11,8 @@ import {
   PostgresEventStore,
   PostgresMemoryStore,
   PostgresSessionDirectory,
-  confineRole,
+  applyGrants,
   migrateConfigs,
-  shareSchema,
 } from "@formica/storage-postgres";
 import type { Pool } from "pg";
 import type { LspServerConfig } from "./extensions/lsp.ts";
@@ -138,8 +137,7 @@ export async function startFormica(options: FormicaOptions): Promise<Formica> {
   const client = await options.pool.connect();
   try {
     if (options.migrate !== false) await migrate(client, options.schema);
-    if (options.shareWith !== undefined && options.shareWith.length > 0) await shareSchema(client, options.schema, options.shareWith);
-    for (const confined of options.confine ?? []) await confineRole(client, options.schema, confined, options.shareWith ?? []);
+    await applyGrants(client, options.schema, { shareWith: options.shareWith ?? [], confine: options.confine ?? [] });
     if (options.configsSchema !== undefined && options.configsReaders !== undefined) await migrateConfigs(client, options.configsSchema, options.configsReaders);
   } finally {
     client.release();

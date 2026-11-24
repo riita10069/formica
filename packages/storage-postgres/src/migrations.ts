@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { PoolClient } from "pg";
 
 /**
@@ -189,6 +190,12 @@ export const MIGRATIONS: readonly { readonly version: number; readonly statement
     version: 7,
     statements: [`ALTER TABLE config_versions ADD CONSTRAINT config_versions_writable_roles CHECK (role IN ('planner', 'builder'))`],
   },
+  {
+    // 権限と行の決まりを入れ終えた形の記録。Pod が起動するたびに policy を作り直すと、表に ACCESS EXCLUSIVE の lock を取り、
+    // 動いている session の書き込みを止めるので、形が変わったときだけ入れ直す。
+    version: 8,
+    statements: [`CREATE TABLE grants_applied (fingerprint text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT clock_timestamp())`],
+  },
 ];
 
 /** 何台の Pod が同時に起動しても migration が一度だけ流れるよう、transaction の advisory lock で順に並べる。 */
@@ -346,69 +353,102 @@ export async function migrateConfigs(client: PoolClient, schema: string, readers
  * CI が通った記録を書いたりできる。その役割の session の記録と、依頼した task への決まった鍵の返事だけを許す。
  * 表の持ち主の formica_app は縛られない。表の行の単位の決まりを有効にするので、Outer の改善役の利用者にもすべてを許す。
  */
-export async function confineRole(
-  client: PoolClient,
-  schema: string,
-  confined: { readonly user: string; readonly role: string; readonly replies: { readonly to: string; readonly keyPrefix: string } },
-  others: readonly string[] = [],
-): Promise<void> {
+export async function confineRole(client: PoolClient, schema: string, confined: Confined, others: readonly string[] = []): Promise<void> {
+  await client.query("BEGIN");
+  try {
+    await client.query("SELECT pg_advisory_xact_lock(hashtextextended('formica-migrations:' || $1, 0))", [schema]);
+    await confineInTransaction(client, schema, confined, others);
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  }
+}
+
+export type Confined = { readonly user: string; readonly role: string; readonly replies: { readonly to: string; readonly keyPrefix: string } };
+
+async function confineInTransaction(client: PoolClient, schema: string, confined: Confined, others: readonly string[]): Promise<void> {
   const name = quoteIdent(schema);
   const who = quoteIdent(confined.user);
   const role = confined.role.replace(/'/g, "''");
   const mine = (column: string) => `EXISTS (SELECT 1 FROM ${name}.sessions s WHERE s.session_id = ${column} AND s.role = '${role}')`;
   const known = await client.query("SELECT 1 FROM pg_roles WHERE rolname = $1", [confined.user]);
   if ((known.rowCount ?? 0) === 0) return;
+  await client.query(`GRANT USAGE ON SCHEMA ${name} TO ${who}`);
+  const policy = async (table: string, suffix: string, body: string) => {
+    await client.query(`DROP POLICY IF EXISTS ${quoteIdent(`${confined.user}_${suffix}`)} ON ${name}.${table}`);
+    await client.query(`CREATE POLICY ${quoteIdent(`${confined.user}_${suffix}`)} ON ${name}.${table} ${body}`);
+  };
+  const opened = async (table: string) => {
+    await client.query(`ALTER TABLE ${name}.${table} ENABLE ROW LEVEL SECURITY`);
+    for (const other of others) {
+      const known = await client.query("SELECT 1 FROM pg_roles WHERE rolname = $1", [other]);
+      if ((known.rowCount ?? 0) === 0) continue;
+      await client.query(`DROP POLICY IF EXISTS ${quoteIdent(`${other}_all`)} ON ${name}.${table}`);
+      await client.query(`CREATE POLICY ${quoteIdent(`${other}_all`)} ON ${name}.${table} TO ${quoteIdent(other)} USING (true) WITH CHECK (true)`);
+    }
+  };
+  // correlations は外の出来事を待つ task と CI が通った記録の対応で、縛る役割は使わない。行の session を自分のものにすれば
+  // 書けてしまうので、許しを与えない。
+  for (const table of SESSION_TABLES.filter((t) => t !== "correlations")) {
+    await client.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON ${name}.${table} TO ${who}`);
+    await opened(table);
+    await policy(table, "own", `TO ${who} USING (${mine(`${table}.session_id`)}) WITH CHECK (${mine(`${table}.session_id`)})`);
+  }
+  await client.query(`REVOKE ALL ON ${name}.correlations FROM ${who}`);
+  // session の行で書き換えてよいのは、眠りと閉じたかどうかの列だけ。名前や持ち主を書き換えられると、これから作られる judge の
+  // session の名前を先に名乗り、その依頼を自分で拾って止められる。
+  await client.query(`REVOKE UPDATE ON ${name}.sessions FROM ${who}`);
+  await client.query(`GRANT SELECT ON ${name}.sessions TO ${who}`);
+  await client.query(`GRANT UPDATE (active, wake_at, status) ON ${name}.sessions TO ${who}`);
+  await opened("sessions");
+  await policy("sessions", "see", `FOR SELECT TO ${who} USING (true)`);
+  await policy("sessions", "wake", `FOR UPDATE TO ${who} USING (role = '${role}') WITH CHECK (role = '${role}')`);
+  await client.query(`REVOKE UPDATE ON ${name}.mailbox FROM ${who}`);
+  await client.query(`GRANT SELECT, INSERT ON ${name}.mailbox TO ${who}`);
+  await client.query(`GRANT UPDATE (attempts, last_error, dead_at, acked_at) ON ${name}.mailbox TO ${who}`);
+  await opened("mailbox");
+  await policy("mailbox", "read", `FOR SELECT TO ${who} USING (${mine("mailbox.session_id")})`);
+  await policy("mailbox", "ack", `FOR UPDATE TO ${who} USING (${mine("mailbox.session_id")}) WITH CHECK (${mine("mailbox.session_id")})`);
+  const to = confined.replies.to.replace(/'/g, "''");
+  const prefix = confined.replies.keyPrefix.replace(/'/g, "''").replace(/[%_]/g, "\\$&");
+  // 返事を書けるのは、この役割の session を持つ task への、その session の名前の id の返事だけ。ほかの task への返事を偽ったり、
+  // ほかの役割への依頼や停止の id を先に取って握りつぶしたりできないようにする。
+  await policy(
+    "mailbox",
+    "reply",
+    `FOR INSERT TO ${who} WITH CHECK (EXISTS (SELECT 1 FROM ${name}.sessions s WHERE s.session_id = mailbox.session_id AND s.role = '${to}') AND (mailbox.message::jsonb ->> 'kind') = 'signal' AND (mailbox.message::jsonb ->> 'key') LIKE '${prefix}%' AND EXISTS (SELECT 1 FROM ${name}.sessions b WHERE b.role = '${role}' AND (b.owner ->> 'sessionId') = mailbox.session_id AND (b.owner ->> 'taskId') = (mailbox.message::jsonb ->> 'taskId') AND (mailbox.id LIKE 'reply:' || b.session_id || ':%' OR mailbox.id LIKE 'dead:request:' || b.session_id || ':%')))`,
+  );
+  // 道具の覚え書きは役割をまたいで読み書きする。ほかの表は使わせない。
+  await client.query(`GRANT SELECT, INSERT ON ${name}.memories TO ${who}`);
+  await client.query(`GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA ${name} TO ${who}`);
+}
+
+/**
+ * shareSchema と confineRole を、migrate と同じ advisory lock の下で、入れる形が前と変わったときだけ流す。形は、入れる関数の
+ * コード、migration の最後の版、頼まれた利用者と、そのうち database に在る利用者から決める。利用者が後から作られたときや、
+ * 表が足されたときにも入れ直す。
+ */
+export async function applyGrants(client: PoolClient, schema: string, grants: { readonly shareWith: readonly string[]; readonly confine: readonly Confined[] }): Promise<void> {
+  if (grants.shareWith.length === 0 && grants.confine.length === 0) return;
+  const name = quoteIdent(schema);
   await client.query("BEGIN");
   try {
-    await client.query("SELECT pg_advisory_xact_lock(hashtextextended('formica-confine:' || $1 || ':' || $2, 0))", [schema, confined.user]);
-    await client.query(`GRANT USAGE ON SCHEMA ${name} TO ${who}`);
-    const policy = async (table: string, suffix: string, body: string) => {
-      await client.query(`DROP POLICY IF EXISTS ${quoteIdent(`${confined.user}_${suffix}`)} ON ${name}.${table}`);
-      await client.query(`CREATE POLICY ${quoteIdent(`${confined.user}_${suffix}`)} ON ${name}.${table} ${body}`);
-    };
-    const opened = async (table: string) => {
-      await client.query(`ALTER TABLE ${name}.${table} ENABLE ROW LEVEL SECURITY`);
-      for (const other of others) {
-        const known = await client.query("SELECT 1 FROM pg_roles WHERE rolname = $1", [other]);
-        if ((known.rowCount ?? 0) === 0) continue;
-        await client.query(`DROP POLICY IF EXISTS ${quoteIdent(`${other}_all`)} ON ${name}.${table}`);
-        await client.query(`CREATE POLICY ${quoteIdent(`${other}_all`)} ON ${name}.${table} TO ${quoteIdent(other)} USING (true) WITH CHECK (true)`);
-      }
-    };
-    // correlations は外の出来事を待つ task と CI が通った記録の対応で、縛る役割は使わない。行の session を自分のものにすれば
-    // 書けてしまうので、許しを与えない。
-    for (const table of SESSION_TABLES.filter((t) => t !== "correlations")) {
-      await client.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON ${name}.${table} TO ${who}`);
-      await opened(table);
-      await policy(table, "own", `TO ${who} USING (${mine(`${table}.session_id`)}) WITH CHECK (${mine(`${table}.session_id`)})`);
+    await client.query("SELECT pg_advisory_xact_lock(hashtextextended('formica-migrations:' || $1, 0))", [schema]);
+    const users = [...grants.shareWith, ...grants.confine.map((c) => c.user)];
+    const known = await client.query<{ rolname: string }>("SELECT rolname FROM pg_roles WHERE rolname = ANY($1) ORDER BY rolname", [users]);
+    const fingerprint = createHash("sha256")
+      .update(JSON.stringify({ code: `${shareSchema}${confineInTransaction}`, migration: MIGRATIONS.at(-1)?.version, grants, known: known.rows.map((r) => r.rolname) }))
+      .digest("hex");
+    const table = await client.query("SELECT 1 FROM information_schema.tables WHERE table_schema = $1 AND table_name = 'grants_applied'", [schema]);
+    const recorded = (table.rowCount ?? 0) > 0;
+    if (recorded && ((await client.query(`SELECT 1 FROM ${name}.grants_applied WHERE fingerprint = $1`, [fingerprint])).rowCount ?? 0) > 0) {
+      await client.query("COMMIT");
+      return;
     }
-    await client.query(`REVOKE ALL ON ${name}.correlations FROM ${who}`);
-    // session の行で書き換えてよいのは、眠りと閉じたかどうかの列だけ。名前や持ち主を書き換えられると、これから作られる judge の
-    // session の名前を先に名乗り、その依頼を自分で拾って止められる。
-    await client.query(`REVOKE UPDATE ON ${name}.sessions FROM ${who}`);
-    await client.query(`GRANT SELECT ON ${name}.sessions TO ${who}`);
-    await client.query(`GRANT UPDATE (active, wake_at, status) ON ${name}.sessions TO ${who}`);
-    await opened("sessions");
-    await policy("sessions", "see", `FOR SELECT TO ${who} USING (true)`);
-    await policy("sessions", "wake", `FOR UPDATE TO ${who} USING (role = '${role}') WITH CHECK (role = '${role}')`);
-    await client.query(`REVOKE UPDATE ON ${name}.mailbox FROM ${who}`);
-    await client.query(`GRANT SELECT, INSERT ON ${name}.mailbox TO ${who}`);
-    await client.query(`GRANT UPDATE (attempts, last_error, dead_at, acked_at) ON ${name}.mailbox TO ${who}`);
-    await opened("mailbox");
-    await policy("mailbox", "read", `FOR SELECT TO ${who} USING (${mine("mailbox.session_id")})`);
-    await policy("mailbox", "ack", `FOR UPDATE TO ${who} USING (${mine("mailbox.session_id")}) WITH CHECK (${mine("mailbox.session_id")})`);
-    const to = confined.replies.to.replace(/'/g, "''");
-    const prefix = confined.replies.keyPrefix.replace(/'/g, "''").replace(/[%_]/g, "\\$&");
-    // 返事を書けるのは、この役割の session を持つ task への、その session の名前の id の返事だけ。ほかの task への返事を偽ったり、
-    // ほかの役割への依頼や停止の id を先に取って握りつぶしたりできないようにする。
-    await policy(
-      "mailbox",
-      "reply",
-      `FOR INSERT TO ${who} WITH CHECK (EXISTS (SELECT 1 FROM ${name}.sessions s WHERE s.session_id = mailbox.session_id AND s.role = '${to}') AND (mailbox.message::jsonb ->> 'kind') = 'signal' AND (mailbox.message::jsonb ->> 'key') LIKE '${prefix}%' AND EXISTS (SELECT 1 FROM ${name}.sessions b WHERE b.role = '${role}' AND (b.owner ->> 'sessionId') = mailbox.session_id AND (b.owner ->> 'taskId') = (mailbox.message::jsonb ->> 'taskId') AND (mailbox.id LIKE 'reply:' || b.session_id || ':%' OR mailbox.id LIKE 'dead:request:' || b.session_id || ':%')))`,
-    );
-    // 道具の覚え書きは役割をまたいで読み書きする。ほかの表は使わせない。
-    await client.query(`GRANT SELECT, INSERT ON ${name}.memories TO ${who}`);
-    await client.query(`GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA ${name} TO ${who}`);
+    if (grants.shareWith.length > 0) await shareSchema(client, schema, grants.shareWith);
+    for (const confined of grants.confine) await confineInTransaction(client, schema, confined, grants.shareWith);
+    if (recorded) await client.query(`INSERT INTO ${name}.grants_applied (fingerprint) VALUES ($1) ON CONFLICT DO NOTHING`, [fingerprint]);
     await client.query("COMMIT");
   } catch (error) {
     await client.query("ROLLBACK");
