@@ -346,6 +346,14 @@ run "only_bedrock_writes_and_only_the_scorer_reads_what_candidates_spent" {
     ]))
     error_message = "the evaluation jobs may read only the Meta candidate's bundles, never production builders' work"
   }
+  assert {
+    condition = alltrue(flatten([
+      for role in ["triage", "judge"] : [
+        for st in jsondecode(aws_iam_role_policy.pod[role].policy).Statement : !contains(flatten([st.Action]), "s3:PutObject") || alltrue([for r in flatten([st.Resource]) : !startswith(r, aws_s3_bucket.this["objects"].arn)])
+      ]
+    ]))
+    error_message = "triage and the judge only read the objects bucket"
+  }
 }
 
 run "only_humans_and_the_apply_role_push_images" {

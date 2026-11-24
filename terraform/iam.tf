@@ -83,15 +83,16 @@ locals {
   pod_roles = {
     triage = {
       service_account = "formica-triage"
-      statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw,
+      statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_read,
       { Effect = "Allow", Action = ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:ChangeMessageVisibility"], Resource = aws_sqs_queue.inbox.arn }]
     }
     pm      = { service_account = "formica-pm", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw] }
     qa      = { service_account = "formica-qa", statements = [local.bedrock, local.kms_use, local.read_fixed, local.append_holdout, local.list_holdout] }
     planner = { service_account = "formica-planner", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw] }
     # builder の process では Meta が自動で merge できるコードが動く。objects は読めるが、書けるのは自分の作業ツリーの bundle だけ。
-    builder   = { service_account = "formica-builder", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_read, local.builder_bundles] }
-    judge     = { service_account = "formica-judge", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw, local.read_holdout] }
+    builder = { service_account = "formica-builder", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_read, local.builder_bundles] }
+    # triage と judge は objects を読むだけで書かない。書けると、採点する Job が読む候補の bundle や plan を書き換えられる。
+    judge     = { service_account = "formica-judge", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_read, local.read_holdout] }
     publisher = { service_account = "formica-publisher", statements = [local.kms_use, local.read_fixed, local.objects_rw] }
     outer     = { service_account = "formica-outer", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw] }
     meta      = { service_account = "formica-meta", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw] }
