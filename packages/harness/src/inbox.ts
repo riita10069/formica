@@ -1,4 +1,4 @@
-import type { Bus, CorrelationStore, EventStore, FormicaEvent, ObjectStore, ReactionStore, SessionDirectory } from "@formica/core";
+import type { Bus, CorrelationStore, FixedLayerRules, EventStore, FormicaEvent, ObjectStore, ReactionStore, SessionDirectory } from "@formica/core";
 import { textOf } from "@formica/core";
 import { viewForAgent, type TrustPolicy } from "@formica/policy";
 import { CiFinished } from "./signals.ts";
@@ -30,6 +30,9 @@ export interface InboxOptions {
   readonly correlations: CorrelationStore;
   readonly policy: () => TrustPolicy;
   readonly triageSessionId: string;
+  /** KPI の alarm の知らせを受ける PM の session と、固定層の KPI。 */
+  readonly pmSessionId?: string;
+  readonly kpis?: () => FixedLayerRules["kpi"];
   readonly log?: (message: string, fields?: Record<string, unknown>) => void;
 }
 
@@ -88,6 +91,18 @@ export class Inbox {
           entry: { kind: "formica.pr-closed", data: { repo, pullRequest, taskId: owner.taskId } },
         });
       }
+    }
+    const kpi = event.source === "cloudwatch" && event.refs.alarm !== undefined ? this.#options.kpis?.().find((k) => k.alarm === event.refs.alarm) : undefined;
+    if (kpi !== undefined && this.#options.pmSessionId !== undefined) {
+      // KPI の変化は障害ではないので triage に回さず、PM を起こして計画を見直させる。渡すのは alarm の状態だけで、文章は渡さない。
+      const state = event.type.slice("cloudwatch.alarm.".length);
+      await directory.send(`kpi:${event.id}`, this.#options.pmSessionId, {
+        kind: "submit",
+        requestId: `kpi:${event.id}`,
+        content: `The KPI ${kpi.name} (target ${kpi.target} ${kpi.unit}) changed: its alarm ${String(event.refs.alarm)} is now ${state}. Review the plan and the backlog against the vision and the KPIs.`,
+        entry: { kind: "formica.kpi-changed", data: { kpi: kpi.name, alarm: String(event.refs.alarm), state } },
+      });
+      return;
     }
     const body = event.bodyRef === undefined ? undefined : textOf(await this.#options.objects.get(event.bodyRef));
     const view = viewForAgent(this.#options.policy(), event, body);

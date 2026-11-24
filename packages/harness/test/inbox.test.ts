@@ -51,4 +51,20 @@ describe("Inbox", () => {
     expect(f.sent.find((s) => s.sessionId === "pm")?.message).toMatchObject({ kind: "submit", entry: { kind: "formica.pr-closed", data: { taskId: 12 } } });
     expect(f.reactions.map((e) => e.id)).toEqual(["closed"]);
   });
+
+  it("wakes the PM when a KPI alarm changes and keeps it away from triage", async () => {
+    const files = await loadPolicyFiles();
+    const policy = TrustPolicy.load({ policies: files.examplePolicies, schema: files.schema, rules: exampleRules, tools: TOOL_CATALOG });
+    const bus = new MemoryBus();
+    const f = fakes();
+    const inbox = new Inbox({ bus, objects: new MemoryObjectStore(), directory: f.directory, ...f.stores, policy: () => policy, triageSessionId: "triage", pmSessionId: "pm", kpis: () => exampleRules.kpi });
+    const base = { source: "cloudwatch" as const, occurredAt: "2026-11-24T00:00:00Z", actor: { kind: "system" as const, name: "cloudwatch" as const } };
+    await bus.publish({ ...base, id: "kpi", type: "cloudwatch.alarm.alarm", refs: { alarm: "shop-weekly-active-users-below-target", incident: "alarm:shop-weekly-active-users-below-target" } });
+    await bus.publish({ ...base, id: "5xx", type: "cloudwatch.alarm.alarm", refs: { alarm: "api-5xx", incident: "alarm:api-5xx" } });
+    expect(await inbox.pump()).toBe(2);
+    expect(f.sent.filter((s) => s.sessionId === "pm").map((s) => s.message)).toEqual([
+      expect.objectContaining({ kind: "submit", requestId: "kpi:kpi", entry: { kind: "formica.kpi-changed", data: { kpi: "weekly_active_users", alarm: "shop-weekly-active-users-below-target", state: "alarm" } } }),
+    ]);
+    expect(f.sent.filter((s) => s.sessionId === "triage").map((s) => (s.message as { requestId: string }).requestId)).toEqual(["5xx"]);
+  });
 });
