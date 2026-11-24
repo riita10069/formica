@@ -4,7 +4,7 @@ import type { AnyTask, Harness, SignalToken, Task, Tx } from "@earendil-works/pi
 import type { PendingMessage } from "@formica/core";
 import { MailboxDoc } from "./docs.ts";
 import type { RemoteReplyInput, SessionServices } from "./remote.ts";
-import { SIGNALS } from "./signals.ts";
+import { RemoteSettled, SIGNALS } from "./signals.ts";
 
 /** 処理済みとして覚えておく指示の数。ack の前に落ちたときだけ要るので、古いものから忘れる。 */
 const REMEMBERED = 500;
@@ -88,7 +88,11 @@ export async function deliverMailbox(
         }
         case "signal": {
           const token = SIGNALS[message.signal as keyof typeof SIGNALS] as SignalToken<JsonValue> | undefined;
-          if (token === undefined) throw new Error(`Unknown signal ${message.signal}`);
+          if (token === undefined) {
+            // 知らない signal は何度試しても届かない。待つ側の task に届くことも無いので、記録して捨てる。
+            handlers.report(new Error(`Unknown signal ${message.signal}`), item);
+            break;
+          }
           // delivered、duplicate、closed、not_found はどれも送り手への最終の答えなので、どれでも ack する。
           await harness.signal(message.taskId as never, token, message.key, message.value, context);
           break;
@@ -106,8 +110,21 @@ export async function deliverMailbox(
       // 処理できなかった指示は残し、次の巡回でもう一度試す。後ろの指示が先に入らないよう、ここで止める。
       // 決まった回数を超えたら dead letter に移し、後ろの指示を塞がない。止める知らせだけは捨てると止まらない session が
       // 残り続けるので、回数を数えず、届くまで試し続ける。
-      if (message.kind === "abort") break;
-      if (await services.directory.fail(item.id, String(error))) continue;
+      // signal も、捨てると待っている task が二度と起きず、予算の確かめも走らないまま WIP の枠を占め続けるので、届くまで試す。
+      if (message.kind === "abort" || message.kind === "signal") break;
+      if (await services.directory.fail(item.id, String(error))) {
+        // 依頼を dead letter に移したら、依頼した task に答えられなかったと返す。返さないと、依頼した task は返事を待ち続ける。
+        if (message.kind === "submit" && message.replyTo !== undefined) {
+          await services.directory.send(`dead:${item.id}`, message.replyTo.sessionId, {
+            kind: "signal",
+            taskId: message.replyTo.taskId,
+            signal: RemoteSettled.name,
+            key: message.replyTo.key,
+            value: { status: "unanswered", reason: `The request could not be delivered: ${String(error).slice(0, 500)}` },
+          });
+        }
+        continue;
+      }
       break;
     }
   }

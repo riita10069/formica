@@ -68,4 +68,28 @@ describe("deliverMailbox", () => {
     expect(await deliverMailbox(harness, services, createRemoteReplyTask(services), handlers, context)).toEqual({ delivered: 1, aborted: true });
     await harness.close(context);
   });
+
+  it("tells the asking task when its request is given up, and never gives up a signal", async () => {
+    const directory = new PostgresSessionDirectory(pool, schema);
+    const sessionId = `planner-${randomUUID()}`;
+    const asker = `pm-${randomUUID()}`;
+    await directory.create({ sessionId, role: "planner" });
+    await directory.create({ sessionId: asker, role: "pm" });
+    await directory.send(`ask-${sessionId}`, sessionId, { kind: "submit", requestId: "ask:1", content: "plan it", replyTo: { sessionId: asker, taskId: 4, key: "plan" } });
+    await directory.send(`sig-${sessionId}`, sessionId, { kind: "signal", taskId: 9, signal: "formica.remote-settled", key: "k", value: { status: "done" } });
+    const harness = await Harness.open(new MemoryStorage(), { models: createModels(), registry: createRegistry() }, context);
+    const services = { sessionId, directory };
+    const broken = {
+      conversationFor: () => Promise.reject(new Error("the conversation is gone")),
+      abort: () => Promise.resolve(),
+      report: () => undefined,
+    };
+    const brokenHarness = Object.assign(Object.create(harness) as Harness, { signal: () => Promise.reject(new Error("the store is down")) });
+    for (let i = 0; i < 10; i++) await deliverMailbox(brokenHarness, services, createRemoteReplyTask(services), broken, context);
+    // 依頼は諦めて dead letter に移し、依頼した task に答えられなかったと返す。signal は諦めずに残す。
+    expect((await directory.pending(sessionId, 10)).map((p) => p.id)).toEqual([`sig-${sessionId}`]);
+    const [reply] = await directory.pending(asker, 10);
+    expect(reply?.message).toMatchObject({ kind: "signal", taskId: 4, key: "plan", value: { status: "unanswered" } });
+    await harness.close(context);
+  });
 });
