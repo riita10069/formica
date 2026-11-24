@@ -12,4 +12,13 @@ export default tseslint.config(
       "@typescript-eslint/no-unused-vars": ["error", { argsIgnorePattern: "^_", varsIgnorePattern: "^_" }],
     },
   },
+  // テストのために sandbox の中で動かす素の JavaScript。型の情報が無いので、型を使う規則は外す。
+  {
+    files: ["**/fixtures/**/*.mjs"],
+    ...tseslint.configs.disableTypeChecked,
+    languageOptions: {
+      parserOptions: { projectService: false, project: false },
+      globals: { process: "readonly", Buffer: "readonly", console: "readonly" },
+    },
+  },
 );
