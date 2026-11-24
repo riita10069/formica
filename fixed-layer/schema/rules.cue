@@ -37,6 +37,8 @@ package formica
 	// alarm は KPI の metric を見る CloudWatch の alarm の名前。状態が変わると PM が起きて計画を見直す。
 	kpi: [...{name: string & !="", target: number, unit: string, alarm?: string & !=""}]
 	judge: threshold: number & >0 & <=1
+	// CI の結果として数える GitHub App の slug。ほかの App の check suite は、PR を merge へ進めない。
+	ci: apps: [string & !="", ...string & !=""]
 	schedule: {
 		pmMorningHourUtc: int & >=0 & <=23
 		progressWeekday:  int & >=0 & <=6

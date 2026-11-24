@@ -38,6 +38,8 @@ export interface EventRefs {
   readonly sentryIssue?: string;
   readonly alarm?: string;
   readonly mailbox?: string;
+  /** check suite を出した GitHub App の slug。 */
+  readonly ciApp?: string;
   /** 同じ障害を指すイベントに共通するキー。Sentry の fingerprint や alarm の名前から作る。 */
   readonly incident?: string;
 }

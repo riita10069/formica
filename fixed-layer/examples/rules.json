@@ -46,6 +46,11 @@
     "judge": {
         "threshold": 0.9
     },
+    "ci": {
+        "apps": [
+            "github-actions"
+        ]
+    },
     "schedule": {
         "pmMorningHourUtc": 0,
         "progressWeekday": 5,

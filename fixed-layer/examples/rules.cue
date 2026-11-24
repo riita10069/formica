@@ -17,6 +17,7 @@ rules: {
 	wip: maxRunningTasks: 2
 	kpi: [{name: "weekly_active_users", target: 1000, unit: "users", alarm: "shop-weekly-active-users-below-target"}]
 	judge: threshold: 0.9
+	ci: apps: ["github-actions"]
 	schedule: {pmMorningHourUtc: 0, progressWeekday: 5, outerHourUtc: 18, metaWeekday: 6}
 	stop: {}
 	candidateKinds: {

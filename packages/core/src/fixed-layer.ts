@@ -22,6 +22,8 @@ export interface FixedLayerRules {
   /** alarm は KPI の metric を見る CloudWatch の alarm。状態が変わると PM が起きる。 */
   readonly kpi: readonly { readonly name: string; readonly target: number; readonly unit: string; readonly alarm?: string }[];
   readonly judge: { readonly threshold: number };
+  /** CI の結果として数える GitHub App の slug。 */
+  readonly ci: { readonly apps: readonly string[] };
   readonly schedule: {
     /** PM が毎朝の計画を立てる時刻。UTC の時。 */
     readonly pmMorningHourUtc: number;
@@ -46,7 +48,7 @@ export const isStopped = (rules: FixedLayerRules, loop: Loop): boolean => rules.
 /** 固定層の JSON を読む。schema は CUE で検証済みだが、harness も最低限の形を確かめてから使う。 */
 export function parseFixedLayerRules(text: string): FixedLayerRules {
   const value = JSON.parse(text) as Partial<FixedLayerRules>;
-  const required = ["version", "allowlist", "budgets", "wip", "kpi", "judge", "schedule", "stop", "candidateKinds"] as const;
+  const required = ["version", "allowlist", "budgets", "wip", "kpi", "judge", "ci", "schedule", "stop", "candidateKinds"] as const;
   for (const key of required) {
     if (value[key] === undefined) throw new Error(`fixed layer rules lack ${key}`);
   }
