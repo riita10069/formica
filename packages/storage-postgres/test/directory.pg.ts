@@ -1,0 +1,63 @@
+import { randomUUID } from "node:crypto";
+import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
+import { createPool, LeaseManager, migrate, PostgresSessionDirectory } from "../src/index.ts";
+
+const pool = createPool({ connectionString: inject("pgUrl") });
+const schema = "formica_directory_test";
+const directory = new PostgresSessionDirectory(pool, schema);
+const leases = new LeaseManager({ pool, schema, ttlMs: 60_000 });
+
+beforeAll(async () => {
+  const client = await pool.connect();
+  try {
+    await migrate(client, schema);
+  } finally {
+    client.release();
+  }
+});
+afterAll(() => pool.end());
+
+describe("PostgresSessionDirectory", () => {
+  it("creates a session once and finds it by its owner task", async () => {
+    const owner = { sessionId: randomUUID(), taskId: 42 };
+    const sessionId = randomUUID();
+    await directory.create({ sessionId, role: "builder", owner });
+    await directory.create({ sessionId, role: "builder", owner });
+    expect(await directory.ownedBy(owner)).toEqual([{ sessionId, role: "builder", owner, status: "open" }]);
+  });
+
+  it("delivers a message once even when it is sent twice, until it is acked", async () => {
+    const sessionId = randomUUID();
+    await directory.create({ sessionId, role: "planner" });
+    const message = { kind: "submit" as const, requestId: "plan-1", content: "plan this" };
+    await directory.send("m1", sessionId, message);
+    await directory.send("m1", sessionId, message);
+    const pending = await directory.pending(sessionId, 10);
+    expect(pending).toEqual([{ id: "m1", sessionId, message }]);
+    await directory.ack("m1");
+    expect(await directory.pending(sessionId, 10)).toEqual([]);
+  });
+
+  it("offers a session to its role only while its lease is free and it has something to do", async () => {
+    const sessionId = randomUUID();
+    await directory.create({ sessionId, role: "judge" });
+    expect(await directory.claimable("judge", 100, [])).toContain(sessionId);
+    expect(await directory.claimable("builder", 100, [])).not.toContain(sessionId);
+
+    const lease = (await leases.acquire(sessionId, "pod-a"))!;
+    expect(await directory.claimable("judge", 100, [])).not.toContain(sessionId);
+    await leases.release(lease);
+
+    // 眠った session は、期限が来るか mailbox に指示が届くまで、どの Pod にも開かれない。
+    await directory.setWake(sessionId, { active: false, at: Date.now() + 3_600_000 });
+    expect(await directory.claimable("judge", 100, [])).not.toContain(sessionId);
+    await directory.send(`wake-${sessionId}`, sessionId, { kind: "abort", reason: "test" });
+    expect(await directory.claimable("judge", 100, [])).toContain(sessionId);
+    await directory.ack(`wake-${sessionId}`);
+    await directory.setWake(sessionId, { active: false, at: Date.now() - 1 });
+    expect(await directory.claimable("judge", 100, [])).toContain(sessionId);
+
+    await directory.close(sessionId);
+    expect(await directory.claimable("judge", 100, [])).not.toContain(sessionId);
+  });
+});
