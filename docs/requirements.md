@@ -20,7 +20,7 @@ docs の文書に書いた要件を一行に一つずつ書き出し、実装し
 | A10 | 本物の toolchain が要ったときだけ SandboxWarmPool から SandboxClaim で取る | packages/sandbox/src/agent-sandbox-provider.ts、packages/harness/src/sandbox-env.ts の ProvisionExtension | packages/sandbox/test/agent-sandbox.test.ts | 済 |
 | A11 | sandbox の Pod には認証情報を何も渡さず、sandbox の ServiceAccount に Pod Identity を関連付けない | deploy/sandbox/template.yaml、terraform/iam.tf | tools/manifests/manifests.test.ts、terraform/tests/security.tftest.hcl の the_sandbox_gets_no_aws_identity | 済 |
 | A12 | sandbox が落ちても、そのツール呼び出しがエラーになるだけで harness は続け、次の呼び出しで新しい sandbox を取る | packages/sandbox/src/router.ts | packages/sandbox/test/router.test.ts | 済 |
-| A13 | 途中で切れたツール呼び出しは、再実行しても安全なものだけがやり直される | packages/storage-postgres/src/storage.ts | packages/storage-postgres/test/storage.conformance.ts | 済 |
+| A13 | 途中で切れたツール呼び出しは、再実行しても安全なものだけがやり直される | packages/storage-postgres/src/storage.ts、packages/harness/src/extensions/coding.ts の replay | packages/harness/test/replay.pg.ts、packages/storage-postgres/test/storage.conformance.ts | 済 |
 | A14 | 会話ごとに軽い sandbox と重い sandbox を env 関数で振り分ける | packages/harness/src/sandbox-env.ts、packages/sandbox/src/router.ts | packages/sandbox/test/router.test.ts、packages/harness/test/sandbox-env.test.ts | 済 |
 | A15 | 使われていない重い sandbox は pause して計算資源を手放し、作業領域の EBS だけを残す | packages/sandbox/src/router.ts、packages/sandbox/src/agent-sandbox-provider.ts、deploy/sandbox/template.yaml | packages/sandbox/test/router.test.ts、packages/sandbox/test/agent-sandbox.test.ts | 済 |
 | A16 | 作業ツリーは git bundle にして S3 に置き、SHA を document に記録して、新しい sandbox で戻せる | packages/sandbox/src/worktree.ts、packages/harness/src/extensions/ralph.ts | packages/sandbox/test/router.test.ts、packages/harness/test/ralph.test.ts | 済 |
