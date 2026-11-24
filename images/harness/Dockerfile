@@ -24,6 +24,8 @@ RUN apt-get update \
   && chmod 0755 /usr/local/bin/opa \
   && apt-get purge -y curl && apt-get autoremove -y && rm -rf /var/lib/apt/lists/*
 COPY --from=build /app /app
+# Aurora の証明書を確かめる RDS の CA の束。接続の URL に sslmode=verify-full&sslrootcert=/etc/formica/rds-ca.pem を書く。
+COPY deploy/database/rds-ca.pem /etc/formica/rds-ca.pem
 WORKDIR /app
 # root では動かさない。書き込めるのは Pod の一時ディレクトリだけにする。
 USER 10001:10001

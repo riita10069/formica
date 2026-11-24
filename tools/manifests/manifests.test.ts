@@ -83,6 +83,12 @@ describe("the deploy manifests", () => {
     }
   });
 
+  it("let the database job trust Aurora only after checking its certificate and name", () => {
+    const job = JSON.stringify(find("Job", "formica-database-roles", "formica-database"));
+    expect(job).toContain("sslmode=verify-full sslrootcert=/etc/formica-database-ca/rds-ca.pem");
+    expect(readFileSync(join(deploy, "database/rds-ca.pem"), "utf8")).toMatch(/BEGIN CERTIFICATE/);
+  });
+
   it("pin the image of the sandbox's only way out by digest, on an LTS base", () => {
     const proxy = JSON.stringify(find("Deployment", "formica-registry-proxy"));
     expect(proxy).toMatch(/"image":"ubuntu\/squid:[\d.]+-24\.04_\w+@sha256:[0-9a-f]{64}"/);

@@ -1,4 +1,5 @@
 # formica の秘密の入れ物。値は Terraform に書かず、人間が Secrets Manager に入れる。state にも値は残らない。
+# PostgreSQL の接続 URL には ?sslmode=verify-full&sslrootcert=/etc/formica/rds-ca.pem を付ける。harness は付いていない URL では起動しない。
 locals {
   secrets = {
     database            = "PostgreSQL の formica_app の接続 URL。property url に置く。本番の役割が使う。"
