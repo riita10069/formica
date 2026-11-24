@@ -143,3 +143,16 @@ export function applyBacklogEntry(items: BacklogItem[], entry: { readonly kind: 
     }
   }
 }
+
+/** PM の道具が項目の状態を変えてよいか。変えてよければ undefined、だめなら理由を返す。 */
+export function statusChangeRefusal(item: BacklogItem, status: BacklogStatus): string | undefined {
+  if (item.status === status) return undefined;
+  if (item.status === "running") return "A running item changes when its task ends.";
+  // 閉じた PR の Issue は、harness が良くなった知らせでだけ待ちから出る。同じ harness で作り直させない。
+  if (item.status === "waiting-harness") return "The item waits for a harness improvement; only that news brings it back.";
+  if (item.status === "done") return "The item is done.";
+  // 止まった項目は捨てるか、backlog_add で分け直す。同じ項目をそのまま流し直さない。
+  if (item.status === "failed" || item.status === "dropped") return status === "dropped" ? undefined : `A ${item.status} item can only be dropped; add new items to re-split it.`;
+  if (status === "waiting-harness") return "Only a closed pull request puts an item in waiting-harness.";
+  return undefined;
+}

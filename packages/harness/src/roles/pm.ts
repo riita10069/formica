@@ -5,7 +5,7 @@ import { CANDIDATE_KINDS, isStopped, parseRigManifest, textOf, type RigManifest 
 import { createContextExtension } from "../extensions/context.ts";
 import { sendRemote } from "../remote.ts";
 import type { RoleRuntime } from "../worker.ts";
-import { BacklogDoc, dispatchRefusal, leaksScenarios, renderSpec, summarizeSignals, applyBacklogEntry, type BacklogItem } from "./backlog.ts";
+import { BacklogDoc, dispatchRefusal, leaksScenarios, renderSpec, summarizeSignals, applyBacklogEntry, statusChangeRefusal, type BacklogItem } from "./backlog.ts";
 import { asSession, openRole, type RoleDeps } from "./common.ts";
 import { createInnerLoopTask } from "./inner-loop.ts";
 import { nextHour, nextWeekday } from "./schedule.ts";
@@ -114,7 +114,7 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
         description: "Change an item's status, order dependencies, or drop or re-split a stalled item.",
         parameters: obj({
           key: str(),
-          status: opt(oneOf(["new", "spec", "dropped", "waiting-harness"] as const)),
+          status: opt(oneOf(["new", "spec", "dropped"] as const)),
           dependsOn: opt(arr(str())),
           note: opt(str()),
         }),
@@ -122,7 +122,8 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
           const result = await update(api, ctx, (items) => {
             const item = items.find((i) => i.key === args.key);
             if (item === undefined) return `No item ${args.key}.`;
-            if (item.status === "running" && args.status !== undefined) return "A running item changes when its task ends.";
+            const refusal = args.status === undefined ? undefined : statusChangeRefusal(item, args.status);
+            if (refusal !== undefined) return refusal;
             if (args.status !== undefined) item.status = args.status;
             if (args.dependsOn !== undefined) item.dependsOn = [...args.dependsOn];
             if (args.note !== undefined) item.note = args.note;

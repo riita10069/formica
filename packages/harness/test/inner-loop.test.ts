@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { exampleRules } from "../../core/test/rules.ts";
-import { applyBacklogEntry, type BacklogItem } from "../src/roles/backlog.ts";
+import { applyBacklogEntry, statusChangeRefusal, type BacklogItem } from "../src/roles/backlog.ts";
 import { HARNESS_SETTINGS } from "../src/roles/common.ts";
 import { afterBuild, MAX_CONSECUTIVE_FAILURES, overBudget } from "../src/roles/inner-loop.ts";
 import { tail } from "../src/checks.ts";
@@ -46,6 +46,15 @@ describe("the backlog after a pull request is closed", () => {
     applyBacklogEntry(items, { kind: "formica.harness-improved" });
     expect(items[0]).toMatchObject({ status: "new" });
     expect(items[0]!.specKey).toBeUndefined();
+  });
+
+  it("does not let the PM's tools bring a waiting, done or failed item back", () => {
+    for (const status of ["waiting-harness", "done", "failed"] as const) {
+      expect(statusChangeRefusal({ ...item(), status }, "new"), status).toBeDefined();
+    }
+    expect(statusChangeRefusal({ ...item(), status: "failed" }, "dropped")).toBeUndefined();
+    expect(statusChangeRefusal({ ...item(), status: "new" }, "spec")).toBeUndefined();
+    expect(statusChangeRefusal({ ...item(), status: "new" }, "waiting-harness")).toBeDefined();
   });
 
   it("leaves other items alone", () => {
