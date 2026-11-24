@@ -36,7 +36,10 @@ export class MockOutlook {
         if (!authorized(request.headers, this.#options.token)) return { status: 401, body: { error: { code: "InvalidAuthenticationToken" } } };
         const after = Number(request.query.get("$deltatoken") ?? "0");
         const value = this.#mail.slice(after);
-        return { status: 200, body: { value, "@odata.deltaLink": `${this.#base}/v1.0/me/mailFolders/inbox/messages/delta?$deltatoken=${this.#mail.length}` } };
+        // 0.0.0.0 で待ち受ける cluster の中の mock は、待ち受けた住所では届かない。呼び手が使った Host でリンクを返す。
+        const asked = request.headers.host;
+        const base = asked !== undefined && /^[A-Za-z0-9.-]+(:[0-9]{1,5})?$/.test(asked) ? `http://${asked}` : this.#base;
+        return { status: 200, body: { value, "@odata.deltaLink": `${base}/v1.0/me/mailFolders/inbox/messages/delta?$deltatoken=${this.#mail.length}` } };
       })
       .on("POST", "/_mock/messages", (request) => {
         if (!authorized(request.headers, this.#options.adminToken)) return unauthorized;

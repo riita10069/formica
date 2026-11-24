@@ -172,11 +172,13 @@ describe("mock-sentry and mock-outlook", () => {
     expect((await events(1))[0]).toMatchObject({ source: "sentry", refs: { incident: "sentry:77" } });
 
     const outlook = new MockOutlook({ token: "graph", adminToken: "admin" });
-    const server = await outlook.listen(0);
+    // cluster の中と同じく全ての住所で待ち受けても、deltaLink は呼び手が使った住所を指す。
+    const server = await outlook.listen(0, "0.0.0.0");
     try {
       outlook.deliver({ subject: "invoice", body: "see attached", from: "vendor@example.com" });
       const poller = new OutlookDeltaPoller({ baseUrl: `http://127.0.0.1:${port(server)}`, token: () => Promise.resolve("graph") });
       expect((await poller.poll()).map((m) => m.body)).toEqual(["invoice\nsee attached"]);
+      expect(poller.deltaLink).toMatch(new RegExp(`^http://127\\.0\\.0\\.1:${port(server)}/`));
       expect(await poller.poll()).toEqual([]);
     } finally {
       await outlook.close();
