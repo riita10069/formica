@@ -1,0 +1,10 @@
+{
+  "name": "shop",
+  "pool": "node",
+  "setup": [],
+  "checks": [{ "name": "test", "command": "node test.js" }],
+  "probes": [
+    { "name": "search", "kind": "exec", "command": "node cli.js search {0}" },
+    { "name": "list", "kind": "exec", "command": "node cli.js list" }
+  ]
+}
