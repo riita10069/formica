@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { dispatchRefusal, leaksScenarios, renderSpec, summarizeSignals, type BacklogItem } from "../src/roles/backlog.ts";
-import { candidateKey } from "../src/roles/triage.ts";
+import { buildCandidate, candidateKey } from "../src/roles/triage.ts";
 import { nextHour, nextWeekday } from "../src/roles/schedule.ts";
 
 const item = (key: string, extra: Partial<BacklogItem> = {}): BacklogItem => ({
@@ -58,6 +58,8 @@ describe("candidate keys", () => {
     const base = { source: "sentry" as const, type: "sentry.issue.created", occurredAt: "", actor: { kind: "system" as const, name: "sentry" as const } };
     expect(candidateKey([{ ...base, id: "1", refs: { incident: "sentry:9" } }, { ...base, id: "2", refs: {} }], "ignored")).toBe("sentry:9");
     expect(candidateKey([{ ...base, id: "3", refs: { repo: "acme/shop", issue: 4 } }], undefined)).toBe("acme/shop#4");
+    // Issue の参照があれば、モデルの決めた鍵は使わない。採点する側も同じ鍵で数える。
+    expect(candidateKey([{ ...base, id: "4", refs: { repo: "acme/shop", issue: 4 } }], "search-feature")).toBe("acme/shop#4");
   });
 });
 
@@ -92,5 +94,15 @@ describe("summarizeSignals", () => {
     ]);
     expect(summary.split("\n")).toEqual(["2\tsentry sentry.issue.created sentry:42", "1\tcloudwatch cloudwatch.alarm.alarm alarm:api-5xx", "1\tgithub github.pull_request.reverted acme/shop#7"]);
     expect(summarizeSignals([])).toContain("No Sentry errors");
+  });
+});
+
+describe("buildCandidate", () => {
+  it("takes the key and the references only from events whose senders may create the candidate", () => {
+    const at = "2026-11-24T00:00:00Z";
+    const sentry = { id: "s", source: "sentry" as const, type: "sentry.issue.created", occurredAt: at, actor: { kind: "system" as const, name: "sentry" as const }, refs: { incident: "sentry:9" } };
+    const candidate = buildCandidate([sentry], { kind: "fix", title: "t", summary: "s" });
+    expect(candidate).toEqual({ key: "sentry:9", kind: "fix", title: "t", summary: "s", sourceEvents: [{ id: "s", source: "sentry" }] });
+    expect(candidate.issue).toBeUndefined();
   });
 });

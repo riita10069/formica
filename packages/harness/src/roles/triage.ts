@@ -13,12 +13,36 @@ const text = (value: string) => [{ type: "text" as const, text: value }];
 export function candidateKey(events: readonly FormicaEvent[], proposed: string | undefined): string {
   const incident = events.find((e) => e.refs.incident !== undefined)?.refs.incident;
   if (incident !== undefined) return incident;
-  if (proposed !== undefined && proposed !== "") return proposed;
+  // Issue の参照があれば、モデルの決めた鍵より先に使う。同じ Issue の仕事は、だれが数えても同じ鍵になる。
   const withIssue = events.find((e) => e.refs.repo !== undefined && e.refs.issue !== undefined);
   if (withIssue !== undefined) return `${withIssue.refs.repo}#${withIssue.refs.issue}`;
+  if (proposed !== undefined && proposed !== "") return proposed;
   const thread = events.find((e) => e.refs.channel !== undefined && e.refs.thread !== undefined);
   if (thread !== undefined) return `slack:${thread.refs.channel}:${thread.refs.thread}`;
   return events[0]!.id;
+}
+
+/**
+ * 候補を組み立てる。鍵と参照は、候補を作ってよい送り手のイベントからだけ取る。信頼しない人の Issue やスレッドを、
+ * 許されたイベントと一緒に渡して候補に紛れ込ませないようにする。
+ */
+export function buildCandidate(
+  allowed: readonly FormicaEvent[],
+  args: { readonly kind: TaskCandidate["kind"]; readonly title: string; readonly summary: string; readonly key?: string | undefined },
+): TaskCandidate {
+  const repo = allowed.find((e) => e.refs.repo !== undefined)?.refs.repo;
+  const issue = allowed.find((e) => e.refs.issue !== undefined)?.refs.issue;
+  const thread = allowed.find((e) => e.source === "slack" && e.refs.channel !== undefined && e.refs.thread !== undefined);
+  return {
+    key: candidateKey(allowed, args.key),
+    kind: args.kind,
+    title: args.title,
+    summary: args.summary,
+    sourceEvents: allowed.map((e) => ({ id: e.id, source: e.source })),
+    ...(repo === undefined ? {} : { repo }),
+    ...(issue === undefined ? {} : { issue }),
+    ...(thread === undefined ? {} : { thread: { channel: thread.refs.channel!, ts: thread.refs.thread! } }),
+  };
 }
 
 /**
@@ -54,20 +78,8 @@ export function triageRole(deps: RoleDeps): RoleRuntime {
           if (allowed.length === 0) {
             return { output: text(`No sender of these events may create a ${args.kind} candidate.`), isError: true };
           }
-          const key = candidateKey(found, args.key);
-          const repo = found.find((e) => e.refs.repo !== undefined)?.refs.repo;
-          const issue = found.find((e) => e.refs.issue !== undefined)?.refs.issue;
-          const thread = found.find((e) => e.source === "slack" && e.refs.channel !== undefined && e.refs.thread !== undefined);
-          const candidate: TaskCandidate = {
-            key,
-            kind: args.kind,
-            title: args.title,
-            summary: args.summary,
-            sourceEvents: found.map((e) => ({ id: e.id, source: e.source })),
-            ...(repo === undefined ? {} : { repo }),
-            ...(issue === undefined ? {} : { issue }),
-            ...(thread === undefined ? {} : { thread: { channel: thread.refs.channel!, ts: thread.refs.thread! } }),
-          };
+          const candidate = buildCandidate(allowed, args);
+          const key = candidate.key;
           // 同じイベントからの同じ候補は同じ requestId になり、PM の会話には一度しか入らない。同じ障害でも、新しいイベントが
           // 来れば別の知らせになるので、直したあとに再発したことは PM に届く。
           const digest = createHash("sha256").update([...args.eventIds].sort().join("\n")).digest("hex").slice(0, 16);
