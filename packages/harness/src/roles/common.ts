@@ -84,7 +84,7 @@ function configExtension(config: RoleConfig): Extension {
   return defineExtension({
     name: "formica.config",
     sections: [
-      section("instructions", () => config.instructions),
+      section("role", () => config.instructions),
       ...config.skills.map((skill) => section(`skill-${skill.name}`, () => skill.text)),
     ],
   });
