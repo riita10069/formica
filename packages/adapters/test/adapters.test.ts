@@ -46,23 +46,42 @@ describe("EventBridgeSqsBus", () => {
 
   it("replays the archive in the order things happened", async () => {
     let state = 0;
-    const eventBridge = fakeClient((name) => (name === "DescribeReplayCommand" ? { State: ++state > 1 ? "COMPLETED" : "RUNNING" } : {}));
-    const replayed = [
-      { Body: JSON.stringify({ detail: event("late", "2026-11-24T02:00:00Z") }), ReceiptHandle: "a" },
-      { Body: JSON.stringify({ detail: event("early", "2026-11-24T01:00:00Z") }), ReceiptHandle: "b" },
+    let mine = "";
+    const eventBridge = fakeClient((name, input) => {
+      if (name === "StartReplayCommand") mine = String(input.ReplayName);
+      return name === "DescribeReplayCommand" ? { State: ++state > 1 ? "COMPLETED" : "RUNNING" } : {};
+    });
+    const batches = () => [
+      [
+        { Body: JSON.stringify({ detail: event("late", "2026-11-24T02:00:00Z"), "replay-name": mine }), ReceiptHandle: "a" },
+        { Body: JSON.stringify({ detail: event("other", "2026-11-24T01:30:00Z"), "replay-name": "formica-someone-else" }), ReceiptHandle: "c" },
+      ],
+      [],
+      // COMPLETED のあとに遅れて届いたもの。
+      [{ Body: JSON.stringify({ detail: event("early", "2026-11-24T01:00:00Z"), "replay-name": mine }), ReceiptHandle: "b" }],
     ];
-    const sqs = fakeClient((name) => (name === "ReceiveMessageCommand" ? { Messages: replayed.splice(0) } : {}));
+    let round = -1;
+    let pending: ReturnType<typeof batches> = [];
+    const sqs = fakeClient((name) => {
+      if (name !== "ReceiveMessageCommand") return {};
+      if (round === -1) pending = batches();
+      round++;
+      return { Messages: pending[round] ?? [] };
+    });
     const bus = new EventBridgeSqsBus({
       eventBridge,
       sqs,
       eventBusName: "formica",
       queueUrl: "q",
-      replay: { archiveArn: "arn:archive", busArn: "arn:replay-bus", queueUrl: "replay-q" },
+      replay: { archiveArn: "arn:archive", busArn: "arn:formica-bus", ruleArn: "arn:replay-rule", queueUrl: "replay-q" },
+      replayQuietPolls: 2,
     });
     const ids: string[] = [];
     for await (const e of bus.replay({ from: "2026-11-24T00:00:00Z", to: "2026-11-25T00:00:00Z" })) ids.push(e.id);
     expect(ids).toEqual(["early", "late"]);
-    expect(eventBridge.sent[0]).toMatchObject({ name: "StartReplayCommand", input: { EventSourceArn: "arn:archive", Destination: { Arn: "arn:replay-bus" } } });
+    expect(eventBridge.sent[0]).toMatchObject({ name: "StartReplayCommand", input: { EventSourceArn: "arn:archive", Destination: { Arn: "arn:formica-bus", FilterArns: ["arn:replay-rule"] } } });
+    // ほかの再生のものは消さずに、すぐ見えるように返す。
+    expect(sqs.sent.filter((s) => s.name === "ChangeMessageVisibilityCommand").map((s) => (s.input as { ReceiptHandle: string }).ReceiptHandle)).toEqual(["c"]);
   });
 });
 

@@ -7,7 +7,8 @@
       "bus": "formica",
       "archive": "arn:aws:events:ap-northeast-1:000000000000:archive/formica",
       "inbox_queue": "https://sqs.ap-northeast-1.amazonaws.com/000000000000/formica-inbox",
-      "replay_bus": "arn:aws:events:ap-northeast-1:000000000000:event-bus/formica-replay",
+      "bus_arn": "arn:aws:events:ap-northeast-1:000000000000:event-bus/formica",
+      "replay_rule": "arn:aws:events:ap-northeast-1:000000000000:rule/formica/formica-replay",
       "replay_queue": "https://sqs.ap-northeast-1.amazonaws.com/000000000000/formica-replay",
       "alarm_queue": "https://sqs.ap-northeast-1.amazonaws.com/000000000000/formica-alarms"
     }

@@ -21,15 +21,20 @@ export interface EventBridgeSqsOptions {
   readonly eventBusName: string;
   /** formica バスのルールが送る inbox の queue。 */
   readonly queueUrl: string;
-  /** 再生のときに使う。archive、再生の行き先のバス、そのバスのルールが送る queue。 */
-  readonly replay?: { readonly archiveArn: string; readonly busArn: string; readonly queueUrl: string };
+  /**
+   * 再生のときに使う。archive、archive を作った formica のバス、再生だけを拾うルール、そのルールが送る queue。
+   * EventBridge は archive を作ったバスにしか再生できないので、再生も formica のバスに流し、そのルールにだけ当てる。
+   */
+  readonly replay?: { readonly archiveArn: string; readonly busArn: string; readonly ruleArn: string; readonly queueUrl: string };
+  /** 再生が COMPLETED になったあと、queue がこの回数続けて空なら、届くものは届いたとみなす。 */
+  readonly replayQuietPolls?: number;
   readonly source?: string;
 }
 
-const envelopeEvent = (body: string | undefined): FormicaEvent => {
-  const envelope = JSON.parse(body ?? "{}") as { detail?: FormicaEvent };
+const envelopeOf = (body: string | undefined): { event: FormicaEvent; replayName?: string } => {
+  const envelope = JSON.parse(body ?? "{}") as { detail?: FormicaEvent; "replay-name"?: string };
   if (envelope.detail === undefined) throw new Error("SQS message is not an EventBridge envelope");
-  return envelope.detail;
+  return { event: envelope.detail, ...(envelope["replay-name"] === undefined ? {} : { replayName: envelope["replay-name"] }) };
 };
 
 /**
@@ -64,7 +69,7 @@ export class EventBridgeSqsBus implements Bus {
     return this.#drain(this.#options.queueUrl, max, waitMs);
   }
 
-  async #drain(queueUrl: string, max: number, waitMs: number): Promise<Delivery[]> {
+  async #drain(queueUrl: string, max: number, waitMs: number): Promise<(Delivery & { replayName?: string })[]> {
     const { sqs } = this.#options;
     const result = await sqs.send(
       new ReceiveMessageCommand({
@@ -74,7 +79,7 @@ export class EventBridgeSqsBus implements Bus {
       }),
     );
     return (result.Messages ?? []).map((message) => ({
-      event: envelopeEvent(message.Body),
+      ...envelopeOf(message.Body),
       ack: async () => {
         await sqs.send(new DeleteMessageCommand({ QueueUrl: queueUrl, ReceiptHandle: message.ReceiptHandle }));
       },
@@ -84,34 +89,47 @@ export class EventBridgeSqsBus implements Bus {
     }));
   }
 
-  /** archive から再生のバスに流し、そのバスの queue から読み出す。再生が終わり queue が空になるまで続ける。 */
+  /**
+   * archive を formica のバスに再生し、再生だけを拾うルールの queue から読み出す。新旧の再生が同時に走っても混ざらないよう、
+   * 自分の再生の名前のものだけを取り、ほかの再生のものはすぐ見えるように返す。COMPLETED のあとも、queue がしばらく空になるまで読む。
+   */
   async *replay(range: { readonly from: string; readonly to: string }): AsyncIterable<FormicaEvent> {
     const replay = this.#options.replay;
     if (replay === undefined) throw new Error("replay is not configured");
-    const name = `formica-${Date.now()}`;
+    const name = `formica-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     await this.#options.eventBridge.send(
       new StartReplayCommand({
         ReplayName: name,
         EventSourceArn: replay.archiveArn,
         EventStartTime: new Date(range.from),
         EventEndTime: new Date(range.to),
-        Destination: { Arn: replay.busArn },
+        Destination: { Arn: replay.busArn, FilterArns: [replay.ruleArn] },
       }),
     );
-    const collected: FormicaEvent[] = [];
+    const collected = new Map<string, FormicaEvent>();
     let state = "STARTING";
-    while (true) {
+    let quiet = 0;
+    while (state !== "COMPLETED" || quiet < (this.#options.replayQuietPolls ?? 5)) {
+      let mine = 0;
       for (const delivery of await this.#drain(replay.queueUrl, 10, 1000)) {
-        collected.push(delivery.event);
+        if (delivery.replayName !== name) {
+          await delivery.retry();
+          continue;
+        }
+        collected.set(delivery.event.id, delivery.event);
         await delivery.ack();
+        mine++;
       }
-      if (state === "COMPLETED") break;
-      const described = await this.#options.eventBridge.send(new DescribeReplayCommand({ ReplayName: name }));
-      state = described.State ?? "FAILED";
-      if (state === "FAILED" || state === "CANCELLED") throw new Error(`replay ${name} ${state}`);
+      quiet = mine === 0 ? quiet + 1 : 0;
+      if (state !== "COMPLETED") {
+        const described = await this.#options.eventBridge.send(new DescribeReplayCommand({ ReplayName: name }));
+        state = described.State ?? "FAILED";
+        if (state === "FAILED" || state === "CANCELLED") throw new Error(`replay ${name} ${state}`);
+        if (state === "COMPLETED") quiet = 0;
+      }
     }
     // 再生は送った順を保証しないので、起きた順に並べ直してから流す。
-    yield* collected.sort((a, b) => a.occurredAt.localeCompare(b.occurredAt));
+    yield* [...collected.values()].sort((a, b) => a.occurredAt.localeCompare(b.occurredAt));
   }
 
   close(): Promise<void> {

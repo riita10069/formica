@@ -36,7 +36,7 @@ export function parseStoreLocation(url: string): StoreLocation {
 }
 
 export type BusLocation =
-  | { readonly kind: "eventbridge"; readonly eventBusName: string; readonly queueUrl: string; readonly replay?: { archiveArn: string; busArn: string; queueUrl: string } }
+  | { readonly kind: "eventbridge"; readonly eventBusName: string; readonly queueUrl: string; readonly replay?: { archiveArn: string; busArn: string; ruleArn: string; queueUrl: string } }
   | { readonly kind: "nats"; readonly servers: string; readonly stream: string }
   | { readonly kind: "none" };
 
@@ -92,7 +92,14 @@ export function parseProcessConfig(argv: readonly string[], env: Env): ProcessCo
           queueUrl: required(env, "FORMICA_INBOX_QUEUE_URL"),
           ...(env.FORMICA_REPLAY_ARCHIVE_ARN === undefined
             ? {}
-            : { replay: { archiveArn: env.FORMICA_REPLAY_ARCHIVE_ARN, busArn: required(env, "FORMICA_REPLAY_BUS_ARN"), queueUrl: required(env, "FORMICA_REPLAY_QUEUE_URL") } }),
+            : {
+                replay: {
+                  archiveArn: env.FORMICA_REPLAY_ARCHIVE_ARN,
+                  busArn: required(env, "FORMICA_REPLAY_BUS_ARN"),
+                  ruleArn: required(env, "FORMICA_REPLAY_RULE_ARN"),
+                  queueUrl: required(env, "FORMICA_REPLAY_QUEUE_URL"),
+                },
+              }),
         }
       : busKind === "nats"
         ? { kind: "nats", servers: required(env, "FORMICA_NATS_URL"), stream: env.FORMICA_NATS_STREAM ?? "formica" }
