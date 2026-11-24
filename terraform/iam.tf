@@ -50,15 +50,17 @@ locals {
   list_holdout = { Effect = "Allow", Action = ["s3:ListBucket"], Resource = local.bucket_arn["holdout"] }
 
   # 評価の流す Job は、評価の置き場だけに書き、イベントの本文と提案した commit の bundle を読む。本番の置き場には書けない。
+  # 読める bundle は Meta の session が置く候補のものだけ。本番の builder の成果の bundle を読めると、候補がそれを写して自分の
+  # 成果として返し、本番の点を自分の点にできる。
   evaluation_runner_objects = [
     { Effect = "Allow", Action = ["s3:GetObject", "s3:PutObject"], Resource = "${local.bucket_arn["objects"]}/evaluations/runs/*" },
-    { Effect = "Allow", Action = "s3:GetObject", Resource = ["${local.bucket_arn["objects"]}/events/*", "${local.bucket_arn["objects"]}/bundles/*"] },
+    { Effect = "Allow", Action = "s3:GetObject", Resource = ["${local.bucket_arn["objects"]}/events/*", "${local.bucket_arn["objects"]}/bundles/meta*"] },
     { Effect = "Allow", Action = "s3:ListBucket", Resource = local.bucket_arn["objects"], Condition = { StringLike = { "s3:prefix" = ["evaluations/runs/*"] } } },
   ]
   # 採点する Job は、評価の置き場とイベントの本文を読み、点の置き場にだけ書く。
   evaluation_scorer_objects = [
     # 提案した commit の bundle も読み、土台からの変更した path を自分で数える。
-    { Effect = "Allow", Action = "s3:GetObject", Resource = ["${local.bucket_arn["objects"]}/evaluations/runs/*", "${local.bucket_arn["objects"]}/evaluations/scores/*", "${local.bucket_arn["objects"]}/evaluations/locks/*", "${local.bucket_arn["objects"]}/bundles/*", "${local.bucket_arn["objects"]}/events/*"] },
+    { Effect = "Allow", Action = "s3:GetObject", Resource = ["${local.bucket_arn["objects"]}/evaluations/runs/*", "${local.bucket_arn["objects"]}/evaluations/scores/*", "${local.bucket_arn["objects"]}/evaluations/locks/*", "${local.bucket_arn["objects"]}/bundles/meta*", "${local.bucket_arn["objects"]}/events/*"] },
     { Effect = "Allow", Action = "s3:PutObject", Resource = ["${local.bucket_arn["objects"]}/evaluations/scores/*", "${local.bucket_arn["objects"]}/evaluations/runs/*/replay.json"] },
     # 採点が済んだら、流す Job の置き場を消す。あとで流れる Meta の候補が今の版の成果を写して、自分の点にできないようにする。
     { Effect = "Allow", Action = "s3:DeleteObject", Resource = "${local.bucket_arn["objects"]}/evaluations/runs/*" },

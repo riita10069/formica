@@ -336,6 +336,16 @@ run "only_bedrock_writes_and_only_the_scorer_reads_what_candidates_spent" {
     ]))
     error_message = "the evaluated formica must not reach the record of what it spent"
   }
+  assert {
+    condition = alltrue(flatten([
+      for role in ["evaluation_runner", "evaluation_scorer"] : [
+        for st in jsondecode(aws_iam_role_policy.pod[role].policy).Statement : [
+          for r in flatten([st.Resource]) : !startswith(r, "${aws_s3_bucket.this["objects"].arn}/bundles/") || r == "${aws_s3_bucket.this["objects"].arn}/bundles/meta*"
+        ]
+      ]
+    ]))
+    error_message = "the evaluation jobs may read only the Meta candidate's bundles, never production builders' work"
+  }
 }
 
 run "only_humans_and_the_apply_role_push_images" {
