@@ -196,6 +196,14 @@ run "the_holdout_only_grows_and_only_the_judge_reads_it" {
   assert {
     condition = anytrue([
       for st in jsondecode(aws_s3_bucket_policy.holdout.policy).Statement :
+      try(st.Sid, "") == "OnlyTheScorerWritesEvaluations" && st.Effect == "Deny" && st.Resource == "${aws_s3_bucket.this["holdout"].arn}/evaluations/*" &&
+      st.Condition.ArnNotEquals["aws:PrincipalArn"] == aws_iam_role.pod["evaluation_scorer"].arn
+    ])
+    error_message = "only the scorer may write an evaluation's holdout"
+  }
+  assert {
+    condition = anytrue([
+      for st in jsondecode(aws_s3_bucket_policy.holdout.policy).Statement :
       try(st.Sid, "") == "OnlyJudgeAndEvaluationRead" && st.Effect == "Deny" && st.Action == "s3:GetObject" &&
       contains(st.Condition.ArnNotEquals["aws:PrincipalArn"], aws_iam_role.pod["judge"].arn) &&
       contains(st.Condition.ArnNotEquals["aws:PrincipalArn"], aws_iam_role.pod["evaluation_scorer"].arn) &&

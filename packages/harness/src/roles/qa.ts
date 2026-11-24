@@ -26,9 +26,17 @@ export interface StepDefinition {
   readonly expect?: { readonly contains?: string; readonly status?: number; readonly exitCode?: number };
 }
 
-/** 依頼に付いてきた holdout の置き場。task ごとに分け、反応からの回帰 scenario は regression に置く。 */
-const prefixFrom = (data: Record<string, unknown> | undefined): string =>
-  typeof data?.scenarioPrefix === "string" ? data.scenarioPrefix : "holdout/regression/";
+/**
+ * 依頼に付いてきた holdout の置き場。task ごとに分け、反応からの回帰 scenario は regression に置く。依頼した側が置き場を選べるのは
+ * この二つの下だけで、採点用の置き場には、採点する process が自分で開いた QA しか書けない。
+ */
+export function prefixFrom(data: Record<string, unknown> | undefined, scoring = false): string | undefined {
+  const prefix = typeof data?.scenarioPrefix === "string" ? data.scenarioPrefix : "holdout/regression/";
+  if (prefix.includes("..") || !prefix.endsWith("/")) return undefined;
+  if (/^holdout\/(tasks|regression)\//.test(prefix)) return prefix;
+  if (scoring && prefix.startsWith("holdout/scoring/")) return prefix;
+  return undefined;
+}
 
 const name = (value: string) => value.replace(/[^\w.-]+/g, "-").slice(0, 80);
 
@@ -53,7 +61,8 @@ export function qaRole(deps: RoleDeps): RoleRuntime {
           } catch (error) {
             return { output: [{ type: "text", text: `Not valid Gherkin: ${(error as Error).message}` }], isError: true };
           }
-          const prefix = prefixFrom((await api.snapshot(RequestDoc, api.conversationId, ctx))?.data);
+          const prefix = prefixFrom((await api.snapshot(RequestDoc, api.conversationId, ctx))?.data, deps.scoringQa === true);
+          if (prefix === undefined) return { output: [{ type: "text", text: "This request names a place QA may not write to." }], isError: true };
           const key = `${prefix}${name(args.name)}.feature`;
           if (!(await holdout.putIfAbsent(key, args.gherkin))) {
             return { output: [{ type: "text", text: `${key} already exists; choose a new name. The holdout only grows.` }], isError: true };
@@ -103,7 +112,8 @@ export function qaRole(deps: RoleDeps): RoleRuntime {
                   },
                 }),
           }));
-          const prefix = prefixFrom((await api.snapshot(RequestDoc, api.conversationId, ctx))?.data);
+          const prefix = prefixFrom((await api.snapshot(RequestDoc, api.conversationId, ctx))?.data, deps.scoringQa === true);
+          if (prefix === undefined) return { output: [{ type: "text", text: "This request names a place QA may not write to." }], isError: true };
           const key = `${prefix}${name(args.name)}.steps.json`;
           if (!(await holdout.putIfAbsent(key, JSON.stringify({ steps })))) {
             return { output: [{ type: "text", text: `${key} already exists; choose a new name.` }], isError: true };

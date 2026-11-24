@@ -156,6 +156,15 @@ resource "aws_s3_bucket_policy" "holdout" {
         Condition = { Null = { "s3:if-none-match" = "true" } }
       },
       {
+        # 評価の一回の holdout は、固定層のイメージの採点する Job だけが書く。本番の QA が先回りして採点の基準を仕込めないようにする。
+        Sid       = "OnlyTheScorerWritesEvaluations"
+        Effect    = "Deny"
+        Principal = "*"
+        Action    = "s3:PutObject"
+        Resource  = "${aws_s3_bucket.this["holdout"].arn}/evaluations/*"
+        Condition = { ArnNotEquals = { "aws:PrincipalArn" = aws_iam_role.pod["evaluation_scorer"].arn } }
+      },
+      {
         Sid       = "OnlyJudgeAndEvaluationRead"
         Effect    = "Deny"
         Principal = "*"

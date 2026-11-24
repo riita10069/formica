@@ -32,3 +32,15 @@ describe("the work a replay should produce", () => {
     expect(parseTaskPrefix("holdout/regression/1/")).toBeUndefined();
   });
 });
+
+describe("where QA may write", () => {
+  it("lets a request name only task and regression places, and keeps the scoring place for the scorer's own QA", async () => {
+    const { prefixFrom } = await import("../src/roles/qa.ts");
+    expect(prefixFrom({ scenarioPrefix: "holdout/tasks/acme/shop/acme/shop#1/" })).toBe("holdout/tasks/acme/shop/acme/shop#1/");
+    expect(prefixFrom({ scenarioPrefix: "holdout/regression/1/" })).toBe("holdout/regression/1/");
+    expect(prefixFrom({ scenarioPrefix: "holdout/scoring/acme/shop/acme/shop#1/" })).toBeUndefined();
+    expect(prefixFrom({ scenarioPrefix: "holdout/scoring/acme/shop/acme/shop#1/" }, true)).toBe("holdout/scoring/acme/shop/acme/shop#1/");
+    expect(prefixFrom({ scenarioPrefix: "holdout/tasks/../scoring/x/" })).toBeUndefined();
+    expect(prefixFrom({ scenarioPrefix: "evaluations/x/holdout/scoring/" })).toBeUndefined();
+  });
+});

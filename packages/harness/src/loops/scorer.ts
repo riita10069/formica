@@ -112,8 +112,11 @@ export async function runScorer(options: ScoreOptions): Promise<Score> {
   if (options.kind === "benchmark") {
     for (const [index, c] of cases.entries()) {
       const w = work[index]!;
+      const prefix = scoringPrefix(w.repo!, w.key);
+      // 採点用の置き場は、この process が書くまで空でなければならない。先に何かあれば、誰かが基準を仕込んだとみなして止める。
+      if ((await options.holdout.list(prefix)).length > 0) throw new Error(`${prefix} was not empty before scoring`);
       for (const key of await options.fixed.list(`${c.scenarios}/`)) {
-        await options.holdout.putIfAbsent(`${scoringPrefix(w.repo!, w.key)}${key.slice(c.scenarios.length + 1)}`, (await options.fixed.get(key)) ?? "");
+        if (!(await options.holdout.putIfAbsent(`${prefix}${key.slice(c.scenarios.length + 1)}`, (await options.fixed.get(key)) ?? ""))) throw new Error(`${prefix} changed while scoring`);
       }
     }
   } else {
@@ -189,6 +192,7 @@ async function writeScoringScenarios(
     router,
     configs: new SnapshotConfigs({}),
     sessions: { pm: "pm", triage: "triage", publisher: "publisher" },
+    scoringQa: true,
   };
   try {
     for (const [index, w] of work.entries()) {
@@ -197,6 +201,7 @@ async function writeScoringScenarios(
       if (rig === undefined) continue;
       const body = w.event.bodyRef === undefined ? undefined : textOf(await options.eventBodies?.get(w.event.bodyRef));
       const view = viewForAgent(options.policy(), w.event, body);
+      if ((await options.holdout.list(scoringPrefix(w.repo, w.key))).length > 0) throw new Error(`${scoringPrefix(w.repo, w.key)} was not empty before scoring`);
       const sessionId = `scoring-qa-${index}`;
       const services = { sessionId, directory };
       const replyTask = createRemoteReplyTask(services);
