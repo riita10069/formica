@@ -34,6 +34,19 @@ describe("the deploy manifests", () => {
     }
   });
 
+  it("use only the third-party kinds whose controllers have a pinned version and a vendored CRD", () => {
+    const versions = readFileSync(join(deploy, "crds/third-party/VERSIONS"), "utf8");
+    const owner: Record<string, string> = { "external-secrets.io": "external-secrets", "keda.sh": "keda", "agents.x-k8s.io": "agent-sandbox", "extensions.agents.x-k8s.io": "agent-sandbox" };
+    const crds = new Set(all.filter((d) => d.kind === "CustomResourceDefinition").map((d) => d.metadata?.name));
+    for (const doc of all) {
+      const group = (typeof doc.apiVersion === "string" ? doc.apiVersion : "").split("/")[0] ?? "";
+      if (!(group in owner)) continue;
+      expect(versions, `${doc.kind} needs ${owner[group]}`).toMatch(new RegExp(`^${owner[group]} \\S+$`, "m"));
+      const plural = `${String(doc.kind).toLowerCase()}${String(doc.kind).endsWith("s") ? "es" : "s"}.${group}`;
+      expect(crds.has(plural), plural).toBe(true);
+    }
+  });
+
   it("keep no sandbox waiting, so the sandbox nodes can scale to zero", () => {
     const pools = all.filter((d) => d.kind === "SandboxWarmPool");
     expect(pools.length).toBeGreaterThan(0);
