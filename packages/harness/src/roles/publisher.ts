@@ -184,7 +184,9 @@ export function publisherRole(deps: RoleDeps): RoleRuntime {
             } else if (request.op === "merge") {
               allow(policy.authorizeOutput({ role: "publisher", action: "github_merge_pr", repo: request.repo }), "the merge");
               // CI が通った commit でなければ merge しない。依頼した側の判断には頼らない。
-              if ((await events.find(ciPassedKey(request.repo, request.sha))) === undefined) throw new Error(`CI has not passed for ${request.sha}; refusing to merge`);
+              // 記録は publisher 自身が CI の結果を確かめたときに書くもの。ほかの session が書いた記録は数えない。
+              const passed = await events.find(ciPassedKey(request.repo, request.sha));
+              if (passed === undefined || passed.sessionId !== services.sessionId || passed.signalKey !== "ci-passed") throw new Error(`CI has not passed for ${request.sha}; refusing to merge`);
               // 採否は Meta ではなく、固定層の採点する Job が決める。その決定がこの commit を採るとなっていなければ merge しない。
               const refusal = await mergeRefusal(deps.objects, request.decisionKey, request.sha, await github.pullRequestFiles(request.repo, request.pr));
               if (refusal !== undefined) throw new Error(refusal);
