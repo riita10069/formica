@@ -10,6 +10,7 @@ import { isStopped, textOf, type CorrelationStore, type FixedLayerRules, type Ob
 import type { GitHubClient } from "@formica/connectors";
 import { ciKey, originKey, prKey } from "../inbox.ts";
 import { replyToRemote, type RemoteReply, type RemoteReplyInput } from "../remote.ts";
+import { commitSha } from "@formica/sandbox";
 import { withRetries } from "../phases.ts";
 import { CiFinished } from "../signals.ts";
 import type { RoleRuntime } from "../worker.ts";
@@ -142,6 +143,11 @@ export function publisherRole(deps: RoleDeps): RoleRuntime {
         phases: {
           start: async (task, runtime, ctx) => {
             const request = task.input.entry?.data as unknown as PublishRequest;
+            // 依頼の SHA と branch は builder の sandbox から来るので、git の引数として読まれない形だけを受ける。
+            if (request.op === "publish" || request.op === "merge") commitSha(request.sha);
+            if ("branch" in request && (!/^[A-Za-z0-9._/-]{1,200}$/.test(request.branch) || request.branch.startsWith("-") || request.branch.includes(".."))) {
+              throw new Error(`Not a branch name: ${request.branch.slice(0, 80)}`);
+            }
             const policy = deps.policy();
             let next: State;
             // publisher は guard を通らない task なので、停止スイッチを自分で確かめる。formica 自身のリポジトリへの操作は
