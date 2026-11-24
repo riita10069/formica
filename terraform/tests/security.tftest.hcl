@@ -214,3 +214,26 @@ run "webhooks_appear_only_when_asked_for" {
     error_message = "enable_public_webhooks must create the webhook"
   }
 }
+
+run "unused_capacity_scales_to_zero" {
+  command = apply
+
+  assert {
+    condition     = aws_eks_node_group.sandbox.scaling_config[0].min_size == 0
+    error_message = "the heavy sandbox nodes must be able to scale to zero"
+  }
+  assert {
+    condition     = aws_rds_cluster.this.serverlessv2_scaling_configuration[0].min_capacity == 0
+    error_message = "Aurora must pause when nobody uses it"
+  }
+}
+
+run "nitro_sandbox_needs_kubernetes_1_36" {
+  command = plan
+
+  variables {
+    kubernetes_version = "1.35"
+  }
+
+  expect_failures = [var.kubernetes_version]
+}
