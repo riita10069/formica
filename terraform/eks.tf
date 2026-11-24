@@ -112,7 +112,7 @@ resource "aws_eks_node_group" "system" {
     max_unavailable = 1
   }
 
-  depends_on = [aws_iam_role_policy_attachment.node]
+  depends_on = [aws_iam_role_policy_attachment.node, aws_eks_addon.vpc_cni, aws_eks_addon.before_nodes]
 }
 
 # 重い sandbox を動かす node。Nitro Sandbox に対応した instance type に限り、sandbox の Pod だけが載るよう taint を付ける。
@@ -152,11 +152,20 @@ resource "aws_eks_node_group" "sandbox" {
     ignore_changes = [scaling_config[0].desired_size]
   }
 
-  depends_on = [aws_iam_role_policy_attachment.node]
+  depends_on = [aws_iam_role_policy_attachment.node, aws_eks_addon.vpc_cni, aws_eks_addon.before_nodes]
 }
 
+# node が無くても動ける addon は node group より先に作る。aws-node は Pod Identity で CNI の権限を得るので、node が
+# cluster に入る前に Pod Identity の agent と VPC CNI の関連付けが無いと、node が Ready にならず node group の作成が終わらない。
+resource "aws_eks_addon" "before_nodes" {
+  for_each     = toset(["kube-proxy", "eks-pod-identity-agent"])
+  cluster_name = aws_eks_cluster.this.name
+  addon_name   = each.value
+}
+
+# coredns は Deployment なので、node ができてから作る。
 resource "aws_eks_addon" "this" {
-  for_each     = toset(["coredns", "kube-proxy", "eks-pod-identity-agent"])
+  for_each     = toset(["coredns"])
   cluster_name = aws_eks_cluster.this.name
   addon_name   = each.value
 
@@ -175,7 +184,7 @@ resource "aws_eks_addon" "vpc_cni" {
     service_account = "aws-node"
   }
 
-  depends_on = [aws_eks_node_group.system, aws_eks_addon.this]
+  depends_on = [aws_eks_addon.before_nodes]
 }
 
 # node の IMDS は IMDSv2 だけにし、hop limit を 1 にする。Pod から node の IAM role の認証情報を取らせない。sandbox の guest は

@@ -480,6 +480,10 @@ run "network_policies_are_enforced_and_nodes_hide_imds" {
     condition     = !contains([for a in aws_iam_role_policy_attachment.node : a.policy_arn], "arn:aws:iam::aws:policy/AmazonEKS_CNI_Policy") && one([for p in aws_eks_addon.vpc_cni.pod_identity_association : p.service_account]) == "aws-node"
     error_message = "the node role, which a sandbox guest may reach through IMDS, must not be able to rewire the VPC; aws-node gets the CNI policy through Pod Identity"
   }
+  assert {
+    condition     = contains(keys(aws_eks_addon.before_nodes), "eks-pod-identity-agent") && !contains(keys(aws_eks_addon.this), "eks-pod-identity-agent")
+    error_message = "the Pod Identity agent and VPC CNI must come before the node groups, since aws-node takes its CNI permissions through Pod Identity"
+  }
 }
 
 run "replays_stay_out_of_the_live_inbox" {
