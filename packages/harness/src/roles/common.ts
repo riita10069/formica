@@ -10,6 +10,7 @@ import {
   type Extension,
   type ModelRef,
   type Registry,
+  type SetTimer,
 } from "@earendil-works/pi-durable";
 import type {
   ConfigRegistry,
@@ -56,6 +57,8 @@ export interface RoleDeps {
   readonly extraExtensions?: readonly Extension[];
   readonly contextWindow?: number;
   readonly now?: () => number;
+  /** Harness の timer。テストで時計を進めるために差し替える。 */
+  readonly setTimer?: SetTimer;
   readonly log?: (message: string, fields?: Record<string, unknown>) => void;
 }
 
@@ -124,6 +127,7 @@ export async function openRole(session: SessionContext, deps: RoleDeps, spec: Ro
         compaction: { enabled: true, reserveTokens: 8_192, backgroundTokens: 0 },
       },
       ...(deps.now === undefined ? {} : { now: deps.now }),
+      ...(deps.setTimer === undefined ? {} : { setTimer: deps.setTimer }),
     },
     context,
   );
