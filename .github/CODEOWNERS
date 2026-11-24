@@ -38,3 +38,7 @@
 /packages/harness/src/roles/pm.ts @riita10069
 /packages/harness/src/extensions/ralph.ts @riita10069
 /packages/harness/src/usage.ts @riita10069
+/packages/harness/src/config.ts @riita10069
+/packages/harness/src/sandbox-env.ts @riita10069
+/packages/harness/src/extensions/coding.ts @riita10069
+/packages/sandbox/ @riita10069

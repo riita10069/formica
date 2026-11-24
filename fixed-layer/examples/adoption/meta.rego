@@ -80,6 +80,11 @@ protected := [
 	"packages/harness/src/roles/pm.ts",
 	"packages/harness/src/extensions/ralph.ts",
 	"packages/harness/src/usage.ts",
+	# 固定層と holdout と秘密をどこから読むか、ツールをどこで動かすかを決めるコード。
+	"packages/harness/src/config.ts",
+	"packages/harness/src/sandbox-env.ts",
+	"packages/harness/src/extensions/coding.ts",
+	"packages/sandbox/",
 ]
 
 deny contains sprintf("the change touches %v and needs a Code Owner", [path]) if {
