@@ -282,8 +282,7 @@ async function main(): Promise<void> {
         // 採点する側。固定層のイメージで、holdout を読める ServiceAccount で動く。流す側はここに書けない。
         if (config.holdout === undefined) throw new Error("the scorer needs FORMICA_HOLDOUT");
         const holdout = store(config.holdout);
-        // 候補を流す Job が動いていた時間の始まり。採点する Job が先に始まり、流す Job はそのあとに始まる。
-        const scoringFrom = Date.now();
+
         let finished: RunnerReport | undefined;
         const regression = flag(argv, "regression");
         const score = await runScorer({
@@ -367,13 +366,20 @@ async function main(): Promise<void> {
           const usagePrefix = process.env.FORMICA_USAGE_PREFIX;
           const runnerRole = process.env.FORMICA_RUNNER_ROLE_NAME;
           if (usageBucket === undefined || usagePrefix === undefined || runnerRole === undefined) throw new Error("the Meta scorer needs FORMICA_USAGE_BUCKET, FORMICA_USAGE_PREFIX and FORMICA_RUNNER_ROLE_NAME");
-          const scoringTo = Date.now();
+          // 数える区間は、Meta が流す Job を作る前に置いた評価の印の時刻から、記録が届き終えるまで。Pod の起動の順に頼らず、
+          // 候補が報告を書いたあとで呼んだ分も数える。印は Outer と Meta のほかは書けず、候補はほかの評価と同じ時には流れない
+          // ので、この区間に流す Job の役割が呼んだものはすべて候補のもの。
+          const mark = JSON.parse(textOf(await objects.get(`evaluations/locks/candidate/${id}.json`)) ?? "{}") as { at?: number };
+          if (typeof mark.at !== "number") throw new Error("the candidate's evaluation mark is missing; its spending cannot be counted");
+          const scoringFrom = mark.at;
+          const settleMs = Number(process.env.FORMICA_USAGE_SETTLE_MS ?? 15 * 60_000);
+          const scoringTo = Date.now() + settleMs;
           const meter = new BedrockInvocationLogMeter({
             logs: store({ kind: "s3", bucket: usageBucket, prefix: "" }),
             prefix: usagePrefix,
             roleName: runnerRole,
             prices: parsePrices(textOf(await fixed.get("prices.json"))),
-            settleMs: Number(process.env.FORMICA_USAGE_SETTLE_MS ?? 15 * 60_000),
+            settleMs,
             pollMs: 5 * 60_000,
             maxWaitMs: 60 * 60_000,
           });
