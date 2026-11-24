@@ -1,0 +1,45 @@
+formica は、Anthropic が Managed Agents で示した分け方に沿って、エージェントを session、harness、sandbox の3つに分けます。session は起きたことをすべて追記していく永続的なログです。harness はモデルを呼び、モデルが出したツール呼び出しを振り分けるループです。sandbox はコードを実行し、ファイルを編集する場所です。3つは互いの中身を知らないので、どれかを差し替えても残りは変わりません。
+
+harness を sandbox の中に入れないことが、formica の構成の出発点です。エージェントが bash、read、write といったツールを呼んだときだけ、その実行を sandbox に送ります。sandbox はツールの一つにすぎず、壊れたらツールのエラーとしてモデルに返し、新しい sandbox を用意します。harness も使い捨てで、落ちた harness が持っていた session は、別の harness が開き直して続きから再開します。
+
+| 部品 | formica での実装 |
+|---|---|
+| session | Pi Durable の storage を Aurora PostgreSQL の上に自作する。session ごとに lease を取り、書き込むプロセスを一つに保つ |
+| harness | Pi Durable の worker。状態を持たない Deployment として EKS で動かし、役割ごとに Deployment と IAM role を分ける。lease が切れた session は別の Pod が拾って resume する |
+| 重い sandbox | Agent Sandbox の Sandbox Pod。runtimeClassName に isolated-sandbox を指定し、EKS の Nitro Sandbox で Pod ごとに専用カーネルの microVM に閉じ込める。harness は Pod の中の sandboxd を通して操作する |
+| 軽い sandbox | harness のプロセスの中で動く just-bash。ファイルシステムはメモリ上にあり、Pod を立てない |
+| provision | 本物の toolchain が要ったときだけ、SandboxWarmPool から SandboxClaim で取る |
+| 認証情報 | Secrets Manager と EKS Pod Identity。sandbox の Pod には何も渡さない |
+
+Pi Durable は 2026-11-24 時点で実験的なパッケージで、README には "The API changes without notice between releases." とあります。formica は session、harness、sandbox のインターフェースを自分で定義し、Pi Durable はその最初の実装として使います。Pi Durable の storage は一度に一つのプロセスしか書けず、プロセスをまたぐロックもありません。Aurora の上に自作する storage は、この制約を session ごとの lease で守ります。自作の storage は、Pi Durable に付いている conformance suite で確かめます。
+
+Nitro Sandbox を使うには、Kubernetes 1.36 以上と、Nitro Sandbox に対応したインスタンスタイプが要ります。isolated-sandbox のモードでは guest から Pod Identity の認証情報と IMDS が使えるので、sandbox の ServiceAccount には Pod Identity を関連付けません。
+
+耐障害性は session を外に置くことで得ます。sandbox が落ちても、そのツール呼び出しがエラーになるだけで harness は応答を続けます。harness の Pod が落ちたら lease が切れ、別の Pod が同じ session を開いて resume します。Pi Durable はモデル呼び出しとツール呼び出しを checkpoint 付きの task として記録するので、途中で切れたツール呼び出しは、再実行しても安全なものだけがやり直されます。
+
+スケーリングでは、すべてのエージェントに重い sandbox を持たせません。仕様を読む、ログを grep する、diff を見るといった作業は just-bash で済ませ、ビルドやテストが要るときだけ重い sandbox を取ります。Pi Durable の env 関数はツール呼び出しのたびに会話の ID を受け取るので、どちらで動かすかをそこで振り分けます。
+
+コストは sandbox を消せるようにして抑えます。一定時間使われていない sandbox は pause して計算資源を手放し、作業領域の EBS だけを残します。作業ツリーは git bundle にして S3 にも置き、その SHA を Pi Durable の document に記録するので、EBS を消したあとでも新しい sandbox で作業ツリーを戻せます。session は Aurora にあるので、sandbox を何度消しても会話は残ります。
+
+2026-11-24 までに決めたことは次のとおりです。
+
+| 決めたこと | 選んだもの | 選ばなかったもの |
+|---|---|---|
+| 実行基盤 | EKS | Lambda MicroVM |
+| session の保存先 | Aurora PostgreSQL に自作した Pi Durable の storage | Pod の EBS に置く SQLite。Pod がボリュームに縛られ、別の AZ に移れない |
+| sandbox の隔離 | EKS の Nitro Sandbox と Agent Sandbox | gVisor と Kata |
+| harness | Pi Durable | KAgent。Session と Sandbox を自前で持ち、Agent Sandbox を使わないので、session の保存先が二つになる |
+| モデル | Pod Identity で呼ぶ Amazon Bedrock | API キーを持つ方式 |
+| 外部サービス | CloudWatch 以外は mock | 本物への接続 |
+| IaC | Terraform | |
+
+設計の元にした一次情報です。
+
+| 出典 | 公開日 | 使ったところ |
+|---|---|---|
+| [Scaling Managed Agents: Decoupling the brain from the hands](https://www.anthropic.com/research/managed-agents) | 2026-04-08 | session、harness、sandbox の分け方 |
+| [Pi Durable](https://github.com/earendil-works/pi/tree/main/packages/durable) | 2026-10-01 | harness の実装 |
+| [StrongDM の Software Factory](https://factory.strongdm.ai/) | 2026-02-06 | scenario、satisfaction、twin |
+| [AWS Nitro Sandbox on Amazon EKS Blueprints](https://github.com/aws-samples/sample-eks-nitro-sandbox) | | Nitro Sandbox と Agent Sandbox の組み方 |
+| [Agent Sandbox](https://github.com/kubernetes-sigs/agent-sandbox) | | Sandbox、SandboxTemplate、SandboxWarmPool、SandboxClaim |
+| [just-bash](https://github.com/vercel-labs/just-bash) | | 軽い sandbox |
