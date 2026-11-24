@@ -62,9 +62,14 @@ function setup(): { connector: Connector; secrets: SecretSource } {
     get: async (name) => {
       const property = WEBHOOK_SECRET_PROPERTIES[name];
       if (property === undefined) throw new Error(`Unknown webhook secret ${name}`);
+      // 読めなかったときは覚えずに、次の配送で読み直す。失敗を覚えると、実行環境が回収されるまで正しい配送もすべて捨てる。
       loaded ??= manager
         .send(new GetSecretValueCommand({ SecretId: env("FORMICA_WEBHOOK_SECRET_ID") }))
-        .then((r) => JSON.parse(r.SecretString ?? "{}") as Record<string, unknown>);
+        .then((r) => JSON.parse(r.SecretString ?? "{}") as Record<string, unknown>)
+        .catch((error: unknown) => {
+          loaded = undefined;
+          throw error;
+        });
       const value = (await loaded)[property];
       if (typeof value !== "string" || value === "") throw new Error(`The webhook secret has no ${property}`);
       return value;

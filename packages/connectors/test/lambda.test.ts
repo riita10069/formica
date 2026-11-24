@@ -35,6 +35,24 @@ describe("public webhook Lambda", () => {
     expect(published).toHaveLength(1);
   });
 
+  it("reads the secret again after Secrets Manager failed once, instead of refusing every later delivery", async () => {
+    vi.restoreAllMocks();
+    let fail = true;
+    vi.spyOn(EventBridgeClient.prototype, "send").mockImplementation(() => Promise.resolve({ FailedEntryCount: 0 }) as never);
+    vi.spyOn(S3Client.prototype, "send").mockImplementation(() => Promise.resolve({}) as never);
+    vi.spyOn(SecretsManagerClient.prototype, "send").mockImplementation(() => {
+      if (fail) return Promise.reject(new Error("throttled")) as never;
+      return Promise.resolve({ SecretString: JSON.stringify({ github: "whsec", sentry: "sentry-secret" }) }) as never;
+    });
+    vi.resetModules();
+    const { handler } = await import("../src/lambda.ts");
+    const body = JSON.stringify({ action: "opened", sender: { login: "alice" }, issue: { number: 5, title: "t", user: { login: "alice" } }, repository: { full_name: "acme/shop" } });
+    const send = (delivery: string) => handler({ rawPath: "/webhooks/github", headers: { "X-GitHub-Event": "issues", "X-GitHub-Delivery": delivery, "X-Hub-Signature-256": signGitHub("whsec", body) }, body });
+    expect((await send("e1")).statusCode).toBe(401);
+    fail = false;
+    expect((await send("e2")).statusCode).toBe(202);
+  });
+
   it("thins events like the cluster's connector and fails when EventBridge refuses an entry", async () => {
     const { handler } = await import("../src/lambda.ts");
     published.length = 0;
