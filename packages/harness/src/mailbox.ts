@@ -35,7 +35,9 @@ export async function deliverMailbox(
   handlers: MailboxHandlers,
   context: Context,
 ): Promise<{ delivered: number; aborted: boolean }> {
-  const pending = await services.directory.pending(services.sessionId, 50);
+  const fetched = await services.directory.pending(services.sessionId, 50);
+  // 止める知らせは、前に並んだ指示がどうであっても先に届ける。task を止めれば配下がまとめて止まるようにするため。
+  const pending = [...fetched.filter((p) => p.message.kind === "abort"), ...fetched.filter((p) => p.message.kind !== "abort")];
   let delivered = 0;
   for (const item of pending) {
     const { message } = item;
@@ -102,6 +104,8 @@ export async function deliverMailbox(
     } catch (error) {
       handlers.report(error, item);
       // 処理できなかった指示は残し、次の巡回でもう一度試す。後ろの指示が先に入らないよう、ここで止める。
+      // 決まった回数を超えたら dead letter に移し、後ろの指示を塞がない。
+      if (await services.directory.fail(item.id, String(error))) continue;
       break;
     }
   }

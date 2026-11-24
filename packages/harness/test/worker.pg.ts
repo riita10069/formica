@@ -142,6 +142,16 @@ describe("Worker", () => {
     await planner.stop();
   });
 
+  it("stops a session even when a broken message sits in front of the stop", async () => {
+    const sessionId = `planner-${randomUUID()}`;
+    const planner = new Worker({ pool, schema, role: plannerRole, holder: "planner-pod", idleGraceMs: 60_000 });
+    await planner.directory.create({ sessionId, role: "planner" });
+    await planner.directory.send(`poison-${sessionId}`, sessionId, { kind: "signal", taskId: 1, signal: "formica.no-such-signal", key: "k", value: null });
+    await planner.directory.send(`abort-${sessionId}`, sessionId, { kind: "abort", reason: "the task was stopped" });
+    await until(async () => (await planner.directory.get(sessionId))?.status === "closed", [planner]);
+    await planner.stop();
+  });
+
   it("lets another pod resume a session whose pod died without releasing its lease", async () => {
     const sessionId = `planner-${randomUUID()}`;
     // close は sandbox のような外の資源を消す。lease を失った Pod がそれを呼ぶと、引き継いだ Pod の資源を消してしまう。
