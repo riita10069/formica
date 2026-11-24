@@ -69,3 +69,14 @@ describe("schedule", () => {
     expect(new Date(nextWeekday(monday, 5, 9)).toISOString()).toBe("2026-11-27T09:00:00.000Z");
   });
 });
+
+describe("spec template file", () => {
+  it("matches the headings the PM writes and has no acceptance scenarios", async () => {
+    const { readFile } = await import("node:fs/promises");
+    const template = await readFile(new URL("../../../fixed-layer/templates/spec-template.md", import.meta.url), "utf8");
+    const headings = (text: string) => text.split("\n").filter((line) => /^##+ /.test(line) && !/User Story \d/.test(line));
+    const rendered = renderSpec("x", { userStories: ["a"], requirements: ["b"], successCriteria: ["c"] });
+    expect(headings(rendered)).toEqual(headings(template));
+    expect(template).not.toMatch(/^##+ .*Acceptance/m);
+  });
+});
