@@ -145,9 +145,10 @@ export class SandboxRouter {
     return paused;
   }
 
-  /** task が終わったとき、その task の sandbox をすべて消す。 */
+  /** task が終わったとき、その task の sandbox をすべて消す。軽い sandbox は会話ごとに key の後ろに会話の ID を付けて作るので、それも消す。 */
   async release(key: string): Promise<void> {
     this.#light.delete(key);
+    for (const light of [...this.#light.keys()]) if (light.startsWith(`${key}:`)) this.#light.delete(light);
     const entry = this.#heavy.get(key);
     this.#heavy.delete(key);
     entry?.connection.close();

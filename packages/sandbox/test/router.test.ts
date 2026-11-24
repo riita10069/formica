@@ -38,6 +38,16 @@ describe("SandboxRouter", () => {
     expect(getOrThrow(await router.light("conv-b").exists("spec.md", context))).toBe(false);
   });
 
+  it("drops the light sandboxes of every conversation of a session when the session is released", async () => {
+    const router = new SandboxRouter({ provider: new LocalDaemonProvider(), pool: "node", idleMs: 60_000 });
+    const a = router.light("planner-1:1");
+    const other = router.light("planner-2:1");
+    await router.release("planner-1");
+    expect(router.light("planner-1:1")).not.toBe(a);
+    expect(router.light("planner-2:1")).toBe(other);
+    await router.close(context);
+  });
+
   it("restores the worktree from the git bundle into a new sandbox", async () => {
     const provider = new LocalDaemonProvider();
     const router = newRouter(provider);
