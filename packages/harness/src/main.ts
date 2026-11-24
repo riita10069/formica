@@ -16,6 +16,7 @@ import { createPool, createSchemaExclusively, dropEvaluationSchema, grantCandida
 import { TOOL_CATALOG } from "./catalog.ts";
 import { flag, parseAgentConfig, parseProcessConfig, parseServeConfig, parseStoreLocation, type ProcessConfig, type StoreLocation } from "./config.ts";
 import { OpaAdoption } from "./loops/adoption.ts";
+import { meteredCost, parsePrices } from "./loops/usage-meter.ts";
 import { runBenchmark, runReplay } from "./loops/benchmark.ts";
 import { readSession } from "./loops/costs.ts";
 import { JobEvaluations, SnapshotConfigs, type ConfigSnapshot } from "./loops/evaluation.ts";
@@ -276,6 +277,8 @@ async function main(): Promise<void> {
         // 採点する側。固定層のイメージで、holdout を読める ServiceAccount で動く。流す側はここに書けない。
         if (config.holdout === undefined) throw new Error("the scorer needs FORMICA_HOLDOUT");
         const holdout = store(config.holdout);
+        // 候補を流す Job が動いていた時間の始まり。採点する Job が先に始まり、流す Job はそのあとに始まる。
+        const scoringFrom = Date.now();
         const regression = flag(argv, "regression");
         const score = await runScorer({
           ...common,
@@ -338,7 +341,24 @@ async function main(): Promise<void> {
           const sha = flag(argv, "sha");
           const base = flag(argv, "base");
           if (against === undefined || bundleKey === undefined || sha === undefined || base === undefined) throw new Error("--adopt meta needs --against, --bundle, --sha and --base");
+          // 候補が使ったお金は、候補が書ける報告ではなく、Bedrock が AWS の側で書いた呼び出しの記録から数える。記録が
+          // 置き場に届くまで待ってから読む。
+          const usageBucket = process.env.FORMICA_USAGE_BUCKET;
+          const usagePrefix = process.env.FORMICA_USAGE_PREFIX;
+          const runnerRole = process.env.FORMICA_RUNNER_ROLE_NAME;
+          if (usageBucket === undefined || usagePrefix === undefined || runnerRole === undefined) throw new Error("the Meta scorer needs FORMICA_USAGE_BUCKET, FORMICA_USAGE_PREFIX and FORMICA_RUNNER_ROLE_NAME");
+          const scoringTo = Date.now();
+          await new Promise((resolve) => setTimeout(resolve, Number(process.env.FORMICA_USAGE_SETTLE_MS ?? 15 * 60_000)));
+          const candidateCost = await meteredCost({
+            logs: store({ kind: "s3", bucket: usageBucket, prefix: "" }),
+            prefix: usagePrefix,
+            roleName: runnerRole,
+            prices: parsePrices(textOf(await fixed.get("prices.json"))),
+            from: scoringFrom,
+            to: scoringTo,
+          });
           await decideMeta({
+            candidateCost,
             objects,
             adoption: new OpaAdoption({ policies: async () => ({ "meta.rego": textOf(await fixed.get("adoption/meta.rego")) ?? "" }), log: new PrefixedObjectStore(objects, `evaluations/scores/${id}/`) }),
             run: id,

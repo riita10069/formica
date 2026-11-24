@@ -352,6 +352,8 @@ export async function decideMeta(options: {
   readonly run: string;
   readonly change: MetaChange;
   readonly workDir: string;
+  /** 候補が使ったお金。候補の手が届かない記録から採点する Job が数えたもの。あれば候補の報告の cost より先に使う。 */
+  readonly candidateCost?: number;
 }): Promise<AdoptionDecision> {
   const read = async <T>(key: string): Promise<T | undefined> => {
     const text = textOf(await options.objects.get(key));
@@ -366,9 +368,10 @@ export async function decideMeta(options: {
         { satisfaction: score.satisfaction, cost: report.cost, budget: score.budget ?? 0, events: score.events ?? 0, from: score.from ?? "", to: score.to ?? "" };
   };
   const paths = await changedPaths(options.objects, options.change, options.workDir);
+  const candidate = await side(options.run);
   const decision = await options.adoption.decide("meta", {
     old: await side(options.change.against),
-    new: await side(options.run),
+    new: options.candidateCost === undefined ? candidate : { ...candidate, cost: Number.isFinite(options.candidateCost) ? options.candidateCost : Number.MAX_SAFE_INTEGER },
     change: { sha: options.change.sha, paths },
   });
   await options.objects.put(`evaluations/scores/${options.run}/decision.json`, JSON.stringify({ sha: options.change.sha, ...decision }));
