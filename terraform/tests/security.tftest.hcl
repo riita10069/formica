@@ -57,8 +57,13 @@ override_resource {
 }
 
 override_resource {
-  target = aws_iam_role.pod["evaluation"]
-  values = { arn = "arn:aws:iam::000000000000:role/formica-evaluation" }
+  target = aws_iam_role.pod["evaluation_runner"]
+  values = { arn = "arn:aws:iam::000000000000:role/formica-evaluation-runner" }
+}
+
+override_resource {
+  target = aws_iam_role.pod["evaluation_scorer"]
+  values = { arn = "arn:aws:iam::000000000000:role/formica-evaluation-scorer" }
 }
 
 override_resource {
@@ -142,6 +147,13 @@ run "only_the_apply_role_writes_the_fixed_layer" {
     error_message = "the fixed bucket must deny writes from everyone but the apply role"
   }
   assert {
+    condition = anytrue([
+      for st in jsondecode(aws_ecr_repository_policy.fixed["evaluator"].policy).Statement :
+      st.Effect == "Deny" && contains(st.Action, "ecr:PutImage") && st.Condition.ArnNotEquals["aws:PrincipalArn"] == aws_iam_role.fixed_layer_apply.arn
+    ])
+    error_message = "only the apply role may push the fixed evaluator image that judge, QA and the scorer run"
+  }
+  assert {
     condition = alltrue(flatten([
       for k, p in aws_iam_role_policy.pod : [for st in jsondecode(p.policy).Statement : !contains(flatten([st.Action]), "sts:AssumeRole")]
     ]))
@@ -175,9 +187,10 @@ run "the_holdout_only_grows_and_only_the_judge_reads_it" {
       for st in jsondecode(aws_s3_bucket_policy.holdout.policy).Statement :
       try(st.Sid, "") == "OnlyJudgeAndEvaluationRead" && st.Effect == "Deny" && st.Action == "s3:GetObject" &&
       contains(st.Condition.ArnNotEquals["aws:PrincipalArn"], aws_iam_role.pod["judge"].arn) &&
-      alltrue([for r in ["builder", "planner", "pm", "triage", "qa", "outer", "meta"] : !contains(st.Condition.ArnNotEquals["aws:PrincipalArn"], aws_iam_role.pod[r].arn)])
+      contains(st.Condition.ArnNotEquals["aws:PrincipalArn"], aws_iam_role.pod["evaluation_scorer"].arn) &&
+      alltrue([for r in ["builder", "planner", "pm", "triage", "qa", "outer", "meta", "evaluation_runner"] : !contains(st.Condition.ArnNotEquals["aws:PrincipalArn"], aws_iam_role.pod[r].arn)])
     ])
-    error_message = "only the judge and the evaluation job may read the holdout"
+    error_message = "only the judge and the fixed scorer may read the holdout"
   }
   assert {
     condition = alltrue([
@@ -188,12 +201,24 @@ run "the_holdout_only_grows_and_only_the_judge_reads_it" {
   }
   assert {
     condition = alltrue(flatten([
-      for role in ["builder", "planner", "pm", "triage", "qa"] : [
+      for role in ["builder", "planner", "pm", "triage", "qa", "evaluation_runner"] : [
         for st in jsondecode(aws_iam_role_policy.pod[role].policy).Statement :
         !(contains(flatten([st.Action]), "s3:GetObject") && contains(flatten([st.Resource]), "${aws_s3_bucket.this["holdout"].arn}/*"))
       ]
     ]))
-    error_message = "the builder, planner, PM, triage and QA must not read the holdout"
+    error_message = "the builder, planner, PM, triage, QA and the evaluated formica must not read the holdout"
+  }
+  assert {
+    condition = anytrue([
+      for st in jsondecode(aws_s3_bucket_policy.objects.policy).Statement :
+      try(st.Sid, "") == "OnlyTheScorerWritesScores" && st.Effect == "Deny" && contains(st.Action, "s3:PutObject") &&
+      st.Condition.ArnNotEquals["aws:PrincipalArn"] == aws_iam_role.pod["evaluation_scorer"].arn
+    ])
+    error_message = "only the fixed scorer may write evaluation scores"
+  }
+  assert {
+    condition     = aws_eks_pod_identity_association.pod["evaluation_runner"].namespace == "formica-evaluation" && aws_eks_pod_identity_association.pod["evaluation_scorer"].namespace == "formica-evaluation"
+    error_message = "the evaluation roles belong to the evaluation namespace"
   }
 }
 

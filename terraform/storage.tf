@@ -93,11 +93,22 @@ locals {
   }
 }
 
+# 評価の点は、固定層のイメージで動く採点の Job だけが書ける。評価される formica は同じ bucket に書けても、点の置き場には書けない。
 resource "aws_s3_bucket_policy" "objects" {
   bucket = aws_s3_bucket.this["objects"].id
   policy = jsonencode({
-    Version   = "2012-10-17"
-    Statement = [merge(local.deny_insecure, { Resource = [aws_s3_bucket.this["objects"].arn, "${aws_s3_bucket.this["objects"].arn}/*"] })]
+    Version = "2012-10-17"
+    Statement = [
+      merge(local.deny_insecure, { Resource = [aws_s3_bucket.this["objects"].arn, "${aws_s3_bucket.this["objects"].arn}/*"] }),
+      {
+        Sid       = "OnlyTheScorerWritesScores"
+        Effect    = "Deny"
+        Principal = "*"
+        Action    = ["s3:PutObject", "s3:DeleteObject"]
+        Resource  = "${aws_s3_bucket.this["objects"].arn}/evaluations/scores/*"
+        Condition = { ArnNotEquals = { "aws:PrincipalArn" = aws_iam_role.pod["evaluation_scorer"].arn } }
+      },
+    ]
   })
 }
 
@@ -150,7 +161,7 @@ resource "aws_s3_bucket_policy" "holdout" {
         Principal = "*"
         Action    = "s3:GetObject"
         Resource  = "${aws_s3_bucket.this["holdout"].arn}/*"
-        Condition = { ArnNotEquals = { "aws:PrincipalArn" = [aws_iam_role.pod["judge"].arn, aws_iam_role.pod["evaluation"].arn, local.apply_role_arn] } }
+        Condition = { ArnNotEquals = { "aws:PrincipalArn" = [aws_iam_role.pod["judge"].arn, aws_iam_role.pod["evaluation_scorer"].arn, local.apply_role_arn] } }
       },
     ]
   })

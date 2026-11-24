@@ -54,12 +54,19 @@ locals {
         { Effect = "Allow", Action = "events:PutEvents", Resource = aws_cloudwatch_event_bus.formica.arn },
       { Effect = "Allow", Action = ["sqs:ReceiveMessage", "sqs:DeleteMessage"], Resource = aws_sqs_queue.alarms.arn }]
     }
-    # ベンチマークと再生の Job。回帰 scenario を確かめるので holdout を読み、archive を再生する。
-    evaluation = {
-      service_account = "formica-evaluation"
-      statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw, local.read_holdout,
+    # 評価の流す Job。評価される formica が動くので holdout は読めず、採点の置き場にも書けない。archive を再生する。
+    evaluation_runner = {
+      service_account = "formica-evaluation-runner"
+      namespace       = "formica-evaluation"
+      statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw,
         { Effect = "Allow", Action = ["events:StartReplay", "events:DescribeReplay"], Resource = "*" },
       { Effect = "Allow", Action = ["sqs:ReceiveMessage", "sqs:DeleteMessage"], Resource = aws_sqs_queue.replay.arn }]
+    }
+    # 評価の採点の Job。固定層のイメージで judge と QA を動かし、holdout を読んで足し、採点の置き場に書く。
+    evaluation_scorer = {
+      service_account = "formica-evaluation-scorer"
+      namespace       = "formica-evaluation"
+      statements      = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw, local.read_holdout, local.append_holdout]
     }
   }
 }
@@ -90,7 +97,7 @@ resource "aws_iam_role_policy" "pod" {
 resource "aws_eks_pod_identity_association" "pod" {
   for_each        = local.pod_roles
   cluster_name    = aws_eks_cluster.this.name
-  namespace       = "formica"
+  namespace       = try(each.value.namespace, "formica")
   service_account = each.value.service_account
   role_arn        = aws_iam_role.pod[each.key].arn
 }
@@ -159,7 +166,7 @@ resource "aws_iam_role_policy" "fixed_layer_apply" {
     Statement = [
       { Effect = "Allow", Action = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:ListBucket"], Resource = [local.bucket_arn["fixed"], "${local.bucket_arn["fixed"]}/*"] },
       { Effect = "Allow", Action = ["s3:GetObject", "s3:PutObject", "s3:ListBucket"], Resource = [local.bucket_arn["holdout"], "${local.bucket_arn["holdout"]}/*"] },
-      { Effect = "Allow", Action = ["ecr:PutImage", "ecr:InitiateLayerUpload", "ecr:UploadLayerPart", "ecr:CompleteLayerUpload", "ecr:BatchCheckLayerAvailability"], Resource = aws_ecr_repository.fixed["judge"].arn },
+      { Effect = "Allow", Action = ["ecr:PutImage", "ecr:InitiateLayerUpload", "ecr:UploadLayerPart", "ecr:CompleteLayerUpload", "ecr:BatchCheckLayerAvailability"], Resource = [for r in aws_ecr_repository.fixed : r.arn] },
       local.kms_use,
     ]
   })

@@ -34,3 +34,16 @@ output "public_webhook_url" {
   description = "enable_public_webhooks が true のときだけの、公開の webhook の URL。"
   value       = var.enable_public_webhooks ? aws_apigatewayv2_api.webhook[0].api_endpoint : null
 }
+
+output "region" {
+  description = "formica を置いたリージョン。"
+  value       = var.region
+}
+
+output "images" {
+  description = "イメージの置き場。evaluator は固定層に属し、Terraform の apply role だけが置ける。"
+  value = merge(
+    { for k, v in aws_ecr_repository.this : k => v.repository_url },
+    { for k, v in aws_ecr_repository.fixed : k => v.repository_url },
+  )
+}
