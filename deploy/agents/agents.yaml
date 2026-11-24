@@ -235,7 +235,7 @@ spec:
     - name: FORMICA_SANDBOX
       value: agent-sandbox
     - name: FORMICA_SANDBOX_NAMESPACE
-      value: formica-sandbox
+      value: formica-judge-sandbox
   secretNames:
     - formica-database
 ---

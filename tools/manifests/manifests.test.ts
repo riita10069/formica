@@ -61,16 +61,20 @@ describe("the deploy manifests", () => {
     const template = (ns: string) => (find("SandboxTemplate", "node-toolchain", ns) as { spec: unknown } | undefined)?.spec;
     expect(template("formica-evaluation-sandbox")).toEqual(template("formica-sandbox"));
     expect(template("formica-scorer-sandbox")).toEqual(template("formica-sandbox"));
+    expect(template("formica-judge-sandbox")).toEqual(template("formica-sandbox"));
     // 流す Job と採点する Job は、互いの sandbox の namespace に何もできない。
     const subjects = (ns: string) => all.filter((d) => d.kind === "RoleBinding" && d.metadata?.namespace === ns).flatMap((d) => (d as unknown as { subjects: { name: string }[] }).subjects.map((x) => x.name));
     expect(subjects("formica-evaluation-sandbox")).toEqual(["formica-evaluation-runner"]);
     expect(subjects("formica-scorer-sandbox")).toEqual(["formica-evaluation-scorer"]);
+    // 本番の judge の sandbox には judge だけが触れ、builder の sandbox には judge も触れない。
+    expect(subjects("formica-judge-sandbox")).toEqual(["formica-judge"]);
+    expect(subjects("formica-sandbox")).not.toContain("formica-judge");
     // 評価の sandbox は package registry の proxy にも出られない。
     for (const ns of ["formica-evaluation-sandbox", "formica-scorer-sandbox"]) {
       expect(JSON.stringify(find("NetworkPolicy", "sandbox-isolation", ns)), ns).not.toContain("formica-registry-proxy");
     }
     expect(JSON.stringify(find("NetworkPolicy", "formica-registry-proxy", "formica-registry-proxy"))).not.toMatch(/formica-(evaluation|scorer)-sandbox/);
-    for (const ns of ["formica-sandbox", "formica-evaluation-sandbox", "formica-scorer-sandbox"]) {
+    for (const ns of ["formica-sandbox", "formica-evaluation-sandbox", "formica-scorer-sandbox", "formica-judge-sandbox"]) {
       expect((find("NetworkPolicy", "default-deny-egress", ns) as { spec: unknown } | undefined)?.spec, ns).toEqual({ podSelector: {}, policyTypes: ["Egress"], egress: [] });
     }
     const bindings = all.filter((d) => d.kind === "RoleBinding" && d.metadata?.namespace === "formica-sandbox");
