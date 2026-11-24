@@ -228,8 +228,10 @@ export function outerRole(deps: OuterDeps): RoleRuntime {
                 if (earlier) adopted.push(`${p.role} v${p.version}`);
                 continue;
               }
-              // 決定がこの版についてのものでなければ採らない。
-              const decision = judged === "failed" || judged.role !== p.role || judged.version !== p.version ? { allow: false } : judged;
+              // 決定がこの版についてのものでなければ採らない。一日に採るのは一つだけにする。どの提案も今の設定に一つの版だけを
+              // 替えた形でベンチマークしたので、二つ目を重ねて有効にすると、一度もベンチマークしていない組み合わせが本番で動く。
+              const judgedAllow = judged !== "failed" && judged.role === p.role && judged.version === p.version && judged.allow;
+              const decision = { allow: judgedAllow && adopted.length === 0 };
               if (decision.allow) {
                 await deps.configs.activate(p.role, p.version);
                 adopted.push(`${p.role} v${p.version}`);
