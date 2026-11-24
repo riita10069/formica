@@ -488,6 +488,16 @@ run "the_holdout_only_grows_and_only_the_judge_reads_it" {
     ])
     error_message = "only the scorer may start a replay, so the evaluated formica cannot flood the scorer's queue"
   }
+  assert {
+    condition = anytrue([
+      for st in jsondecode(aws_iam_role_policy.pod["evaluation_scorer"].policy).Statement :
+      contains(flatten([st.Action]), "events:StartReplay") &&
+      contains(flatten([st.Resource]), aws_cloudwatch_event_archive.formica.arn) &&
+      contains(flatten([st.Resource]), aws_cloudwatch_event_bus.formica.arn) &&
+      anytrue([for r in flatten([st.Resource]) : endswith(r, ":replay/formica-*")])
+    ])
+    error_message = "the scorer needs StartReplay on the archive, the bus it replays into and its replays"
+  }
 }
 
 run "the_sandbox_gets_no_aws_identity" {

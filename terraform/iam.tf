@@ -72,7 +72,16 @@ locals {
   replay_archive = [
     { Effect = "Allow", Action = "events:DescribeReplay", Resource = "arn:${data.aws_partition.current.partition}:events:${var.region}:${data.aws_caller_identity.current.account_id}:replay/formica-*" },
   ]
-  replay_start = { Effect = "Allow", Action = "events:StartReplay", Resource = aws_cloudwatch_event_archive.formica.arn }
+  # StartReplay は、再生する archive、流し込む bus、作る replay の三つすべてに許しが要る。archive だけでは AccessDenied になる。
+  replay_start = {
+    Effect = "Allow"
+    Action = "events:StartReplay"
+    Resource = [
+      aws_cloudwatch_event_archive.formica.arn,
+      aws_cloudwatch_event_bus.formica.arn,
+      "arn:${data.aws_partition.current.partition}:events:${var.region}:${data.aws_caller_identity.current.account_id}:replay/formica-*",
+    ]
+  }
   # 再生を読む queue は、流す側と採点する側で分ける。片方がもう片方の再生のイベントを消せないようにする。
   replay_queue = {
     runner = { Effect = "Allow", Action = ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:ChangeMessageVisibility"], Resource = aws_sqs_queue.replay.arn }
