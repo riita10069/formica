@@ -293,19 +293,24 @@ async function main(): Promise<void> {
           replayed: async () => {
             const rule = process.env.FORMICA_SCORER_REPLAY_RULE_ARN;
             const queue = process.env.FORMICA_SCORER_REPLAY_QUEUE_URL;
-            if (config.bus.kind !== "eventbridge" || config.bus.replay === undefined || rule === undefined || queue === undefined) {
-              throw new Error("the scorer needs its own replay rule and queue");
-            }
-            const target = await bus({ ...config, bus: { ...config.bus, replay: { ...config.bus.replay, ruleArn: rule, queueUrl: queue } } });
+            // EventBridge では採点する側が自分の rule と queue で読む。NATS では読み手ごとに consumer を作るので、同じ bus のままでよい。
+            const own =
+              config.bus.kind === "nats"
+                ? config
+                : config.bus.kind === "eventbridge" && config.bus.replay !== undefined && rule !== undefined && queue !== undefined
+                  ? { ...config, bus: { ...config.bus, replay: { ...config.bus.replay, ruleArn: rule, queueUrl: queue } } }
+                  : undefined;
+            if (own === undefined) throw new Error("the scorer needs its own replay rule and queue");
+            const target = await bus(own);
             if (target === undefined) throw new Error("the scorer needs FORMICA_BUS with an archive to count the replayed work");
             // 再生を始めるのは採点する側だけ。同じ一つの再生を流す側の rule にも当て、その名前を流す側に知らせる。流す側は再生を
             // 始められないので、採点する側の queue に別の再生を流し込んで、数える仕事を減らすことはできない。
             const events: FormicaEvent[] = [];
-            const runnerRule = config.bus.replay.ruleArn;
+            const runnerRule = config.bus.kind === "eventbridge" ? config.bus.replay?.ruleArn : undefined;
             for await (const event of target.replay(
               { from: flag(argv, "from") ?? "", to: flag(argv, "to") ?? "" },
               {
-                alsoTo: [runnerRule],
+                ...(runnerRule === undefined ? {} : { alsoTo: [runnerRule] }),
                 onStart: async (name) => {
                   if (!(await run.putIfAbsent("replay.json", JSON.stringify({ name })))) throw new Error("replay.json existed before the scorer started the replay");
                 },
