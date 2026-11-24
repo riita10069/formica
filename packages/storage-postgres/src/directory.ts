@@ -85,7 +85,10 @@ export class PostgresSessionDirectory implements SessionDirectory {
         // いたら、依頼や停止を握りつぶされないよう、黙らずに失敗にする。
         const existing = await client.query<{ session_id: string; message: string }>(`SELECT session_id, message FROM ${this.#mailbox} WHERE id = $1`, [id]);
         const row = existing.rows[0];
-        if (row !== undefined && (row.session_id !== sessionId || row.message !== JSON.stringify(message))) {
+        // 止める知らせは理由だけが違っても同じ知らせとみなす。task はやり直しの途中で別の理由を付けて止め直すことがあり、
+        // 止める先はどちらでも同じなので、二度目を失敗にすると task が報告の段から進めなくなる。
+        const sameAbort = row !== undefined && message.kind === "abort" && (JSON.parse(row.message) as MailboxMessage).kind === "abort";
+        if (row !== undefined && (row.session_id !== sessionId || (row.message !== JSON.stringify(message) && !sameAbort))) {
           throw new Error(`The mailbox id ${id} is already taken by another message`);
         }
       }

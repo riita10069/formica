@@ -42,6 +42,17 @@ describe("PostgresSessionDirectory", () => {
     expect(dead.rows).toEqual([{ last_error: "Unknown signal nope" }]);
   });
 
+  it("takes a second stop for the same session as the same stop, even with another reason", async () => {
+    const sessionId = randomUUID();
+    await directory.create({ sessionId, role: "builder" });
+    await directory.send(`abort:${sessionId}:1`, sessionId, { kind: "abort", reason: "the task failed in build" });
+    await directory.send(`abort:${sessionId}:1`, sessionId, { kind: "abort", reason: "the task finished" });
+    expect((await directory.pending(sessionId, 10)).map((p) => p.id)).toEqual([`abort:${sessionId}:1`]);
+    // 止める知らせの id を、ほかの中身で先に取られていたら失敗にする。
+    await directory.send(`abort:${sessionId}:2`, sessionId, { kind: "submit", requestId: "r", content: "c" });
+    await expect(directory.send(`abort:${sessionId}:2`, sessionId, { kind: "abort", reason: "x" })).rejects.toThrow(/already taken/);
+  });
+
   it("delivers a message once even when it is sent twice, until it is acked", async () => {
     const sessionId = randomUUID();
     await directory.create({ sessionId, role: "planner" });
