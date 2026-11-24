@@ -1,0 +1,71 @@
+import { describe, expect, it } from "vitest";
+import { dispatchRefusal, leaksScenarios, renderSpec, type BacklogItem } from "../src/roles/backlog.ts";
+import { candidateKey } from "../src/roles/triage.ts";
+import { nextHour, nextWeekday } from "../src/roles/schedule.ts";
+
+const item = (key: string, extra: Partial<BacklogItem> = {}): BacklogItem => ({
+  key,
+  kind: "feature",
+  title: key,
+  summary: "",
+  status: "spec",
+  specKey: `specs/${key}.md`,
+  touches: [`src/${key}`],
+  dependsOn: [],
+  attempts: 0,
+  repo: "acme/shop",
+  ...extra,
+});
+
+describe("dispatch rules", () => {
+  it("keeps the WIP limit, runs overlapping work in order, and waits for dependencies to merge", () => {
+    const items = [
+      item("a", { status: "running" }),
+      item("b", { touches: ["src/a/inner.ts"] }),
+      item("c", { dependsOn: ["d"] }),
+      item("d"),
+      item("e"),
+    ];
+    expect(dispatchRefusal(items, "b", { wip: 2, stopped: false })).toMatch(/same files as a/);
+    expect(dispatchRefusal(items, "c", { wip: 2, stopped: false })).toMatch(/waits for the merge of d/);
+    expect(dispatchRefusal(items, "d", { wip: 2, stopped: false })).toBeUndefined();
+    expect(dispatchRefusal([...items, item("f", { status: "running" })], "e", { wip: 2, stopped: false })).toMatch(/WIP limit/);
+    expect(dispatchRefusal(items, "d", { wip: 2, stopped: true })).toMatch(/stop switch/);
+  });
+
+  it("leaves coordination and unspecified items to the PM", () => {
+    expect(dispatchRefusal([item("x", { kind: "coordination" })], "x", { wip: 5, stopped: false })).toMatch(/PM's own work/);
+    const { specKey: _drop, ...noSpec } = item("y");
+    expect(dispatchRefusal([noSpec], "y", { wip: 5, stopped: false })).toMatch(/spec first/);
+  });
+});
+
+describe("spec template", () => {
+  it("has user stories, requirements and success criteria but no acceptance scenarios", () => {
+    const spec = { userStories: ["As a shopper I search by name"], requirements: ["Search matches names"], successCriteria: ["Search answers within 1s"] };
+    const text = renderSpec("Search", spec);
+    expect(text).toContain("## User Stories");
+    expect(text).toContain("FR-001");
+    expect(text).toContain("SC-001");
+    expect(text).not.toMatch(/Acceptance Scenarios/);
+    expect(leaksScenarios(spec)).toBeUndefined();
+    expect(leaksScenarios({ ...spec, requirements: ["Given a product\nWhen I search"] })).toMatch(/Given/);
+  });
+});
+
+describe("candidate keys", () => {
+  it("joins Sentry errors, alarms and reports of one incident under one key", () => {
+    const base = { source: "sentry" as const, type: "sentry.issue.created", occurredAt: "", actor: { kind: "system" as const, name: "sentry" as const } };
+    expect(candidateKey([{ ...base, id: "1", refs: { incident: "sentry:9" } }, { ...base, id: "2", refs: {} }], "ignored")).toBe("sentry:9");
+    expect(candidateKey([{ ...base, id: "3", refs: { repo: "acme/shop", issue: 4 } }], undefined)).toBe("acme/shop#4");
+  });
+});
+
+describe("schedule", () => {
+  it("finds the next morning and the next weekly slot in UTC", () => {
+    const monday = Date.UTC(2026, 10, 23, 10, 0, 0);
+    expect(new Date(nextHour(monday, 9)).toISOString()).toBe("2026-11-24T09:00:00.000Z");
+    expect(new Date(nextHour(monday, 11)).toISOString()).toBe("2026-11-23T11:00:00.000Z");
+    expect(new Date(nextWeekday(monday, 5, 9)).toISOString()).toBe("2026-11-27T09:00:00.000Z");
+  });
+});
