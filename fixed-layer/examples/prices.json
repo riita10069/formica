@@ -1,4 +1,4 @@
 {
-  "global.anthropic.claude-sonnet-4-5-20250929-v1:0": { "inputPerMTok": 3, "outputPerMTok": 15 },
-  "global.anthropic.claude-haiku-4-5-20251001-v1:0": { "inputPerMTok": 1, "outputPerMTok": 5 }
+  "global.anthropic.claude-sonnet-4-5-20250929-v1:0": { "inputPerMTok": 3, "outputPerMTok": 15, "cacheReadPerMTok": 0.3, "cacheWritePerMTok": 3.75 },
+  "global.anthropic.claude-haiku-4-5-20251001-v1:0": { "inputPerMTok": 1, "outputPerMTok": 5, "cacheReadPerMTok": 0.1, "cacheWritePerMTok": 1.25 }
 }

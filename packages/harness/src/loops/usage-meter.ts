@@ -2,17 +2,22 @@ import { gunzipSync } from "node:zlib";
 import type { ObjectStore, UsageMeter } from "@formica/core";
 
 /** モデルごとの値段。百万 token あたりの米ドル。固定層の prices.json に置き、評価される側は書けない。 */
-export type ModelPrices = Readonly<Record<string, { readonly inputPerMTok: number; readonly outputPerMTok: number }>>;
+export type ModelPrices = Readonly<
+  Record<string, { readonly inputPerMTok: number; readonly outputPerMTok: number; readonly cacheReadPerMTok: number; readonly cacheWritePerMTok: number }>
+>;
 
 export function parsePrices(text: string | undefined): ModelPrices {
   if (text === undefined) throw new Error("The fixed layer has no prices.json; the scorer cannot count what a candidate spent");
-  const raw = JSON.parse(text) as Record<string, { inputPerMTok?: unknown; outputPerMTok?: unknown }>;
-  const out: Record<string, { inputPerMTok: number; outputPerMTok: number }> = {};
+  const raw = JSON.parse(text) as Record<string, Record<string, unknown>>;
+  const out: Record<string, { inputPerMTok: number; outputPerMTok: number; cacheReadPerMTok: number; cacheWritePerMTok: number }> = {};
+  // prompt cache から読んだ token と cache に書いた token は、Bedrock の記録で入力の token とは別に数えられる。値段が無いと
+  // cache の分を数え落とし、長い context を読み直す候補ほど少なく見えるので、四つとも求める。
+  const keys = ["inputPerMTok", "outputPerMTok", "cacheReadPerMTok", "cacheWritePerMTok"] as const;
   for (const [model, price] of Object.entries(raw)) {
-    if (typeof price.inputPerMTok !== "number" || typeof price.outputPerMTok !== "number" || price.inputPerMTok < 0 || price.outputPerMTok < 0) {
-      throw new Error(`prices.json has no valid price for ${model}`);
-    }
-    out[model] = { inputPerMTok: price.inputPerMTok, outputPerMTok: price.outputPerMTok };
+    const values = keys.map((k) => price[k]);
+    if (!values.every((v): v is number => typeof v === "number" && v >= 0)) throw new Error(`prices.json has no valid price for ${model}`);
+    const [inputPerMTok, outputPerMTok, cacheReadPerMTok, cacheWritePerMTok] = values as [number, number, number, number];
+    out[model] = { inputPerMTok, outputPerMTok, cacheReadPerMTok, cacheWritePerMTok };
   }
   return out;
 }
@@ -21,7 +26,7 @@ interface InvocationRecord {
   readonly timestamp?: string;
   readonly modelId?: string;
   readonly identity?: { readonly arn?: string };
-  readonly input?: { readonly inputTokenCount?: number };
+  readonly input?: { readonly inputTokenCount?: number; readonly cacheReadInputTokenCount?: number; readonly cacheWriteInputTokenCount?: number };
   readonly output?: { readonly outputTokenCount?: number };
 }
 
@@ -72,7 +77,13 @@ async function readCost(options: Parameters<typeof meteredCost>[0]): Promise<{ c
         records++;
         const price = options.prices[record.modelId ?? ""];
         if (price === undefined) return { cost: Number.POSITIVE_INFINITY, records };
-        total += ((record.input?.inputTokenCount ?? 0) * price.inputPerMTok + (record.output?.outputTokenCount ?? 0) * price.outputPerMTok) / 1_000_000;
+        const input = record.input ?? {};
+        total +=
+          ((input.inputTokenCount ?? 0) * price.inputPerMTok +
+            (input.cacheReadInputTokenCount ?? 0) * price.cacheReadPerMTok +
+            (input.cacheWriteInputTokenCount ?? 0) * price.cacheWritePerMTok +
+            (record.output?.outputTokenCount ?? 0) * price.outputPerMTok) /
+          1_000_000;
       }
     }
   }
