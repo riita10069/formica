@@ -8,3 +8,9 @@ export function parseTaskPrefix(prefix: string): { readonly repo: string; readon
   const match = /^holdout\/tasks\/([\w.-]+\/[\w.-]+)\/([^/].*)\/$/.exec(prefix);
   return match === null ? undefined : { repo: match[1]!, key: match[2]! };
 }
+
+/**
+ * 評価の採点にだけ使う scenario の置き場。採点する process が固定層や再生したイベントから書き、評価される側の QA は書けず、
+ * judge はここの scenario をここの step definition だけで確かめる。
+ */
+export const scoringPrefix = (repo: string, key: string): string => `holdout/scoring/${repo}/${key}/`;

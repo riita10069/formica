@@ -1,4 +1,4 @@
-import { parseTaskPrefix } from "../holdout.ts";
+import { parseTaskPrefix, scoringPrefix } from "../holdout.ts";
 import { randomUUID } from "node:crypto";
 import type { Context } from "@earendil-works/chord/context";
 import { AstBuilder, GherkinClassicTokenMatcher, Parser } from "@cucumber/gherkin";
@@ -211,9 +211,8 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
         update: (v: Record<string, Verdict>) => void,
         ctx: Context,
       ) => {
-        const { prefix, scenarios } = loaded;
+        const { scenarios } = loaded;
         const expected = loaded.steps.flatMap((s) => (s.expect?.contains === undefined ? [] : [s.expect.contains]));
-        let satisfaction = 0;
         await api.commit(async (tx) => {
           const result = await tx.doc(ResultDoc, api.conversationId);
           // 判定は scenario の名前を鍵に持つので、依頼した側に返す ResultDoc には入れず、judge の会話の document に置く。
@@ -223,7 +222,7 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
           judged.verdicts = verdicts;
           const total = scenarios.length;
           const satisfied = scenarios.filter((s) => verdicts[s.name]?.satisfied === true).length;
-          satisfaction = total === 0 ? 0 : satisfied / total;
+          const satisfaction = total === 0 ? 0 : satisfied / total;
           result.value = {
             total,
             satisfied,
@@ -240,9 +239,22 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
             ),
           };
         }, ctx);
-        // 評価の Job では、判定をこの process だけが書ける置き場にも残す。評価される formica は同じデータベースに書けるので、
-        // 採点はデータベースの記録ではなく、ここに残した判定から数える。
-        await deps.verdicts?.put(`${session.sessionId}.json`, JSON.stringify({ prefix, satisfaction, at: Date.now() }));
+      };
+
+      /**
+       * 評価の Job では、採点にだけ使う scenario を、その置き場の step definition だけで流し、観察した合否をこの process だけが書ける
+       * 置き場に残す。評価される側の QA が足した scenario と step definition は混ぜず、モデルの判断も入れない。評価される formica は
+       * 同じデータベースに書けるので、採点はデータベースの記録ではなく、ここに残した観察から数える。
+       */
+      const recordScoring = async (env: ExecutionEnv, prefix: string, rig: RigManifest, ctx: Context) => {
+        if (deps.verdicts === undefined) return;
+        const task = parseTaskPrefix(prefix);
+        const scoring: Record<string, boolean> = {};
+        if (task !== undefined) {
+          const { scenarios, steps } = await loadScenarios(holdout, scoringPrefix(task.repo, task.key));
+          for (const outcome of await runDefinedSteps(env, rig, scenarios, steps, ctx)) scoring[outcome.scenario] = outcome.result === "passed";
+        }
+        await deps.verdicts.put(`${session.sessionId}.json`, JSON.stringify({ prefix, scoring, at: Date.now() }));
       };
 
       const readScenarios = defineTool({
@@ -274,6 +286,7 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
             else if (outcome.result === "passed") decided[outcome.scenario] = { satisfied: true, reason: "every step was observed", observed: true };
           }
           await writeVerdicts(api, loaded, (v) => Object.assign(v, decided), ctx);
+          await recordScoring(api.env, loaded.prefix, rig, ctx);
           const lines = outcomes.map((o) => `${o.scenario}: ${o.result === "failed" ? `failed (${o.reason})` : o.result === "undecided" ? "needs your judgement for undefined steps" : "passed"}`);
           return { output: [{ type: "text", text: lines.join("\n") || "No scenarios." }] };
         },
