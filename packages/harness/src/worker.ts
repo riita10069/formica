@@ -204,7 +204,7 @@ export class Worker {
     const entryRef: { current?: OpenEntry } = {};
     const onWake = (wake: Wake) => {
       if (entryRef.current !== undefined) entryRef.current.wake = wake;
-      this.#directory.setWake(sessionId, wake).catch((error: unknown) => {
+      this.#directory.setWake(sessionId, wake, lease).catch((error: unknown) => {
         this.#log("could not record wake", { sessionId, error: String(error) });
       });
     };
@@ -228,7 +228,7 @@ export class Worker {
       if (end.kind === "failed") entry.failed = true;
     });
     // 前の Pod が残した仕事と、期限の来た眠りを続ける。
-    await this.#directory.setWake(sessionId, { active: true });
+    await this.#directory.setWake(sessionId, { active: true }, lease);
     opened.harness.resume();
     this.#log("opened session", { sessionId, token: lease.token });
   }
@@ -278,8 +278,11 @@ export class Worker {
     }
   }
 
-  async #drop(entry: OpenEntry, clean: boolean, context: Context): Promise<void> {
+  async #drop(entry: OpenEntry, wantClean: boolean, context: Context): Promise<void> {
     this.#open.delete(entry.sessionId);
+    // 閉じる前に、まだ lease の持ち主かを確かめ直す。renew は巡回の中でしか走らないので、その間に lease が切れて別の Pod が
+    // 開いていれば、その Pod の sandbox を眠らせたり消したりしてしまう。持ち主でなければ、手元だけを閉じる。
+    const clean = wantClean && (await this.#leases.renew(entry.lease).catch(() => false));
     // 閉じる前の wake を残す。動いている仕事があれば active のままにして、別の Pod がすぐに拾えるようにする。
     const wake = entry.failed ? entry.wake : entry.opened.harness.wake();
     try {
@@ -291,7 +294,7 @@ export class Worker {
       this.#log("close failed", { sessionId: entry.sessionId, error: String(error) });
     }
     if (clean) {
-      await this.#directory.setWake(entry.sessionId, wake);
+      await this.#directory.setWake(entry.sessionId, wake, entry.lease);
       await this.#leases.release(entry.lease);
     }
     this.#log("released session", { sessionId: entry.sessionId, clean });

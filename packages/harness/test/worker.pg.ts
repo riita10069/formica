@@ -275,4 +275,32 @@ describe("Worker", () => {
     await second.stop();
     await first.stop();
   });
+
+  it("does not clean up a session on stop once another pod holds its lease", async () => {
+    const sessionId = `planner-${randomUUID()}`;
+    const closed: string[] = [];
+    const watched: RoleRuntime = {
+      role: "planner",
+      async open(session, ctx) {
+        const opened = await plannerRole.open(session, ctx);
+        return { ...opened, close: () => (closed.push(session.sessionId), Promise.resolve()) };
+      },
+    };
+    const first = new Worker({ pool, schema, role: watched, holder: "slow-pod", leaseTtlMs: 300, idleGraceMs: 60_000 });
+    await first.directory.create({ sessionId, role: "planner" });
+    await first.tick(context);
+    expect(first.openSessions).toContain(sessionId);
+    // first の巡回が止まっている間に lease が切れ、second が session を開いて眠りの時刻を決めた。
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    const second = new Worker({ pool, schema, role: plannerRole, holder: "next-pod", idleGraceMs: 60_000 });
+    await second.tick(context);
+    expect(second.openSessions).toContain(sessionId);
+    await second.directory.setWake(sessionId, { active: false, at: Date.UTC(2030, 0, 1) });
+    // SIGTERM で first が止まっても、もう持ち主ではないので、sandbox の後片付けも眠りの上書きもしない。
+    await first.stop();
+    expect(closed).toEqual([]);
+    const row = await pool.query<{ wake_at: Date | null }>(`SELECT wake_at FROM ${schema}.sessions WHERE session_id = $1`, [sessionId]);
+    expect(row.rows[0]?.wake_at?.getTime()).toBe(Date.UTC(2030, 0, 1));
+    await second.stop();
+  });
 });
