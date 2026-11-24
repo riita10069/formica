@@ -193,7 +193,8 @@ async function main(): Promise<void> {
     const server = await startWebhookServer({ connector, secrets }, { port: config.port, host: config.bindHost });
     if (config.slackUrl !== undefined) {
       const slack = new SlackClient({ baseUrl: config.slackUrl, token: () => secrets.get("slack-bot-token") });
-      await new SlackSocketMode(slack, () => secrets.get("slack-app-token"), { onError: (error) => log("slack socket failed", { error: String(error) }) }).start((event, raw) =>
+      // Slack が落ちていても connector は起き、ほかの送信元を取り込み続ける。Slack にはつながるまでつなぎ直す。
+      new SlackSocketMode(slack, () => secrets.get("slack-app-token"), { onError: (error) => log("slack socket failed", { error: String(error) }) }).begin((event, raw) =>
         connector.ingest(event, slackBody(raw)).then(() => undefined),
       );
     }
