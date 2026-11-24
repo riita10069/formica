@@ -51,6 +51,17 @@ describe("PostgresSessionDirectory", () => {
     expect(await directory.pending(sessionId, 10)).toEqual([]);
   });
 
+  it("refuses to drop a message whose id another message already took", async () => {
+    const sessionId = randomUUID();
+    const other = randomUUID();
+    await directory.create({ sessionId, role: "judge" });
+    await directory.create({ sessionId: other, role: "pm" });
+    const id = `request:${sessionId}:judge:1`;
+    // 先に同じ id で別の宛先の別の指示が入っていたら、依頼を黙って捨てずに失敗にする。
+    await directory.send(id, other, { kind: "signal", taskId: 1, signal: "formica.remote-settled", key: "build-1", value: {} });
+    await expect(directory.send(id, sessionId, { kind: "submit", requestId: "judge:1", content: "judge it" })).rejects.toThrow(/already taken/);
+  });
+
   it("offers a session to its role only while its lease is free and it has something to do", async () => {
     const sessionId = randomUUID();
     await directory.create({ sessionId, role: "judge" });

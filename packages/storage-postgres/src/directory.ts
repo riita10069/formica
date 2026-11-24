@@ -80,6 +80,15 @@ export class PostgresSessionDirectory implements SessionDirectory {
         `INSERT INTO ${this.#mailbox} (id, session_id, message) VALUES ($1, $2, $3) ON CONFLICT (id) DO NOTHING`,
         [id, sessionId, JSON.stringify(message)],
       );
+      if (inserted.rowCount !== 1) {
+        // 同じ id の指示が既にあるなら、同じ宛先の同じ指示のときだけ、届け直しとして黙って済ませる。別の中身で id を先に取られて
+        // いたら、依頼や停止を握りつぶされないよう、黙らずに失敗にする。
+        const existing = await client.query<{ session_id: string; message: string }>(`SELECT session_id, message FROM ${this.#mailbox} WHERE id = $1`, [id]);
+        const row = existing.rows[0];
+        if (row !== undefined && (row.session_id !== sessionId || row.message !== JSON.stringify(message))) {
+          throw new Error(`The mailbox id ${id} is already taken by another message`);
+        }
+      }
       if (inserted.rowCount === 1) {
         const role = await client.query<{ role: string }>(`SELECT role FROM ${this.#sessions} WHERE session_id = $1`, [
           sessionId,
