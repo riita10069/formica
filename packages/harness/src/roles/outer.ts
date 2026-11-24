@@ -48,6 +48,8 @@ export interface OuterDeps extends RoleDeps {
   readonly evaluations: Evaluations;
   /** PM の backlog を読む。Inner Loop の結果を、PM の session に書かずに見る。 */
   readonly innerResults: () => Promise<readonly InnerResult[]>;
+  /** Inner Loop の一つの task の planner と builder の session ログの要約。 */
+  readonly innerSession?: (key: string) => Promise<string>;
 }
 
 type DailyState =
@@ -87,6 +89,16 @@ export function outerRole(deps: OuterDeps): RoleRuntime {
           );
           const more = reactions.length === REACTIONS_PAGE ? `\n\nThere are more reactions; call list_reactions with page ${page + 1}.` : "";
           return { output: text((views.map((v) => v.text).join("\n\n") || "No reactions.") + more) };
+        },
+      });
+      const readInner = defineTool({
+        name: "read_inner_session",
+        description: "Read the session log of one Inner Loop task by its backlog key: what the planner and builder said, which tools they called and which failed.",
+        parameters: obj({ key: str({ minLength: 1 }) }),
+        replay: "safe",
+        execute: async (args) => {
+          if (deps.innerSession === undefined) return { output: text("Inner Loop session logs are not available here."), isError: true };
+          return { output: text(await deps.innerSession(args.key)) };
         },
       });
       const listInner = defineTool({
@@ -269,7 +281,7 @@ export function outerRole(deps: OuterDeps): RoleRuntime {
           defaultMode: "light",
           tasks: [Daily],
           extensions: [
-            defineExtension({ name: "formica.outer", tools: [listReactions, listInner, recordHypothesis, proposeConfig] }),
+            defineExtension({ name: "formica.outer", tools: [listReactions, listInner, readInner, recordHypothesis, proposeConfig] }),
             createContextExtension({ contextWindow: deps.contextWindow ?? 200_000 }),
           ],
           maxTurns: 40,

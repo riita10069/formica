@@ -18,6 +18,7 @@ import { Inbox } from "./inbox.ts";
 import { readSession } from "./loops/costs.ts";
 import type { Evaluations } from "./loops/evaluation.ts";
 import { BacklogDoc } from "./roles/backlog.ts";
+import { digestSession, INNER_LOG_ROLES } from "./loops/inner-log.ts";
 import { metaRole } from "./roles/meta.ts";
 import { outerRole, type InnerResult } from "./roles/outer.ts";
 import { builderRole } from "./roles/builder.ts";
@@ -94,7 +95,7 @@ function runtimeFor(
   role: Role,
   deps: RoleDeps,
   lsp: readonly LspServerConfig[] | undefined,
-  loops: (FormicaOptions["loops"] & { readonly innerResults: () => Promise<readonly InnerResult[]> }) | undefined,
+  loops: (FormicaOptions["loops"] & { readonly innerResults: () => Promise<readonly InnerResult[]>; readonly innerSession?: (key: string) => Promise<string> }) | undefined,
 ): RoleRuntime {
   switch (role) {
     case "triage":
@@ -140,6 +141,20 @@ export async function startFormica(options: FormicaOptions): Promise<Formica> {
       const items = (await harness.snapshot(BacklogDoc, root.id, BACKGROUND_CONTEXT))?.items ?? [];
       return items.map((i) => ({ key: i.key, status: i.status, attempts: i.attempts, ...(i.note === undefined ? {} : { note: i.note }) }));
     });
+  // Inner Loop の一つの task の session ログ。PM の backlog から task を引き、その task が持つ planner と builder の session を読む。
+  const innerSession = async (key: string): Promise<string> => {
+    const taskId = await readSession(options.pool, options.schema, WELL_KNOWN_SESSIONS.pm, async (harness) => {
+      const root = await harness.root(BACKGROUND_CONTEXT);
+      return ((await harness.snapshot(BacklogDoc, root.id, BACKGROUND_CONTEXT))?.items ?? []).find((i) => i.key === key)?.taskId;
+    });
+    if (taskId === undefined) return `No Inner Loop task for ${key}.`;
+    const lines: string[] = [];
+    for (const owned of await directory.ownedBy({ sessionId: WELL_KNOWN_SESSIONS.pm, taskId })) {
+      if (!INNER_LOG_ROLES.includes(owned.role)) continue;
+      lines.push(`## ${owned.role} ${owned.sessionId}`, ...(await readSession(options.pool, options.schema, owned.sessionId, (harness) => digestSession(harness))));
+    }
+    return lines.length === 0 ? `Task ${taskId} of ${key} has no planner or builder session yet.` : lines.join("\n");
+  };
   const events = new PostgresEventStore(options.pool, options.schema);
   const router = new SandboxRouter({
     provider: options.sandboxes,
@@ -179,7 +194,7 @@ export async function startFormica(options: FormicaOptions): Promise<Formica> {
       new Worker({
         pool: options.pool,
         schema: options.schema,
-        role: runtimeFor(role, deps, options.lsp, options.loops === undefined ? undefined : { ...options.loops, innerResults }),
+        role: runtimeFor(role, deps, options.lsp, options.loops === undefined ? undefined : { ...options.loops, innerResults, innerSession }),
         holder: `${options.holder}/${role}`,
         ...(options.pollMs === undefined ? {} : { pollMs: options.pollMs }),
         ...(options.idleGraceMs === undefined ? {} : { idleGraceMs: options.idleGraceMs }),

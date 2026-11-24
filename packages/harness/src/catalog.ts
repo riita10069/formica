@@ -52,6 +52,7 @@ export const TOOL_CATALOG: readonly ToolDescriptor[] = [
   { name: "propose_config", group: "outer", location: "harness", readsHoldout: false },
   // 改善のループが読む道具。Outer の改善役と Meta の改善役が使い、どちらも書き込まない。
   { name: "list_inner_results", group: "improvement", location: "harness", readsHoldout: false },
+  { name: "read_inner_session", group: "improvement", location: "harness", readsHoldout: false },
   { name: "list_config_history", group: "improvement", location: "harness", readsHoldout: false },
   // Meta の改善役の道具。formica のリポジトリへの PR を publisher に頼む。
   { name: "propose_change", group: "meta", location: "harness", readsHoldout: false },
