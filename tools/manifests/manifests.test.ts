@@ -113,7 +113,7 @@ describe("the deploy manifests", () => {
     }
   });
 
-  it("read every secret from the instance's own Secrets Manager names", () => {
+  it("read every secret from the instance's own Secrets Manager names, and give the connector the Outlook token", () => {
     const keys = all
       .filter((d) => d.kind === "ExternalSecret")
       .flatMap((d) => {
@@ -122,6 +122,8 @@ describe("the deploy manifests", () => {
       });
     // RDS の管理者の秘密だけは Terraform の出力の ARN を差し込む。
     expect(keys.filter((k) => k !== "${DATABASE_ADMIN_SECRET}").every((k) => k.startsWith("${NAME}/"))).toBe(true);
+    const connector = all.find((d) => d.kind === "Deployment" && d.metadata?.name === "formica-connector");
+    expect(JSON.stringify(connector)).toContain('"name":"formica-outlook"');
   });
 
   it("run judge and QA on the fixed evaluator image, which only the apply role can push", () => {

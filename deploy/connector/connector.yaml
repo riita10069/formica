@@ -85,6 +85,7 @@ spec:
               - secret: { name: formica-database }
               - secret: { name: formica-webhooks }
               - secret: { name: formica-slack }
+              - secret: { name: formica-outlook }
         - name: tmp
           emptyDir: {}
 ---
