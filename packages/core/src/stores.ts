@@ -21,3 +21,11 @@ export interface CorrelationStore {
   expect(key: string, target: { readonly sessionId: string; readonly taskId: number; readonly signalKey: string }): Promise<void>;
   find(key: string): Promise<{ sessionId: string; taskId: number; signalKey: string } | undefined>;
 }
+
+/**
+ * 評価される候補がモデルに使ったお金を、候補の手の届かない記録から数える。本番は Bedrock の呼び出しの記録で、ほかの
+ * モデルの置き場に替えるときはここを差し替える。数えられないときは undefined を返し、呼び手は採らない。
+ */
+export interface UsageMeter {
+  cost(window: { readonly from: number; readonly to: number }): Promise<number | undefined>;
+}

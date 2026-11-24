@@ -1,7 +1,7 @@
 import { gzipSync } from "node:zlib";
 import { MemoryObjectStore } from "@formica/core";
 import { describe, expect, it } from "vitest";
-import { meteredCost, parsePrices } from "../src/loops/usage-meter.ts";
+import { BedrockInvocationLogMeter, meteredCost, parsePrices } from "../src/loops/usage-meter.ts";
 
 const prefix = "AWSLogs/000000000000/BedrockModelInvocationLogs/ap-northeast-1/";
 const model = "global.anthropic.claude-sonnet-4-5-20250929-v1:0";
@@ -29,5 +29,15 @@ describe("meteredCost", () => {
     await logs.put(`${prefix}2026/11/24/10/d.json.gz`, gzipSync(record("formica-evaluation-runner", "2026-11-24T10:30:00Z", "some.other-model")));
     expect(await meteredCost({ logs, prefix, roleName: "formica-evaluation-runner", prices, from: Date.parse("2026-11-24T10:00:00Z"), to: Date.parse("2026-11-24T12:00:00Z") })).toBe(Number.POSITIVE_INFINITY);
     expect(() => parsePrices(undefined)).toThrow(/prices.json/);
+  });
+
+  it("cannot count, rather than counting nothing, when no record of the run has arrived", async () => {
+    const logs = new MemoryObjectStore();
+    const prices = parsePrices(JSON.stringify({ [model]: { inputPerMTok: 3, outputPerMTok: 15 } }));
+    const meter = new BedrockInvocationLogMeter({ logs, prefix, roleName: "formica-evaluation-runner", prices, settleMs: 0, pollMs: 1, maxWaitMs: 20 });
+    const window = { from: Date.parse("2026-11-24T10:00:00Z"), to: Date.parse("2026-11-24T11:00:00Z") };
+    expect(await meter.cost(window)).toBeUndefined();
+    await logs.put(`${prefix}2026/11/24/10/a.json.gz`, gzipSync(record("formica-evaluation-runner", "2026-11-24T10:10:00Z")));
+    expect(await meter.cost(window)).toBeCloseTo(4.5);
   });
 });

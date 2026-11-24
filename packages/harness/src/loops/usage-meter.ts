@@ -1,5 +1,5 @@
 import { gunzipSync } from "node:zlib";
-import type { ObjectStore } from "@formica/core";
+import type { ObjectStore, UsageMeter } from "@formica/core";
 
 /** モデルごとの値段。百万 token あたりの米ドル。固定層の prices.json に置き、評価される側は書けない。 */
 export type ModelPrices = Readonly<Record<string, { readonly inputPerMTok: number; readonly outputPerMTok: number }>>;
@@ -51,7 +51,12 @@ export async function meteredCost(options: {
   readonly from: number;
   readonly to: number;
 }): Promise<number> {
+  return (await readCost(options)).cost;
+}
+
+async function readCost(options: Parameters<typeof meteredCost>[0]): Promise<{ cost: number; records: number }> {
   let total = 0;
+  let records = 0;
   const marker = `:assumed-role/${options.roleName}/`;
   for (const hour of hours(options.from, options.to)) {
     for (const key of await options.logs.list(`${options.prefix}${hour}`)) {
@@ -60,15 +65,44 @@ export async function meteredCost(options: {
       if (body === undefined) continue;
       const text = gunzipSync(body).toString("utf8").trim();
       // 一つの file に記録が一行ずつ並ぶ。配列で一つに入っていても読む。
-      const records = text.startsWith("[") ? (JSON.parse(text) as InvocationRecord[]) : text.split("\n").filter((l) => l.trim() !== "").map((l) => JSON.parse(l) as InvocationRecord);
-      for (const record of records) {
+      const entries = text.startsWith("[") ? (JSON.parse(text) as InvocationRecord[]) : text.split("\n").filter((l) => l.trim() !== "").map((l) => JSON.parse(l) as InvocationRecord);
+      for (const record of entries) {
         const at = Date.parse(record.timestamp ?? "");
         if (!(record.identity?.arn ?? "").includes(marker) || !(at >= options.from && at <= options.to)) continue;
+        records++;
         const price = options.prices[record.modelId ?? ""];
-        if (price === undefined) return Number.POSITIVE_INFINITY;
+        if (price === undefined) return { cost: Number.POSITIVE_INFINITY, records };
         total += ((record.input?.inputTokenCount ?? 0) * price.inputPerMTok + (record.output?.outputTokenCount ?? 0) * price.outputPerMTok) / 1_000_000;
       }
     }
   }
-  return total;
+  return { cost: total, records };
+}
+
+/**
+ * Bedrock の呼び出しの記録で数える UsageMeter。記録は数分おきにまとめて届くので、読んだ値が二度続けて変わらなくなるまで
+ * 間を空けて読み直す。一件も記録が無いときは、届いていないのか使っていないのかを見分けられないので、数えられないとする。
+ */
+type MeterOptions = Omit<Parameters<typeof meteredCost>[0], "from" | "to"> & { readonly settleMs: number; readonly pollMs: number; readonly maxWaitMs: number };
+
+export class BedrockInvocationLogMeter implements UsageMeter {
+  readonly #options: MeterOptions;
+
+  constructor(options: MeterOptions) {
+    this.#options = options;
+  }
+
+  async cost(window: { readonly from: number; readonly to: number }): Promise<number | undefined> {
+    const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    await sleep(this.#options.settleMs);
+    const deadline = Date.now() + this.#options.maxWaitMs;
+    let last = await readCost({ ...this.#options, ...window });
+    while (Date.now() < deadline) {
+      await sleep(this.#options.pollMs);
+      const next = await readCost({ ...this.#options, ...window });
+      if (next.records === last.records && next.cost === last.cost && next.records > 0) return next.cost;
+      last = next;
+    }
+    return undefined;
+  }
 }

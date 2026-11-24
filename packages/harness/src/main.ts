@@ -16,7 +16,7 @@ import { createPool, createSchemaExclusively, dropEvaluationSchema, grantCandida
 import { TOOL_CATALOG } from "./catalog.ts";
 import { flag, parseAgentConfig, parseProcessConfig, parseServeConfig, parseStoreLocation, type ProcessConfig, type StoreLocation } from "./config.ts";
 import { OpaAdoption } from "./loops/adoption.ts";
-import { meteredCost, parsePrices } from "./loops/usage-meter.ts";
+import { BedrockInvocationLogMeter, parsePrices } from "./loops/usage-meter.ts";
 import { runBenchmark, runReplay } from "./loops/benchmark.ts";
 import { readSession } from "./loops/costs.ts";
 import { JobEvaluations, SnapshotConfigs, type ConfigSnapshot } from "./loops/evaluation.ts";
@@ -353,15 +353,20 @@ async function main(): Promise<void> {
           const runnerRole = process.env.FORMICA_RUNNER_ROLE_NAME;
           if (usageBucket === undefined || usagePrefix === undefined || runnerRole === undefined) throw new Error("the Meta scorer needs FORMICA_USAGE_BUCKET, FORMICA_USAGE_PREFIX and FORMICA_RUNNER_ROLE_NAME");
           const scoringTo = Date.now();
-          await new Promise((resolve) => setTimeout(resolve, Number(process.env.FORMICA_USAGE_SETTLE_MS ?? 15 * 60_000)));
-          const candidateCost = await meteredCost({
+          const meter = new BedrockInvocationLogMeter({
             logs: store({ kind: "s3", bucket: usageBucket, prefix: "" }),
             prefix: usagePrefix,
             roleName: runnerRole,
             prices: parsePrices(textOf(await fixed.get("prices.json"))),
-            from: scoringFrom,
-            to: scoringTo,
+            settleMs: Number(process.env.FORMICA_USAGE_SETTLE_MS ?? 15 * 60_000),
+            pollMs: 5 * 60_000,
+            maxWaitMs: 60 * 60_000,
           });
+          const metered = await meter.cost({ from: scoringFrom, to: scoringTo });
+          // 数えられなければ採らない。候補の報告より少なく数えたときは報告の方を使う。報告は候補が書けるが、大きい方を取る限り、
+          // 候補は自分の費用を下げられない。
+          const reported = JSON.parse(textOf(await run.get("report.json")) ?? "{}") as { cost?: number };
+          const candidateCost = metered === undefined ? Number.POSITIVE_INFINITY : Math.max(metered, Number(reported.cost ?? 0));
           await decideMeta({
             candidateCost,
             objects,
