@@ -20,6 +20,9 @@ RUN if [ "${TARGETARCH}" = "arm64" ]; then arch=arm64; else arch=x64; fi \
   && rm -rf /tmp/pi-env-bin \
   && useradd --uid 10001 --create-home --home-dir /home/sandbox sandbox \
   && mkdir -p /workspace && chown 10001:10001 /workspace
+# builder の lsp の extension が openProcess で動かす言語サーバー。Agent の YAML の lsp の command と同じものを、版を固定して入れる。
+RUN npm install --global --no-fund --no-audit typescript-language-server@6.1.0 typescript@6.0.3 \
+  && npm cache clean --force
 USER 10001:10001
 WORKDIR /workspace
 ENV HOME=/home/sandbox
