@@ -1,9 +1,9 @@
 import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { cpSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { signGitHub } from "@formica/connectors";
 import { authorized, Router, unauthorized } from "./http.ts";
 
@@ -89,6 +89,16 @@ export class MockGitHub {
 
   fileOnBranch(repo: string, branch: string, path: string): string {
     return git(this.#repoPath(repo), "show", `${branch}:${path}`);
+  }
+
+  /** branch を git bundle にして返す。ベンチマークが merge 後の中身を sandbox に戻すのに使う。 */
+  bundle(repo: string, branch: string): { sha: string; bytes: Uint8Array } {
+    const bare = this.#repoPath(repo);
+    const path = join(mkdtempSync(join(tmpdir(), "mock-bundle-")), "branch.bundle");
+    git(bare, "bundle", "create", "-q", path, `refs/heads/${branch}`);
+    const bytes = new Uint8Array(readFileSync(path));
+    rmSync(dirname(path), { recursive: true, force: true });
+    return { sha: this.head(repo, branch), bytes };
   }
 
   head(repo: string, branch: string): string {
