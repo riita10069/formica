@@ -248,119 +248,123 @@ async function main(): Promise<void> {
         client.release();
       }
     }
-    const run = new PrefixedObjectStore(objects, `evaluations/runs/${id}/`);
-    // 採点する Job は、流す Job とは別の namespace から重い sandbox を取る。評価される候補のコードが judge の sandbox に触れないようにする。
-    const scorerNamespace = process.env.FORMICA_SCORER_SANDBOX_NAMESPACE;
-    const sandboxConfig =
-      config.command === "score" && config.sandbox.kind === "agent-sandbox"
-        ? (() => {
-            if (scorerNamespace === undefined || scorerNamespace === "") throw new Error("the scorer needs FORMICA_SCORER_SANDBOX_NAMESPACE");
-            return { ...config, sandbox: { ...config.sandbox, namespace: scorerNamespace } };
-          })()
-        : config;
-    const common = { pool, schema, models, model: agent.model, rules: layer.rules, policy: layer.policy, fixed, sandboxes: await sandboxProvider(sandboxConfig), log };
-    if (config.command === "score") {
-      // 採点する側。固定層のイメージで、holdout を読める ServiceAccount で動く。流す側はここに書けない。
-      if (config.holdout === undefined) throw new Error("the scorer needs FORMICA_HOLDOUT");
-      const holdout = store(config.holdout);
-      const regression = flag(argv, "regression");
-      const score = await runScorer({
-        ...common,
-        objects: run,
-        holdout: new PrefixedObjectStore(holdout, `evaluations/${id}/`),
-        verdicts: new PrefixedObjectStore(objects, `evaluations/scores/${id}/verdicts/`),
-        kind: flag(argv, "kind") === "replay" ? "replay" : "benchmark",
-        eventBodies: objects,
-        ...(regression === undefined ? {} : { regression: { holdout, prefix: regression } }),
-        // 再生では、採点する側も同じ範囲を自分で archive から読み、そこから仕事の数を決める。
-        replayed: async () => {
-          const rule = process.env.FORMICA_SCORER_REPLAY_RULE_ARN;
-          const queue = process.env.FORMICA_SCORER_REPLAY_QUEUE_URL;
-          if (config.bus.kind !== "eventbridge" || config.bus.replay === undefined || rule === undefined || queue === undefined) {
-            throw new Error("the scorer needs its own replay rule and queue");
-          }
-          const target = await bus({ ...config, bus: { ...config.bus, replay: { ...config.bus.replay, ruleArn: rule, queueUrl: queue } } });
-          if (target === undefined) throw new Error("the scorer needs FORMICA_BUS with an archive to count the replayed work");
-          // 再生を始めるのは採点する側だけ。同じ一つの再生を流す側の rule にも当て、その名前を流す側に知らせる。流す側は再生を
-          // 始められないので、採点する側の queue に別の再生を流し込んで、数える仕事を減らすことはできない。
-          const events: FormicaEvent[] = [];
-          const runnerRule = config.bus.replay.ruleArn;
-          for await (const event of target.replay(
-            { from: flag(argv, "from") ?? "", to: flag(argv, "to") ?? "" },
-            {
-              alsoTo: [runnerRule],
-              onStart: async (name) => {
-                if (!(await run.putIfAbsent("replay.json", JSON.stringify({ name })))) throw new Error("replay.json existed before the scorer started the replay");
+    // 採点する側は、途中で失敗しても、作った schema と候補への許しを残さない。
+    try {
+      const run = new PrefixedObjectStore(objects, `evaluations/runs/${id}/`);
+      // 採点する Job は、流す Job とは別の namespace から重い sandbox を取る。評価される候補のコードが judge の sandbox に触れないようにする。
+      const scorerNamespace = process.env.FORMICA_SCORER_SANDBOX_NAMESPACE;
+      const sandboxConfig =
+        config.command === "score" && config.sandbox.kind === "agent-sandbox"
+          ? (() => {
+              if (scorerNamespace === undefined || scorerNamespace === "") throw new Error("the scorer needs FORMICA_SCORER_SANDBOX_NAMESPACE");
+              return { ...config, sandbox: { ...config.sandbox, namespace: scorerNamespace } };
+            })()
+          : config;
+      const common = { pool, schema, models, model: agent.model, rules: layer.rules, policy: layer.policy, fixed, sandboxes: await sandboxProvider(sandboxConfig), log };
+      if (config.command === "score") {
+        // 採点する側。固定層のイメージで、holdout を読める ServiceAccount で動く。流す側はここに書けない。
+        if (config.holdout === undefined) throw new Error("the scorer needs FORMICA_HOLDOUT");
+        const holdout = store(config.holdout);
+        const regression = flag(argv, "regression");
+        const score = await runScorer({
+          ...common,
+          objects: run,
+          holdout: new PrefixedObjectStore(holdout, `evaluations/${id}/`),
+          verdicts: new PrefixedObjectStore(objects, `evaluations/scores/${id}/verdicts/`),
+          kind: flag(argv, "kind") === "replay" ? "replay" : "benchmark",
+          eventBodies: objects,
+          ...(regression === undefined ? {} : { regression: { holdout, prefix: regression } }),
+          // 再生では、採点する側も同じ範囲を自分で archive から読み、そこから仕事の数を決める。
+          replayed: async () => {
+            const rule = process.env.FORMICA_SCORER_REPLAY_RULE_ARN;
+            const queue = process.env.FORMICA_SCORER_REPLAY_QUEUE_URL;
+            if (config.bus.kind !== "eventbridge" || config.bus.replay === undefined || rule === undefined || queue === undefined) {
+              throw new Error("the scorer needs its own replay rule and queue");
+            }
+            const target = await bus({ ...config, bus: { ...config.bus, replay: { ...config.bus.replay, ruleArn: rule, queueUrl: queue } } });
+            if (target === undefined) throw new Error("the scorer needs FORMICA_BUS with an archive to count the replayed work");
+            // 再生を始めるのは採点する側だけ。同じ一つの再生を流す側の rule にも当て、その名前を流す側に知らせる。流す側は再生を
+            // 始められないので、採点する側の queue に別の再生を流し込んで、数える仕事を減らすことはできない。
+            const events: FormicaEvent[] = [];
+            const runnerRule = config.bus.replay.ruleArn;
+            for await (const event of target.replay(
+              { from: flag(argv, "from") ?? "", to: flag(argv, "to") ?? "" },
+              {
+                alsoTo: [runnerRule],
+                onStart: async (name) => {
+                  if (!(await run.putIfAbsent("replay.json", JSON.stringify({ name })))) throw new Error("replay.json existed before the scorer started the replay");
+                },
               },
-            },
-          ))
-            events.push(event);
-          return events;
-        },
-        report: async () => {
-          const text = textOf(await run.get("report.json"));
-          return text === undefined ? undefined : (JSON.parse(text) as RunnerReport);
-        },
-        pollMs: 2_000,
-      });
-      await objects.put(`evaluations/scores/${id}/score.json`, JSON.stringify(score));
-      if (flag(argv, "adopt") === "outer") {
-        // Outer の候補の版の採否も、この固定層のイメージの Job が決める。
-        const against = flag(argv, "against");
-        const role = flag(argv, "role");
-        const version = Number(flag(argv, "version"));
-        if (against === undefined || role === undefined || !Number.isInteger(version)) throw new Error("--adopt outer needs --against, --role and --version");
-        await decideOuter({
-          objects,
-          adoption: new OpaAdoption({ policies: async () => ({ "outer.rego": textOf(await fixed.get("adoption/outer.rego")) ?? "" }), log: new PrefixedObjectStore(objects, `evaluations/scores/${id}/`) }),
-          run: id,
-          change: { against, role, version },
+            ))
+              events.push(event);
+            return events;
+          },
+          report: async () => {
+            const text = textOf(await run.get("report.json"));
+            return text === undefined ? undefined : (JSON.parse(text) as RunnerReport);
+          },
+          pollMs: 2_000,
         });
-      }
-      if (flag(argv, "adopt") === "meta") {
-        // Meta の候補の採否は、この固定層のイメージの Job が決める。比べる相手と候補の commit は引数で受け取る。
-        const against = flag(argv, "against");
-        const bundleKey = flag(argv, "bundle");
-        const sha = flag(argv, "sha");
-        const base = flag(argv, "base");
-        const budget = Number(flag(argv, "budget"));
-        if (against === undefined || bundleKey === undefined || sha === undefined || base === undefined || !Number.isFinite(budget)) {
-          throw new Error("--adopt meta needs --against, --bundle, --sha, --base and --budget");
+        await objects.put(`evaluations/scores/${id}/score.json`, JSON.stringify(score));
+        if (flag(argv, "adopt") === "outer") {
+          // Outer の候補の版の採否も、この固定層のイメージの Job が決める。
+          const against = flag(argv, "against");
+          const role = flag(argv, "role");
+          const version = Number(flag(argv, "version"));
+          if (against === undefined || role === undefined || !Number.isInteger(version)) throw new Error("--adopt outer needs --against, --role and --version");
+          await decideOuter({
+            objects,
+            adoption: new OpaAdoption({ policies: async () => ({ "outer.rego": textOf(await fixed.get("adoption/outer.rego")) ?? "" }), log: new PrefixedObjectStore(objects, `evaluations/scores/${id}/`) }),
+            run: id,
+            change: { against, role, version },
+          });
         }
-        await decideMeta({
-          objects,
-          adoption: new OpaAdoption({ policies: async () => ({ "meta.rego": textOf(await fixed.get("adoption/meta.rego")) ?? "" }), log: new PrefixedObjectStore(objects, `evaluations/scores/${id}/`) }),
-          run: id,
-          change: { against, bundleKey, sha, base, budget },
-          workDir: process.env.TMPDIR ?? "/tmp",
+        if (flag(argv, "adopt") === "meta") {
+          // Meta の候補の採否は、この固定層のイメージの Job が決める。比べる相手と候補の commit は引数で受け取る。
+          const against = flag(argv, "against");
+          const bundleKey = flag(argv, "bundle");
+          const sha = flag(argv, "sha");
+          const base = flag(argv, "base");
+          const budget = Number(flag(argv, "budget"));
+          if (against === undefined || bundleKey === undefined || sha === undefined || base === undefined || !Number.isFinite(budget)) {
+            throw new Error("--adopt meta needs --against, --bundle, --sha, --base and --budget");
+          }
+          await decideMeta({
+            objects,
+            adoption: new OpaAdoption({ policies: async () => ({ "meta.rego": textOf(await fixed.get("adoption/meta.rego")) ?? "" }), log: new PrefixedObjectStore(objects, `evaluations/scores/${id}/`) }),
+            run: id,
+            change: { against, bundleKey, sha, base, budget },
+            workDir: process.env.TMPDIR ?? "/tmp",
+          });
+        }
+      } else if (config.command === "benchmark") {
+        // 流す側。judge と QA を持たず、holdout を読めない ServiceAccount で動く。
+        // 流す側は本番の schema を読まない。始めた側が写した planner と builder の設定だけを使う。
+        const report = await runBenchmark({ ...common, objects: run, configs: await runConfigs(run) });
+        await run.put("report.json", JSON.stringify(report));
+      } else {
+        const target = await bus(config);
+        if (target === undefined) throw new Error("replays need FORMICA_BUS with an archive");
+        const report = await runReplay({
+          ...common,
+          objects: run,
+          // 流す側は再生を始めず、採点する側が始めた再生の名前を待って、それを受け取る。
+          events: target.replay({ from: flag(argv, "from") ?? "", to: flag(argv, "to") ?? "" }, { join: await replayName(run) }),
+          budget: Number(flag(argv, "budget") ?? "0"),
+          eventBodies: objects,
+          configs: await runConfigs(run),
         });
+        await run.put("report.json", JSON.stringify(report));
       }
-    } else if (config.command === "benchmark") {
-      // 流す側。judge と QA を持たず、holdout を読めない ServiceAccount で動く。
-      // 流す側は本番の schema を読まない。始めた側が写した planner と builder の設定だけを使う。
-      const report = await runBenchmark({ ...common, objects: run, configs: await runConfigs(run) });
-      await run.put("report.json", JSON.stringify(report));
-    } else {
-      const target = await bus(config);
-      if (target === undefined) throw new Error("replays need FORMICA_BUS with an archive");
-      const report = await runReplay({
-        ...common,
-        objects: run,
-        // 流す側は再生を始めず、採点する側が始めた再生の名前を待って、それを受け取る。
-        events: target.replay({ from: flag(argv, "from") ?? "", to: flag(argv, "to") ?? "" }, { join: await replayName(run) }),
-        budget: Number(flag(argv, "budget") ?? "0"),
-        eventBodies: objects,
-        configs: await runConfigs(run),
-      });
-      await run.put("report.json", JSON.stringify(report));
-    }
-    if (config.command === "score") {
-      // 採点が終われば、この一回の schema は要らない。消せば候補の利用者への許しも消え、表も Aurora に残らない。
-      const client = await pool.connect();
-      try {
-        await dropEvaluationSchema(client, schema);
-      } finally {
-        client.release();
+    } finally {
+      if (config.command === "score") {
+        // 採点が終われば、この一回の schema は要らない。消せば候補の利用者への許しも消え、表も Aurora に残らない。
+        const client = await pool.connect();
+        try {
+          await dropEvaluationSchema(client, schema);
+        } finally {
+          client.release();
+        }
       }
     }
     await pool.end();
