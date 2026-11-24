@@ -82,6 +82,8 @@ resource "aws_eks_node_group" "system" {
   instance_types  = var.system_instance_types
   ami_type        = "AL2023_x86_64_STANDARD"
 
+  labels = { "formica.dev/pool" = "system" }
+
   scaling_config {
     min_size     = 2
     desired_size = 2
@@ -148,4 +150,20 @@ resource "aws_eks_addon" "ebs" {
   }
 
   depends_on = [aws_eks_addon.this]
+}
+
+# Cluster Autoscaler は、node が一つも無い node group の label と taint を ASG の tag から知る。
+# これが無いと、sandbox の Pod が来ても 0 の node group を増やしてよいか判断できない。
+resource "aws_autoscaling_group_tag" "sandbox_template" {
+  for_each = {
+    "k8s.io/cluster-autoscaler/node-template/label/formica.dev/pool"    = "sandbox"
+    "k8s.io/cluster-autoscaler/node-template/taint/formica.dev/sandbox" = "true:NoSchedule"
+  }
+  autoscaling_group_name = aws_eks_node_group.sandbox.resources[0].autoscaling_groups[0].name
+
+  tag {
+    key                 = each.key
+    value               = each.value
+    propagate_at_launch = false
+  }
 }
