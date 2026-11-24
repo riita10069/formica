@@ -4,7 +4,12 @@ export type EventSource = "slack" | "github" | "sentry" | "outlook" | "cloudwatc
 /** イベントを起こした主体。人は GitHub の login か Slack の user ID で識別し、システムは名前だけを持つ。 */
 export type Actor =
   | { readonly kind: "person"; readonly github?: string; readonly slack?: string }
-  | { readonly kind: "system"; readonly name: "sentry" | "cloudwatch" | "github" | "outlook" | "slack" };
+  | {
+      readonly kind: "system";
+      readonly name: "sentry" | "cloudwatch" | "github" | "outlook" | "slack";
+      /** GitHub の App や bot の login。formica 自身の発言を落とすのに使う。信頼は与えない。 */
+      readonly login?: string;
+    };
 
 /** バスと Pi Durable には参照だけを流し、本文はオブジェクトストアに置く。signal の値は task の記録に入るため。 */
 export interface FormicaEvent {

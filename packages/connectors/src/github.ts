@@ -79,7 +79,11 @@ export class GitHubError extends Error {
 
 type User = { login: string; type?: string };
 const actorOf = (user: User | undefined): Actor =>
-  user === undefined ? { kind: "system", name: "github" } : user.type === "Bot" ? { kind: "system", name: "github" } : { kind: "person", github: user.login };
+  user === undefined
+    ? { kind: "system", name: "github" }
+    : user.type === "Bot"
+      ? { kind: "system", name: "github", ...(user.login === undefined ? {} : { login: user.login }) }
+      : { kind: "person", github: user.login };
 
 /**
  * GitHub の webhook をイベントにそろえる。id は delivery の ID から作るので、同じ配送の再送は同じイベントになる。

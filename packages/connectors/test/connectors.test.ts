@@ -97,6 +97,10 @@ describe("Connector", () => {
     const base = { source: "github" as const, type: "github.issue_comment.created", occurredAt: now, refs: {} };
     expect(await c.ingest({ ...base, id: "a", actor: { kind: "person", github: "formica[bot]" } }, "self")).toBe("dropped");
     expect(await c.ingest({ ...base, id: "b", actor: { kind: "person", github: "alice" } }, "please fix")).toBe("published");
+    // 本物の webhook では App は type Bot の送信者として届く。正規化の経路を通しても落ちる。
+    const own = normalizeGitHub("issue_comment", "d-own", { action: "created", sender: { login: "formica[bot]", type: "Bot" }, issue: { number: 3, pull_request: {} }, repository: { full_name: "acme/shop" } }, now);
+    expect(own?.actor).toEqual({ kind: "system", name: "github", login: "formica[bot]" });
+    expect(await c.ingest(own!, "merged")).toBe("dropped");
     const [delivery] = await bus.receive(10, 10);
     expect(delivery!.event.bodyRef).toBe("events/b");
     expect(new TextDecoder().decode(await objects.get("events/b"))).toBe("please fix");
