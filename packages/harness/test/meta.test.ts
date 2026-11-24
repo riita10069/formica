@@ -27,7 +27,7 @@ const policies = async () => {
   return out;
 };
 
-async function runWeek(path: string, sneak?: string, move?: string, stopOnPublish = false) {
+async function runWeek(path: string, sneak?: string, move?: string, stopOnPublish = false, oldFails = false) {
   let stopped = false;
   const files = await loadPolicyFiles();
   const policy = TrustPolicy.load({ policies: files.examplePolicies, schema: files.schema, rules: exampleRules, tools: TOOL_CATALOG });
@@ -74,6 +74,7 @@ async function runWeek(path: string, sneak?: string, move?: string, stopOnPublis
     },
     replayResult: (id) => {
       order.push(`result ${id.split("-").at(-1)!}`);
+      if (oldFails && id.endsWith("old")) return Promise.resolve("failed" as const);
       return Promise.resolve(id.endsWith("old") ? { satisfaction: 0.6, cost: 30, budget: 30, events: 40 } : { satisfaction: 0.7, cost: 29, budget: 30, events: 40 });
     },
     outerDecision: () => Promise.resolve(undefined),
@@ -161,6 +162,13 @@ describe("Harness Improvement Loop", () => {
     const { publisherRequests, order } = await runWeek("packages/a.ts", undefined, undefined, true);
     expect(publisherRequests.map((r) => r.op)).toEqual(["base", "publish"]);
     expect(order).toEqual([]);
+  });
+
+  it("does not replay the candidate when the replay of the current formica failed", async () => {
+    const { publisherRequests, order, doc } = await runWeek("packages/a.ts", undefined, undefined, false, true);
+    expect(order.filter((o) => o.startsWith("start"))).toEqual(["start old"]);
+    expect(publisherRequests.map((r) => r.op)).toEqual(["base", "publish"]);
+    expect(doc?.decisions[0]).toMatchObject({ allow: false, reasons: [expect.stringContaining("current formica failed")] });
   });
 
   it("sees a file moved out of the fixed layer by its old path too", async () => {

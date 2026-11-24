@@ -209,6 +209,14 @@ export function metaRole(deps: MetaDeps): RoleRuntime {
             const at = task.state.checkpoint.at;
             const old = await deps.evaluations.replayResult(`meta-${at}-old`);
             if (old === undefined) return void (await runtime.sleepUntil(runtime.now() + POLL_MS, { phase: "decide", at }, ctx));
+            // 比べる今の版の再生が失敗したら、候補を流しても採れない。一週間分の再生を払わずに、理由を残して次の週を待つ。
+            if (old === "failed" && (await runtime.memo<boolean>(`new-started-${at}`, ctx)) === undefined) {
+              const proposed = ((await runtime.snapshot(MetaDoc, ctx))?.changes ?? []).filter((c) => c.at >= at).at(-1);
+              return void (await runtime.commit(async (tx) => {
+                (await tx.doc(MetaDoc)).decisions.push({ at, sha: proposed?.sha ?? "", allow: false, reasons: ["the replay of the current formica failed, so the candidate was not replayed"] });
+                return { status: "running", checkpoint: { phase: "wait" } };
+              }, ctx));
+            }
             if ((await runtime.memo<boolean>(`new-started-${at}`, ctx)) === undefined) {
               const proposed = ((await runtime.snapshot(MetaDoc, ctx))?.changes ?? []).filter((c) => c.at >= at).at(-1)!;
               const budget = deps.rules().budgets.benchmark.maxCostUsd;
