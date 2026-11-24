@@ -73,4 +73,13 @@ describe("PrefixedObjectStore", () => {
     expect(() => run.get("../8/secret")).toThrow(/Refusing/);
     expect(() => run.get("/etc/passwd")).toThrow(/Refusing/);
   });
+
+  it("removes only keys under its prefix, so a finished run can be cleared without touching others", async () => {
+    const inner = new MemoryObjectStore();
+    const run = new PrefixedObjectStore(inner, "evaluations/runs/7/");
+    await run.put("bundles/a.bundle", "x");
+    await inner.put("evaluations/runs/8/bundles/b.bundle", "y");
+    for (const key of await run.list("")) await run.remove(key);
+    expect(await inner.list("evaluations/runs/")).toEqual(["evaluations/runs/8/bundles/b.bundle"]);
+  });
 });
