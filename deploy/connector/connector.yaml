@@ -55,6 +55,7 @@ spec:
             - { name: FORMICA_INBOX_QUEUE_URL, value: "https://sqs.ap-northeast-1.amazonaws.com/000000000000/formica-inbox" }
             - { name: FORMICA_SLACK_URL, value: "http://mock-slack.formica-mocks.svc:8080/api" }
             - { name: FORMICA_OUTLOOK_URL, value: "http://mock-outlook.formica-mocks.svc:8080" }
+            - { name: FORMICA_ALARM_QUEUE_URL, value: "https://sqs.ap-northeast-1.amazonaws.com/000000000000/formica-alarms" }
             - { name: FORMICA_SECRETS_DIR, value: /var/run/formica/secrets }
             - { name: FORMICA_CONNECTOR_RULES_FILE, value: /etc/formica/connector.json }
             - { name: DATABASE_URL_FILE, value: /var/run/formica/secrets/database-url }
