@@ -19,7 +19,8 @@ export interface FixedLayerRules {
     readonly benchmark: { readonly maxCostUsd: number };
   };
   readonly wip: { readonly maxRunningTasks: number };
-  readonly kpi: readonly { readonly name: string; readonly target: number; readonly unit: string }[];
+  /** alarm は KPI の metric を見る CloudWatch の alarm。状態が変わると PM が起きる。 */
+  readonly kpi: readonly { readonly name: string; readonly target: number; readonly unit: string; readonly alarm?: string }[];
   readonly judge: { readonly threshold: number };
   readonly schedule: {
     /** PM が毎朝の計画を立てる時刻。UTC の時。 */

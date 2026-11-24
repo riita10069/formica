@@ -34,7 +34,8 @@ package formica
 		benchmark: #Budget
 	}
 	wip: maxRunningTasks: int & >=1 & <=50
-	kpi: [...{name: string & !="", target: number, unit: string}]
+	// alarm は KPI の metric を見る CloudWatch の alarm の名前。状態が変わると PM が起きて計画を見直す。
+	kpi: [...{name: string & !="", target: number, unit: string, alarm?: string & !=""}]
 	judge: threshold: number & >0 & <=1
 	schedule: {
 		pmMorningHourUtc: int & >=0 & <=23

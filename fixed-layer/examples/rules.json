@@ -39,7 +39,8 @@
         {
             "name": "weekly_active_users",
             "target": 1000,
-            "unit": "users"
+            "unit": "users",
+            "alarm": "shop-weekly-active-users-below-target"
         }
     ],
     "judge": {
