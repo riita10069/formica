@@ -69,6 +69,17 @@ describe("JobEvaluations", () => {
     await other.evaluations.startBenchmark("outer-6-builder-baseline", { role: "builder" });
   });
 
+  it("keeps the time of a running evaluation's mark when it is started again, so the scorer counts all the candidate spent", async () => {
+    const { objects, evaluations, runOf } = setup();
+    const candidate = { candidate: { sha: "a".repeat(40), bundleKey: "bundles/meta/a.bundle", base: "b".repeat(40), against: "meta-3-old" }, from: "f", to: "t", budget: 30 };
+    await evaluations.startReplay("meta-3-new", candidate);
+    const key = `evaluations/locks/candidate/${await runOf("meta-3-new")}.json`;
+    await objects.put(key, JSON.stringify({ at: Date.now() - 60_000, active: true }));
+    const before = new TextDecoder().decode(await objects.get(key));
+    await evaluations.startReplay("meta-3-new", candidate);
+    expect(new TextDecoder().decode(await objects.get(key))).toBe(before);
+  });
+
   it("copies the configurations the run compares, so the run never reads the production database", async () => {
     const { started, states, objects, evaluations, runOf } = setup();
     await evaluations.startBenchmark("outer-2-builder-2", { role: "builder", version: 2 });

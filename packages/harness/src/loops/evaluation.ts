@@ -214,7 +214,14 @@ export class JobEvaluations implements Evaluations {
 
   /** 評価が走っている印。候補と、それ以外の評価で置き場を分ける。終われば外し、外し損ねても決まった時間で切れる。 */
   async #mark(run: string, candidate: boolean, active: boolean): Promise<void> {
-    await this.#options.objects.put(`evaluations/locks/${candidate ? "candidate" : "trusted"}/${run}.json`, JSON.stringify({ at: Date.now(), active }));
+    const key = `evaluations/locks/${candidate ? "candidate" : "trusted"}/${run}.json`;
+    // 始め直しで印を置き直すときは、走っている印の時刻を残す。採点する Job は候補の費用をこの時刻から数えるので、Job を
+    // 作ったあとで時刻が進むと、その間に候補が使ったお金を数え落とす。
+    if (active) {
+      const earlier = JSON.parse(textOf(await this.#options.objects.get(key)) ?? "{}") as { at?: number; active?: boolean };
+      if (earlier.active === true && typeof earlier.at === "number" && Date.now() - earlier.at < MARK_TTL_MS) return;
+    }
+    await this.#options.objects.put(key, JSON.stringify({ at: Date.now(), active }));
   }
 
   async #marks(candidate: boolean, except: string): Promise<string[]> {
