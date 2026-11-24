@@ -107,8 +107,8 @@ export class PostgresSessionDirectory implements SessionDirectory {
   }
 
   async pending(sessionId: string, limit: number): Promise<readonly PendingMessage[]> {
-    const result = await this.#pool.query<{ id: string; session_id: string; message: string }>(
-      `SELECT id, session_id, message FROM ${this.#mailbox}
+    const result = await this.#pool.query<{ id: string; session_id: string; message: string; dead: boolean }>(
+      `SELECT id, session_id, message, dead_at IS NOT NULL AS dead FROM ${this.#mailbox}
        WHERE session_id = $1 AND acked_at IS NULL ORDER BY created_at, id LIMIT $2`,
       [sessionId, limit],
     );
@@ -116,14 +116,14 @@ export class PostgresSessionDirectory implements SessionDirectory {
       id: row.id,
       sessionId: row.session_id,
       message: JSON.parse(row.message) as MailboxMessage,
+      ...(row.dead ? { dead: true } : {}),
     }));
   }
 
   async fail(id: string, error: string): Promise<boolean> {
     const result = await this.#pool.query<{ dead: boolean }>(
       `UPDATE ${this.#mailbox} SET attempts = attempts + 1, last_error = $2,
-         dead_at = CASE WHEN attempts + 1 >= $3 THEN now() ELSE NULL END,
-         acked_at = CASE WHEN attempts + 1 >= $3 THEN now() ELSE acked_at END
+         dead_at = CASE WHEN attempts + 1 >= $3 THEN now() ELSE NULL END
        WHERE id = $1 AND acked_at IS NULL RETURNING dead_at IS NOT NULL AS dead`,
       [id, error.slice(0, 2000), MAX_MAILBOX_ATTEMPTS],
     );

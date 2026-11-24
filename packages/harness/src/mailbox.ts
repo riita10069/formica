@@ -39,8 +39,27 @@ export async function deliverMailbox(
   // 止める知らせは、前に並んだ指示がどうであっても先に届ける。task を止めれば配下がまとめて止まるようにするため。
   const pending = [...fetched.filter((p) => p.message.kind === "abort"), ...fetched.filter((p) => p.message.kind !== "abort")];
   let delivered = 0;
+  // dead letter に移した指示は、依頼した task に答えられなかったと返してから待ちから外す。返す前に落ちても、次の巡回で
+  // 同じ id の返事を送り直す。返さないと、依頼した task は期限のない眠りのまま WIP の枠を占め続ける。
+  const bury = async (item: PendingMessage, reason: string) => {
+    const { message } = item;
+    if (message.kind === "submit" && message.replyTo !== undefined) {
+      await services.directory.send(`dead:${item.id}`, message.replyTo.sessionId, {
+        kind: "signal",
+        taskId: message.replyTo.taskId,
+        signal: RemoteSettled.name,
+        key: message.replyTo.key,
+        value: { status: "unanswered", reason: `The request could not be delivered: ${reason.slice(0, 500)}` },
+      });
+    }
+    await services.directory.ack(item.id);
+  };
   for (const item of pending) {
     const { message } = item;
+    if (item.dead === true) {
+      await bury(item, "it kept failing");
+      continue;
+    }
     try {
       switch (message.kind) {
         case "submit": {
@@ -113,16 +132,7 @@ export async function deliverMailbox(
       // signal も、捨てると待っている task が二度と起きず、予算の確かめも走らないまま WIP の枠を占め続けるので、届くまで試す。
       if (message.kind === "abort" || message.kind === "signal") break;
       if (await services.directory.fail(item.id, String(error))) {
-        // 依頼を dead letter に移したら、依頼した task に答えられなかったと返す。返さないと、依頼した task は返事を待ち続ける。
-        if (message.kind === "submit" && message.replyTo !== undefined) {
-          await services.directory.send(`dead:${item.id}`, message.replyTo.sessionId, {
-            kind: "signal",
-            taskId: message.replyTo.taskId,
-            signal: RemoteSettled.name,
-            key: message.replyTo.key,
-            value: { status: "unanswered", reason: `The request could not be delivered: ${String(error).slice(0, 500)}` },
-          });
-        }
+        await bury(item, String(error));
         continue;
       }
       break;

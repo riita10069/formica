@@ -34,6 +34,9 @@ describe("PostgresSessionDirectory", () => {
     for (let i = 1; i < MAX_MAILBOX_ATTEMPTS; i++) expect(await directory.fail("poison", "Unknown signal nope")).toBe(false);
     expect((await directory.pending(sessionId, 10)).map((p) => p.id)).toEqual(["poison", "next"]);
     expect(await directory.fail("poison", "Unknown signal nope")).toBe(true);
+    // dead letter に移しても、受け手が依頼した task に返事を送って ack するまでは待ちに残し、返事を送り損ねない。
+    expect((await directory.pending(sessionId, 10)).map((p) => [p.id, p.dead ?? false])).toEqual([["poison", true], ["next", false]]);
+    await directory.ack("poison");
     expect((await directory.pending(sessionId, 10)).map((p) => p.id)).toEqual(["next"]);
     const dead = await pool.query<{ last_error: string }>(`SELECT last_error FROM ${schema}.mailbox WHERE id = 'poison' AND dead_at IS NOT NULL`);
     expect(dead.rows).toEqual([{ last_error: "Unknown signal nope" }]);

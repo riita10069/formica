@@ -57,6 +57,8 @@ export interface PendingMessage {
   readonly id: string;
   readonly sessionId: string;
   readonly message: MailboxMessage;
+  /** dead letter に移したが、依頼した task への返事を送り終えていない指示。 */
+  readonly dead?: boolean;
 }
 
 /**
@@ -74,8 +76,8 @@ export interface SessionDirectory {
   pending(sessionId: string, limit: number): Promise<readonly PendingMessage[]>;
   ack(id: string): Promise<void>;
   /**
-   * 処理できなかった指示を数える。決まった回数を超えたら dead letter に移して待ちから外し、true を返す。
-   * 後ろに並んだ指示を一つの壊れた指示が塞がないようにする。
+   * 処理できなかった指示を数える。決まった回数を超えたら dead letter に移し、true を返す。待ちから外すのは、受け手が
+   * 依頼した task への返事を送ってから ack したとき。後ろに並んだ指示を一つの壊れた指示が塞がないようにする。
    */
   fail(id: string, error: string): Promise<boolean>;
 }
