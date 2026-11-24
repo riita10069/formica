@@ -15,7 +15,7 @@ diff -q "$root/operator/config/rbac/role.yaml" "$root/deploy/operator/role.yaml"
 # CustomResourceDefinition そのものの schema は kubeconform の schema の置き場に無いので、ここでは見ない。
 # CRD は operator の統合テストで本物の kube-apiserver に入れて確かめている。
 # deploy の下のディレクトリは、置き忘れが出ないよう一覧を書かずに、差し込んだあとの全部を見る。
-kubeconform -strict -summary -kubernetes-version 1.36.0 -skip CustomResourceDefinition \
+kubeconform -strict -summary -kubernetes-version 1.36.0 -skip CustomResourceDefinition,Kustomization \
   -schema-location default \
   -schema-location "$schemas/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json" \
   $(find "$rendered" -mindepth 1 -maxdepth 1 -type d ! -name crds | sort) "$root/operator/config"

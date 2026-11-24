@@ -1,12 +1,14 @@
 # formica の秘密の入れ物。値は Terraform に書かず、人間が Secrets Manager に入れる。state にも値は残らない。
 locals {
   secrets = {
-    database = "PostgreSQL の接続 URL。property url に置く。"
-    github   = "formica の GitHub App のトークン。property token に置く。publisher にだけつながる。"
-    slack    = "Slack の bot token と app-level token。property bot-token と app-token に置く。"
-    webhooks = "GitHub の webhook の秘密と Sentry の client secret。property github と sentry に置く。"
-    mcp      = "認証情報が要る MCP サーバーのトークン。property の名前を mcp-proxy.json の tokenSecret にする。MCP の proxy にだけつながる。"
-    mocks    = "mock だけが読む値。property github-token、github-webhook-secret、sentry-client-secret、slack-bot-token、slack-app-token、graph-token、admin-token に置く。"
+    database            = "PostgreSQL の formica_app の接続 URL。property url に置く。本番の役割が使う。"
+    database-evaluation = "PostgreSQL の formica_evaluation の接続 URL。property url に置く。評価の Job が使い、本番の schema には触れない。"
+    database-roles      = "deploy/database の Job が二つの利用者に設定するパスワード。property app-password と evaluation-password に置く。"
+    github              = "formica の GitHub App のトークン。property token に置く。publisher にだけつながる。"
+    slack               = "Slack の bot token と app-level token。property bot-token と app-token に置く。"
+    webhooks            = "GitHub の webhook の秘密と Sentry の client secret。property github と sentry に置く。"
+    mcp                 = "認証情報が要る MCP サーバーのトークン。property の名前を mcp-proxy.json の tokenSecret にする。MCP の proxy にだけつながる。"
+    mocks               = "mock だけが読む値。property github-token、github-webhook-secret、sentry-client-secret、slack-bot-token、slack-app-token、graph-token、admin-token に置く。"
   }
 }
 

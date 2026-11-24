@@ -32,6 +32,8 @@ export function values(outputs, instance) {
     REPLAY_QUEUE_URL: out("event_bus").replay_queue,
     AWS_REGION: out("region"),
     CLUSTER_NAME: out("cluster_name"),
+    DATABASE_ENDPOINT: out("database_endpoint"),
+    DATABASE_ADMIN_SECRET: out("database_admin_secret"),
     FORMICA_REPO: instance.formicaRepo,
     IMAGE_HARNESS: tag("harness"),
     IMAGE_SANDBOX: tag("sandbox"),

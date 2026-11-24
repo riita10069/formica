@@ -1,0 +1,4 @@
+-- roles.sql に、psql の変数で受け取ったパスワードを設定として渡してから流す。
+SELECT set_config('formica.app_password', :'app_password', false);
+SELECT set_config('formica.evaluation_password', :'evaluation_password', false);
+\i /etc/formica-database/roles.sql

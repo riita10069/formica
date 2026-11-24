@@ -1,6 +1,8 @@
 {
   "cluster_name": { "value": "formica" },
   "region": { "value": "ap-northeast-1" },
+  "database_endpoint": { "value": "formica.cluster-abcdefghijkl.ap-northeast-1.rds.amazonaws.com" },
+  "database_admin_secret": { "value": "arn:aws:secretsmanager:ap-northeast-1:000000000000:secret:rds!cluster-0000-abcdef" },
   "buckets": { "value": { "objects": "formica-objects-000000000000", "fixed": "formica-fixed-000000000000", "holdout": "formica-holdout-000000000000" } },
   "event_bus": {
     "value": {

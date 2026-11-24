@@ -1,0 +1,66 @@
+# データベースの利用者を分ける一度きりの Job。人間が formica を立てるときと、利用者のパスワードを替えたときにだけ流す。
+# Aurora の管理者の秘密は RDS が Secrets Manager に置くものをこの Job にだけ写し、harness の Pod には渡さない。
+# kubectl apply -k deploy/database で流す。formica の本体の kustomization には入れない。
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: formica-database-admin
+  namespace: formica
+spec:
+  refreshInterval: 1h
+  secretStoreRef: { kind: ClusterSecretStore, name: formica }
+  target: { name: formica-database-admin }
+  data:
+    - secretKey: username
+      remoteRef: { key: "${DATABASE_ADMIN_SECRET}", property: username }
+    - secretKey: password
+      remoteRef: { key: "${DATABASE_ADMIN_SECRET}", property: password }
+    - secretKey: app-password
+      remoteRef: { key: formica/database-roles, property: app-password }
+    - secretKey: evaluation-password
+      remoteRef: { key: formica/database-roles, property: evaluation-password }
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: formica-database-roles
+  namespace: formica
+spec:
+  backoffLimit: 2
+  ttlSecondsAfterFinished: 600
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: psql
+          image: postgres:17.6
+          command: ["sh", "-c"]
+          args:
+            - >-
+              psql "host=${DATABASE_ENDPOINT} dbname=formica sslmode=require" -v ON_ERROR_STOP=1
+              -v app_password="$APP_PASSWORD" -v evaluation_password="$EVALUATION_PASSWORD"
+              -f /etc/formica-database/setup.sql
+          env:
+            - { name: PGUSER, valueFrom: { secretKeyRef: { name: formica-database-admin, key: username } } }
+            - { name: PGPASSWORD, valueFrom: { secretKeyRef: { name: formica-database-admin, key: password } } }
+            - { name: APP_PASSWORD, valueFrom: { secretKeyRef: { name: formica-database-admin, key: app-password } } }
+            - { name: EVALUATION_PASSWORD, valueFrom: { secretKeyRef: { name: formica-database-admin, key: evaluation-password } } }
+          volumeMounts:
+            - { name: sql, mountPath: /etc/formica-database, readOnly: true }
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { memory: 128Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+      volumes:
+        - name: sql
+          configMap:
+            name: formica-database-roles

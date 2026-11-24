@@ -48,3 +48,8 @@ output "images" {
     { for k, v in aws_ecr_repository.fixed : k => v.repository_url },
   )
 }
+
+output "database_admin_secret" {
+  description = "RDS が Secrets Manager に置いた Aurora の管理者の秘密。deploy/database の一度きりの Job だけが読む。"
+  value       = aws_rds_cluster.this.master_user_secret[0].secret_arn
+}
