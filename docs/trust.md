@@ -2,7 +2,7 @@
 
 | 送信元 | エージェントに渡すもの | 作れる task の候補 |
 |---|---|---|
-| allowlist の人。GitHub の login と Slack の user ID で指定する | 本文 | 機能、修正、調査 |
+| allowlist の人。GitHub の login と Slack の user ID で指定する | 本文 | 機能、修正、調査、運用、文書、調整 |
 | Sentry と CloudWatch | 種類、件数、ID。エラーメッセージとスタックトレースは引用として渡す | 修正、調査 |
 | それ以外の人 | 件数と ID だけ | なし |
 

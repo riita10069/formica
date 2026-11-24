@@ -133,7 +133,7 @@ docs の文書に書いた要件を一行に一つずつ書き出し、実装し
 | R1 | 既定では誰も信頼せず、信頼は人ごとに GitHub の login と Slack の user ID の allowlist で与える | packages/policy/src/cedar.ts、fixed-layer/examples/rules.cue | packages/policy/test/policy.test.ts | 済 |
 | R2 | allowlist にない人の Issue も、allowlist の人がラベルを付けた時点で信頼する | packages/policy/src/cedar.ts、packages/policy/src/exposure.ts の exposureOf、packages/connectors/src/github.ts | packages/policy/test/policy.test.ts、packages/connectors/test/connectors.test.ts | 済 |
 | R3 | 信頼する人には本文を、Sentry と CloudWatch には引用を、それ以外には件数と ID だけを渡す | packages/policy/src/exposure.ts | packages/policy/test/policy.test.ts | 済 |
-| R4 | 信頼する人は機能、修正、調査の候補を、システムは修正と調査の候補だけを作れ、それ以外の人は作れない | packages/policy/src/cedar.ts、fixed-layer/examples/policy/trust.cedar | packages/policy/test/policy.test.ts | 済 |
+| R4 | 信頼する人は機能、修正、調査、運用、文書、調整の候補を、システムは修正と調査の候補だけを作れ、それ以外の人は作れない | packages/policy/src/cedar.ts、fixed-layer/examples/policy/trust.cedar | packages/policy/test/policy.test.ts | 済 |
 | R5 | GitHub では allowlist のリポジトリへの push、PR の作成と merge、Issue の作成、自分の PR と元の Issue へのコメントだけをする | packages/policy/src/cedar.ts、packages/harness/src/roles/publisher.ts | packages/policy/test/policy.test.ts | 済 |
 | R6 | Slack では allowlist のチャンネルで、関わったスレッドへの返信、相談のスレッドの作成、週に一度の進捗だけをする | packages/policy/src/cedar.ts、packages/harness/src/roles/pm.ts | packages/policy/test/policy.test.ts | 済 |
 | R7 | Outlook、Sentry、CloudWatch は読むだけで、送らない | packages/policy/src/cedar.ts | packages/policy/test/policy.test.ts | 済 |
