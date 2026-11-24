@@ -19,16 +19,8 @@ import { readSession } from "./loops/costs.ts";
 import type { Evaluations } from "./loops/evaluation.ts";
 import { BacklogDoc } from "./roles/backlog.ts";
 import { digestSession, INNER_LOG_ROLES } from "./loops/inner-log.ts";
-import { metaRole } from "./roles/meta.ts";
-import { outerRole, type InnerResult } from "./roles/outer.ts";
-import { builderRole } from "./roles/builder.ts";
+import type { InnerResult } from "./roles/outer.ts";
 import type { RoleDeps } from "./roles/common.ts";
-import { judgeRole } from "./roles/judge.ts";
-import { plannerRole } from "./roles/planner.ts";
-import { pmRole } from "./roles/pm.ts";
-import { publisherRole } from "./roles/publisher.ts";
-import { qaRole } from "./roles/qa.ts";
-import { triageRole } from "./roles/triage.ts";
 import { Worker, type RoleRuntime } from "./worker.ts";
 
 /** 常駐する session の ID。PM と triage と、Issue を立てるための publisher は一つずつ。 */
@@ -91,33 +83,37 @@ export interface Formica {
 }
 
 /** 役割の実装を選ぶ。 */
-function runtimeFor(
+/**
+ * 役割の実装は、その役割を動かす process でだけ読み込む。Meta が自動で merge できる planner や builder のコードを、GitHub の
+ * トークンを持つ publisher や、採点の境界を持つ役割の process で動かさないため。
+ */
+async function runtimeFor(
   role: Role,
   deps: RoleDeps,
   lsp: readonly LspServerConfig[] | undefined,
   loops: (FormicaOptions["loops"] & { readonly innerResults: () => Promise<readonly InnerResult[]>; readonly innerSession?: (key: string) => Promise<string> }) | undefined,
-): RoleRuntime {
+): Promise<RoleRuntime> {
   switch (role) {
     case "triage":
-      return triageRole(deps);
+      return (await import("./roles/triage.ts")).triageRole(deps);
     case "pm":
-      return pmRole(deps);
+      return (await import("./roles/pm.ts")).pmRole(deps);
     case "qa":
-      return qaRole(deps);
+      return (await import("./roles/qa.ts")).qaRole(deps);
     case "planner":
-      return plannerRole(deps);
+      return (await import("./roles/planner.ts")).plannerRole(deps);
     case "builder":
-      return builderRole({ ...deps, ...(lsp === undefined ? {} : { lsp }) });
+      return (await import("./roles/builder.ts")).builderRole({ ...deps, ...(lsp === undefined ? {} : { lsp }) });
     case "judge":
-      return judgeRole(deps);
+      return (await import("./roles/judge.ts")).judgeRole(deps);
     case "publisher":
-      return publisherRole(deps);
+      return (await import("./roles/publisher.ts")).publisherRole(deps);
     case "outer":
       if (loops === undefined) throw new Error("outer needs the adoption policy and the evaluation jobs");
-      return outerRole({ ...deps, ...loops });
+      return (await import("./roles/outer.ts")).outerRole({ ...deps, ...loops });
     case "meta":
       if (loops === undefined) throw new Error("meta needs the adoption policy and the evaluation jobs");
-      return metaRole({ ...deps, ...loops });
+      return (await import("./roles/meta.ts")).metaRole({ ...deps, ...loops });
   }
 }
 
@@ -194,7 +190,7 @@ export async function startFormica(options: FormicaOptions): Promise<Formica> {
       new Worker({
         pool: options.pool,
         schema: options.schema,
-        role: runtimeFor(role, deps, options.lsp, options.loops === undefined ? undefined : { ...options.loops, innerResults, innerSession }),
+        role: await runtimeFor(role, deps, options.lsp, options.loops === undefined ? undefined : { ...options.loops, innerResults, innerSession }),
         holder: `${options.holder}/${role}`,
         ...(options.pollMs === undefined ? {} : { pollMs: options.pollMs }),
         ...(options.idleGraceMs === undefined ? {} : { idleGraceMs: options.idleGraceMs }),
