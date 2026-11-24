@@ -184,6 +184,11 @@ export const MIGRATIONS: readonly { readonly version: number; readonly statement
       `ALTER TABLE mailbox ADD COLUMN last_error text`,
     ],
   },
+  {
+    // 設定の版を足せるのは planner と builder だけ。TypeScript の確かめを通らない書き込みも、表の制約で拒む。
+    version: 7,
+    statements: [`ALTER TABLE config_versions ADD CONSTRAINT config_versions_writable_roles CHECK (role IN ('planner', 'builder'))`],
+  },
 ];
 
 /** 何台の Pod が同時に起動しても migration が一度だけ流れるよう、transaction の advisory lock で順に並べる。 */

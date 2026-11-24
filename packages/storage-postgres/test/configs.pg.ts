@@ -32,5 +32,9 @@ describe("PostgresConfigRegistry", () => {
   it("refuses versions for roles that no loop may rewrite", async () => {
     await expect(registry.propose("judge", config("lenient"), "outer", "x")).rejects.toThrow(/not writable/);
     await expect(registry.propose("qa", config("x"), "outer", "x")).rejects.toThrow(/not writable/);
+    await expect(registry.activate("judge", 1)).rejects.toThrow(/not writable/);
+    expect(await registry.active("pm")).toBeUndefined();
+    // TypeScript の確かめを迂回して直接書いても、表の制約が拒む。
+    await expect(pool.query(`INSERT INTO ${schema}.config_versions (role, version, data, author, reason) VALUES ('judge', 1, '{}', 'x', 'x')`)).rejects.toThrow(/config_versions_writable_roles/);
   });
 });

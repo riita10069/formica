@@ -23,6 +23,8 @@ export class PostgresConfigRegistry implements ConfigRegistry {
   }
 
   async active(role: Role): Promise<ConfigVersion | undefined> {
+    // 書き換えられない役割の版は、表に何があっても有効にしない。
+    if (!OUTER_WRITABLE.includes(role)) return undefined;
     const result = await this.#pool.query<Row>(`SELECT * FROM ${this.#table} WHERE role = $1 AND active`, [role]);
     return result.rows[0] === undefined ? undefined : toVersion(result.rows[0]);
   }
@@ -39,6 +41,7 @@ export class PostgresConfigRegistry implements ConfigRegistry {
   }
 
   async activate(role: Role, version: number): Promise<void> {
+    if (!OUTER_WRITABLE.includes(role)) throw new Error(`The configuration of ${role} is not writable by any loop`);
     const client = await this.#pool.connect();
     try {
       await client.query("BEGIN");
