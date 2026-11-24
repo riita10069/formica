@@ -30,6 +30,9 @@ describe("the Inner Loop's limits", () => {
     expect(statusAfterTask({}, "returned", true)).toBe("new");
     expect(statusAfterTask({ specKey: "specs/1.md" }, "returned", false)).toBe("failed");
     expect(statusAfterTask({}, "merged", false)).toBe("done");
+    // 走っている間に人間が PR を閉じた項目は、改善を待つ印を残す。
+    expect(statusAfterTask({ status: "waiting-harness" }, "returned", false)).toBe("waiting-harness");
+    expect(statusAfterTask({ status: "waiting-harness" }, "returned", true)).toBe("waiting-harness");
   });
 
   it("stops when the fixed layer flips the Inner Loop's switch", () => {

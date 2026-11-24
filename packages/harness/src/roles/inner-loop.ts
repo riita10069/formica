@@ -89,7 +89,13 @@ export function overBudget(rules: FixedLayerRules, progress: { readonly cost: nu
  * task が終わったあとの backlog の項目の状態。停止スイッチで戻した項目は失敗ではないので、spec があれば spec から、無ければ
  * 初めから、外したあとで流し直せるようにする。失敗にすると流し直しを拒まれ、分け直すと元の Issue とスレッドを失う。
  */
-export function statusAfterTask(item: { readonly specKey?: string }, outcome: "merged" | "reported" | "returned", stopped: boolean): "spec" | "new" | "failed" | "done" {
+export function statusAfterTask(
+  item: { readonly specKey?: string; readonly status?: string },
+  outcome: "merged" | "reported" | "returned",
+  stopped: boolean,
+): "spec" | "new" | "failed" | "done" | "waiting-harness" {
+  // 走っている間に人間が PR を閉じた項目は、改善された harness を待つ。失敗や完了で上書きすると、改善の知らせで開き直されない。
+  if (item.status === "waiting-harness") return "waiting-harness";
   if (stopped) return item.specKey !== undefined ? "spec" : "new";
   return outcome === "returned" ? "failed" : "done";
 }
@@ -136,6 +142,10 @@ export function createInnerLoopTask(deps: RoleDeps, owner: SessionServices) {
     go(runtime, { ...progress, phase: "report", outcome: "returned", reason, ...(isStopped(deps.rules(), "inner") ? { stopped: true } : {}) }, context);
   // モデルを呼ぶ段の初めに停止を確かめ、止まっていれば何も頼まずに戻す。
   const stoppedNow = () => (isStopped(deps.rules(), "inner") ? "the Inner Loop was stopped by the fixed layer" : undefined);
+  // 人間が PR を閉じた項目は、PM の backlog で改善を待つ印が付く。それを見たら、直し続けたり同じ branch で PR を出し直したり
+  // せずに戻す。
+  const closedByHuman = async (runtime: Runtime, task: { readonly input: InnerLoopInput }, context: Context) =>
+    ((await runtime.snapshot(BacklogDoc, task.input.pmConversation as ConversationId, context))?.items ?? []).find((i) => i.key === task.input.key)?.status === "waiting-harness";
 
   const withinBudget = (progress: Progress): string | undefined => overBudget(deps.rules(), progress);
   const taskCost = (taskId: number) => ownedCost(owner, taskId);
@@ -214,6 +224,7 @@ export function createInnerLoopTask(deps: RoleDeps, owner: SessionServices) {
       },
       build: async (task, runtime, context) => {
         const { phase: _phase, ...progress } = task.state.checkpoint;
+        if (await closedByHuman(runtime, task, context)) return giveBack(runtime, progress, "its pull request was closed by a person", context);
         let items = (await runtime.snapshot(PlanDoc, task.id, context))?.items ?? [];
         if (items.length === 0) {
           const planKey = (await readRemote(runtime, "plan", context))?.result?.planKey;
@@ -299,6 +310,7 @@ export function createInnerLoopTask(deps: RoleDeps, owner: SessionServices) {
       },
       publish: async (task, runtime, context) => {
         const { phase: _phase, ...progress } = task.state.checkpoint;
+        if (await closedByHuman(runtime, task, context)) return giveBack(runtime, progress, "its pull request was closed by a person", context);
         const build = progress.last!;
         await ask(
           runtime,
@@ -400,7 +412,7 @@ export function createInnerLoopTask(deps: RoleDeps, owner: SessionServices) {
       await runtime.commit(async (tx) => {
         const backlog = await tx.doc(BacklogDoc, task.input.pmConversation as ConversationId);
         const item = backlog.items.find((i) => i.key === task.input.key);
-        if (item !== undefined) item.status = "dropped";
+        if (item !== undefined && item.status !== "waiting-harness") item.status = "dropped";
         return { status: "terminal", outcome: { status: "aborted" } };
       }, context);
     },
@@ -416,7 +428,7 @@ export function createInnerLoopTask(deps: RoleDeps, owner: SessionServices) {
         const backlog = await tx.doc(BacklogDoc, task.input.pmConversation as ConversationId);
         const item = backlog.items.find((i) => i.key === task.input.key);
         if (item !== undefined) {
-          item.status = "failed";
+          item.status = statusAfterTask(item, "returned", false);
           item.note = reason;
         }
         return { status: "terminal", outcome: { status: "completed", result: { outcome: "returned", reason } } };
