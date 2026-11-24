@@ -5,7 +5,6 @@ import { arr, int, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import { isStopped, textOf, type RoleConfig } from "@formica/core";
 import { viewForAgent } from "@formica/policy";
 import { createContextExtension } from "../extensions/context.ts";
-import type { Adoption } from "../loops/adoption.ts";
 import type { Evaluations } from "../loops/evaluation.ts";
 import { sendRemote } from "../remote.ts";
 import { RemoteSettled } from "../signals.ts";
@@ -41,8 +40,8 @@ export interface InnerResult {
   readonly note?: string;
 }
 
+/** Outer の改善役の依存。採否を決める道具は持たない。採否は固定層のイメージの採点する Job が決める。 */
 export interface OuterDeps extends RoleDeps {
-  readonly adoption: Adoption;
   readonly evaluations: Evaluations;
   /** PM の backlog を読む。Inner Loop の結果を、PM の session に書かずに見る。 */
   readonly innerResults: () => Promise<readonly InnerResult[]>;
@@ -184,7 +183,8 @@ export function outerRole(deps: OuterDeps): RoleRuntime {
             for (const p of proposals) {
               // 同じ回帰 scenario と同じ固定のベンチマークで、新しい版と今の版を比べる。
               const regressionPrefix = `holdout/regression/${at}/`;
-              await deps.evaluations.startBenchmark(`outer-${at}-${p.role}-${p.version}`, { role: p.role, version: p.version, regressionPrefix });
+              // 候補の版を採点する Job が、今の版のベンチマークの点と比べて採否まで決める。Outer は自分で採否を決めない。
+              await deps.evaluations.startBenchmark(`outer-${at}-${p.role}-${p.version}`, { role: p.role, version: p.version, regressionPrefix, against: `outer-${at}-${p.role}-baseline` });
               await deps.evaluations.startBenchmark(`outer-${at}-${p.role}-baseline`, { role: p.role, regressionPrefix });
             }
             await runtime.sleepUntil(runtime.now() + POLL_MS, { phase: "decide", at }, ctx);
@@ -195,9 +195,8 @@ export function outerRole(deps: OuterDeps): RoleRuntime {
             const proposals = ((await runtime.snapshot(OuterDoc, ctx))?.proposals ?? []).filter((p) => p.at >= at);
             const adopted: string[] = [];
             for (const p of proposals) {
-              const candidate = await deps.evaluations.benchmarkResult(`outer-${at}-${p.role}-${p.version}`);
-              const baseline = await deps.evaluations.benchmarkResult(`outer-${at}-${p.role}-baseline`);
-              if (candidate === undefined || baseline === undefined) {
+              const judged = await deps.evaluations.outerDecision(`outer-${at}-${p.role}-${p.version}`);
+              if (judged === undefined) {
                 // まだ終わっていない。眠ってから見直す。
                 await runtime.sleepUntil(runtime.now() + POLL_MS, { phase: "decide", at }, ctx);
                 return;
@@ -209,13 +208,7 @@ export function outerRole(deps: OuterDeps): RoleRuntime {
                 if (earlier) adopted.push(`${p.role} v${p.version}`);
                 continue;
               }
-              const input = {
-                role: p.role,
-                version: p.version,
-                baseline: baseline === "failed" ? { satisfaction: 1, cost: 0, regression: { passed: Number.MAX_SAFE_INTEGER, total: 0 } } : baseline,
-                candidate: candidate === "failed" ? { satisfaction: 0, cost: Number.MAX_SAFE_INTEGER, regression: { passed: 0, total: 0 } } : candidate,
-              };
-              const decision = await deps.adoption.decide("outer", input);
+              const decision = judged === "failed" ? { allow: false } : judged;
               if (decision.allow) {
                 await deps.configs.activate(p.role, p.version);
                 adopted.push(`${p.role} v${p.version}`);

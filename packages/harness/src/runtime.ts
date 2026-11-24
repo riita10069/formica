@@ -15,7 +15,6 @@ import {
 import type { Pool } from "pg";
 import type { LspServerConfig } from "./extensions/lsp.ts";
 import { Inbox } from "./inbox.ts";
-import type { Adoption } from "./loops/adoption.ts";
 import { readSession } from "./loops/costs.ts";
 import type { Evaluations } from "./loops/evaluation.ts";
 import { BacklogDoc } from "./roles/backlog.ts";
@@ -75,7 +74,8 @@ export interface FormicaOptions {
   readonly extraExtensions?: RoleDeps["extraExtensions"];
   readonly contextWindow?: number;
   /** Outer Loop と Harness Improvement Loop の採用条件と、ベンチマークと再生の Job。 */
-  readonly loops?: { readonly adoption: Adoption; readonly evaluations: Evaluations; readonly formicaRepo: string };
+  /** Outer と Meta の改善役が使う評価の Job。採否は評価の Job が決めるので、ループは採否の道具を持たない。 */
+  readonly loops?: { readonly evaluations: Evaluations; readonly formicaRepo: string };
 }
 
 export interface Formica {

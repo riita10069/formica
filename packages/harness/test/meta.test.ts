@@ -71,6 +71,7 @@ async function runWeek(path: string, sneak?: string, move?: string) {
       order.push(`result ${id.split("-").at(-1)!}`);
       return Promise.resolve(id.endsWith("old") ? { satisfaction: 0.6, cost: 30, budget: 30, events: 40 } : { satisfaction: 0.7, cost: 29, budget: 30, events: 40 });
     },
+    outerDecision: () => Promise.resolve(undefined),
     metaDecision: async (id) => {
       const c = candidate!;
       return { sha: c.sha, ...(await decideMeta({ objects, adoption, run: JobEvaluations.runId(id), change: { ...c, against: JobEvaluations.runId(c.against) }, workDir: tmpdir() })) };

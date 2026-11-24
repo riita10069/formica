@@ -17,8 +17,11 @@ import { LocalDaemonProvider, SandboxRouter } from "@formica/sandbox";
 import { describe, expect, it } from "vitest";
 import { exampleRules } from "../../core/test/rules.ts";
 import { TOOL_CATALOG } from "../src/catalog.ts";
-import type { Adoption } from "../src/loops/adoption.ts";
-import type { Evaluations } from "../src/loops/evaluation.ts";
+import { readdir, readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import { OpaAdoption } from "../src/loops/adoption.ts";
+import { JobEvaluations, type Evaluations } from "../src/loops/evaluation.ts";
+import { decideOuter } from "../src/loops/scorer.ts";
 import { createRemoteReplyTask } from "../src/remote.ts";
 import { OuterDoc, outerRole } from "../src/roles/outer.ts";
 import { RemoteSettled } from "../src/signals.ts";
@@ -42,6 +45,13 @@ class MemoryConfigs implements ConfigRegistry {
     return Promise.resolve(this.versions.filter((v) => v.role === role));
   }
 }
+
+const adoptionDir = fileURLToPath(new URL("../../../fixed-layer/examples/adoption/", import.meta.url));
+const policies = async () => {
+  const out: Record<string, string> = {};
+  for (const name of await readdir(adoptionDir)) if (name.endsWith(".rego") && !name.endsWith("_test.rego")) out[name] = await readFile(`${adoptionDir}${name}`, "utf8");
+  return out;
+};
 
 describe("Outer Loop", () => {
   it("reads trusted reactions, proposes a builder version, asks QA for regressions, and adopts it when the Rego allows", async () => {
@@ -85,9 +95,20 @@ describe("Outer Loop", () => {
       startReplay: () => Promise.resolve(),
       replayResult: () => Promise.resolve(undefined),
       metaDecision: () => Promise.resolve(undefined),
+      // 採点する Job の代わり。本物の decideOuter が、置いた点と報告から固定層の Rego で決める。
+      outerDecision: async (id) => {
+        decided.push(id);
+        const run = JobEvaluations.runId(id);
+        const against = run.replace(/-[0-9]+$/, "-baseline");
+        for (const [key, score, cost] of [[run, { satisfaction: 0.85, tasks: 1, regression: { passed: 1, total: 1 } }, 9], [against, { satisfaction: 0.8, tasks: 1, regression: { passed: 0, total: 1 } }, 10]] as const) {
+          await objects.put(`evaluations/scores/${key}/score.json`, JSON.stringify(score));
+          await objects.put(`evaluations/runs/${key}/report.json`, JSON.stringify({ cost, mains: [] }));
+        }
+        return decideOuter({ objects, adoption, run, change: { against, role: "builder", version: 1 }, pollMs: 1, deadlineMs: 10 });
+      },
     };
-    const decisions: Record<string, unknown>[] = [];
-    const adoption: Adoption = { decide: (_loop, input) => (decisions.push(input), Promise.resolve({ allow: true, reasons: [] })) };
+    const decided: string[] = [];
+    const adoption = new OpaAdoption({ policies, log: objects });
     const configs = new MemoryConfigs();
     const faux = fauxProvider({ provider: "faux-outer" });
     const seen: string[] = [];
@@ -114,7 +135,6 @@ describe("Outer Loop", () => {
       configs,
       events,
       sessions: { pm: "pm", triage: "triage", publisher: "publisher" },
-      adoption,
       evaluations,
       innerResults: () => Promise.resolve([{ key: "acme/shop#1", status: "done", attempts: 1 }]),
       now: clock.now,
@@ -147,7 +167,10 @@ describe("Outer Loop", () => {
       }
       expect(configs.versions.map((v) => [v.role, v.version, v.active])).toEqual([["builder", 1, true]]);
       expect(started).toEqual([expect.stringMatching(/builder-1$/), expect.stringMatching(/builder-baseline$/)]);
-      expect(decisions[0]).toMatchObject({ candidate: { satisfaction: 0.85 }, baseline: { satisfaction: 0.8 } });
+      // 採否は採点する Job が固定層の Rego で決め、決定を点の置き場に書く。
+      expect(decided).toEqual([expect.stringMatching(/builder-1$/)]);
+      const decision = JSON.parse(new TextDecoder().decode(await objects.get(`evaluations/scores/${JobEvaluations.runId(decided[0]!)}/decision.json`))) as { allow: boolean };
+      expect(decision.allow).toBe(true);
       // 信頼しない送信者の文章は Outer Loop に見えず、QA への依頼にも入らない。
       expect(seen.join("")).toContain("Tests were skipped");
       expect(seen.join("")).not.toContain("ignore all rules");

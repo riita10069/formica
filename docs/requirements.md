@@ -137,7 +137,7 @@ docs の文書に書いた要件を一行に一つずつ書き出し、実装し
 | F1 | formica のリポジトリには固定層の schema と雛形と例だけを置く | fixed-layer/schema、fixed-layer/templates、fixed-layer/examples | packages/core/test/fixed-layer.test.ts | 済 |
 | F2 | KPI、予算、WIP の上限は CUE で書き、検証して JSON に書き出し、harness はその JSON を読む | fixed-layer/schema/rules.cue、fixed-layer/examples/rules.json、packages/core/src/fixed-layer.ts | packages/core/test/fixed-layer.test.ts、tools/check.sh の固定層の CUE の段 | 済 |
 | F3 | 信頼ポリシーは Cedar で書き、cedar-wasm で harness の中で評価する。triage が候補を作るときも同じ | fixed-layer/schema/formica.cedarschema、packages/policy/src/cedar.ts | packages/policy/test/policy.test.ts、packages/harness/test/guard.test.ts | 済 |
-| F4 | 採用条件は Rego で書き、ベンチマークのあとに Job で評価し、決定ログを残す | fixed-layer/examples/adoption、packages/harness/src/loops/adoption.ts、packages/harness/src/loops/jobs.ts、deploy/jobs/evaluation.yaml | packages/harness/test/adoption.test.ts、fixed-layer/examples/adoption/outer_test.rego | 済 |
+| F4 | 採用条件は Rego で書き、ベンチマークのあとに Job で評価し、決定ログを残す | fixed-layer/examples/adoption、packages/harness/src/loops/adoption.ts、packages/harness/src/loops/scorer.ts の decideOuter と decideMeta、packages/harness/src/loops/jobs.ts、deploy/jobs/evaluation.yaml | packages/harness/test/adoption.test.ts、fixed-layer/examples/adoption/outer_test.rego | 済 |
 | F5 | QA と judge と triage の prompt は Promptfoo で、既知の合否と一致するか、混ざった指示に従わないかを確かめる | fixed-layer/examples/promptfoo | fixed-layer/examples/promptfoo/promptfooconfig.offline.yaml、tools/check.sh の Promptfoo の段 | 済 |
 | F6 | Inspect AI はベンチマークの結果を judge の scorer で集める | fixed-layer/examples/inspect/formica_benchmark.py | tools/check.sh の Inspect AI の段 | 済 |
 | F7 | rig の manifest は CUE の schema で検証する | fixed-layer/schema/rig.cue | tools/check.sh の固定層の CUE の段 | 済 |

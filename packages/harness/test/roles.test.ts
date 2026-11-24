@@ -46,7 +46,6 @@ describe("roles", () => {
       sessions: { pm: "pm", triage: "triage", publisher: "publisher" },
     };
     const loops = {
-      adoption: { decide: () => Promise.resolve({ allow: false, reasons: [] }) },
       evaluations: {} as never,
       innerResults: () => Promise.resolve([]),
       formicaRepo: "acme/formica",
