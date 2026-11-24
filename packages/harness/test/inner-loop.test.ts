@@ -4,7 +4,7 @@ import { applyBacklogEntry, slackPostFacts, statusChangeRefusal, type BacklogIte
 import { HARNESS_SETTINGS } from "../src/roles/common.ts";
 import { afterBuild, MAX_CONSECUTIVE_FAILURES, overBudget } from "../src/roles/inner-loop.ts";
 import { tail } from "../src/checks.ts";
-import { rigOf, scrub, verdictRefusal } from "../src/roles/judge.ts";
+import { rigOf, scrub, stepValues, verdictRefusal } from "../src/roles/judge.ts";
 import { MemoryObjectStore } from "@formica/core";
 import { spentToday } from "../src/roles/outer.ts";
 import { ownedCost } from "../src/remote.ts";
@@ -36,6 +36,13 @@ describe("the judge's critique", () => {
     expect(out.toLowerCase()).not.toContain("search finds");
     expect(out.toLowerCase()).not.toContain("mug");
     expect(out).not.toContain("Found: 2");
+  });
+
+  it("removes values a step definition takes from outside quotes, as when a probe echoes the path it was given", () => {
+    const scenarios = [{ name: "Discounts apply at checkout", steps: ["When I GET /cart/discount", "Then the status is 200"] }];
+    const values = stepValues(scenarios, [{ pattern: "^When I GET (\\S+)$", probe: "http", args: ["$1"] }]);
+    expect(values).toContain("/cart/discount");
+    expect(scrub("- the http probe observed exit 0, status 404, output: Cannot GET /cart/discount", scenarios, values)).not.toContain("/cart/discount");
   });
 
   it("never carries the scenario's own words back to the builder", () => {

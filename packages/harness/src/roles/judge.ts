@@ -69,6 +69,33 @@ export function scrub(text: string, scenarios: readonly ScenarioText[], expected
   return out;
 }
 
+/**
+ * step definition が scenario の文から取り出す値と、それを埋めた probe の引数と期待値。引用符の外の値も、probe の出力に
+ * そのまま返ってくることがあるので、講評から消す対象に入れる。
+ */
+export function stepValues(scenarios: readonly ScenarioText[], steps: readonly StepDefinition[]): string[] {
+  const out = new Set<string>();
+  for (const scenario of scenarios) {
+    for (const text of scenario.steps) {
+      for (const definition of steps) {
+        let match: RegExpExecArray | null;
+        try {
+          match = new RegExp(definition.pattern).exec(text);
+        } catch {
+          continue;
+        }
+        if (match === null) continue;
+        const captured = match.slice(1).filter((v): v is string => v !== undefined);
+        const fill = (value: string) => value.replace(/\$(\d+)/g, (_m, i: string) => captured[Number(i) - 1] ?? "");
+        for (const value of captured) out.add(value);
+        for (const arg of definition.args ?? []) out.add(fill(arg));
+        if (definition.expect?.contains !== undefined) out.add(fill(definition.expect.contains));
+      }
+    }
+  }
+  return [...out].filter((v) => v.trim() !== "");
+}
+
 /** judge の会話の判定。scenario の名前を鍵に持つので、依頼した側には返さない。 */
 export const VerdictDoc = defineDoc<{ verdicts: Record<string, Verdict> }>({
   kind: "formica.judge-verdicts",
@@ -212,7 +239,7 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
         ctx: Context,
       ) => {
         const { scenarios } = loaded;
-        const expected = loaded.steps.flatMap((s) => (s.expect?.contains === undefined ? [] : [s.expect.contains]));
+        const expected = [...loaded.steps.flatMap((s) => (s.expect?.contains === undefined ? [] : [s.expect.contains])), ...stepValues(scenarios, loaded.steps)];
         await api.commit(async (tx) => {
           const result = await tx.doc(ResultDoc, api.conversationId);
           // 判定は scenario の名前を鍵に持つので、依頼した側に返す ResultDoc には入れず、judge の会話の document に置く。
