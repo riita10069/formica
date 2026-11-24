@@ -1,0 +1,107 @@
+import { createServer, type IncomingMessage, type Server } from "node:http";
+import type { SecretSource } from "@formica/core";
+import type { Connector } from "./connector.ts";
+import { normalizeGitHub } from "./github.ts";
+import { normalizeSentry, sentryBody } from "./sentry.ts";
+import { verifyGitHubSignature, verifySentrySignature } from "./signature.ts";
+
+export interface WebhookRequest {
+  readonly path: string;
+  readonly headers: Readonly<Record<string, string | undefined>>;
+  readonly body: string;
+}
+
+export interface WebhookResponse {
+  readonly status: number;
+  readonly body: string;
+}
+
+/** 本文として渡す GitHub の文章。Issue と PR の本文、コメント、レビュー。 */
+function githubBody(payload: Record<string, unknown>): string | undefined {
+  const pick = (value: unknown) => (value as { title?: string; body?: string | null } | undefined);
+  const comment = pick(payload.comment)?.body;
+  const review = pick(payload.review)?.body;
+  const issue = pick(payload.issue) ?? pick(payload.pull_request);
+  const parts = [issue?.title, comment ?? review ?? issue?.body].filter((p): p is string => typeof p === "string" && p !== "");
+  return parts.length === 0 ? undefined : parts.join("\n\n");
+}
+
+/**
+ * webhook を一件受ける。署名を確かめ、通ったものだけを connector に渡す。署名の無い要求はバスに入る前に捨てる。
+ * クラスタの中の受け口と、enable_public_webhooks を true にしたときの Lambda の両方がこれを使う。
+ */
+export async function handleWebhook(
+  request: WebhookRequest,
+  deps: { readonly connector: Connector; readonly secrets: SecretSource; readonly now?: () => string },
+): Promise<WebhookResponse> {
+  const now = (deps.now ?? (() => new Date().toISOString()))();
+  if (request.path === "/webhooks/github") {
+    const secret = await deps.secrets.get("github-webhook-secret").catch(() => "");
+    if (!verifyGitHubSignature(secret, request.body, request.headers["x-hub-signature-256"])) {
+      return { status: 401, body: "invalid signature" };
+    }
+    const name = request.headers["x-github-event"] ?? "";
+    const delivery = request.headers["x-github-delivery"];
+    if (delivery === undefined) return { status: 400, body: "missing delivery id" };
+    const payload = JSON.parse(request.body) as Record<string, unknown>;
+    const event = normalizeGitHub(name, delivery, payload, now);
+    if (event === undefined) return { status: 202, body: "ignored" };
+    return { status: 202, body: await deps.connector.ingest(event, githubBody(payload)) };
+  }
+  if (request.path === "/webhooks/sentry") {
+    const secret = await deps.secrets.get("sentry-client-secret").catch(() => "");
+    if (!verifySentrySignature(secret, request.body, request.headers["sentry-hook-signature"])) {
+      return { status: 401, body: "invalid signature" };
+    }
+    const payload = JSON.parse(request.body) as Record<string, unknown>;
+    const event = normalizeSentry(request.headers["sentry-hook-resource"] ?? "", payload, now);
+    if (event === undefined) return { status: 202, body: "ignored" };
+    return { status: 202, body: await deps.connector.ingest(event, sentryBody(payload)) };
+  }
+  return { status: 404, body: "not found" };
+}
+
+const MAX_BODY = 1024 * 1024;
+
+async function readBody(request: IncomingMessage): Promise<string | undefined> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of request) {
+    size += (chunk as Buffer).length;
+    if (size > MAX_BODY) return undefined;
+    chunks.push(chunk as Buffer);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+/**
+ * クラスタの中で webhook を受ける HTTP の口。既定では loopback にだけ bind し、Pod では FORMICA_BIND_HOST で
+ * Pod の network に広げる。外に出すのは ClusterIP の Service だけで、インターネットには公開しない。
+ */
+export function startWebhookServer(
+  deps: Parameters<typeof handleWebhook>[1],
+  options: { readonly port: number; readonly host?: string },
+): Promise<Server> {
+  const server = createServer((request, response) => {
+    void (async () => {
+      if (request.method !== "POST") {
+        response.writeHead(405).end();
+        return;
+      }
+      const body = await readBody(request);
+      if (body === undefined) {
+        response.writeHead(413).end();
+        return;
+      }
+      const headers: Record<string, string | undefined> = {};
+      for (const [key, value] of Object.entries(request.headers)) headers[key] = Array.isArray(value) ? value[0] : value;
+      try {
+        const result = await handleWebhook({ path: new URL(request.url ?? "/", "http://localhost").pathname, headers, body }, deps);
+        response.writeHead(result.status, { "content-type": "text/plain" }).end(result.body);
+      } catch {
+        response.writeHead(500).end("error");
+      }
+    })();
+  });
+  return new Promise((resolve) => server.listen(options.port, options.host ?? "127.0.0.1", () => resolve(server)));
+}
