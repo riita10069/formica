@@ -19,10 +19,15 @@ async function setup(lockInCandidate: string) {
   await writeFile(join(app, "packages/harness/package.json"), "{}\n");
   await symlink("../../../node_modules/.pnpm/left-pad/node_modules/left-pad", join(app, "packages/harness/node_modules/left-pad"));
   await writeFile(join(app, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n");
+  // 依存の無い package には node_modules が無い。
+  await mkdir(join(app, "packages/core"), { recursive: true });
+  await writeFile(join(app, "packages/core/package.json"), "{}\n");
   // Meta が提案した commit。
   const src = join(root, "src");
   await mkdir(join(src, "packages/harness/src"), { recursive: true });
   await writeFile(join(src, "packages/harness/package.json"), "{}\n");
+  await mkdir(join(src, "packages/core"), { recursive: true });
+  await writeFile(join(src, "packages/core/package.json"), "{}\n");
   await writeFile(join(src, "packages/harness/src/main.ts"), "export const improved = true;\n");
   await writeFile(join(src, "pnpm-lock.yaml"), lockInCandidate);
   const git = (...args: string[]) => run("git", ["-C", src, "-c", "user.name=m", "-c", "user.email=m@m", ...args]);

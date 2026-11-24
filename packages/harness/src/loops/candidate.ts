@@ -51,7 +51,9 @@ export async function prepareCandidate(options: {
   for (const name of await readdir(join(dir, "packages"))) {
     const from = join(options.appDir, "packages", name, "node_modules");
     if (!(await exists(join(dir, "packages", name, "package.json")))) continue;
-    if (!(await exists(from))) throw new Error(`The candidate adds the package ${name}; a human must build an image for it first`);
+    if (!(await exists(join(options.appDir, "packages", name, "package.json")))) throw new Error(`The candidate adds the package ${name}; a human must build an image for it first`);
+    // 依存の無い package には pnpm が node_modules を作らない。lockfile が同じなので、候補の側にも要らない。
+    if (!(await exists(from))) continue;
     await cp(from, join(dir, "packages", name, "node_modules"), { recursive: true, verbatimSymlinks: true });
   }
   return dir;
