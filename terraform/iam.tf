@@ -139,6 +139,8 @@ resource "aws_iam_role_policy" "external_secrets" {
     Version = "2012-10-17"
     Statement = [
       { Effect = "Allow", Action = ["secretsmanager:GetSecretValue", "secretsmanager:DescribeSecret"], Resource = "arn:${data.aws_partition.current.partition}:secretsmanager:${var.region}:${data.aws_caller_identity.current.account_id}:secret:${var.name}/*" },
+      # RDS が置いた Aurora の管理者の秘密。deploy/database の一度きりの Job にだけ写す。
+      { Effect = "Allow", Action = ["secretsmanager:GetSecretValue", "secretsmanager:DescribeSecret"], Resource = aws_rds_cluster.this.master_user_secret[0].secret_arn },
       local.kms_use,
     ]
   })
