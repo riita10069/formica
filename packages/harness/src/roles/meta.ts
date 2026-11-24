@@ -1,0 +1,246 @@
+import type { Context } from "@earendil-works/chord/context";
+import { defineDoc, defineExtension, defineTask, defineTool, SubmissionSettled } from "@earendil-works/pi-durable";
+import { arr, obj, str } from "@earendil-works/pi-schema";
+import { isStopped, parseRigManifest, textOf, type Role } from "@formica/core";
+import { snapshotWorktree } from "@formica/sandbox";
+import { sh } from "../checks.ts";
+import { RequestDoc } from "../docs.ts";
+import { CodingExtension } from "../extensions/coding.ts";
+import { createContextExtension } from "../extensions/context.ts";
+import { createReviewExtension } from "../extensions/review.ts";
+import type { Adoption } from "../loops/adoption.ts";
+import type { Evaluations } from "../loops/evaluation.ts";
+import { readRemote, sendRemote } from "../remote.ts";
+import { ProvisionExtension } from "../sandbox-env.ts";
+import { RemoteSettled } from "../signals.ts";
+import type { RoleRuntime } from "../worker.ts";
+import { asSession, openRole, type RoleDeps } from "./common.ts";
+import type { InnerResult } from "./outer.ts";
+import { nextWeekday } from "./schedule.ts";
+
+const text = (value: string) => [{ type: "text" as const, text: value }];
+const POLL_MS = 60_000;
+const DAY = 24 * 60 * 60 * 1000;
+
+type Change = { at: number; sha: string; bundleKey: string; title: string; body: string; paths: string[] };
+
+/** Harness Improvement Loop の記録。出した変更と、その採否。 */
+export const MetaDoc = defineDoc<{ changes: Change[]; decisions: { at: number; sha: string; allow: boolean; reasons: string[] }[] }>({
+  kind: "formica.meta",
+  version: 1,
+  scope: "session",
+  initial: () => ({ changes: [], decisions: [] }),
+  checkpointWhen: () => false,
+});
+
+export interface MetaDeps extends RoleDeps {
+  readonly adoption: Adoption;
+  readonly evaluations: Evaluations;
+  readonly innerResults: () => Promise<readonly InnerResult[]>;
+  /** formica 自身のリポジトリ。Meta の改善役が PR を出す先。 */
+  readonly formicaRepo: string;
+}
+
+type WeeklyState =
+  | { phase: "wait" }
+  | { phase: "base"; at: number }
+  | { phase: "ask"; at: number }
+  | { phase: "publish"; at: number }
+  | { phase: "replay"; at: number }
+  | { phase: "decide"; at: number }
+  | { phase: "merged"; at: number };
+
+/**
+ * Harness Improvement Loop の役割。毎週、Outer Loop が入れた変更の履歴とそのあとの Inner Loop の推移を読み、Outer Loop の手順と
+ * このループ自身を含む formica のコードを直して PR を出す。採否は、記録したイベントの流れを新旧の formica で同じ予算で再生し、
+ * 固定層の Rego が決める。採れば自動で merge し、rolling update で反映する。戻すときは git revert。
+ */
+export function metaRole(deps: MetaDeps): RoleRuntime {
+  return {
+    role: "meta",
+    async open(session, context: Context) {
+      const configHistory = defineTool({
+        name: "list_config_history",
+        description: "List the configuration versions the Outer Loop proposed and adopted for the planner and the builder.",
+        parameters: obj({}),
+        replay: "safe",
+        execute: async () => {
+          const lines: string[] = [];
+          for (const role of ["planner", "builder"] as Role[]) {
+            for (const v of await deps.configs.history(role, 20)) lines.push(`${role} v${v.version}${v.active ? " (active)" : ""}: ${v.reason}`);
+          }
+          return { output: text(lines.join("\n") || "No versions yet.") };
+        },
+      });
+      const innerTrend = defineTool({
+        name: "list_inner_results",
+        description: "List the outcomes of Inner Loop tasks from the PM's backlog.",
+        parameters: obj({}),
+        replay: "safe",
+        execute: async () => {
+          const results = await deps.innerResults();
+          return { output: text(results.map((r) => `${r.key}: ${r.status} after ${r.attempts} attempt(s). ${r.note ?? ""}`).join("\n") || "No tasks yet.") };
+        },
+      });
+      const proposeChange = defineTool({
+        name: "propose_change",
+        description: "Commit the changes in the formica working tree and propose them as a pull request. List every changed path.",
+        parameters: obj({ title: str({ minLength: 1 }), body: str({ minLength: 1 }), paths: arr(str(), { minItems: 1 }) }),
+        execute: async (args, api, ctx) => {
+          const env = api.env;
+          if (env === undefined) return { output: text("No sandbox"), isError: true };
+          const committed = await sh(env, `git add -A && git -c user.name=formica -c user.email=formica@users.noreply.invalid commit -qm ${JSON.stringify(args.title)}`, ctx);
+          if (committed.exitCode !== 0) return { output: text(`Nothing to commit: ${committed.output}`), isError: true };
+          // 変更した path は、モデルの申告ではなく git の差分から取る。固定層の schema に触ったかを見誤らないため。
+          const changed = (await sh(env, "git diff --name-only HEAD~1 HEAD", ctx)).output.split("\n").filter((p) => p !== "");
+          const snapshot = await snapshotWorktree(env, deps.objects, { workdir: env.cwd, prefix: `bundles/${session.sessionId}` }, ctx);
+          await api.commit(async (tx) => {
+            (await tx.doc(MetaDoc)).changes.push({ at: api.now(), sha: snapshot.sha, bundleKey: snapshot.bundleKey, title: args.title, body: args.body, paths: changed });
+          }, ctx);
+          return { output: text(`Proposed ${snapshot.sha.slice(0, 12)} touching ${changed.length} file(s).`) };
+        },
+      });
+
+      const Weekly = defineTask<null, WeeklyState, null>({
+        name: "formica.meta-weekly",
+        version: 1,
+        initial: () => ({ phase: "wait" }),
+        phases: {
+          wait: async (_task, runtime, ctx) => {
+            const schedule = deps.rules().schedule;
+            const at = nextWeekday(runtime.now(), schedule.metaWeekday, schedule.outerHourUtc);
+            await runtime.sleepUntil(at, { phase: "base", at }, ctx);
+          },
+          base: async (task, runtime, ctx) => {
+            if (task.state.checkpoint.phase !== "base") return;
+            const at = task.state.checkpoint.at;
+            if (isStopped(deps.rules(), "meta")) return void (await runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), ctx));
+            await sendRemote(session.services, task.id, {
+              role: "publisher",
+              sessionId: `publisher-${session.sessionId}-${at}`,
+              requestId: `meta-base:${at}`,
+              key: `base-${at}`,
+              content: "Fetch the base of formica",
+              data: { op: "base", repo: deps.formicaRepo, branch: "main" },
+            });
+            await runtime.commit(() => ({ status: "sleeping", signals: [RemoteSettled.key(`base-${at}`)], checkpoint: { phase: "ask", at } }), ctx);
+          },
+          ask: async (task, runtime, ctx) => {
+            if (task.state.checkpoint.phase !== "ask") return;
+            const at = task.state.checkpoint.at;
+            const base = (await readRemote(runtime, `base-${at}`, ctx))?.result;
+            const rig = textOf(await deps.fixed?.get("rigs/formica.json"));
+            const root = await runtime.conversation(runtime.conversationId, ctx);
+            await runtime.commit(async (tx) => {
+              await root?.submit(tx, {
+                type: "input",
+                content: "Weekly improvement: read the Outer Loop's history and the Inner Loop's trend, improve formica's code in the sandbox, run its checks, and call propose_change.",
+                requestId: `meta:${at}`,
+                notify: { taskId: task.id, key: `week-${at}` },
+              });
+              const data = (await tx.doc(RequestDoc, runtime.conversationId)).data;
+              data.base = base as never;
+              if (rig !== undefined) data.rig = parseRigManifest(JSON.parse(rig)) as never;
+              return { status: "sleeping", signals: [SubmissionSettled.key(`week-${at}`)], checkpoint: { phase: "publish", at } };
+            }, ctx);
+          },
+          publish: async (task, runtime, ctx) => {
+            if (task.state.checkpoint.phase !== "publish") return;
+            const at = task.state.checkpoint.at;
+            const change = ((await runtime.snapshot(MetaDoc, ctx))?.changes ?? []).filter((c) => c.at >= at).at(-1);
+            if (change === undefined) return void (await runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), ctx));
+            await sendRemote(session.services, task.id, {
+              role: "publisher",
+              sessionId: `publisher-${session.sessionId}-${at}`,
+              requestId: `meta-publish:${at}`,
+              key: `publish-${at}`,
+              content: "Open the pull request without merging",
+              data: { op: "publish", repo: deps.formicaRepo, bundleKey: change.bundleKey, sha: change.sha, branch: `formica/meta-${at}`, title: change.title, body: change.body, merge: false },
+            });
+            await runtime.commit(() => ({ status: "sleeping", signals: [RemoteSettled.key(`publish-${at}`)], checkpoint: { phase: "replay", at } }), ctx);
+          },
+          replay: async (task, runtime, ctx) => {
+            if (task.state.checkpoint.phase !== "replay") return;
+            const at = task.state.checkpoint.at;
+            const change = ((await runtime.snapshot(MetaDoc, ctx))?.changes ?? []).filter((c) => c.at >= at).at(-1)!;
+            const budget = deps.rules().budgets.benchmark.maxCostUsd;
+            const range = { from: new Date(at - 7 * DAY).toISOString(), to: new Date(at).toISOString() };
+            // 同じ一週間のイベントを、同じ予算で新旧の formica に流し直す。
+            await deps.evaluations.startReplay(`meta-${at}-old`, { ref: "current", ...range, budget });
+            await deps.evaluations.startReplay(`meta-${at}-new`, { ref: change.sha, ...range, budget });
+            await runtime.sleepUntil(runtime.now() + POLL_MS, { phase: "decide", at }, ctx);
+          },
+          decide: async (task, runtime, ctx) => {
+            if (task.state.checkpoint.phase !== "decide") return;
+            const at = task.state.checkpoint.at;
+            const old = await deps.evaluations.replayResult(`meta-${at}-old`);
+            const neu = await deps.evaluations.replayResult(`meta-${at}-new`);
+            if (old === undefined || neu === undefined) return void (await runtime.sleepUntil(runtime.now() + POLL_MS, { phase: "decide", at }, ctx));
+            const change = ((await runtime.snapshot(MetaDoc, ctx))?.changes ?? []).filter((c) => c.at >= at).at(-1)!;
+            const pr = (await readRemote(runtime, `publish-${at}`, ctx))?.result?.pr;
+            const failed = { satisfaction: 0, cost: Number.MAX_SAFE_INTEGER, budget: 0, events: 0 };
+            const decision = await deps.adoption.decide("meta", { old: old === "failed" ? failed : old, new: neu === "failed" ? failed : neu, change: { sha: change.sha, paths: change.paths } });
+            await runtime.commit(async (tx) => {
+              (await tx.doc(MetaDoc)).decisions.push({ at, sha: change.sha, allow: decision.allow, reasons: [...decision.reasons] });
+              return undefined;
+            }, ctx);
+            const publisher = `publisher-${session.sessionId}-${at}`;
+            if (decision.allow && typeof pr === "number") {
+              await sendRemote(session.services, task.id, {
+                role: "publisher",
+                sessionId: publisher,
+                requestId: `meta-merge:${at}`,
+                key: `merge-${at}`,
+                content: "Merge the adopted change",
+                data: { op: "merge", repo: deps.formicaRepo, pr, sha: change.sha },
+              });
+              await runtime.commit(() => ({ status: "sleeping", signals: [RemoteSettled.key(`merge-${at}`)], checkpoint: { phase: "merged", at } }), ctx);
+              return;
+            }
+            if (typeof pr === "number") {
+              // 採らなかった理由を PR に残す。固定層の schema に触る変更は、Code Owner の人間のレビューを待つ。
+              await sendRemote(session.services, task.id, {
+                role: "publisher",
+                sessionId: publisher,
+                requestId: `meta-comment:${at}`,
+                key: `comment-${at}`,
+                content: "Comment the decision",
+                data: { op: "comment", repo: deps.formicaRepo, issue: pr, ownPullRequest: true, body: `Not merged automatically:\n${decision.reasons.map((r) => `- ${r}`).join("\n")}` },
+              });
+            }
+            await runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), ctx);
+          },
+          merged: async (_task, runtime, ctx) => {
+            await runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), ctx);
+          },
+        },
+        abort: (_task, runtime, ctx) => runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), ctx),
+      });
+
+      const opened = await openRole(
+        session,
+        deps,
+        {
+          role: "meta",
+          loop: "meta",
+          defaultMode: "heavy",
+          tasks: [Weekly],
+          extensions: [
+            CodingExtension,
+            ProvisionExtension,
+            createReviewExtension(deps.smallModel === undefined ? {} : { model: deps.smallModel }),
+            defineExtension({ name: "formica.meta", tools: [configHistory, innerTrend, proposeChange] }),
+            createContextExtension({ contextWindow: deps.contextWindow ?? 200_000 }),
+          ],
+          maxTurns: 200,
+        },
+        context,
+      );
+      await opened.harness.commit(async (tx) => {
+        const { items } = await tx.scanTasks({ kind: Weekly.definition.name }, 1);
+        if (items.length === 0) await tx.createTask(Weekly, null, { ownership: { kind: "conversation" }, conversationId: opened.root.id, background: true });
+      }, context);
+      return asSession(opened);
+    },
+  };
+}
