@@ -166,7 +166,7 @@ describe("Outer Loop", () => {
         await settle();
       }
       expect(configs.versions.map((v) => [v.role, v.version, v.active])).toEqual([["builder", 1, true]]);
-      expect(started).toEqual([expect.stringMatching(/builder-1$/), expect.stringMatching(/builder-baseline$/)]);
+      expect(started).toEqual([expect.stringMatching(/builder-baseline$/), expect.stringMatching(/builder-1$/)]);
       // 採否は採点する Job が固定層の Rego で決め、決定を点の置き場に書く。
       expect(decided).toEqual([expect.stringMatching(/builder-1$/)]);
       const decision = JSON.parse(new TextDecoder().decode(await objects.get(`evaluations/scores/${JobEvaluations.runId(decided[0]!)}/decision.json`))) as { allow: boolean };

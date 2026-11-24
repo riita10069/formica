@@ -70,10 +70,12 @@ describe("JobEvaluations", () => {
   });
 
   it("copies the configurations the run compares, so the run never reads the production database", async () => {
-    const { objects, evaluations, runOf } = setup();
+    const { started, states, objects, evaluations, runOf } = setup();
     await evaluations.startBenchmark("outer-2-builder-2", { role: "builder", version: 2 });
     const snapshot = JSON.parse(new TextDecoder().decode(await objects.get(`evaluations/runs/${await runOf("outer-2-builder-2")}/configs.json`))) as Record<string, { version: number }>;
     expect(snapshot.builder?.version).toBe(2);
+    for (const name of started.keys()) states.set(name, "succeeded");
+    await evaluations.benchmarkResult("outer-2-builder-2");
     await evaluations.startReplay("meta-2-old", { ref: "current", from: "f", to: "t", budget: 30 });
     const current = JSON.parse(new TextDecoder().decode(await objects.get(`evaluations/runs/${await runOf("meta-2-old")}/configs.json`))) as Record<string, { version: number }>;
     expect(current.builder?.version).toBe(1);
@@ -82,6 +84,10 @@ describe("JobEvaluations", () => {
   it("takes satisfaction from the scorer and only the cost from the run", async () => {
     const { started, states, objects, evaluations, runOf } = setup();
     await evaluations.startBenchmark("outer-1-builder-baseline", { role: "builder" });
+    // 信頼する側の評価どうしも同時には流さない。今の版を流し終えてから新しい版を流す。
+    await expect(evaluations.startBenchmark("outer-1-builder-2", { role: "builder", version: 2 })).rejects.toBeInstanceOf(EvaluationBusy);
+    for (const name of started.keys()) states.set(name, "succeeded");
+    await evaluations.benchmarkResult("outer-1-builder-baseline");
     await evaluations.startBenchmark("outer-1-builder-2", { role: "builder", version: 2, regressionPrefix: "holdout/regression/1/", against: "outer-1-builder-baseline" });
     const run = await runOf("outer-1-builder-2");
     expect(started.get(`formica-${run}-score`)?.args).toEqual(["score", "--run", run, "--kind", "benchmark", "--regression", "holdout/regression/1/", "--adopt", "outer", "--against", await runOf("outer-1-builder-baseline"), "--role", "builder", "--version", "2"]);

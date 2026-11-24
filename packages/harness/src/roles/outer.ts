@@ -208,14 +208,25 @@ export function outerRole(deps: OuterDeps): RoleRuntime {
             for (const p of proposals) {
               // 同じ回帰 scenario と同じ固定のベンチマークで、新しい版と今の版を比べる。
               const regressionPrefix = `holdout/regression/${at}/`;
+              const baseline = `outer-${at}-${p.role}-baseline`;
               // 候補の版を採点する Job が、今の版のベンチマークの点と比べて採否まで決める。Outer は自分で採否を決めない。
-              try {
-                await deps.evaluations.startBenchmark(`outer-${at}-${p.role}-${p.version}`, { role: p.role, version: p.version, regressionPrefix, against: `outer-${at}-${p.role}-baseline` });
-                await deps.evaluations.startBenchmark(`outer-${at}-${p.role}-baseline`, { role: p.role, regressionPrefix });
-              } catch (error) {
-                // Meta の候補の評価が終わるまで待つ。始めた Job は同じ名前で始め直しても一つしかできない。
-                if (error instanceof EvaluationBusy) return void (await runtime.sleepUntil(runtime.now() + POLL_MS, { phase: "bench", at }, ctx));
-                throw error;
+              // 評価は一つずつ流す。今の版を流し終えてから新しい版を流し、同じ時に走る相手の評価を書き換えられないようにする。
+              const steps = [
+                { id: baseline, variant: { role: p.role, regressionPrefix } },
+                { id: `outer-${at}-${p.role}-${p.version}`, variant: { role: p.role, version: p.version, regressionPrefix, against: baseline } },
+              ];
+              for (const step of steps) {
+                if ((await runtime.memo<boolean>(`started-${step.id}`, ctx)) === undefined) {
+                  try {
+                    await deps.evaluations.startBenchmark(step.id, step.variant);
+                  } catch (error) {
+                    // ほかの評価が終わるまで待つ。始めた Job は同じ名前で始め直しても一つしかできない。
+                    if (error instanceof EvaluationBusy) return void (await runtime.sleepUntil(runtime.now() + POLL_MS, { phase: "bench", at }, ctx));
+                    throw error;
+                  }
+                  await runtime.memo(`started-${step.id}`, true, ctx);
+                }
+                if ((await deps.evaluations.benchmarkResult(step.id)) === undefined) return void (await runtime.sleepUntil(runtime.now() + POLL_MS, { phase: "bench", at }, ctx));
               }
             }
             await runtime.sleepUntil(runtime.now() + POLL_MS, { phase: "decide", at }, ctx);

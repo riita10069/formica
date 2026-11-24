@@ -236,12 +236,14 @@ export class JobEvaluations implements Evaluations {
     const run = await this.#run(id);
     const candidate = runner[0] === "candidate";
     // 先に自分の印を置いてから相手の印を見る。Outer と Meta が同じ時に確かめても、どちらかは必ず相手の印に気づく。
+    // 評価は一つずつ流す。流す Job はどれも同じ候補の利用者でつなぎ、評価の置き場に書けるので、Meta が自動で merge した
+    // builder のコードが、同じ時に走るほかの評価の schema や作業ツリーや報告を書き換えて、相手の点を下げられる。
     await this.#mark(run, candidate, true);
-    const others = await this.#marks(!candidate, run);
+    const others = [...(await this.#marks(true, run)), ...(await this.#marks(false, run))];
     const active = (await this.#options.jobs.active()).filter((j) => !j.name.startsWith(`formica-${run}-`));
-    if (others.length > 0 || (candidate ? active.length > 0 : active.some((j) => j.candidate))) {
+    if (others.length > 0 || active.length > 0) {
       await this.#mark(run, candidate, false);
-      throw new EvaluationBusy(candidate ? "other evaluations are running" : "a Meta candidate is being evaluated");
+      throw new EvaluationBusy("another evaluation is running");
     }
     // 採点する側が先に評価の schema を作り、流す側はそれを待つ。
     await this.#options.jobs.start(JobEvaluations.jobName(run, "score"), { image: this.#options.scorerImage, serviceAccountName: this.#options.scorerServiceAccount, args: scorer });
