@@ -194,7 +194,8 @@ export function metaRole(deps: MetaDeps): RoleRuntime {
           replay: async (task, runtime, ctx) => {
             if (task.state.checkpoint.phase !== "replay") return;
             // 停止スイッチが入ったら、PR、評価、merge のどれも始めず、次の週を待つ。
-            if (isStopped(deps.rules(), "meta")) {
+            // 評価の中の formica と採点する Job も本番の固定層の決まりで動くので、Inner Loop が止まっている間の再生は中身が無い。
+            if (isStopped(deps.rules(), "meta") || isStopped(deps.rules(), "inner")) {
               // 始めたその週の再生は、結果を読まないので消す。残すと候補の formica がお金を使い続け、評価の印が Outer を待たせる。
               await abandonWeek(task.state.checkpoint.at);
               return void (await runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), ctx));
@@ -240,7 +241,8 @@ export function metaRole(deps: MetaDeps): RoleRuntime {
           decide: async (task, runtime, ctx) => {
             if (task.state.checkpoint.phase !== "decide") return;
             // 停止スイッチが入ったら、PR、評価、merge のどれも始めず、次の週を待つ。
-            if (isStopped(deps.rules(), "meta")) {
+            // 評価の中の formica と採点する Job も本番の固定層の決まりで動くので、Inner Loop が止まっている間の再生は中身が無い。
+            if (isStopped(deps.rules(), "meta") || isStopped(deps.rules(), "inner")) {
               // 始めたその週の再生は、結果を読まないので消す。残すと候補の formica がお金を使い続け、評価の印が Outer を待たせる。
               await abandonWeek(task.state.checkpoint.at);
               return void (await runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), ctx));

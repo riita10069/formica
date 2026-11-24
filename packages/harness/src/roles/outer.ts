@@ -213,6 +213,12 @@ export function outerRole(deps: OuterDeps): RoleRuntime {
               return void (await runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), ctx));
             }
             const at = task.state.checkpoint.at;
+            // 評価の中の formica と採点する Job の judge と QA も本番の固定層の決まりで動くので、Inner Loop が止まっている間は
+            // 中身の無い評価になる。流さずに次の日を待ち、その日の反応は次の回に読み直す。
+            if (isStopped(deps.rules(), "inner")) {
+              await abandonDay(((await runtime.snapshot(OuterDoc, ctx))?.proposals ?? []), at);
+              return void (await runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), ctx));
+            }
             // QA が回帰 scenario を一つも書かなかった回は、採用条件の Rego が必ず拒むので、ベンチマークを流さずに終える。
             const regress = await readRemote(runtime, `regress-${at}`, ctx);
             if (regress?.status !== "done" || Number(regress.result?.scenarios ?? 0) === 0) return void (await finish(runtime, at, ctx));
