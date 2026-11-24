@@ -54,6 +54,17 @@ export class GitHubClient {
     });
   }
 
+  /** PR が変える file の path。GitHub が base と head から数えたもの。 */
+  async pullRequestFiles(repo: string, number: number): Promise<string[]> {
+    const out: string[] = [];
+    for (let page = 1; page <= 30; page++) {
+      const files = await this.#request<{ filename: string; previous_filename?: string }[]>("GET", `/repos/${repo}/pulls/${number}/files?per_page=100&page=${page}`);
+      for (const f of files) out.push(f.filename, ...(f.previous_filename === undefined ? [] : [f.previous_filename]));
+      if (files.length < 100) return out;
+    }
+    throw new Error(`The pull request ${repo}#${number} changes too many files to check`);
+  }
+
   /** commit の check suite。GitHub Actions は workflow ごとに一つ作るので、CI の結果は全部を見て決める。 */
   checkSuites(repo: string, sha: string) {
     return this.#request<{ check_suites: { app: { slug: string } | null; status: string; conclusion: string | null }[] }>(

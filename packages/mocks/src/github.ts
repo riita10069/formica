@@ -254,6 +254,13 @@ export class MockGitHub {
       .on("GET", "/repos/:owner/:repo/commits/:sha/check-suites", write((_r, p) => {
         return { status: 200, body: { check_suites: this.#suites.get(`${p.owner}/${p.repo}@${p.sha}`) ?? [] } };
       }))
+      .on("GET", "/repos/:owner/:repo/pulls/:number/files", write((request, p) => {
+        const pr = this.#issue(`${p.owner}/${p.repo}`, Number(p.number));
+        if (pr.pull_request === undefined || request.query.get("page") !== "1") return { status: 200, body: [] };
+        const bare = this.#repoPath(`${p.owner}/${p.repo}`);
+        const names = git(bare, "diff", "--no-renames", "--name-only", `${pr.pull_request.base}...${pr.pull_request.head_sha}`).split("\n").filter((n) => n !== "");
+        return { status: 200, body: names.map((filename) => ({ filename })) };
+      }))
       .on("GET", "/repos/:owner/:repo/pulls/:number", write((_r, p) => {
         const pr = this.#issue(`${p.owner}/${p.repo}`, Number(p.number));
         return { status: 200, body: { number: pr.number, state: pr.state, merged: pr.pull_request?.merged ?? false, head: { sha: pr.pull_request?.head_sha, ref: pr.pull_request?.head } } };
