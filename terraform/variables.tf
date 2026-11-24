@@ -80,6 +80,12 @@ variable "fixed_layer_apply_principals" {
   default     = []
 }
 
+variable "image_push_principals" {
+  description = "harness、sandbox、operator のイメージを push できる principal の ARN。人間が使う CD の role だけを書き、ループの role は書かない。"
+  type        = list(string)
+  default     = []
+}
+
 variable "cluster_admin_principals" {
   description = "EKS の cluster に管理者として入れる IAM principal の ARN。"
   type        = list(string)

@@ -192,6 +192,38 @@ run "only_the_apply_role_writes_the_fixed_layer" {
   }
 }
 
+run "only_humans_and_the_apply_role_push_images" {
+  command = apply
+
+  variables {
+    image_push_principals = ["arn:aws:iam::000000000000:role/human-cd"]
+  }
+
+  assert {
+    condition = alltrue([
+      for repo, p in aws_ecr_repository_policy.this : anytrue([
+        for st in jsondecode(p.policy).Statement :
+        st.Effect == "Deny" && st.Principal == "*" && contains(st.Action, "ecr:PutImage") &&
+        toset(st.Condition.ArnNotEquals["aws:PrincipalArn"]) == toset([aws_iam_role.fixed_layer_apply.arn, "arn:aws:iam::000000000000:role/human-cd"])
+      ])
+    ])
+    error_message = "only the human CD and the apply role may push the harness, sandbox and operator images"
+  }
+  assert {
+    condition     = length(aws_ecr_repository_policy.this) == length(aws_ecr_repository.this)
+    error_message = "every image repository needs the push policy"
+  }
+  assert {
+    condition = alltrue(flatten([
+      for role, p in aws_iam_role_policy.pod : [
+        for st in jsondecode(p.policy).Statement :
+        st.Effect != "Allow" || length(setintersection(toset(flatten([st.Action])), toset(concat(local.image_writes, ["ecr:*", "*"])))) == 0
+      ]
+    ]))
+    error_message = "no pod role may push or delete images"
+  }
+}
+
 run "the_holdout_only_grows_and_only_the_judge_reads_it" {
   command = apply
 

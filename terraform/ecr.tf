@@ -14,6 +14,27 @@ resource "aws_ecr_repository" "this" {
   }
 }
 
+# 本番の Pod が動かすイメージは、人間の CD と固定層の apply role だけが置ける。ループの役割がイメージを置けると、
+# Meta の PR や評価を通らないコードを、次の rolling update で本番に入れられる。
+locals {
+  image_writes = ["ecr:PutImage", "ecr:InitiateLayerUpload", "ecr:UploadLayerPart", "ecr:CompleteLayerUpload", "ecr:DeleteRepository", "ecr:BatchDeleteImage", "ecr:SetRepositoryPolicy"]
+}
+
+resource "aws_ecr_repository_policy" "this" {
+  for_each   = aws_ecr_repository.this
+  repository = each.value.name
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Sid       = "OnlyHumansPush"
+      Effect    = "Deny"
+      Principal = "*"
+      Action    = local.image_writes
+      Condition = { ArnNotEquals = { "aws:PrincipalArn" = concat([aws_iam_role.fixed_layer_apply.arn], var.image_push_principals) } }
+    }]
+  })
+}
+
 # judge と QA と評価の採点のイメージは固定層に属する。書き込めるのは固定層の apply role だけ。
 # instance のリポジトリで人間が決めた commit の harness を、この置き場に evaluator として置く。
 resource "aws_ecr_repository" "fixed" {
@@ -40,7 +61,7 @@ resource "aws_ecr_repository_policy" "fixed" {
       Sid       = "OnlyTheApplyRolePushes"
       Effect    = "Deny"
       Principal = "*"
-      Action    = ["ecr:PutImage", "ecr:InitiateLayerUpload", "ecr:UploadLayerPart", "ecr:CompleteLayerUpload", "ecr:DeleteRepository", "ecr:BatchDeleteImage", "ecr:SetRepositoryPolicy"]
+      Action    = local.image_writes
       Condition = { ArnNotEquals = { "aws:PrincipalArn" = aws_iam_role.fixed_layer_apply.arn } }
     }]
   })
