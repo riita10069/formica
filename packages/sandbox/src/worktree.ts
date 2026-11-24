@@ -60,7 +60,8 @@ export async function restoreWorktree(
   const path = `/tmp/formica-restore-${snapshot.sha}-${randomUUID()}.bundle`;
   const written = await env.writeFile(path, bundle, context);
   if (!written.ok) throw written.error;
-  await env.remove(workdir, { recursive: true, force: true }, context);
+  // 作業領域は PVC の mount point のことがあり、ディレクトリそのものは消せない。中身だけを消し、空のディレクトリに clone する。
+  await run(env, ["sh", "-c", 'mkdir -p "$1" && find "$1" -mindepth 1 -maxdepth 1 -exec rm -rf {} +', "sh", workdir], "/", context);
   await run(env, ["git", "clone", "--quiet", path, workdir], "/", context);
   await run(env, ["git", "checkout", "--quiet", "--detach", snapshot.sha], workdir, context);
   await env.remove(path, { force: true }, context);

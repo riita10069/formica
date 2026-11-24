@@ -48,6 +48,20 @@ describe("SandboxRouter", () => {
     await router.close(context);
   });
 
+  it("restores the worktree into a workspace that cannot be removed and already holds something, like a fresh volume", async () => {
+    const router = newRouter(new LocalDaemonProvider());
+    const objects = new MemoryObjectStore();
+    const source = await router.heavy("task-src");
+    await sh(source.env, "git init -q . && git config user.email f@x && git config user.name f && echo hi > a.txt && git add . && git commit -qm one");
+    const snapshot = await snapshotWorktree(source.env, objects, { workdir: source.env.cwd, prefix: "bundles/src" }, context);
+    const target = await router.heavy("task-dst");
+    // 新しい volume の lost+found のような、消せない場所に残った中身。
+    await sh(target.env, "mkdir -p lost+found && echo stale > stale.txt");
+    expect(await restoreWorktree(target.env, objects, snapshot, target.env.cwd, context)).toBe("restored");
+    expect(getOrThrow(await target.env.readTextFile("a.txt", context))).toBe("hi\n");
+    expect(getOrThrow(await target.env.exists("stale.txt", context))).toBe(false);
+  });
+
   it("restores the worktree from the git bundle into a new sandbox", async () => {
     const provider = new LocalDaemonProvider();
     const router = newRouter(provider);
