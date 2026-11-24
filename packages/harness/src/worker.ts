@@ -21,6 +21,8 @@ export interface OpenedSession {
   abort(reason: string, context: Context): Promise<void>;
   /** session を手放す前の後片付け。 */
   close?(context: Context): Promise<void>;
+  /** 巡回のたびに呼ぶ。Outer Loop が有効にした設定の版を、再起動せずに入れ替える。 */
+  refresh?(context: Context): Promise<void>;
   /** 依頼を会話ではなく自分の task で受ける役割のために、mailbox に渡す。 */
   requestTask?: MailboxHandlers["requestTask"];
 }
@@ -205,6 +207,7 @@ export class Worker {
       entry.renewedAt = now;
     }
     const { harness } = entry.opened;
+    await entry.opened.refresh?.(context);
     const result = await deliverMailbox(
       harness,
       { sessionId: entry.sessionId, directory: this.#directory },

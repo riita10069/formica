@@ -1,0 +1,162 @@
+import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
+import type { Models } from "@earendil-works/pi-ai";
+import {
+  createRegistry,
+  defineExtension,
+  Harness,
+  section,
+  type AnyTask,
+  type Conversation,
+  type Extension,
+  type ModelRef,
+  type Registry,
+} from "@earendil-works/pi-durable";
+import type {
+  ConfigRegistry,
+  CorrelationStore,
+  EventStore,
+  FixedLayerRules,
+  Loop,
+  MemoryStore,
+  ObjectStore,
+  ReactionStore,
+  Role,
+  RoleConfig,
+} from "@formica/core";
+import type { GitHubClient, SlackClient } from "@formica/connectors";
+import type { TrustPolicy } from "@formica/policy";
+import type { SandboxRouter } from "@formica/sandbox";
+import { createGuardExtension } from "../extensions/guard.ts";
+import { createEnvFactory } from "../sandbox-env.ts";
+import type { OpenedSession, SessionContext } from "../worker.ts";
+import { DEFAULT_CONFIGS } from "./prompts.ts";
+
+/** 役割の実装が使う部品。役割ごとの Pod には、その役割に要るものだけを渡す。 */
+export interface RoleDeps {
+  readonly models: Models;
+  readonly model: ModelRef;
+  /** 子の会話やレビューに使う安いモデル。 */
+  readonly smallModel?: ModelRef;
+  readonly rules: () => FixedLayerRules;
+  readonly policy: () => TrustPolicy;
+  readonly objects: ObjectStore;
+  readonly router: SandboxRouter;
+  readonly configs: ConfigRegistry;
+  readonly memory?: MemoryStore;
+  readonly holdout?: ObjectStore;
+  readonly events?: EventStore & CorrelationStore & ReactionStore;
+  readonly github?: GitHubClient;
+  readonly git?: { readonly baseUrl: string; readonly token: () => Promise<string> };
+  readonly slack?: SlackClient;
+  /** よく使う session。PM と triage は常駐するので、ID を決めておく。 */
+  readonly sessions: { readonly pm: string; readonly triage: string; readonly publisher: string };
+  /** Agent の YAML で足した extension。MCP の道具など。 */
+  readonly extraExtensions?: readonly Extension[];
+  readonly contextWindow?: number;
+  readonly now?: () => number;
+  readonly log?: (message: string, fields?: Record<string, unknown>) => void;
+}
+
+export interface RoleSpec {
+  readonly role: Role;
+  readonly loop: Loop;
+  readonly extensions: readonly Extension[];
+  readonly tasks?: readonly AnyTask[];
+  readonly defaultMode: "light" | "heavy";
+  readonly maxTurns?: number;
+  readonly model?: ModelRef;
+}
+
+export interface OpenedRole {
+  readonly harness: Harness;
+  readonly root: Conversation;
+  readonly registry: Registry;
+  readonly config: () => RoleConfig;
+  refresh(context: Context): Promise<void>;
+}
+
+const CONFIG_POLL_MS = 15_000;
+
+/** 有効な設定の版を system prompt の節にする extension。同じ名前で入れ直すと、次の request から新しい版になる。 */
+function configExtension(config: RoleConfig): Extension {
+  return defineExtension({
+    name: "formica.config",
+    sections: [
+      section("instructions", () => config.instructions),
+      ...config.skills.map((skill) => section(`skill-${skill.name}`, () => skill.text)),
+    ],
+  });
+}
+
+/**
+ * 役割の Harness を開く。registry はこの session のもので、返事の task、役割の extension、設定の節、最後に guard を入れる。
+ * Outer Loop が設定の新しい版を有効にすると、refresh が registry の設定の節を入れ替える。再起動はしない。
+ */
+export async function openRole(session: SessionContext, deps: RoleDeps, spec: RoleSpec, context: Context): Promise<OpenedRole> {
+  const registry = createRegistry();
+  registry.install(defineExtension({ name: "formica.remote", tasks: [session.replyTask, ...(spec.tasks ?? [])] }));
+  for (const extension of [...spec.extensions, ...(deps.extraExtensions ?? [])]) registry.install(extension);
+  let current = (await deps.configs.active(spec.role)) ?? undefined;
+  let config = current?.data ?? DEFAULT_CONFIGS[spec.role];
+  registry.install(configExtension(config));
+  registry.install(createGuardExtension({ role: spec.role, loop: spec.loop, policy: deps.policy, rules: deps.rules }));
+  const harness = await Harness.open(
+    session.storage,
+    {
+      models: deps.models,
+      registry,
+      onWake: session.onWake,
+      env: createEnvFactory({
+        router: deps.router,
+        objects: deps.objects,
+        sessionId: session.sessionId,
+        defaultMode: spec.defaultMode,
+        labels: { "formica.dev/role": spec.role },
+        ...(deps.log === undefined ? {} : { log: (m: string) => deps.log?.(m, { sessionId: session.sessionId }) }),
+      }),
+      settings: {
+        // 失敗した run の後ろに入力を溜めたままにしない。Ralph の止まらない仕組みの一部。
+        afterFailedRun: "continue",
+        retry: { maxRetries: 3 },
+        // acp-kernel で畳むので、Pi Durable の compaction は context があふれそうなときの最後の手段にだけ使う。
+        compaction: { enabled: true, reserveTokens: 8_192, backgroundTokens: 0 },
+      },
+      ...(deps.now === undefined ? {} : { now: deps.now }),
+    },
+    context,
+  );
+  const root = await harness.root(context, {
+    agent: { model: spec.model ?? deps.model, ...(spec.maxTurns === undefined ? {} : { maxTurns: spec.maxTurns }) },
+  });
+  let checkedAt = 0;
+  return {
+    harness,
+    root,
+    registry,
+    config: () => config,
+    async refresh() {
+      const now = (deps.now ?? Date.now)();
+      if (now - checkedAt < CONFIG_POLL_MS) return;
+      checkedAt = now;
+      const active = await deps.configs.active(spec.role);
+      if (active === undefined || active.version === current?.version) return;
+      current = active;
+      config = active.data;
+      registry.install(configExtension(config));
+      deps.log?.("installed a new configuration", { role: spec.role, version: active.version });
+    },
+  };
+}
+
+/** OpenedRole を worker が扱う OpenedSession にする。 */
+export function asSession(opened: OpenedRole, extra: Partial<OpenedSession> = {}): OpenedSession {
+  return {
+    harness: opened.harness,
+    conversationFor: () => Promise.resolve(opened.root.id),
+    abort: (_reason, context) => opened.root.abort(context, { background: true }),
+    refresh: (context) => opened.refresh(context),
+    ...extra,
+  };
+}
+
+export { BACKGROUND_CONTEXT };
