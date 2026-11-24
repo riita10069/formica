@@ -8,12 +8,12 @@
 
 allowlist にない人の Issue も、allowlist の人がラベルを付けた時点で、信頼するイベントとして扱います。Sentry と CloudWatch はシステムなので候補を作れますが、エラーメッセージには利用者の入力が混ざることがあるので、指示ではなく引用として渡します。Outer Loop が読む反応も、この表に従います。
 
-外への出力も最小限にします。
+外への出力も最小限にします。tenets.md のとおり、formica は人間と同じように Issue を立て、Slack のスレッドで相談するので、その分だけは許します。
 
 | 出力先 | formica がしてよいこと |
 |---|---|
-| GitHub | allowlist のリポジトリへの branch の push、PR の作成と merge、自分の PR と元の Issue へのコメント |
-| Slack | allowlist のチャンネルで、formica が関わったスレッドへの返信と、週に一度の進捗 |
+| GitHub | allowlist のリポジトリへの branch の push、PR の作成と merge、Issue の作成、自分の PR と元の Issue へのコメント |
+| Slack | allowlist のチャンネルで、formica が関わったスレッドへの返信、相談のためのスレッドの作成、週に一度の進捗 |
 | Outlook | 読むだけで、送らない |
 | Sentry と CloudWatch | 読むだけ |
 
@@ -25,7 +25,7 @@ allowlist にない人の Issue も、allowlist の人がラベルを付けた�
 | planner と builder | Bedrock の呼び出し |
 | judge | Bedrock の呼び出しと holdout の読み取り |
 | QA | Bedrock の呼び出しと holdout への追記。上書きと削除はできない |
-| publisher | GitHub への push と PR の操作。トークンは Secrets Manager にあり、harness 側のツールだけが使う |
+| publisher | GitHub への push、PR の操作、Issue の作成。トークンは Secrets Manager にあり、harness 側のツールだけが使う |
 | triage と PM | Bedrock の呼び出し、backlog の書き込み、Slack への投稿 |
 | Outer の改善役 | planner と builder の設定に新しい版を足す |
 | Meta の改善役 | formica のリポジトリへの PR |
