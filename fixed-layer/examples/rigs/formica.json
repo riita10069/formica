@@ -1,0 +1,11 @@
+{
+  "name": "formica",
+  "pool": "node",
+  "setup": ["pnpm install --frozen-lockfile"],
+  "checks": [
+    { "name": "lint", "command": "pnpm lint" },
+    { "name": "typecheck", "command": "pnpm typecheck" },
+    { "name": "test", "command": "pnpm test" }
+  ],
+  "probes": []
+}
