@@ -57,7 +57,8 @@ export interface ProcessConfig {
   readonly bindHost: string;
   readonly port: number;
   readonly formicaRepo?: string;
-  readonly jobs?: { readonly namespace: string; readonly serviceAccount: string; readonly image: string };
+  /** 評価の Job。流す側は今のイメージで、採点する側は固定層のイメージで、別々の ServiceAccount で動く。 */
+  readonly jobs?: { readonly namespace: string; readonly serviceAccount: string; readonly image: string; readonly scorerServiceAccount: string; readonly scorerImage: string };
 }
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -115,7 +116,15 @@ export function parseProcessConfig(argv: readonly string[], env: Env): ProcessCo
     ...(env.FORMICA_REPO === undefined ? {} : { formicaRepo: env.FORMICA_REPO }),
     ...(env.FORMICA_JOB_IMAGE === undefined
       ? {}
-      : { jobs: { namespace: required(env, "FORMICA_JOB_NAMESPACE"), serviceAccount: required(env, "FORMICA_JOB_SERVICE_ACCOUNT"), image: env.FORMICA_JOB_IMAGE } }),
+      : {
+          jobs: {
+            namespace: required(env, "FORMICA_JOB_NAMESPACE"),
+            serviceAccount: required(env, "FORMICA_JOB_SERVICE_ACCOUNT"),
+            image: env.FORMICA_JOB_IMAGE,
+            scorerServiceAccount: required(env, "FORMICA_SCORER_SERVICE_ACCOUNT"),
+            scorerImage: required(env, "FORMICA_SCORER_IMAGE"),
+          },
+        }),
   };
 }
 

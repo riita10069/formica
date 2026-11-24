@@ -172,7 +172,7 @@ export function metaRole(deps: MetaDeps): RoleRuntime {
             const range = { from: new Date(at - 7 * DAY).toISOString(), to: new Date(at).toISOString() };
             // 同じ一週間のイベントを、同じ予算で新旧の formica に流し直す。
             await deps.evaluations.startReplay(`meta-${at}-old`, { ref: "current", ...range, budget });
-            await deps.evaluations.startReplay(`meta-${at}-new`, { ref: change.sha, ...range, budget });
+            await deps.evaluations.startReplay(`meta-${at}-new`, { candidate: { sha: change.sha, bundleKey: change.bundleKey }, ...range, budget });
             await runtime.sleepUntil(runtime.now() + POLL_MS, { phase: "decide", at }, ctx);
           },
           decide: async (task, runtime, ctx) => {
