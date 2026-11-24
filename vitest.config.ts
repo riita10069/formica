@@ -7,7 +7,7 @@ export default defineConfig({
       {
         test: {
           name: "conformance",
-          include: ["packages/*/test/**/*.conformance.ts"],
+          include: ["packages/*/test/**/*.conformance.ts", "packages/*/test/**/*.pg.ts"],
           globalSetup: ["packages/storage-postgres/test/postgres-setup.ts"],
           testTimeout: 60_000,
           hookTimeout: 120_000,
