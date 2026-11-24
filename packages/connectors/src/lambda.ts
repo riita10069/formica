@@ -36,9 +36,11 @@ function setup(): { connector: Connector; secrets: SecretSource } {
   const manager = new SecretsManagerClient({});
   const bus: Bus = {
     publish: async (event: FormicaEvent) => {
-      await eventBridge.send(
+      const result = await eventBridge.send(
         new PutEventsCommand({ Entries: [{ EventBusName: env("FORMICA_EVENT_BUS"), Source: "formica.webhook", DetailType: event.type, Detail: JSON.stringify(event) }] }),
       );
+      // PutEvents は entry が入らなくても成功で返る。入らなかったら投げて 5xx にし、送り手に失敗を知らせる。
+      if ((result.FailedEntryCount ?? 0) > 0) throw new Error(`EventBridge refused the event: ${result.Entries?.[0]?.ErrorCode ?? "unknown"}`);
     },
     receive: () => Promise.reject(new Error("the webhook only publishes")),
     replay: () => {
