@@ -37,6 +37,7 @@
           kubernetes
           etcd
           nats-server
+          hadolint
           git
           jq
         ];
