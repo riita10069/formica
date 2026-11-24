@@ -1,0 +1,38 @@
+/** formica が見る外部サービス。connector はどの送信元のイベントもこの形にそろえてからバスに流す。 */
+export type EventSource = "slack" | "github" | "sentry" | "outlook" | "cloudwatch";
+
+/** イベントを起こした主体。人は GitHub の login か Slack の user ID で識別し、システムは名前だけを持つ。 */
+export type Actor =
+  | { readonly kind: "person"; readonly github?: string; readonly slack?: string }
+  | { readonly kind: "system"; readonly name: "sentry" | "cloudwatch" | "github" | "outlook" | "slack" };
+
+/** バスと Pi Durable には参照だけを流し、本文はオブジェクトストアに置く。signal の値は task の記録に入るため。 */
+export interface FormicaEvent {
+  /** 送信元が付けた ID から決まる。triage はこれを requestId にして同じイベントを二度処理しない。 */
+  readonly id: string;
+  readonly source: EventSource;
+  /** 例えば github.issues.opened、slack.message、sentry.issue.created、cloudwatch.alarm.state_change。 */
+  readonly type: string;
+  readonly occurredAt: string;
+  readonly actor: Actor;
+  /** 本文のオブジェクトストアのキー。 */
+  readonly bodyRef?: string;
+  /** 同じ障害や同じスレッドを結ぶための手がかり。 */
+  readonly refs: EventRefs;
+  /** allowlist の人が付けたラベル。付けた人の ID も残し、信頼の判定に使う。 */
+  readonly labels?: readonly { readonly name: string; readonly by: Actor }[];
+}
+
+export interface EventRefs {
+  readonly repo?: string;
+  readonly issue?: number;
+  readonly pullRequest?: number;
+  readonly commit?: string;
+  readonly channel?: string;
+  readonly thread?: string;
+  readonly sentryIssue?: string;
+  readonly alarm?: string;
+  readonly mailbox?: string;
+  /** 同じ障害を指すイベントに共通するキー。Sentry の fingerprint や alarm の名前から作る。 */
+  readonly incident?: string;
+}
