@@ -74,3 +74,8 @@ output "usage" {
     runner_role = aws_iam_role.pod["evaluation_runner"].name
   }
 }
+
+output "database_admin_reader_role" {
+  description = "database の Job の namespace の ClusterSecretStore が assume して、管理者の秘密と利用者のパスワードを読む role。"
+  value       = aws_iam_role.database_admin_secrets.arn
+}

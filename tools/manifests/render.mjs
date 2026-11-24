@@ -41,6 +41,7 @@ export function values(outputs, instance) {
     RUNNER_ROLE_NAME: out("usage").runner_role,
     DATABASE_ENDPOINT: out("database_endpoint"),
     DATABASE_ADMIN_SECRET: out("database_admin_secret"),
+    DATABASE_ADMIN_READER_ROLE: out("database_admin_reader_role"),
     FORMICA_REPO: instance.formicaRepo,
     IMAGE_HARNESS: tag("harness"),
     IMAGE_SANDBOX: tag("sandbox"),

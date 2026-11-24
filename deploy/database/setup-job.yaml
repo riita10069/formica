@@ -1,15 +1,38 @@
 # データベースの利用者を分ける一度きりの Job。人間が formica を立てるときと、利用者のパスワードを替えたときにだけ流す。
-# Aurora の管理者の秘密は RDS が Secrets Manager に置くものをこの Job にだけ写し、harness の Pod には渡さない。
+# Aurora の管理者の秘密は RDS が Secrets Manager に置くものを、formica とは別の namespace のこの Job にだけ写し、harness の Pod には
+# 渡さない。流し終えたら kubectl delete namespace formica-database で、写した秘密ごと消す。
 # tools/manifests/render.mjs で描画した出力の database を、kubectl apply -k <出力>/database で流す。描画する前の deploy/database は
 # 値が差し込まれていないので流せない。formica の本体の kustomization には入れず、本体より先に流す。
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: formica-database
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+# 管理者の秘密を読む store。この namespace からだけ引け、管理者の秘密を読める role を assume する。
+apiVersion: external-secrets.io/v1
+kind: ClusterSecretStore
+metadata:
+  name: formica-database-admin
+spec:
+  conditions:
+    - namespaces: [formica-database]
+  provider:
+    aws:
+      service: SecretsManager
+      region: ${AWS_REGION}
+      role: ${DATABASE_ADMIN_READER_ROLE}
+---
 apiVersion: external-secrets.io/v1
 kind: ExternalSecret
 metadata:
   name: formica-database-admin
-  namespace: formica
+  namespace: formica-database
 spec:
-  refreshInterval: 1h
-  secretStoreRef: { kind: ClusterSecretStore, name: formica }
+  # 一度だけ写し、更新し続けない。Job を流し終えたら、この namespace ごと消す。
+  refreshPolicy: CreatedOnce
+  secretStoreRef: { kind: ClusterSecretStore, name: formica-database-admin }
   target: { name: formica-database-admin }
   data:
     - secretKey: username
@@ -29,7 +52,7 @@ apiVersion: batch/v1
 kind: Job
 metadata:
   name: formica-database-roles
-  namespace: formica
+  namespace: formica-database
 spec:
   backoffLimit: 2
   ttlSecondsAfterFinished: 600
@@ -71,3 +94,27 @@ spec:
         - name: sql
           configMap:
             name: formica-database-roles
+---
+# Job が出られるのは DNS と、VPC の中の Aurora だけ。
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: database-setup
+  namespace: formica-database
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - to:
+        - ipBlock: { cidr: "${VPC_CIDR}" }
+      ports:
+        - { protocol: TCP, port: 5432 }

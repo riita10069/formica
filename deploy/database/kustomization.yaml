@@ -4,7 +4,7 @@ resources:
   - setup-job.yaml
 configMapGenerator:
   - name: formica-database-roles
-    namespace: formica
+    namespace: formica-database
     files:
       - roles.sql
       - setup.sql

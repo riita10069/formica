@@ -145,8 +145,30 @@ resource "aws_iam_role_policy" "external_secrets" {
     Version = "2012-10-17"
     Statement = [
       { Effect = "Allow", Action = ["secretsmanager:GetSecretValue", "secretsmanager:DescribeSecret"], Resource = "arn:${data.aws_partition.current.partition}:secretsmanager:${var.region}:${data.aws_caller_identity.current.account_id}:secret:${var.name}/*" },
-      # RDS が置いた Aurora の管理者の秘密。deploy/database の一度きりの Job にだけ写す。
-      { Effect = "Allow", Action = ["secretsmanager:GetSecretValue", "secretsmanager:DescribeSecret"], Resource = aws_rds_cluster.this.master_user_secret[0].secret_arn },
+      # 利用者のパスワードは、database の Job の置き場の store が別の role で読む。formica の store からは読ませない。
+      { Effect = "Deny", Action = "secretsmanager:GetSecretValue", Resource = aws_secretsmanager_secret.this["database-roles"].arn },
+      { Effect = "Allow", Action = "sts:AssumeRole", Resource = aws_iam_role.database_admin_secrets.arn },
+      local.kms_use,
+    ]
+  })
+}
+
+# Aurora の管理者の秘密と利用者のパスワードは、database の Job の namespace の store だけが、この role を assume して読む。
+# formica の namespace の store から管理者の秘密を引けないようにする。
+resource "aws_iam_role" "database_admin_secrets" {
+  name = "${var.name}-database-admin-secrets"
+  assume_role_policy = jsonencode({
+    Version   = "2012-10-17"
+    Statement = [{ Effect = "Allow", Principal = { AWS = aws_iam_role.external_secrets.arn }, Action = "sts:AssumeRole" }]
+  })
+}
+
+resource "aws_iam_role_policy" "database_admin_secrets" {
+  role = aws_iam_role.database_admin_secrets.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      { Effect = "Allow", Action = ["secretsmanager:GetSecretValue", "secretsmanager:DescribeSecret"], Resource = [aws_rds_cluster.this.master_user_secret[0].secret_arn, aws_secretsmanager_secret.this["database-roles"].arn] },
       local.kms_use,
     ]
   })

@@ -63,6 +63,20 @@ describe("the deploy manifests", () => {
     }
   });
 
+  it("keep Aurora's admin secret out of formica's namespaces and let each secret store serve only its own namespaces", () => {
+    const stores: Record<string, string[]> = {};
+    for (const d of all.filter((x) => x.kind === "ClusterSecretStore")) {
+      stores[d.metadata?.name ?? ""] = ((d.spec as { conditions?: { namespaces: string[] }[] }).conditions ?? []).flatMap((c) => c.namespaces);
+    }
+    expect(stores["formica-database-admin"]).toEqual(["formica-database"]);
+    expect(stores.formica).not.toContain("formica-database");
+    for (const doc of all.filter((d) => d.kind === "ExternalSecret")) {
+      const store = (doc.spec as { secretStoreRef: { name: string } }).secretStoreRef.name;
+      expect(stores[store], `${doc.metadata?.name} in ${doc.metadata?.namespace}`).toContain(doc.metadata?.namespace);
+      if (JSON.stringify(doc).includes("DATABASE_ADMIN_SECRET")) expect(doc.metadata?.namespace).toBe("formica-database");
+    }
+  });
+
   it("keep no sandbox waiting, so the sandbox nodes can scale to zero", () => {
     const pools = all.filter((d) => d.kind === "SandboxWarmPool");
     expect(pools.length).toBeGreaterThan(0);
