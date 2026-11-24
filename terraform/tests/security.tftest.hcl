@@ -37,6 +37,12 @@ mock_provider "aws" {
   mock_resource "aws_eks_cluster" {
     defaults = { arn = "arn:aws:eks:ap-northeast-1:000000000000:cluster/formica" }
   }
+  mock_resource "aws_secretsmanager_secret" {
+    defaults = { arn = "arn:aws:secretsmanager:ap-northeast-1:000000000000:secret:formica-webhooks" }
+  }
+  mock_resource "aws_apigatewayv2_api" {
+    defaults = { execution_arn = "arn:aws:execute-api:ap-northeast-1:000000000000:formica", api_endpoint = "https://formica.execute-api.ap-northeast-1.amazonaws.com" }
+  }
   mock_resource "aws_ecr_repository" {
     defaults = { arn = "arn:aws:ecr:ap-northeast-1:000000000000:repository/formica" }
   }
@@ -202,7 +208,7 @@ run "the_sandbox_gets_no_aws_identity" {
 }
 
 run "webhooks_appear_only_when_asked_for" {
-  command = plan
+  command = apply
 
   variables {
     enable_public_webhooks = true
@@ -212,6 +218,17 @@ run "webhooks_appear_only_when_asked_for" {
   assert {
     condition     = length(aws_apigatewayv2_api.webhook) == 1 && length(aws_lambda_function.webhook) == 1
     error_message = "enable_public_webhooks must create the webhook"
+  }
+  assert {
+    condition     = aws_lambda_function.webhook[0].environment[0].variables["FORMICA_WEBHOOK_SECRET_ID"] == aws_secretsmanager_secret.this["webhooks"].name
+    error_message = "the Lambda must read the webhook secrets Terraform creates"
+  }
+  assert {
+    condition = anytrue([
+      for st in jsondecode(aws_iam_role_policy.webhook[0].policy).Statement :
+      st.Action == "secretsmanager:GetSecretValue" && st.Resource == aws_secretsmanager_secret.this["webhooks"].arn
+    ])
+    error_message = "the Lambda may read only the webhook secrets"
   }
 }
 

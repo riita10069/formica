@@ -17,6 +17,9 @@ interface HttpEvent {
   readonly isBase64Encoded?: boolean;
 }
 
+/** handleWebhook が引く秘密の名前と、Secrets Manager の入れ物の property の対応。 */
+const WEBHOOK_SECRET_PROPERTIES: Readonly<Record<string, string>> = { "github-webhook-secret": "github", "sentry-client-secret": "sentry" };
+
 const env = (name: string): string => {
   const value = process.env[name];
   if (value === undefined || value === "") throw new Error(`${name} is required`);
@@ -51,13 +54,17 @@ function setup(): { connector: Connector; secrets: SecretSource } {
     putIfAbsent: () => Promise.reject(new Error("the webhook only writes event bodies")),
     list: () => Promise.reject(new Error("the webhook only writes event bodies")),
   };
-  const cache = new Map<string, string>();
+  // 秘密は Terraform が作る一つの入れ物に JSON で置く。クラスタの中の受け口と同じ名前で引けるよう、property に読み替える。
+  let loaded: Promise<Record<string, unknown>> | undefined;
   secrets = {
     get: async (name) => {
-      const known = cache.get(name);
-      if (known !== undefined) return known;
-      const value = (await manager.send(new GetSecretValueCommand({ SecretId: `${env("FORMICA_SECRET_PREFIX")}${name}` }))).SecretString ?? "";
-      cache.set(name, value);
+      const property = WEBHOOK_SECRET_PROPERTIES[name];
+      if (property === undefined) throw new Error(`Unknown webhook secret ${name}`);
+      loaded ??= manager
+        .send(new GetSecretValueCommand({ SecretId: env("FORMICA_WEBHOOK_SECRET_ID") }))
+        .then((r) => JSON.parse(r.SecretString ?? "{}") as Record<string, unknown>);
+      const value = (await loaded)[property];
+      if (typeof value !== "string" || value === "") throw new Error(`The webhook secret has no ${property}`);
       return value;
     },
   };

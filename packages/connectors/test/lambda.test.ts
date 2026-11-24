@@ -9,14 +9,16 @@ describe("public webhook Lambda", () => {
   beforeEach(() => {
     process.env.FORMICA_EVENT_BUS = "formica";
     process.env.FORMICA_OBJECTS_BUCKET = "objects";
-    process.env.FORMICA_SECRET_PREFIX = "formica/webhooks/";
+    process.env.FORMICA_WEBHOOK_SECRET_ID = "formica/webhooks";
     // AWS は呼ばない。SDK の client の send を偽物にする。
     vi.spyOn(EventBridgeClient.prototype, "send").mockImplementation((command: { input?: unknown }) => {
       published.push(command.input);
       return Promise.resolve({ FailedEntryCount: 0 }) as never;
     });
     vi.spyOn(S3Client.prototype, "send").mockImplementation(() => Promise.resolve({}) as never);
-    vi.spyOn(SecretsManagerClient.prototype, "send").mockImplementation(() => Promise.resolve({ SecretString: "whsec" }) as never);
+    vi.spyOn(SecretsManagerClient.prototype, "send").mockImplementation((command: { input?: unknown }) =>
+      Promise.resolve((command.input as { SecretId?: string } | undefined)?.SecretId === "formica/webhooks" ? { SecretString: JSON.stringify({ github: "whsec", sentry: "sentry-secret" }) } : {}) as never,
+    );
   });
   afterEach(() => vi.restoreAllMocks());
 

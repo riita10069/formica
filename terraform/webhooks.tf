@@ -17,7 +17,7 @@ resource "aws_iam_role_policy" "webhook" {
     Statement = [
       { Effect = "Allow", Action = "events:PutEvents", Resource = aws_cloudwatch_event_bus.formica.arn },
       { Effect = "Allow", Action = "s3:PutObject", Resource = "${aws_s3_bucket.this["objects"].arn}/events/*" },
-      { Effect = "Allow", Action = "secretsmanager:GetSecretValue", Resource = "arn:${data.aws_partition.current.partition}:secretsmanager:${var.region}:${data.aws_caller_identity.current.account_id}:secret:${var.name}/webhook/*" },
+      { Effect = "Allow", Action = "secretsmanager:GetSecretValue", Resource = aws_secretsmanager_secret.this["webhooks"].arn },
       { Effect = "Allow", Action = ["logs:CreateLogStream", "logs:PutLogEvents"], Resource = "${aws_cloudwatch_log_group.webhook[0].arn}:*" },
       local.kms_use,
     ]
@@ -43,9 +43,10 @@ resource "aws_lambda_function" "webhook" {
 
   environment {
     variables = {
-      FORMICA_EVENT_BUS      = aws_cloudwatch_event_bus.formica.name
-      FORMICA_OBJECTS_BUCKET = aws_s3_bucket.this["objects"].bucket
-      FORMICA_SECRET_PREFIX  = "${var.name}/webhook/"
+      FORMICA_EVENT_BUS         = aws_cloudwatch_event_bus.formica.name
+      FORMICA_OBJECTS_BUCKET    = aws_s3_bucket.this["objects"].bucket
+      FORMICA_WEBHOOK_SECRET_ID = aws_secretsmanager_secret.this["webhooks"].name
+      FORMICA_SELF_GITHUB       = var.github_app_login
     }
   }
 
