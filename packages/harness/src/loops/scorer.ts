@@ -136,6 +136,8 @@ export async function runScorer(options: ScoreOptions): Promise<Score> {
     }
   } else if (options.scenariosFrom !== undefined) {
     const from = options.scenariosFrom;
+    // 写す先は、この process が写すまで空でなければならない。別名の file が先にあれば、それも点に入ってしまう。
+    if ((await options.holdout.list("holdout/scoring/")).length > 0) throw new Error("holdout/scoring/ was not empty before scoring");
     const keys = await from.list("holdout/scoring/");
     if (keys.length === 0) throw new Error("the replay of the current formica wrote no scoring scenarios to compare against");
     for (const key of keys) {

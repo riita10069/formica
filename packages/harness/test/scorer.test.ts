@@ -82,5 +82,9 @@ describe("the scenarios a Meta candidate is scored on", () => {
     const mine = new MemoryObjectStore();
     await runScorer(options(old, mine)).catch(() => undefined);
     expect(await mine.list("holdout/scoring/")).toEqual(["holdout/scoring/acme/shop/acme/shop#1/a.feature"]);
+    // 写す先に先に何かあれば、誰かが基準を仕込んだとみなして止まる。
+    const planted = new MemoryObjectStore();
+    await planted.put("holdout/scoring/acme/shop/acme/shop#1/easy.feature", "Feature: easy\n  Scenario: e\n    Then y\n");
+    await expect(runScorer(options(old, planted))).rejects.toThrow(/was not empty/);
   });
 });
