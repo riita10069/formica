@@ -1,0 +1,126 @@
+import { readFileSync } from "node:fs";
+import { ROLES, type Role } from "@formica/core";
+import type { LspServerConfig } from "./extensions/lsp.ts";
+import type { McpServerConfig } from "./extensions/mcp.ts";
+
+/**
+ * Agent の CRD から operator が作る設定。operator はこれを ConfigMap にし、harness の Pod に /etc/formica/agent.json として渡す。
+ * 認証情報はここに入らない。Secret は別の volume でつなぐ。
+ */
+export interface AgentConfig {
+  readonly role: Role;
+  readonly model: { readonly provider: string; readonly modelId: string };
+  readonly smallModel?: { readonly provider: string; readonly modelId: string };
+  readonly contextWindow?: number;
+  readonly extensions?: readonly string[];
+  readonly lsp?: readonly LspServerConfig[];
+  readonly mcp?: readonly McpServerConfig[];
+  readonly sandbox?: { readonly pool: string; readonly idleSeconds?: number };
+}
+
+export function parseAgentConfig(text: string): AgentConfig {
+  const value = JSON.parse(text) as Partial<AgentConfig>;
+  if (value.role === undefined || !(ROLES as readonly string[]).includes(value.role)) throw new Error(`agent config has an unknown role: ${String(value.role)}`);
+  if (value.model?.provider === undefined || value.model.modelId === undefined) throw new Error("agent config needs a model");
+  return value as AgentConfig;
+}
+
+/** オブジェクトストアの場所。s3://bucket/prefix か file:///dir。 */
+export type StoreLocation = { readonly kind: "s3"; readonly bucket: string; readonly prefix: string } | { readonly kind: "file"; readonly dir: string };
+
+export function parseStoreLocation(url: string): StoreLocation {
+  const parsed = new URL(url);
+  if (parsed.protocol === "s3:") return { kind: "s3", bucket: parsed.host, prefix: parsed.pathname.replace(/^\//, "") };
+  if (parsed.protocol === "file:") return { kind: "file", dir: decodeURIComponent(parsed.pathname) };
+  throw new Error(`Unsupported object store ${url}; use s3:// or file://`);
+}
+
+export type BusLocation =
+  | { readonly kind: "eventbridge"; readonly eventBusName: string; readonly queueUrl: string; readonly replay?: { archiveArn: string; busArn: string; queueUrl: string } }
+  | { readonly kind: "nats"; readonly servers: string; readonly stream: string }
+  | { readonly kind: "none" };
+
+export interface ProcessConfig {
+  readonly command: "worker" | "connector" | "benchmark" | "replay" | "watch";
+  readonly databaseUrl: string;
+  readonly schema: string;
+  readonly holder: string;
+  readonly objects: StoreLocation;
+  readonly fixed: StoreLocation;
+  readonly holdout?: StoreLocation;
+  readonly secretsDir: string;
+  readonly sandbox: { readonly kind: "agent-sandbox"; readonly namespace: string } | { readonly kind: "local" };
+  readonly github?: { readonly apiUrl: string; readonly gitUrl: string };
+  readonly slackUrl?: string;
+  readonly outlookUrl?: string;
+  readonly bus: BusLocation;
+  readonly bindHost: string;
+  readonly port: number;
+  readonly formicaRepo?: string;
+  readonly jobs?: { readonly namespace: string; readonly serviceAccount: string; readonly image: string };
+}
+
+type Env = Readonly<Record<string, string | undefined>>;
+
+const required = (env: Env, name: string): string => {
+  const value = env[name];
+  if (value === undefined || value === "") throw new Error(`${name} is required`);
+  return value;
+};
+
+/** 秘密は _FILE の変数でファイルから読む。値そのものを環境変数に置かない。 */
+const secretOrFile = (env: Env, name: string): string => {
+  const file = env[`${name}_FILE`];
+  if (file !== undefined && file !== "") return readFileSync(file, "utf8").trim();
+  return required(env, name);
+};
+
+/**
+ * process の設定を環境変数から読む。待ち受けの既定は loopback で、Pod の中では FORMICA_BIND_HOST で広げる。
+ * どの口も ClusterIP の Service の外には出さない。
+ */
+export function parseProcessConfig(argv: readonly string[], env: Env): ProcessConfig {
+  const command = (argv[0] ?? "worker") as ProcessConfig["command"];
+  if (!["worker", "connector", "benchmark", "replay", "watch"].includes(command)) throw new Error(`Unknown command ${command}`);
+  const busKind = env.FORMICA_BUS ?? "none";
+  const bus: BusLocation =
+    busKind === "eventbridge"
+      ? {
+          kind: "eventbridge",
+          eventBusName: required(env, "FORMICA_EVENT_BUS"),
+          queueUrl: required(env, "FORMICA_INBOX_QUEUE_URL"),
+          ...(env.FORMICA_REPLAY_ARCHIVE_ARN === undefined
+            ? {}
+            : { replay: { archiveArn: env.FORMICA_REPLAY_ARCHIVE_ARN, busArn: required(env, "FORMICA_REPLAY_BUS_ARN"), queueUrl: required(env, "FORMICA_REPLAY_QUEUE_URL") } }),
+        }
+      : busKind === "nats"
+        ? { kind: "nats", servers: required(env, "FORMICA_NATS_URL"), stream: env.FORMICA_NATS_STREAM ?? "formica" }
+        : { kind: "none" };
+  return {
+    command,
+    databaseUrl: secretOrFile(env, "DATABASE_URL"),
+    schema: env.FORMICA_SCHEMA ?? "formica",
+    holder: env.POD_NAME ?? `local-${process.pid}`,
+    objects: parseStoreLocation(required(env, "FORMICA_OBJECTS")),
+    fixed: parseStoreLocation(required(env, "FORMICA_FIXED")),
+    ...(env.FORMICA_HOLDOUT === undefined ? {} : { holdout: parseStoreLocation(env.FORMICA_HOLDOUT) }),
+    secretsDir: env.FORMICA_SECRETS_DIR ?? "/var/run/formica/secrets",
+    sandbox: env.FORMICA_SANDBOX === "agent-sandbox" ? { kind: "agent-sandbox", namespace: required(env, "FORMICA_SANDBOX_NAMESPACE") } : { kind: "local" },
+    ...(env.FORMICA_GITHUB_URL === undefined ? {} : { github: { apiUrl: env.FORMICA_GITHUB_URL, gitUrl: env.FORMICA_GIT_URL ?? env.FORMICA_GITHUB_URL } }),
+    ...(env.FORMICA_SLACK_URL === undefined ? {} : { slackUrl: env.FORMICA_SLACK_URL }),
+    ...(env.FORMICA_OUTLOOK_URL === undefined ? {} : { outlookUrl: env.FORMICA_OUTLOOK_URL }),
+    bus,
+    bindHost: env.FORMICA_BIND_HOST ?? "127.0.0.1",
+    port: Number(env.FORMICA_PORT ?? "8080"),
+    ...(env.FORMICA_REPO === undefined ? {} : { formicaRepo: env.FORMICA_REPO }),
+    ...(env.FORMICA_JOB_IMAGE === undefined
+      ? {}
+      : { jobs: { namespace: required(env, "FORMICA_JOB_NAMESPACE"), serviceAccount: required(env, "FORMICA_JOB_SERVICE_ACCOUNT"), image: env.FORMICA_JOB_IMAGE } }),
+  };
+}
+
+/** argv の --name value を読む。 */
+export function flag(argv: readonly string[], name: string): string | undefined {
+  const index = argv.indexOf(`--${name}`);
+  return index < 0 ? undefined : argv[index + 1];
+}
