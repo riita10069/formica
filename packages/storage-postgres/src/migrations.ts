@@ -275,9 +275,15 @@ export async function grantCandidate(client: PoolClient, schema: string, user = 
     await client.query(`CREATE POLICY candidate_sends ON ${name}.mailbox FOR INSERT TO ${who} WITH CHECK (true)`);
     await client.query(`ALTER TABLE ${name}.sessions ENABLE ROW LEVEL SECURITY`);
     await client.query(`CREATE POLICY candidate_sees_sessions ON ${name}.sessions FOR SELECT TO ${who} USING (true)`);
-    await client.query(`CREATE POLICY candidate_opens_sessions ON ${name}.sessions FOR INSERT TO ${who} WITH CHECK (true)`);
+    // judge と QA の session は候補が作るが、その名前に前の行が残っていてはいけない。候補が自分の session として lease や会話を
+    // 書いてから消し、同じ名前で judge の session を作り直すと、judge が候補の書いた記録で開く。session の行は消させず、
+    // judge と QA の session は、その名前の記録がまだどこにも無いときだけ作らせる。
+    const untouched = SESSION_TABLES.map((t) => `NOT EXISTS (SELECT 1 FROM ${name}.${t} x WHERE x.session_id = sessions.session_id)`).join(" AND ");
+    await client.query(
+      `CREATE POLICY candidate_opens_sessions ON ${name}.sessions FOR INSERT TO ${who} WITH CHECK (role NOT IN ('judge', 'qa') OR (${untouched}))`,
+    );
     await client.query(`CREATE POLICY candidate_changes_its_sessions ON ${name}.sessions FOR UPDATE TO ${who} USING (role NOT IN ('judge', 'qa')) WITH CHECK (role NOT IN ('judge', 'qa'))`);
-    await client.query(`CREATE POLICY candidate_removes_its_sessions ON ${name}.sessions FOR DELETE TO ${who} USING (role NOT IN ('judge', 'qa'))`);
+
     await client.query("COMMIT");
   } catch (error) {
     await client.query("ROLLBACK");
