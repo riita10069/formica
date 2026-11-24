@@ -37,6 +37,10 @@ describe("the deploy manifests", () => {
     const template = find("SandboxTemplate", "node-toolchain") as { spec: { podTemplate: { spec: Record<string, unknown> } } };
     const pod = template.spec.podTemplate.spec;
     expect(pod.runtimeClassName).toBe("isolated-sandbox");
+    // sandbox の node は taint で sandbox の Pod だけを受け、Cluster Autoscaler が 0 から増やす。
+    expect(pod.nodeSelector).toEqual({ "formica.dev/pool": "sandbox" });
+    expect(pod.tolerations).toEqual([{ key: "formica.dev/sandbox", operator: "Equal", value: "true", effect: "NoSchedule" }]);
+    expect(find("Deployment", "cluster-autoscaler")).toBeDefined();
     expect(pod.automountServiceAccountToken).toBe(false);
     expect(find("ServiceAccount", "formica-sandbox")?.automountServiceAccountToken).toBe(false);
     expect(JSON.stringify(pod)).not.toMatch(/secretKeyRef|"secret":|projected/);

@@ -43,6 +43,9 @@ mock_provider "aws" {
   mock_resource "aws_apigatewayv2_api" {
     defaults = { execution_arn = "arn:aws:execute-api:ap-northeast-1:000000000000:formica", api_endpoint = "https://formica.execute-api.ap-northeast-1.amazonaws.com" }
   }
+  mock_resource "aws_eks_node_group" {
+    defaults = { resources = [{ autoscaling_groups = [{ name = "formica-sandbox" }], remote_access_security_group_id = "" }] }
+  }
   mock_resource "aws_ecr_repository" {
     defaults = { arn = "arn:aws:ecr:ap-northeast-1:000000000000:repository/formica" }
   }
