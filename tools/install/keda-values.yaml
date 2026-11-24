@@ -1,0 +1,12 @@
+# KEDA の helm chart に渡す値。KEDA は開くべき session を数えるため formica_app の接続 URL で Aurora につなぐ。その URL の
+# sslrootcert が指す RDS の CA の束を、formica の本体の kustomization が keda の namespace に作る ConfigMap から載せる。
+volumes:
+  keda:
+    extraVolumes:
+      - name: formica-database-ca
+        configMap:
+          name: formica-database-ca
+    extraVolumeMounts:
+      - name: formica-database-ca
+        mountPath: /etc/formica
+        readOnly: true
