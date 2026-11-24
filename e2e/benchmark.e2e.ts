@@ -1,0 +1,79 @@
+import { fileURLToPath } from "node:url";
+import { createModels } from "@earendil-works/pi-ai/models";
+import { fauxProvider } from "@earendil-works/pi-ai/providers/faux";
+import { DirectoryObjectStore } from "@formica/adapters";
+import { MemoryObjectStore, type FormicaEvent } from "@formica/core";
+import { pinned, runBenchmark, runReplay, TOOL_CATALOG } from "@formica/harness";
+import { loadPolicyFiles, TrustPolicy } from "@formica/policy";
+import { createPool, PostgresConfigRegistry } from "@formica/storage-postgres";
+import { afterAll, describe, expect, inject, it } from "vitest";
+import { exampleRules } from "../packages/core/test/rules.ts";
+import { createBrain } from "./brain.ts";
+
+const pool = createPool({ connectionString: inject("pgUrl"), max: 40 });
+afterAll(() => pool.end());
+
+async function setup() {
+  const files = await loadPolicyFiles();
+  const policy = TrustPolicy.load({ policies: files.examplePolicies, schema: files.schema, rules: exampleRules, tools: TOOL_CATALOG });
+  const faux = fauxProvider({ provider: `faux-bench-${Math.random()}`, models: [{ id: "brain", contextWindow: 200_000 }] });
+  faux.setResponses(Array.from({ length: 400 }, () => createBrain({ calls: [] })));
+  const models = createModels();
+  models.setProvider(faux.provider);
+  const fixed = new DirectoryObjectStore(fileURLToPath(new URL("../fixed-layer/examples/", import.meta.url)));
+  return { policy, models, model: { provider: faux.provider.id, modelId: "brain" }, fixed };
+}
+
+describe("benchmark and replay on the mocks", () => {
+  it("measures satisfaction and cost on the fixed benchmark and checks the regression scenarios on the merged main", async () => {
+    const { policy, models, model, fixed } = await setup();
+    const schema = `formica_bench_${Date.now()}`;
+    const holdout = new MemoryObjectStore();
+    // Outer Loop の QA が反応から作った回帰 scenario の代わり。
+    await holdout.put("holdout/regression/1/search.feature", (await fixed.get("benchmark/scenarios/search/search.feature"))!);
+    await holdout.put("holdout/regression/1/search.steps.json", (await fixed.get("benchmark/scenarios/search/search.steps.json"))!);
+    const result = await runBenchmark({
+      pool,
+      schema,
+      models,
+      model,
+      rules: () => exampleRules,
+      policy: () => policy,
+      fixed,
+      holdout,
+      configs: pinned(new PostgresConfigRegistry(pool, schema), "builder", undefined),
+      regressionPrefix: "holdout/regression/1/",
+    });
+    expect(result.satisfaction).toBe(1);
+    expect(result.regression).toEqual({ passed: 1, total: 1 });
+    expect(result.cost).toBeGreaterThanOrEqual(0);
+  });
+
+  it("replays an archived issue event on a fresh formica within the budget", async () => {
+    const { policy, models, model, fixed } = await setup();
+    const issue: FormicaEvent = {
+      id: "github:archived-1",
+      source: "github",
+      type: "github.issues.opened",
+      occurredAt: "2026-11-20T00:00:00Z",
+      actor: { kind: "person", github: "alice" },
+      refs: { repo: "acme/shop", issue: 1 },
+    };
+    async function* events() {
+      yield await Promise.resolve(issue);
+    }
+    const result = await runReplay({
+      pool,
+      schema: `formica_replay_${Date.now()}`,
+      models,
+      model,
+      rules: () => exampleRules,
+      policy: () => policy,
+      fixed,
+      events: events(),
+      budget: 30,
+      eventBodies: new MemoryObjectStore(),
+    });
+    expect(result).toMatchObject({ events: 1, budget: 30, satisfaction: 1 });
+  });
+});
