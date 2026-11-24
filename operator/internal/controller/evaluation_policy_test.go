@@ -107,7 +107,7 @@ func TestEvaluationJobsKeepTheirFixedShape(t *testing.T) {
 	sha := strings.Repeat("a", 40)
 	adopting := evaluationJob(t, "adopting")
 	adopting.Spec.Template.Spec.Containers[0].Args = []string{"score", "--run", "meta-1-new", "--kind", "replay", "--from", "2026-11-17T00:00:00.000Z", "--to", "2026-11-24T00:00:00.000Z", "--budget", "30",
-		"--adopt", "meta", "--against", "meta-1-old", "--bundle", "bundles/meta/a.bundle", "--sha", sha, "--base", strings.Repeat("b", 40)}
+		"--adopt", "meta", "--against", "meta-1-old", "--bundle", "bundles/meta/" + strings.Repeat("a", 40) + ".bundle", "--sha", sha, "--base", strings.Repeat("b", 40)}
 	if err := c.Create(ctx, adopting); err != nil {
 		t.Fatalf("the scorer that decides a Meta change must be allowed: %v", err)
 	}
@@ -146,6 +146,17 @@ func TestEvaluationJobsKeepTheirFixedShape(t *testing.T) {
 		"run the image's own entrypoint": func(job *batchv1.Job) {
 			job.Spec.Template.Spec.Containers[0].Command = []string{"node", "-e", "read the holdout"}
 		},
+		"the runner only runs one evaluation run": func(job *batchv1.Job) {
+			job.Spec.Template.Spec.ServiceAccountName = "formica-evaluation-runner"
+			job.Spec.Template.Spec.Containers[0].Image = harnessRepository + ":main"
+			job.Spec.Template.Spec.Containers[0].Args = []string{"candidate", "--bundle", "bundles/builder-pm-1/" + strings.Repeat("a", 40) + ".bundle", "--sha", strings.Repeat("a", 40), "--", "replay", "--run", "x", "--from", "a", "--to", "b", "--budget", "1"}
+			for i := range job.Spec.Template.Spec.Volumes {
+				if job.Spec.Template.Spec.Volumes[i].Secret != nil {
+					job.Spec.Template.Spec.Volumes[i].Secret.SecretName = "formica-database-candidate" //nolint:gosec // Secret の名前で、秘密そのものではない
+				}
+			}
+			job.Labels["formica.dev/candidate"] = "true"
+		},
 		"the scorer only scores one evaluation run": func(job *batchv1.Job) {
 			job.Spec.Template.Spec.Containers[0].Args = []string{"watch", "pm"}
 		},
@@ -175,7 +186,7 @@ func TestEvaluationJobsKeepTheirFixedShape(t *testing.T) {
 	runner = evaluationJob(t, "runner")
 	runner.Spec.Template.Spec.ServiceAccountName = "formica-evaluation-runner"
 	runner.Spec.Template.Spec.Containers[0].Image = harnessRepository + ":0123456789abcdef0123456789abcdef01234567"
-	runner.Spec.Template.Spec.Containers[0].Args = []string{"benchmark", "--run", "x", "--role", "builder"}
+	runner.Spec.Template.Spec.Containers[0].Args = []string{"benchmark", "--run", "x"}
 	// 今の版を流す Job も、採点する Job の judge と QA の記録を読めない利用者でつなぐ。
 	if err := c.Create(ctx, runner.DeepCopy()); err == nil || !strings.Contains(err.Error(), "cannot read the scorer's judge and QA") {
 		t.Errorf("a runner on the scorer's database user must be refused: %v", err)
@@ -192,7 +203,7 @@ func TestEvaluationJobsKeepTheirFixedShape(t *testing.T) {
 	candidate := evaluationJob(t, "candidate")
 	candidate.Spec.Template.Spec.ServiceAccountName = "formica-evaluation-runner"
 	candidate.Spec.Template.Spec.Containers[0].Image = harnessRepository + ":0123456789abcdef0123456789abcdef01234567"
-	candidate.Spec.Template.Spec.Containers[0].Args = []string{"candidate", "--bundle", "bundles/meta/a.bundle", "--sha", strings.Repeat("a", 40), "--", "replay", "--run", "x"}
+	candidate.Spec.Template.Spec.Containers[0].Args = []string{"candidate", "--bundle", "bundles/meta/" + strings.Repeat("a", 40) + ".bundle", "--sha", strings.Repeat("a", 40), "--", "replay", "--run", "x", "--from", "2026-11-17T00:00:00.000Z", "--to", "2026-11-24T00:00:00.000Z", "--budget", "30"}
 	if err := c.Create(ctx, candidate.DeepCopy()); err == nil || !strings.Contains(err.Error(), "cannot read the scorer's judge and QA") {
 		t.Errorf("a candidate on the evaluation database user must be refused: %v", err)
 	}
