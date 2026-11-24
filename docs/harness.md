@@ -59,4 +59,6 @@ Huntley が挙げた失敗には、次のように手を打ちます。
 
 止まらない仕組みは、止まらないままお金を使い続ける仕組みでもあります。task ごとの予算と回数の上限を固定層に置き、超えたら task を PM に戻します。
 
+本番の task が使ったお金は、task が持つ session の Pi Durable の usage の記録から足します。builder の session の記録は builder の process が書き、その process では Meta が自動で merge できるコードが動くので、この値は builder の申告です。builder のコードが少なく書けば、task の予算では止まりません。それでも止まらずに使い続けないのは、PM が自分で数える builder の run の回数と judge に頼んだ回数の上限があり、PM はこれを builder の記録に頼らずに持つからです。builder のコードを変える候補は、Meta の評価で Bedrock が AWS の側で書いた呼び出しの記録から費用を数えられ、今の版より多く使えば採られません。本番の task ごとの費用を AWS の側の記録で数えるには、呼び出しの記録を task に結び付ける印を builder の手の届かないところで付ける必要があり、記録には prompt の本文も入るので PM に読ませる範囲も広がります。そのため今は、task の予算は協調する builder のための目安とし、使いすぎを止める上限は回数で持つことにしています。
+
 Huntley は、Ralph が悪いことをするたびに指示を足して調整すると書いています。原文は "Each time Ralph does something bad, Ralph gets tuned - like a guitar." です。formica では、この調整を Outer Loop が自動で行います。
