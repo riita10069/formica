@@ -91,6 +91,12 @@ export class SnapshotConfigs implements ConfigRegistry {
   }
 }
 
+/**
+ * 評価を今は始められないときに投げる。Meta の候補の formica はほかの評価と同じ時には流さない。候補のコードは評価の置き場に
+ * 書けるので、同じ時に走るほかの評価の作業ツリーや報告を書き換えられるから。呼び手は眠ってから始め直す。
+ */
+export class EvaluationBusy extends Error {}
+
 export interface JobEvaluationsOptions {
   readonly jobs: JobRunner;
   /** 本番の設定の置き場。始めるときに planner と builder の設定を写し、評価の Job に渡す。 */
@@ -208,6 +214,11 @@ export class JobEvaluations implements Evaluations {
 
   async #start(id: string, runner: readonly string[], scorer: readonly string[]): Promise<void> {
     const run = await this.#run(id);
+    const active = (await this.#options.jobs.active()).filter((j) => !j.name.startsWith(`formica-${run}-`));
+    const candidate = runner[0] === "candidate";
+    if (candidate ? active.length > 0 : active.some((j) => j.candidate)) {
+      throw new EvaluationBusy(candidate ? "other evaluations are running" : "a Meta candidate is being evaluated");
+    }
     // 採点する側が先に評価の schema を作り、流す側はそれを待つ。
     await this.#options.jobs.start(JobEvaluations.jobName(run, "score"), { image: this.#options.scorerImage, serviceAccountName: this.#options.scorerServiceAccount, args: scorer });
     await this.#options.jobs.start(JobEvaluations.jobName(run, "run"), { image: this.#options.runnerImage, serviceAccountName: this.#options.runnerServiceAccount, args: runner });

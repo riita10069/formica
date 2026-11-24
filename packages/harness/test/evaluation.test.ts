@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { MemoryObjectStore } from "@formica/core";
 import { describe, expect, it } from "vitest";
-import { JobEvaluations } from "../src/loops/evaluation.ts";
+import { EvaluationBusy, JobEvaluations } from "../src/loops/evaluation.ts";
 import { jobManifest, type JobSpec, type JobState } from "../src/loops/jobs.ts";
 
 function setup() {
@@ -9,7 +9,11 @@ function setup() {
   const states = new Map<string, JobState>();
   const objects = new MemoryObjectStore();
   const evaluations = new JobEvaluations({
-    jobs: { start: (name, spec) => (started.set(name, spec), Promise.resolve()), state: (name) => Promise.resolve(states.get(name) ?? "running") },
+    jobs: {
+      start: (name, spec) => (started.set(name, spec), Promise.resolve()),
+      state: (name) => Promise.resolve(states.get(name) ?? "running"),
+      active: () => Promise.resolve([...started.entries()].filter(([name]) => !["succeeded", "failed", "gone"].includes(states.get(name) ?? "running")).map(([name, spec]) => ({ name, candidate: spec.args[0] === "candidate" }))),
+    },
     objects,
     configs: {
       active: (role: string) => Promise.resolve(role === "builder" ? { role: "builder", version: 1, data: { instructions: "one", skills: [], tools: {} }, author: "outer", reason: "", active: true } : undefined),
@@ -27,8 +31,13 @@ function setup() {
 
 describe("JobEvaluations", () => {
   it("runs the formica under test and the fixed scorer as two jobs with different identities", async () => {
-    const { started, evaluations, runOf } = setup();
+    const { started, states, evaluations, runOf } = setup();
     await evaluations.startReplay("meta-1-old", { ref: "current", from: "f", to: "t", budget: 30 });
+    // 候補は、ほかの評価が走っている間は始めない。
+    await expect(
+      evaluations.startReplay("meta-1-new", { candidate: { sha: "a".repeat(40), bundleKey: "bundles/meta/a.bundle", base: "b".repeat(40), against: "meta-1-old" }, from: "f", to: "t", budget: 30 }),
+    ).rejects.toBeInstanceOf(EvaluationBusy);
+    for (const name of started.keys()) states.set(name, "succeeded");
     await evaluations.startReplay("meta-1-new", { candidate: { sha: "a".repeat(40), bundleKey: "bundles/meta/a.bundle", base: "b".repeat(40), against: "meta-1-old" }, from: "f", to: "t", budget: 30 });
     const id = await runOf("meta-1-new");
     expect(id).toMatch(/^meta-1-new-[0-9a-f]{8}-[0-9a-f]{8}$/);
@@ -37,6 +46,8 @@ describe("JobEvaluations", () => {
     expect(run).toMatchObject({ image: "registry/formica/harness:main", serviceAccountName: "formica-evaluation-runner" });
     expect(run.args.slice(0, 6)).toEqual(["candidate", "--bundle", "bundles/meta/a.bundle", "--sha", "a".repeat(40), "--"]);
     expect(run.args).toContain("replay");
+    // 候補が走っている間は、ほかの評価も始めない。
+    await expect(evaluations.startBenchmark("outer-9-builder-baseline", { role: "builder" })).rejects.toBeInstanceOf(EvaluationBusy);
     expect(score).toEqual({ image: "registry/formica/fixed/evaluator:v1", serviceAccountName: "formica-evaluation-scorer", args: ["score", "--run", id, "--kind", "replay", "--from", "f", "--to", "t", "--adopt", "meta", "--against", await runOf("meta-1-old"), "--bundle", "bundles/meta/a.bundle", "--sha", "a".repeat(40), "--base", "b".repeat(40), "--budget", "30"],
     });
   });

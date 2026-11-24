@@ -4,7 +4,8 @@
   "metadata": {
     "name": "formica-x-score",
     "labels": {
-      "app.kubernetes.io/managed-by": "formica"
+      "app.kubernetes.io/managed-by": "formica",
+      "formica.dev/candidate": "false"
     }
   },
   "spec": {

@@ -7,6 +7,8 @@ export type JobState = "running" | "succeeded" | "failed" | "gone";
 export interface JobRunner {
   start(name: string, spec: JobSpec): Promise<void>;
   state(name: string): Promise<JobState>;
+  /** まだ終わっていない評価の Job。candidate は Meta の候補の formica を流す Job かどうか。 */
+  active(): Promise<readonly { readonly name: string; readonly candidate: boolean }[]>;
 }
 
 /**
@@ -35,7 +37,7 @@ export function jobManifest(name: string, spec: JobSpec): k8s.V1Job {
   return {
     apiVersion: "batch/v1",
     kind: "Job",
-    metadata: { name, labels: { "app.kubernetes.io/managed-by": "formica" } },
+    metadata: { name, labels: { "app.kubernetes.io/managed-by": "formica", "formica.dev/candidate": spec.args[0] === "candidate" ? "true" : "false" } },
     spec: {
       backoffLimit: 0,
       ttlSecondsAfterFinished: 3600,
@@ -88,6 +90,13 @@ export class KubeJobRunner implements JobRunner {
       // 同じ名前の Job は、phase をやり直したときにもう作ってある。
       if ((error as { code?: number }).code !== 409) throw error;
     }
+  }
+
+  async active(): Promise<readonly { name: string; candidate: boolean }[]> {
+    const list = await this.#api.listNamespacedJob({ namespace: this.#namespace, labelSelector: "app.kubernetes.io/managed-by=formica" });
+    return list.items
+      .filter((job) => (job.status?.succeeded ?? 0) === 0 && (job.status?.failed ?? 0) === 0)
+      .map((job) => ({ name: job.metadata?.name ?? "", candidate: job.metadata?.labels?.["formica.dev/candidate"] === "true" }));
   }
 
   async state(name: string): Promise<JobState> {
