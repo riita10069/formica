@@ -82,6 +82,8 @@ const pmRole: RoleRuntime = {
   },
 };
 
+const directory = (worker: Worker) => worker.directory;
+
 async function until(check: () => Promise<boolean>, workers: Worker[], rounds = 200): Promise<void> {
   for (let i = 0; i < rounds; i++) {
     for (const worker of workers) await worker.tick(context);
@@ -142,6 +144,31 @@ describe("Worker", () => {
     await planner.stop();
   });
 
+  it("finishes a task that was waiting in the middle on another pod after the first pod died", async () => {
+    const pmSession = `pm-${randomUUID()}`;
+    const plannerSession = `planner-${randomUUID()}`;
+    const dying = new Worker({ pool, schema, role: pmRole, holder: "dying-pm", leaseTtlMs: 300, idleGraceMs: 60_000 });
+    await dying.directory.create({ sessionId: pmSession, role: "pm" });
+    await dying.tick(context);
+    const harness = dying.harness(pmSession)!;
+    const root = await harness.root(context);
+    const taskId = await harness.commit(
+      (tx) => tx.createTask(askTask(() => services!), { question: "plan the cart", plannerSession }, { ownership: { kind: "conversation" }, conversationId: root.id }),
+      context,
+    );
+    // task は planner に依頼を送り、返事を待って眠ったところで、Pod が止まらずに消える。
+    await until(async () => (await directory(dying).ownedBy({ sessionId: pmSession, taskId })).length === 1, [dying]);
+    const next = new Worker({ pool, schema, role: pmRole, holder: "next-pm", idleGraceMs: 60_000 });
+    const planner = new Worker({ pool, schema, role: plannerRole, holder: "planner-pod", idleGraceMs: 0 });
+    faux.setResponses([fauxAssistantMessage("1. add the cart")]);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    // 返事は lease を引き継いだ Pod の task に届き、続きの phase から終わる。
+    await until(async () => (await next.harness(pmSession)?.getTask(taskId, context))?.state.status === "terminal", [next, planner]);
+    expect((await next.harness(pmSession)!.waitForTask(taskId, context)).state.outcome).toEqual({ status: "completed", result: "1. add the cart" });
+    await next.stop();
+    await planner.stop();
+  });
+
   it("stops a session even when a broken message sits in front of the stop", async () => {
     const sessionId = `planner-${randomUUID()}`;
     const planner = new Worker({ pool, schema, role: plannerRole, holder: "planner-pod", idleGraceMs: 60_000 });
@@ -174,7 +201,7 @@ describe("Worker", () => {
     await new Promise((resolve) => setTimeout(resolve, 400));
     await second.tick(context);
     expect(second.openSessions).toContain(sessionId);
-    // 古い Pod が書こうとしても fencing token で弾かれ、その session を手放す。
+    // 古い Pod は lease の更新を拒まれ、書く前にその session を手放す。書き込みそのものも fencing token で拒まれる。
     faux.setResponses([fauxAssistantMessage("late")]);
     await first.directory.send(`m-${sessionId}`, sessionId, { kind: "submit", requestId: "late", content: "hi" });
     await first.tick(context);
