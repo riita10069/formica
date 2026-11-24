@@ -1,8 +1,10 @@
+import { createHash } from "node:crypto";
 import type { Context } from "@earendil-works/chord/context";
 import { AstBuilder, GherkinClassicTokenMatcher, Parser } from "@cucumber/gherkin";
 import { IdGenerator } from "@cucumber/messages";
 import { defineExtension, defineTool } from "@earendil-works/pi-durable";
 import { arr, obj, opt, str } from "@earendil-works/pi-schema";
+import type { ObjectStore } from "@formica/core";
 import { RequestDoc, ResultDoc } from "../docs.ts";
 import type { RoleRuntime } from "../worker.ts";
 import { asSession, openRole, type RoleDeps } from "./common.ts";
@@ -38,6 +40,24 @@ export function prefixFrom(data: Record<string, unknown> | undefined, scoring = 
   return undefined;
 }
 
+/**
+ * scenario の名前を置き場ごとに一度だけ使えるよう、名前の印を上書きしない書き込みで取る。judge の判定は scenario の名前で
+ * 引くので、同じ名前が二つあると、片方の判定がもう片方を覆う。QA は holdout を読めないので、既にある名前を読んで確かめる代わりに
+ * 印を置く。取れなかった名前があれば、それを返す。
+ */
+export async function reserveScenarioNames(holdout: ObjectStore, prefix: string, names: readonly string[]): Promise<string | undefined> {
+  const seen = new Set<string>();
+  for (const scenario of names) {
+    if (seen.has(scenario)) return scenario;
+    seen.add(scenario);
+  }
+  for (const scenario of names) {
+    const key = `${prefix}names/${createHash("sha256").update(scenario).digest("hex")}`;
+    if (!(await holdout.putIfAbsent(key, scenario))) return scenario;
+  }
+  return undefined;
+}
+
 const name = (value: string) => value.replace(/[^\w.-]+/g, "-").slice(0, 80);
 
 /**
@@ -64,6 +84,10 @@ export function qaRole(deps: RoleDeps): RoleRuntime {
           const prefix = prefixFrom((await api.snapshot(RequestDoc, api.conversationId, ctx))?.data, deps.scoringQa === true);
           if (prefix === undefined) return { output: [{ type: "text", text: "This request names a place QA may not write to." }], isError: true };
           const key = `${prefix}${name(args.name)}.feature`;
+          const taken = await reserveScenarioNames(holdout, prefix, parsed.scenarios);
+          if (taken !== undefined) {
+            return { output: [{ type: "text", text: `A scenario named "${taken}" already exists here; give every scenario a new name.` }], isError: true };
+          }
           if (!(await holdout.putIfAbsent(key, args.gherkin))) {
             return { output: [{ type: "text", text: `${key} already exists; choose a new name. The holdout only grows.` }], isError: true };
           }

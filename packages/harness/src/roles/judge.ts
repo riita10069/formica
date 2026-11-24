@@ -175,9 +175,16 @@ export async function runDefinedSteps(
 export async function loadScenarios(holdout: ObjectStore, prefix: string): Promise<{ scenarios: ScenarioText[]; steps: StepDefinition[] }> {
   const scenarios: ScenarioText[] = [];
   const steps: StepDefinition[] = [];
+  const names = new Map<string, number>();
   for (const key of await holdout.list(prefix)) {
     const text = textOf(await holdout.get(key)) ?? "";
-    if (key.endsWith(".feature")) scenarios.push(...scenariosOf(text));
+    // 判定は名前で引くので、同じ名前の scenario には番号を足し、どれも別々に判定する。QA は同じ名前を書かないが、読む側でも重ねない。
+    if (key.endsWith(".feature"))
+      for (const scenario of scenariosOf(text)) {
+        const count = (names.get(scenario.name) ?? 0) + 1;
+        names.set(scenario.name, count);
+        scenarios.push(count === 1 ? scenario : { ...scenario, name: `${scenario.name} (${count})` });
+      }
     else if (key.endsWith(".steps.json")) steps.push(...(JSON.parse(text) as { steps: StepDefinition[] }).steps);
   }
   return { scenarios, steps };

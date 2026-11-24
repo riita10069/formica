@@ -4,7 +4,8 @@ import { applyBacklogEntry, slackPostFacts, statusChangeRefusal, type BacklogIte
 import { HARNESS_SETTINGS } from "../src/roles/common.ts";
 import { afterBuild, MAX_CONSECUTIVE_FAILURES, overBudget } from "../src/roles/inner-loop.ts";
 import { tail } from "../src/checks.ts";
-import { rigOf, scrub, stepValues, verdictRefusal } from "../src/roles/judge.ts";
+import { loadScenarios, rigOf, scrub, stepValues, verdictRefusal } from "../src/roles/judge.ts";
+import { reserveScenarioNames } from "../src/roles/qa.ts";
 import { MemoryObjectStore } from "@formica/core";
 import { spentToday } from "../src/roles/outer.ts";
 import { ownedCost } from "../src/remote.ts";
@@ -188,5 +189,24 @@ describe("what the PM may post to Slack", () => {
     expect(slackPostFacts({ ...record, lastProgressAt: 10 * day }, items, { channel: "C1", purpose: "progress" }, 12 * day)).toContain("already posted");
     expect(slackPostFacts(record, items, { channel: "C1", purpose: "consultation", threadTs: "100.1" }, 0)).toContain("new thread");
     expect(slackPostFacts(record, items, { channel: "C1", purpose: "consultation" }, 0)).toMatchObject({ consultation: true });
+  });
+});
+
+describe("scenario names under one holdout prefix", () => {
+  it("lets QA use a scenario name only once, so one verdict cannot stand for another", async () => {
+    const holdout = new MemoryObjectStore();
+    expect(await reserveScenarioNames(holdout, "holdout/tasks/a/", ["search works", "search is fast"])).toBeUndefined();
+    expect(await reserveScenarioNames(holdout, "holdout/tasks/a/", ["search works"])).toBe("search works");
+    expect(await reserveScenarioNames(holdout, "holdout/tasks/a/", ["twice", "twice"])).toBe("twice");
+    // 別の task の置き場では同じ名前を使える。
+    expect(await reserveScenarioNames(holdout, "holdout/tasks/b/", ["search works"])).toBeUndefined();
+  });
+
+  it("judges two scenarios with the same name separately even if they got in", async () => {
+    const holdout = new MemoryObjectStore();
+    const feature = (step: string) => `Feature: f\n  Scenario: search works\n    Then ${step}\n`;
+    await holdout.put("holdout/tasks/a/one.feature", feature("one"));
+    await holdout.put("holdout/tasks/a/two.feature", feature("two"));
+    expect((await loadScenarios(holdout, "holdout/tasks/a/")).scenarios.map((s) => s.name)).toEqual(["search works", "search works (2)"]);
   });
 });
