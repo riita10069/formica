@@ -10,12 +10,16 @@ permit (
 
 // Sentry と CloudWatch はシステムなので、修正と調査の候補だけを作れる。
 @id("systems-create-fix-and-investigation")
+// GitHub の bot も System として届くが、trust.md で候補を作れるシステムは Sentry と CloudWatch だけなので名前で限る。
 permit (
   principal is Formica::System,
   action == Formica::Action::"create_candidate",
   resource
 )
-when { [Formica::CandidateKind::"fix", Formica::CandidateKind::"investigation"].contains(resource) };
+when {
+  (principal == Formica::System::"sentry" || principal == Formica::System::"cloudwatch") &&
+  [Formica::CandidateKind::"fix", Formica::CandidateKind::"investigation"].contains(resource)
+};
 
 // 役割ごとに使えるツールの束。Agent の YAML で選んだツールも、ここに無ければ呼べない。
 @id("roles-call-their-tool-groups")

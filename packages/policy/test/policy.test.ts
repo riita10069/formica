@@ -56,6 +56,13 @@ describe("task candidates", () => {
     expect(policy.authorizeCandidate(alice, "coordination").allowed).toBe(true);
     expect(policy.authorizeCandidate(sentry, "fix").allowed).toBe(true);
     expect(policy.authorizeCandidate(sentry, "feature").allowed).toBe(false);
+    expect(policy.authorizeCandidate({ kind: "system", name: "cloudwatch" }, "investigation").allowed).toBe(true);
+  });
+
+  it("lets no GitHub bot create candidates, since only Sentry and CloudWatch may", () => {
+    const bot = { kind: "system" as const, name: "github" as const, login: "dependabot[bot]" };
+    expect(policy.authorizeCandidate(bot, "fix").allowed).toBe(false);
+    expect(policy.authorizeCandidate(bot, "investigation").allowed).toBe(false);
   });
 
   it("trusts nobody by default, unless an allowlisted person labeled the issue", () => {
