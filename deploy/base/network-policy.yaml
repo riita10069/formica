@@ -1,0 +1,44 @@
+# 既定では formica の namespace の Pod に何も届かない。必要な口だけを、送り元を名指しで開ける。
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: formica
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+# harness は Aurora、AWS の API、mock、MCP の proxy にだけ出る。DNS も許す。
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: harness-egress
+  namespace: formica
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: harness
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: formica-mocks
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: formica-mcp-proxy
+      ports:
+        - { protocol: TCP, port: 8080 }
+    # Aurora と、VPC endpoint 越しの Bedrock、S3、EventBridge、SQS、Secrets Manager、EKS の API。
+    - ports:
+        - { protocol: TCP, port: 5432 }
+        - { protocol: TCP, port: 443 }
