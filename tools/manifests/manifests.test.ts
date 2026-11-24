@@ -77,6 +77,11 @@ describe("the deploy manifests", () => {
     }
   });
 
+  it("pin the image of the sandbox's only way out by digest, on an LTS base", () => {
+    const proxy = JSON.stringify(find("Deployment", "formica-registry-proxy"));
+    expect(proxy).toMatch(/"image":"ubuntu\/squid:[\d.]+-24\.04_\w+@sha256:[0-9a-f]{64}"/);
+  });
+
   it("keep no sandbox waiting, so the sandbox nodes can scale to zero", () => {
     const pools = all.filter((d) => d.kind === "SandboxWarmPool");
     expect(pools.length).toBeGreaterThan(0);
