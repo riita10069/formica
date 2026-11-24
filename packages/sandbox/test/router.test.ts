@@ -104,6 +104,34 @@ describe("SandboxRouter", () => {
     expect(await router.sweep()).toEqual(["task-3"]);
     expect(provider.isPaused("task-3")).toBe(true);
   });
+
+  it("does not pause a sandbox in the middle of a long command", async () => {
+    let now = 0;
+    const provider = new LocalDaemonProvider();
+    const router = newRouter(provider, () => now);
+    const { env } = await router.heavy("task-4");
+    const running = sh(env, "sleep 0.5; echo built");
+    now = 5000;
+    expect(await router.sweep()).toEqual([]);
+    expect((await running).out).toBe("built\n");
+    // 終わった時刻から数え直すので、終わった直後にも pause しない。
+    expect(await router.sweep()).toEqual([]);
+    now = 10_000;
+    expect(await router.sweep()).toEqual(["task-4"]);
+  });
+
+  it("prepares a new sandbox once, before any call can use it", async () => {
+    const router = newRouter(new LocalDaemonProvider());
+    let prepared = 0;
+    const prepare = async (env: Awaited<ReturnType<SandboxRouter["heavy"]>>["env"]) => {
+      prepared++;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      await sh(env, "echo restored > tree.txt");
+    };
+    const calls = await Promise.all([router.heavy("task-5", {}, prepare), router.heavy("task-5", {}, prepare), router.heavy("task-5", {}, prepare)]);
+    expect(prepared).toBe(1);
+    for (const { env } of calls) expect((await sh(env, "cat tree.txt")).out).toBe("restored\n");
+  });
 });
 
 // 重い sandbox の env も、軽い sandbox と同じ conformance を通る。
