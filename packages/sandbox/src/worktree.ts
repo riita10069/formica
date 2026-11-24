@@ -1,0 +1,66 @@
+import type { Context } from "@earendil-works/chord/context";
+import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
+import type { ObjectStore } from "@formica/core";
+
+/** オブジェクトストアに置いた作業ツリー。sha を Pi Durable の document に記録し、EBS が消えても戻せるようにする。 */
+export interface WorktreeSnapshot {
+  readonly sha: string;
+  readonly bundleKey: string;
+  /** 最後に通った tag。ビルドが壊れていたらここに戻してやり直す。 */
+  readonly tag?: string;
+}
+
+async function run(env: ExecutionEnv, argv: readonly string[], cwd: string, context: Context): Promise<string> {
+  let output = "";
+  const result = await env.exec(argv, { cwd, onOutput: (text) => (output += text) }, context);
+  if (!result.ok) throw result.error;
+  if (result.value.exitCode !== 0) throw new Error(`${argv.join(" ")} failed (${result.value.exitCode}): ${output}`);
+  return output.trim();
+}
+
+/**
+ * sandbox の作業ツリーを git bundle にしてオブジェクトストアに置く。bundle は sandbox の中で作り、
+ * harness は env 越しにバイト列を読むだけなので、sandbox に認証情報を渡さずに済む。
+ */
+export async function snapshotWorktree(
+  env: ExecutionEnv,
+  objects: ObjectStore,
+  options: { readonly workdir: string; readonly prefix: string; readonly tag?: string },
+  context: Context,
+): Promise<WorktreeSnapshot> {
+  const sha = await run(env, ["git", "rev-parse", "HEAD"], options.workdir, context);
+  const path = `/tmp/formica-${sha}.bundle`;
+  await run(env, ["git", "bundle", "create", path, "--all"], options.workdir, context);
+  const bytes = await env.readBinaryFile(path, context);
+  if (!bytes.ok) throw bytes.error;
+  const bundleKey = `${options.prefix}/${sha}.bundle`;
+  await objects.put(bundleKey, bytes.value);
+  await env.remove(path, { force: true }, context);
+  return { sha, bundleKey, ...(options.tag === undefined ? {} : { tag: options.tag }) };
+}
+
+/** 新しい sandbox に作業ツリーを戻す。既に同じ commit があれば何もしない。 */
+export async function restoreWorktree(
+  env: ExecutionEnv,
+  objects: ObjectStore,
+  snapshot: WorktreeSnapshot,
+  workdir: string,
+  context: Context,
+): Promise<"restored" | "present"> {
+  const head = await env.exec(["git", "-C", workdir, "rev-parse", "HEAD"], undefined, context);
+  if (head.ok && head.value.exitCode === 0) {
+    let current = "";
+    await env.exec(["git", "-C", workdir, "rev-parse", "HEAD"], { onOutput: (text) => (current += text) }, context);
+    if (current.trim() === snapshot.sha) return "present";
+  }
+  const bundle = await objects.get(snapshot.bundleKey);
+  if (bundle === undefined) throw new Error(`Worktree bundle ${snapshot.bundleKey} is missing`);
+  const path = `/tmp/formica-restore-${snapshot.sha}.bundle`;
+  const written = await env.writeFile(path, bundle, context);
+  if (!written.ok) throw written.error;
+  await env.remove(workdir, { recursive: true, force: true }, context);
+  await run(env, ["git", "clone", "--quiet", path, workdir], "/", context);
+  await run(env, ["git", "checkout", "--quiet", "--detach", snapshot.sha], workdir, context);
+  await env.remove(path, { force: true }, context);
+  return "restored";
+}
