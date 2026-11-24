@@ -11,7 +11,7 @@ import { DirectoryObjectStore, EventBridgeSqsBus, NatsJetStreamBus, S3ObjectStor
 import { AlarmQueuePoller, Connector, GitHubClient, OutlookDeltaPoller, SlackClient, SlackSocketMode, slackBody, startWebhookServer } from "@formica/connectors";
 import { FileSecretSource, parseFixedLayerRules, PrefixedObjectStore, textOf, type Bus, type FormicaEvent, type FixedLayerRules, type ObjectStore, type Role } from "@formica/core";
 import { loadPolicyFiles, TrustPolicy, type ToolDescriptor } from "@formica/policy";
-import { AgentSandboxProvider, kubeObjects, LocalDaemonProvider, type SandboxProvider } from "@formica/sandbox";
+import { AgentSandboxProvider, kubeObjects, LocalDaemonProvider, ScopedSandboxProvider, type SandboxProvider } from "@formica/sandbox";
 import { createPool, createSchemaExclusively, dropEvaluationSchema, grantCandidate, PostgresConfigRegistry, waitForSchema } from "@formica/storage-postgres";
 import { TOOL_CATALOG } from "./catalog.ts";
 import { flag, parseAgentConfig, parseProcessConfig, parseServeConfig, parseStoreLocation, type ProcessConfig, type StoreLocation } from "./config.ts";
@@ -261,6 +261,7 @@ async function main(): Promise<void> {
       }
     }
     // 採点する側は、途中で失敗しても、作った schema と候補への許しを残さない。
+    let scopedSandboxes: ScopedSandboxProvider | undefined;
     try {
       const run = new PrefixedObjectStore(objects, `evaluations/runs/${id}/`);
       // 採点する Job は、流す Job とは別の namespace から重い sandbox を取る。評価される候補のコードが judge の sandbox に触れないようにする。
@@ -272,7 +273,9 @@ async function main(): Promise<void> {
               return { ...config, sandbox: { ...config.sandbox, namespace: scorerNamespace } };
             })()
           : config;
-      const common = { pool, schema, models, model: agent.model, rules: layer.rules, policy: layer.policy, fixed, sandboxes: await sandboxProvider(sandboxConfig), log };
+      // 評価の一回の sandbox は、ほかの評価と分け合わず、終わったらすべて消す。
+      scopedSandboxes = new ScopedSandboxProvider(await sandboxProvider(sandboxConfig), `${id}-${config.command}`);
+      const common = { pool, schema, models, model: agent.model, rules: layer.rules, policy: layer.policy, fixed, sandboxes: scopedSandboxes, log };
       if (config.command === "score") {
         // 採点する側。固定層のイメージで、holdout を読める ServiceAccount で動く。流す側はここに書けない。
         if (config.holdout === undefined) throw new Error("the scorer needs FORMICA_HOLDOUT");
@@ -396,6 +399,8 @@ async function main(): Promise<void> {
         await run.put("report.json", JSON.stringify(report));
       }
     } finally {
+      // この一回で取った sandbox は、成功しても失敗しても残さない。
+      await scopedSandboxes?.releaseAll().catch((error: unknown) => log("could not release the evaluation sandboxes", { error: String(error) }));
       if (config.command === "score") {
         // 採点が終われば、この一回の schema は要らない。消せば候補の利用者への許しも消え、表も Aurora に残らない。
         const client = await pool.connect();
