@@ -153,6 +153,24 @@ describe("Worker", () => {
     await planner.stop();
   });
 
+  it("keeps running after the database fails for a while, and picks up the work once it is back", async () => {
+    const plannerSession = `planner-${randomUUID()}`;
+    const logs: string[] = [];
+    const planner = new Worker({ pool, schema, role: plannerRole, holder: "flaky-pod", idleGraceMs: 60_000, pollMs: 20, log: (m) => logs.push(m) });
+    const directory = planner.directory;
+    const real = directory.claimable.bind(directory);
+    let failures = 2;
+    directory.claimable = (...args: Parameters<typeof real>) => (failures-- > 0 ? Promise.reject(new Error("the database failed over")) : real(...args));
+    await directory.create({ sessionId: plannerSession, role: "planner" });
+    const stop = new AbortController();
+    const running = planner.run(stop.signal);
+    for (let i = 0; i < 300 && !planner.openSessions.includes(plannerSession); i++) await new Promise((r) => setTimeout(r, 20));
+    expect(planner.openSessions).toContain(plannerSession);
+    expect(logs).toContain("worker round failed");
+    stop.abort();
+    await running;
+  });
+
   it("releases the builder's sandbox when the task that owns the builder is stopped", async () => {
     const files = await loadPolicyFiles();
     const policy = TrustPolicy.load({ policies: files.examplePolicies, schema: files.schema, rules: exampleRules, tools: TOOL_CATALOG });

@@ -111,17 +111,22 @@ export class Worker {
 
   /** NOTIFY で起こされるか、poll の間隔が過ぎるまで待っては巡回する。 */
   async run(signal: AbortSignal): Promise<void> {
-    this.#listener = await this.#options.pool.connect();
-    this.#listener.on("notification", (notification) => {
-      if (notification.payload === this.#options.role.role) this.#wakeUp?.();
-    });
-    await this.#listener.query(`LISTEN ${MAILBOX_CHANNEL}`);
     signal.addEventListener("abort", () => this.#wakeUp?.(), { once: true });
+    // データベースが一度落ちても process を終わらせない。誤りを記録し、間を空けてから巡回し直す。開いた session は
+    // lease を持ったまま、次の巡回で続ける。
+    let backoff = 0;
     try {
       while (!signal.aborted) {
-        await this.tick(BACKGROUND_CONTEXT);
+        try {
+          await this.#listen();
+          await this.tick(BACKGROUND_CONTEXT);
+          backoff = 0;
+        } catch (error) {
+          backoff = Math.min(backoff === 0 ? 1_000 : backoff * 2, 30_000);
+          this.#log("worker round failed", { error: String(error), retryInMs: backoff });
+        }
         await new Promise<void>((resolve) => {
-          const timer = setTimeout(resolve, this.#options.pollMs ?? 1_000);
+          const timer = setTimeout(resolve, backoff > 0 ? backoff : (this.#options.pollMs ?? 1_000));
           this.#wakeUp = () => {
             clearTimeout(timer);
             resolve();
@@ -131,6 +136,27 @@ export class Worker {
     } finally {
       await this.stop();
     }
+  }
+
+  /** NOTIFY を受ける接続。切れたら捨て、次の巡回でつなぎ直す。つながらない間も、poll の間隔で巡回は続く。 */
+  async #listen(): Promise<void> {
+    if (this.#listener !== undefined || this.#stopped) return;
+    const listener = await this.#options.pool.connect();
+    listener.on("notification", (notification) => {
+      if (notification.payload === this.#options.role.role) this.#wakeUp?.();
+    });
+    listener.on("error", (error) => {
+      this.#log("mailbox listener failed", { error: String(error) });
+      if (this.#listener === listener) this.#listener = undefined;
+      listener.release(error);
+    });
+    try {
+      await listener.query(`LISTEN ${MAILBOX_CHANNEL}`);
+    } catch (error) {
+      listener.release(error as Error);
+      throw error;
+    }
+    this.#listener = listener;
   }
 
   /** 一回の巡回。テストからも呼ぶ。 */
