@@ -30,6 +30,14 @@ describe("the Inner Loop's limits", () => {
 });
 
 describe("the judge's critique", () => {
+  it("removes the scenario's words and values even when the case, spacing or quotes differ", () => {
+    const scenarios = [{ name: "Search finds products by name", steps: ['Given the catalog has a "red mug"', 'When I search for "mug"'] }];
+    const out = scrub(`SEARCH  finds products by name failed. when i search for 'mug' the CLI printed red mug, expected "Found: 2"`, scenarios, ["Found: 2"]);
+    expect(out.toLowerCase()).not.toContain("search finds");
+    expect(out.toLowerCase()).not.toContain("mug");
+    expect(out).not.toContain("Found: 2");
+  });
+
   it("never carries the scenario's own words back to the builder", () => {
     const scenarios = [{ name: "Search finds products by name", steps: ["Given the catalog has a red mug", "When I search for mug"] }];
     const critique = "Search finds products by name failed. When I search for mug the CLI printed nothing.";
@@ -42,7 +50,7 @@ describe("the judge's critique", () => {
 
 describe("the judge's verdicts", () => {
   it("cannot overturn what the step definitions observed, only decide the rest", () => {
-    const verdicts = { observed: { satisfied: false, reason: "exit 1", observed: true }, open: { satisfied: false, reason: "pending" } };
+    const verdicts = { observed: { satisfied: false, reason: "exit 1", observed: true }, open: { satisfied: false, reason: "pending", observed: false } };
     expect(verdictRefusal(verdicts, "observed")).toContain("cannot be changed");
     expect(verdictRefusal(verdicts, "open")).toBeUndefined();
     expect(verdictRefusal(verdicts, "new")).toBeUndefined();

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Context } from "@earendil-works/chord/context";
 import { AstBuilder, GherkinClassicTokenMatcher, Parser } from "@cucumber/gherkin";
 import { IdGenerator } from "@cucumber/messages";
-import { defineExtension, defineTool, type ToolExecutionApi } from "@earendil-works/pi-durable";
+import { defineDoc, defineExtension, defineTool, type ToolExecutionApi } from "@earendil-works/pi-durable";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { arr, bool, obj, opt, str } from "@earendil-works/pi-schema";
 import { parseRigManifest, textOf, type ObjectStore, type Probe, type RigManifest } from "@formica/core";
@@ -40,17 +40,44 @@ export async function runProbe(env: ExecutionEnv, probe: Probe, args: readonly s
   return { exitCode: result.exitCode, status: Number(status), output: body.join("\n") };
 }
 
-/** 講評から scenario の step の文面を取り除く。judge は scenario を読めるが、builder に文面が渡ると holdout が成り立たない。 */
-export function scrub(text: string, scenarios: readonly ScenarioText[]): string {
+const QUOTES = `"'\u201c\u201d\u2018\u2019\``;
+
+/** 文面を、大文字小文字、空白、引用符の違いを越えて見つける正規表現にする。 */
+function loosely(fragment: string): RegExp {
+  const words = fragment
+    .split(/\s+/)
+    .map((word) => word.replace(new RegExp(`[${QUOTES}]`, "g"), ""))
+    .filter((word) => word !== "")
+    .map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  return new RegExp(`[${QUOTES}]?${words.join(`[\\s${QUOTES}]*\\s[\\s${QUOTES}]*`)}[${QUOTES}]?`, "gi");
+}
+
+/** step の文の中の引用した値。scenario の具体的な値は、言い換えた講評の中にも残りやすい。 */
+const quotedValues = (step: string): string[] => [...step.matchAll(new RegExp(`[${QUOTES}]([^${QUOTES}]+)[${QUOTES}]`, "g"))].map((m) => m[1]!.trim());
+
+/**
+ * 講評から scenario の文面を取り除く。judge は scenario を読めるが、builder に文面が渡ると holdout が成り立たない。
+ * scenario の名前、step の文、step の中の引用した値、step definition が期待する値を、大文字小文字と空白と引用符の違いを越えて消す。
+ */
+export function scrub(text: string, scenarios: readonly ScenarioText[], expected: readonly string[] = []): string {
+  const fragments = scenarios.flatMap((s) => [s.name, ...s.steps]).filter((f) => f.trim().length >= 8);
+  const values = [...scenarios.flatMap((s) => s.steps.flatMap(quotedValues)), ...expected].filter((v) => v.trim().length >= 2);
   let out = text;
-  for (const scenario of scenarios) {
-    for (const fragment of [scenario.name, ...scenario.steps]) {
-      if (fragment.trim().length < 8) continue;
-      out = out.split(fragment).join("[scenario text removed]");
-    }
-  }
+  for (const fragment of fragments.sort((a, b) => b.length - a.length)) out = out.replace(loosely(fragment), "[scenario text removed]");
+  for (const value of values.sort((a, b) => b.length - a.length)) out = out.replace(loosely(value), "[value removed]");
   return out;
 }
+
+/** judge の会話の判定。scenario の名前を鍵に持つので、依頼した側には返さない。 */
+export const VerdictDoc = defineDoc<{ verdicts: Record<string, Verdict> }>({
+  kind: "formica.judge-verdicts",
+  version: 1,
+  scope: "conversation",
+  history: "latest",
+  fork: "initial",
+  initial: () => ({ verdicts: {} }),
+  checkpointWhen: () => true,
+});
 
 /**
  * judge が使う rig。rig は固定層に属し、probe は judge が製品を観察する道具なので、依頼に付いてきた rig は使わず、
@@ -128,12 +155,12 @@ export async function loadScenarios(holdout: ObjectStore, prefix: string): Promi
   return { scenarios, steps };
 }
 
-export interface Verdict {
+export type Verdict = {
   satisfied: boolean;
   reason: string;
   /** step definition で観察して決まった結果。モデルの判断では覆せない。 */
-  observed?: boolean;
-}
+  observed: boolean;
+};
 
 /**
  * モデルが scenario の判定を書いてよいか。probe の出力は builder が作った製品の出力なので、そこに仕込まれた文章で
@@ -177,26 +204,38 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
         launched.add(env.id);
       };
 
-      const writeVerdicts = async (api: ToolExecutionApi, prefix: string, scenarios: readonly ScenarioText[], update: (v: Record<string, Verdict>) => void, ctx: Context) => {
+      const writeVerdicts = async (
+        api: ToolExecutionApi,
+        loaded: { readonly prefix: string; readonly scenarios: readonly ScenarioText[]; readonly steps: readonly StepDefinition[] },
+        update: (v: Record<string, Verdict>) => void,
+        ctx: Context,
+      ) => {
+        const { prefix, scenarios } = loaded;
+        const expected = loaded.steps.flatMap((s) => (s.expect?.contains === undefined ? [] : [s.expect.contains]));
         let satisfaction = 0;
         await api.commit(async (tx) => {
           const result = await tx.doc(ResultDoc, api.conversationId);
-          const verdicts = { ...((result.value.verdicts as unknown as Record<string, Verdict> | undefined) ?? {}) };
+          // 判定は scenario の名前を鍵に持つので、依頼した側に返す ResultDoc には入れず、judge の会話の document に置く。
+          const judged = await tx.doc(VerdictDoc, api.conversationId);
+          const verdicts = { ...judged.verdicts };
           update(verdicts);
+          judged.verdicts = verdicts;
           const total = scenarios.length;
           const satisfied = scenarios.filter((s) => verdicts[s.name]?.satisfied === true).length;
           satisfaction = total === 0 ? 0 : satisfied / total;
           result.value = {
-            verdicts: verdicts as never,
             total,
             satisfied,
             satisfaction,
+            // 講評に入れるのは、step definition で観察した失敗の理由だけ。モデルが書いた理由は言い換えで scenario の文面を
+            // 運べるので、決まった一文に替える。どちらも scenario の文面と値を取り除いてから渡す。
             critique: scrub(
-              Object.entries(verdicts)
-                .filter(([, v]) => !v.satisfied)
-                .map(([, v]) => `- ${v.reason}`)
+              Object.values(verdicts)
+                .filter((v) => !v.satisfied)
+                .map((v) => `- ${v.observed === true ? v.reason : "the judge found observed behavior that does not satisfy the acceptance criteria; probe the product's behavior again"}`)
                 .join("\n"),
               scenarios,
+              expected,
             ),
           };
         }, ctx);
@@ -224,7 +263,8 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
         parameters: obj({}),
         execute: async (_args, api, ctx) => {
           if (api.env === undefined) return { output: [{ type: "text", text: "No sandbox" }], isError: true };
-          const { prefix, rig, scenarios, steps } = await load(api, ctx);
+          const loaded = await load(api, ctx);
+          const { rig, scenarios, steps } = loaded;
           await ensureLaunched(api.env, rig, ctx);
           const outcomes = await runDefinedSteps(api.env, rig, scenarios, steps, ctx);
           const decided: Record<string, Verdict> = {};
@@ -232,7 +272,7 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
             if (outcome.result === "failed") decided[outcome.scenario] = { satisfied: false, reason: outcome.reason, observed: true };
             else if (outcome.result === "passed") decided[outcome.scenario] = { satisfied: true, reason: "every step was observed", observed: true };
           }
-          await writeVerdicts(api, prefix, scenarios, (v) => Object.assign(v, decided), ctx);
+          await writeVerdicts(api, loaded, (v) => Object.assign(v, decided), ctx);
           const lines = outcomes.map((o) => `${o.scenario}: ${o.result === "failed" ? `failed (${o.reason})` : o.result === "undecided" ? "needs your judgement for undefined steps" : "passed"}`);
           return { output: [{ type: "text", text: lines.join("\n") || "No scenarios." }] };
         },
@@ -258,12 +298,13 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
         description: "Record whether one scenario that run_scenarios left undecided is satisfied, with a reason about observed behavior that does not quote the scenario.",
         parameters: obj({ scenario: str(), satisfied: bool(), reason: str({ minLength: 1 }) }),
         execute: async (args, api, ctx) => {
-          const { prefix, scenarios } = await load(api, ctx);
+          const loaded = await load(api, ctx);
+          const { scenarios } = loaded;
           if (!scenarios.some((s) => s.name === args.scenario)) return { output: [{ type: "text", text: `No scenario named ${args.scenario}` }], isError: true };
           let refusal: string | undefined;
-          await writeVerdicts(api, prefix, scenarios, (v) => {
+          await writeVerdicts(api, loaded, (v) => {
             refusal = verdictRefusal(v, args.scenario);
-            if (refusal === undefined) v[args.scenario] = { satisfied: args.satisfied, reason: args.reason };
+            if (refusal === undefined) v[args.scenario] = { satisfied: args.satisfied, reason: args.reason, observed: false };
           }, ctx);
           if (refusal !== undefined) return { output: [{ type: "text", text: refusal }], isError: true };
           return { output: [{ type: "text", text: "Recorded." }] };
