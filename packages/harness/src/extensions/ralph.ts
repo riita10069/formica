@@ -119,7 +119,10 @@ export function createRalphExtension(options: RalphOptions) {
           // 最後に通った tag か、土台の commit に戻す。次の run は通るビルドから始まる。
           const base = (request.base as { sha?: string } | undefined)?.sha;
           const target = worktree?.tag !== undefined && worktree.tag !== "" ? worktree.tag : base;
-          if (target !== undefined) await sh(env, `git reset -q --hard ${target} && git clean -qfd`, context);
+          if (target !== undefined) {
+            const reset = await sh(env, `git reset -q --hard ${target} && git clean -qfd`, context);
+            if (reset.exitCode !== 0) throw new Error(`could not reset the worktree to ${target}: ${tail(reset.output, 500)}`);
+          }
           await runtime.commit(async (tx) => {
             (await tx.doc(ResultDoc, runtime.conversationId)).value = {
               status: "failed",
@@ -133,9 +136,12 @@ export function createRalphExtension(options: RalphOptions) {
           return;
         }
         const title = String((request.item as { title?: string } | undefined)?.title ?? "work item").replace(/'/g, "");
-        await sh(env, `git add -A && (git diff --cached --quiet || ${GIT} commit -qm 'ralph: ${title}')`, context);
+        // commit と tag が失敗したまま bundle を作ると、古い HEAD を通ったものとして渡してしまう。どちらも確かめる。
+        const committed = await sh(env, `git add -A && (git diff --cached --quiet || ${GIT} commit -qm 'ralph: ${title}')`, context);
+        if (committed.exitCode !== 0) throw new Error(`could not commit the passing work: ${tail(committed.output, 500)}`);
         const tag = `ralph-${counts.tags + 1}`;
-        await sh(env, `git tag -f ${tag}`, context);
+        const tagged = await sh(env, `git tag -f ${tag}`, context);
+        if (tagged.exitCode !== 0) throw new Error(`could not tag the passing work: ${tail(tagged.output, 500)}`);
         const snapshot = await snapshotWorktree(env, options.objects, { workdir: env.cwd, prefix: `bundles/${options.sessionId}`, tag }, context);
         await runtime.commit(async (tx) => {
           const doc = await tx.doc(WorktreeDoc, runtime.conversationId);
