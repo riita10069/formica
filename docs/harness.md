@@ -8,7 +8,7 @@ Oh My Pi は Pi のコーディングエージェントを fork した MIT ラ�
 | lsp | 定義、参照、診断。書き込みのたびに診断を返す | sandbox で LSP サーバーを動かし、pi-env の openProcess で stdio をつなぐ | Oh My Pi |
 | mcp | MCP サーバーの道具をツールとして出す | 認証情報が要らないものは sandbox、要るものは harness 側の proxy | pi-mcp |
 | subagent | 調べものや要約を子の会話に任せ、親の context を空けておく | harness | Pi Durable の subagent の作り方、Oh My Pi の task |
-| memory | リポジトリごとに学んだことを残し、次の run で呼び出す | harness。Aurora の document に置く | Oh My Pi の retain と recall |
+| memory | リポジトリごとに学んだことを残し、次の run で呼び出す | harness。Aurora の表に置く。task ごとの session は使い捨てなので、session の document には置かない | Oh My Pi の retain と recall |
 | context | compress、decompress、search_context、acp_status | harness | billion-context の acp-kernel |
 | review | 優先度と確信度を付けたレビューを子の会話で行い、judge に渡す前に自分で直す | harness | Oh My Pi の review |
 | guard | Cedar の信頼ポリシーで、すべてのツール呼び出しを確かめる | harness の beforeTool hook | cedar-wasm |
