@@ -25,6 +25,7 @@ export interface OpenedSession {
   refresh?(context: Context): Promise<void>;
   /** 依頼を会話ではなく自分の task で受ける役割のために、mailbox に渡す。 */
   requestTask?: MailboxHandlers["requestTask"];
+  onEntry?: MailboxHandlers["onEntry"];
 }
 
 export interface SessionContext {
@@ -220,6 +221,7 @@ export class Worker {
         },
         report: (error, message) => this.#log("mailbox delivery failed", { id: message.id, error: String(error) }),
         ...(entry.opened.requestTask === undefined ? {} : { requestTask: entry.opened.requestTask }),
+        ...(entry.opened.onEntry === undefined ? {} : { onEntry: entry.opened.onEntry }),
       },
       context,
     );
@@ -230,12 +232,9 @@ export class Worker {
     if (result.delivered > 0) entry.lastActivity = now;
     const wake = harness.wake();
     entry.wake = wake;
-    if (wake.active) {
-      entry.lastActivity = now;
-      return;
-    }
-    if (wake.at !== undefined && wake.at <= now) {
-      // onWake を渡すと Harness は眠りの timer を持たないので、期限が来たら worker が起こす。
+    if (wake.active || (wake.at !== undefined && wake.at <= now)) {
+      // onWake を渡すと Harness は眠りの timer を持たない。期限の来た眠りがあると wake は active になるが、
+      // host が resume を呼ぶまで動かないので、worker が起こす。
       harness.resume();
       entry.lastActivity = now;
       return;
