@@ -111,6 +111,31 @@ describe("SandboxRouter", () => {
     expect(getOrThrow(await second.env.exec(["true"], undefined, context)).exitCode).toBe(0);
   });
 
+  it("releases a broken sandbox instead of pausing it, so the next call claims a fresh one", async () => {
+    let now = 0;
+    const inner = new LocalDaemonProvider();
+    const released: string[] = [];
+    let breakNext = true;
+    const flaky: SandboxProvider = {
+      async claim(key, options) {
+        const handle = await inner.claim(key, options);
+        if (!breakNext) return handle;
+        breakNext = false;
+        return { ...handle, daemonCommand: () => Promise.resolve(["sh", "-c", "exit 1"]) } satisfies SandboxHandle;
+      },
+      pause: (key) => inner.pause(key),
+      release: (key) => (released.push(key), inner.release(key)),
+    };
+    const router = newRouter(flaky, () => now);
+    const first = await router.heavy("task-broken");
+    expect((await first.env.exec(["true"], undefined, context)).ok).toBe(false);
+    now = 5000;
+    await router.sweep();
+    expect(released).toEqual(["task-broken"]);
+    const again = await router.heavy("task-broken");
+    expect(getOrThrow(await again.env.exec(["true"], undefined, context)).exitCode).toBe(0);
+  });
+
   it("claims a replacement for a lost sandbox once, after the old one is gone, however many calls come at once", async () => {
     const inner = new LocalDaemonProvider();
     let breakNext = true;

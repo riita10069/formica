@@ -193,6 +193,13 @@ export class SandboxRouter {
   async sweep(): Promise<readonly string[]> {
     const paused: string[] = [];
     for (const [key, entry] of this.#heavy) {
+      if (entry.broken) {
+        // 壊れた sandbox は眠らせずに消す。眠らせて手元から外すと、次の呼び出しが壊れたことを知らずに同じものを取り直す。
+        this.#heavy.delete(key);
+        entry.connection.close();
+        await this.#options.provider.release(key);
+        continue;
+      }
       if (entry.inflight > 0 || this.#now() - entry.lastUsed < this.#options.idleMs) continue;
       this.#heavy.delete(key);
       entry.connection.close();
@@ -222,7 +229,9 @@ export class SandboxRouter {
     if (entry === undefined) return;
     this.#heavy.delete(key);
     entry.connection.close();
-    if (pause && entry.inflight === 0) await this.#pause(key);
+    // 壊れた sandbox は、手放す前に消す。眠らせて残すと、次に開いた Pod が壊れたものを取り直す。
+    if (entry.broken && pause) await this.#options.provider.release(key);
+    else if (pause && entry.inflight === 0) await this.#pause(key);
   }
 
   /** task が終わったとき、その task の sandbox をすべて消す。軽い sandbox は会話ごとに key の後ろに会話の ID を付けて作るので、それも消す。 */
