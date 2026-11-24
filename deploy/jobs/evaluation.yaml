@@ -45,6 +45,10 @@ data:
   FORMICA_SANDBOX_NAMESPACE: formica-evaluation-sandbox
   # 採点する Job の judge は、流す Job とは別の namespace から sandbox を取る。
   FORMICA_SCORER_SANDBOX_NAMESPACE: formica-scorer-sandbox
+  # 採点する Job が、評価される候補の使ったお金を Bedrock の呼び出しの記録から数える。流す Job の役割はこの置き場を読めない。
+  FORMICA_USAGE_BUCKET: "${USAGE_BUCKET}"
+  FORMICA_USAGE_PREFIX: "${USAGE_PREFIX}"
+  FORMICA_RUNNER_ROLE_NAME: "${RUNNER_ROLE_NAME}"
   FORMICA_SECRETS_DIR: /var/run/formica/secrets
   DATABASE_URL_FILE: /var/run/formica/secrets/database-url
   FORMICA_AGENT_FILE: /etc/formica/agent.json

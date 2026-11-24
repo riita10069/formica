@@ -65,3 +65,12 @@ output "vpc_cidr" {
   description = "formica の VPC の CIDR。評価の namespace は、ここにある Aurora と AWS の API の endpoint にだけ出る。"
   value       = aws_vpc.this.cidr_block
 }
+
+output "usage" {
+  description = "Bedrock の呼び出しの記録の置き場と、そこで評価される候補の呼び出しを見分ける流す Job の役割の名前。"
+  value = {
+    bucket      = aws_s3_bucket.this["usage"].bucket
+    prefix      = local.usage_prefix
+    runner_role = aws_iam_role.pod["evaluation_runner"].name
+  }
+}

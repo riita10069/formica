@@ -19,6 +19,12 @@ locals {
     Action   = ["s3:GetObject", "s3:PutObject", "s3:ListBucket"]
     Resource = [local.bucket_arn["objects"], "${local.bucket_arn["objects"]}/*"]
   }
+  # 評価される候補の使ったお金を数えるための、Bedrock の呼び出しの記録。
+  read_usage = {
+    Effect   = "Allow"
+    Action   = ["s3:GetObject", "s3:ListBucket"]
+    Resource = [local.bucket_arn["usage"], "${local.bucket_arn["usage"]}/*"]
+  }
   read_holdout = {
     Effect   = "Allow"
     Action   = ["s3:GetObject", "s3:ListBucket"]
@@ -91,7 +97,7 @@ locals {
       service_account = "formica-evaluation-scorer"
       namespace       = "formica-evaluation"
       # 再生では、採点する側も同じ範囲を自分で archive から読み、仕事の数を決める。
-      statements = concat([local.bedrock, local.kms_use, local.read_fixed, local.read_holdout, local.append_holdout], local.evaluation_scorer_objects, local.replay_archive, [local.replay_start, local.replay_queue["scorer"]])
+      statements = concat([local.bedrock, local.kms_use, local.read_fixed, local.read_holdout, local.append_holdout, local.read_usage], local.evaluation_scorer_objects, local.replay_archive, [local.replay_start, local.replay_queue["scorer"]])
     }
   }
 }

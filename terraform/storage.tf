@@ -5,7 +5,10 @@ locals {
     objects = "${var.name}-objects-${data.aws_caller_identity.current.account_id}"
     fixed   = "${var.name}-fixed-${data.aws_caller_identity.current.account_id}"
     holdout = "${var.name}-holdout-${data.aws_caller_identity.current.account_id}"
+    # Bedrock が AWS の側で書く、モデルの呼び出しの記録。採点する Job が、評価される候補の使ったお金をここから数える。
+    usage = "${var.name}-usage-${data.aws_caller_identity.current.account_id}"
   }
+  usage_prefix = "AWSLogs/${data.aws_caller_identity.current.account_id}/BedrockModelInvocationLogs/${var.region}/"
 }
 
 resource "aws_s3_bucket" "this" {
@@ -194,4 +197,75 @@ resource "aws_s3_bucket_policy" "holdout" {
       },
     ]
   })
+}
+
+# 呼び出しの記録は Bedrock だけが書き、採点する Job と apply role だけが読む。評価される候補は自分の使ったお金の記録に触れない。
+# 記録には prompt の本文も入るので、読める役割を絞り、30 日で消す。
+resource "aws_s3_bucket_policy" "usage" {
+  bucket = aws_s3_bucket.this["usage"].id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      merge(local.deny_insecure, { Resource = [aws_s3_bucket.this["usage"].arn, "${aws_s3_bucket.this["usage"].arn}/*"] }),
+      {
+        Sid       = "BedrockWritesInvocationLogs"
+        Effect    = "Allow"
+        Principal = { Service = "bedrock.amazonaws.com" }
+        Action    = "s3:PutObject"
+        Resource  = "${aws_s3_bucket.this["usage"].arn}/AWSLogs/${data.aws_caller_identity.current.account_id}/BedrockModelInvocationLogs/*"
+        Condition = {
+          StringEquals = { "aws:SourceAccount" = data.aws_caller_identity.current.account_id }
+          ArnLike      = { "aws:SourceArn" = "arn:${data.aws_partition.current.partition}:bedrock:${var.region}:${data.aws_caller_identity.current.account_id}:*" }
+        }
+      },
+      {
+        Sid       = "OnlyBedrockWrites"
+        Effect    = "Deny"
+        Principal = "*"
+        Action    = ["s3:PutObject", "s3:DeleteObject"]
+        Resource  = "${aws_s3_bucket.this["usage"].arn}/*"
+        Condition = { StringNotEquals = { "aws:PrincipalServiceName" = "bedrock.amazonaws.com" } }
+      },
+      {
+        Sid       = "OnlyTheScorerReads"
+        Effect    = "Deny"
+        Principal = "*"
+        Action    = "s3:GetObject"
+        Resource  = "${aws_s3_bucket.this["usage"].arn}/*"
+        Condition = { ArnNotEquals = { "aws:PrincipalArn" = [aws_iam_role.pod["evaluation_scorer"].arn, local.apply_role_arn] } }
+      },
+    ]
+  })
+}
+
+resource "aws_s3_bucket_lifecycle_configuration" "usage" {
+  bucket = aws_s3_bucket.this["usage"].id
+
+  rule {
+    id     = "expire-invocation-logs"
+    status = "Enabled"
+    filter {}
+    expiration {
+      days = 30
+    }
+    noncurrent_version_expiration {
+      noncurrent_days = 1
+    }
+  }
+}
+
+# account と region の Bedrock の呼び出しを、上の置き場に記録させる。
+resource "aws_bedrock_model_invocation_logging_configuration" "this" {
+  logging_config {
+    text_data_delivery_enabled      = true
+    image_data_delivery_enabled     = false
+    embedding_data_delivery_enabled = false
+    video_data_delivery_enabled     = false
+
+    s3_config {
+      bucket_name = aws_s3_bucket.this["usage"].id
+    }
+  }
+
+  depends_on = [aws_s3_bucket_policy.usage, aws_kms_key_policy.this]
 }

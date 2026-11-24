@@ -122,6 +122,12 @@ override_resource {
   values = { arn = "arn:aws:s3:::formica-holdout" }
 }
 
+# 偽の provider ではどの bucket も同じ ARN になるので、記録の置き場も別の ARN にして見分ける。
+override_resource {
+  target = aws_s3_bucket.this["usage"]
+  values = { arn = "arn:aws:s3:::formica-usage" }
+}
+
 variables {
   fixed_layer_apply_principals = ["arn:aws:iam::000000000000:role/fixed-layer-ci"]
 }
@@ -245,6 +251,39 @@ run "vpc_endpoints_and_dns_reach_only_what_formica_uses" {
   assert {
     condition     = aws_route53_resolver_firewall_domain_list.everything.domains == toset(["*"]) && aws_route53_resolver_firewall_rule_group_association.this.vpc_id == aws_vpc.this.id
     error_message = "the DNS firewall must cover every other name in formica's VPC"
+  }
+}
+
+run "only_bedrock_writes_and_only_the_scorer_reads_what_candidates_spent" {
+  command = apply
+
+  assert {
+    condition = anytrue([
+      for st in jsondecode(aws_s3_bucket_policy.usage.policy).Statement :
+      try(st.Sid, "") == "OnlyBedrockWrites" && st.Effect == "Deny" && contains(st.Action, "s3:PutObject") && st.Condition.StringNotEquals["aws:PrincipalServiceName"] == "bedrock.amazonaws.com"
+    ])
+    error_message = "only Bedrock may write the invocation logs"
+  }
+  assert {
+    condition = anytrue([
+      for st in jsondecode(aws_s3_bucket_policy.usage.policy).Statement :
+      try(st.Sid, "") == "OnlyTheScorerReads" && st.Effect == "Deny" && st.Action == "s3:GetObject" &&
+      contains(st.Condition.ArnNotEquals["aws:PrincipalArn"], aws_iam_role.pod["evaluation_scorer"].arn) && length(st.Condition.ArnNotEquals["aws:PrincipalArn"]) == 2
+    ])
+    error_message = "only the scorer and the apply role may read the invocation logs"
+  }
+  assert {
+    condition     = aws_bedrock_model_invocation_logging_configuration.this.logging_config[0].s3_config[0].bucket_name == aws_s3_bucket.this["usage"].id
+    error_message = "Bedrock must log invocations to the usage bucket"
+  }
+  assert {
+    condition = alltrue(flatten([
+      for role in ["evaluation_runner", "builder", "meta"] : [
+        for st in jsondecode(aws_iam_role_policy.pod[role].policy).Statement :
+        !contains(flatten([st.Resource]), "${aws_s3_bucket.this["usage"].arn}/*")
+      ]
+    ]))
+    error_message = "the evaluated formica must not reach the record of what it spent"
   }
 }
 

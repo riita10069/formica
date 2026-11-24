@@ -1,5 +1,6 @@
 {
   "name": { "value": "formica" },
+  "usage": { "value": { "bucket": "formica-usage-000000000000", "prefix": "AWSLogs/000000000000/BedrockModelInvocationLogs/ap-northeast-1/", "runner_role": "formica-evaluation_runner" } },
   "cluster_name": { "value": "formica" },
   "region": { "value": "ap-northeast-1" },
   "vpc_cidr": { "value": "10.40.0.0/16" },

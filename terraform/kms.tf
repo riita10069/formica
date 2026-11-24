@@ -35,6 +35,18 @@ resource "aws_kms_key_policy" "this" {
         Resource  = "*"
       },
       {
+        # Bedrock が呼び出しの記録を、暗号化した usage の bucket に書けるようにする。
+        Sid       = "BedrockWritesInvocationLogs"
+        Effect    = "Allow"
+        Principal = { Service = "bedrock.amazonaws.com" }
+        Action    = "kms:GenerateDataKey"
+        Resource  = "*"
+        Condition = {
+          StringEquals = { "aws:SourceAccount" = data.aws_caller_identity.current.account_id }
+          ArnLike      = { "aws:SourceArn" = "arn:${data.aws_partition.current.partition}:bedrock:${var.region}:${data.aws_caller_identity.current.account_id}:*" }
+        }
+      },
+      {
         # CloudWatch Logs は、key policy に書かれた log group のためにしか鍵を使えない。formica の log group に絞って許す。
         Sid       = "LogsEncryptFormicaLogGroups"
         Effect    = "Allow"
