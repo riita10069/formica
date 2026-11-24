@@ -94,6 +94,10 @@ describe("the database roles", () => {
       await expect(builder.query(`INSERT INTO ${production}.correlations (key, session_id, task_id, signal_key) VALUES ('ci-passed:y', 'builder-pm-1', 1, 'ci-passed')`)).rejects.toThrow(/permission denied/);
       await expect(builder.query(`SELECT * FROM ${production}.events`)).rejects.toThrow(/permission denied/);
       expect((await builder.query(`SELECT id FROM ${production}.mailbox`)).rows).toEqual([]);
+      // 自分の session の名前や持ち主を書き換えて、これから作られる judge の session を名乗ることはできない。
+      await expect(builder.query(`UPDATE ${production}.sessions SET session_id = 'judge-pm-7-1' WHERE session_id = 'builder-pm-1'`)).rejects.toThrow(/permission denied/);
+      await expect(builder.query(`UPDATE ${production}.sessions SET owner = '{}'::jsonb WHERE session_id = 'builder-pm-1'`)).rejects.toThrow(/permission denied/);
+      expect((await builder.query(`UPDATE ${production}.sessions SET active = false WHERE session_id = 'builder-pm-1'`)).rowCount).toBe(1);
     } finally {
       await builder.end();
     }
@@ -168,16 +172,17 @@ describe("the Meta candidate's database user", () => {
       }
       expect((await candidate.query(`SELECT id FROM ${ours}.mailbox WHERE session_id = 'judge-1'`)).rows).toEqual([]);
       await expect(candidate.query(`INSERT INTO ${ours}.leases (session_id, holder, token, expires_at) VALUES ('judge-1', 'x', 1, now())`)).rejects.toThrow(/row-level security/);
-      expect((await candidate.query(`UPDATE ${ours}.sessions SET role = 'builder' WHERE session_id = 'judge-1'`)).rowCount).toBe(0);
-      await expect(candidate.query(`UPDATE ${ours}.sessions SET role = 'judge' WHERE session_id = 'builder-1'`)).rejects.toThrow(/row-level security/);
+      await expect(candidate.query(`UPDATE ${ours}.sessions SET role = 'builder' WHERE session_id = 'judge-1'`)).rejects.toThrow(/permission denied/);
+      await expect(candidate.query(`UPDATE ${ours}.sessions SET role = 'judge' WHERE session_id = 'builder-1'`)).rejects.toThrow(/permission denied/);
+      await expect(candidate.query(`UPDATE ${ours}.sessions SET session_id = 'judge-9' WHERE session_id = 'builder-2'`)).rejects.toThrow(/permission denied/);
       // judge の session ができる前に、その lease を仕込んでおくこともできない。
       await expect(candidate.query(`INSERT INTO ${ours}.leases (session_id, holder, token, expires_at) VALUES ('judge-2', 'x', 1, now())`)).rejects.toThrow(/row-level security/);
       await candidate.query(`INSERT INTO ${ours}.leases (session_id, holder, token, expires_at) VALUES ('builder-1', 'x', 1, now())`);
       // 自分の session として lease を書いてから消し、同じ名前で judge の session を作り直すことはできない。
-      expect((await candidate.query(`DELETE FROM ${ours}.sessions WHERE session_id = 'builder-1'`)).rowCount).toBe(0);
+      await expect(candidate.query(`DELETE FROM ${ours}.sessions WHERE session_id = 'builder-1'`)).rejects.toThrow(/permission denied/);
       await candidate.query(`INSERT INTO ${ours}.sessions (session_id, role, status) VALUES ('builder-2', 'builder', 'open')`);
       await candidate.query(`INSERT INTO ${ours}.leases (session_id, holder, token, expires_at) VALUES ('builder-2', 'x', 1, now())`);
-      await expect(candidate.query(`UPDATE ${ours}.sessions SET role = 'judge' WHERE session_id = 'builder-2'`)).rejects.toThrow(/row-level security/);
+      await expect(candidate.query(`UPDATE ${ours}.sessions SET role = 'judge' WHERE session_id = 'builder-2'`)).rejects.toThrow(/permission denied/);
       await expect(candidate.query(`SELECT * FROM ${others}.mailbox`)).rejects.toThrow(/permission denied/);
       await expect(candidate.query(`CREATE SCHEMA formica_eval_planted`)).rejects.toThrow(/permission denied/);
     } finally {

@@ -254,6 +254,11 @@ export async function grantCandidate(client: PoolClient, schema: string, user = 
   try {
     await client.query(`GRANT USAGE ON SCHEMA ${name} TO ${who}`);
     await client.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA ${name} TO ${who}`);
+    // session と mailbox の行で書き換えてよいのは、眠りと閉じたかどうかと、受け取りの記録の列だけ。名前を書き換えられると、
+    // これから作られる judge の session の名前を先に名乗れる。
+    await client.query(`REVOKE UPDATE, DELETE ON ${name}.sessions, ${name}.mailbox FROM ${who}`);
+    await client.query(`GRANT UPDATE (active, wake_at, status) ON ${name}.sessions TO ${who}`);
+    await client.query(`GRANT UPDATE (attempts, last_error, dead_at, acked_at) ON ${name}.mailbox TO ${who}`);
     await client.query(`GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA ${name} TO ${who}`);
     // 採点する Job の judge と QA も同じ schema で動き、その会話には holdout の scenario が入る。候補の利用者には、judge と QA の
     // session の行を読ませも書かせもしない。依頼を送るための mailbox への追加と session を作ることだけは許す。表の持ち主の
@@ -378,11 +383,17 @@ export async function confineRole(
       await policy(table, "own", `TO ${who} USING (${mine(`${table}.session_id`)}) WITH CHECK (${mine(`${table}.session_id`)})`);
     }
     await client.query(`REVOKE ALL ON ${name}.correlations FROM ${who}`);
-    await client.query(`GRANT SELECT, UPDATE ON ${name}.sessions TO ${who}`);
+    // session の行で書き換えてよいのは、眠りと閉じたかどうかの列だけ。名前や持ち主を書き換えられると、これから作られる judge の
+    // session の名前を先に名乗り、その依頼を自分で拾って止められる。
+    await client.query(`REVOKE UPDATE ON ${name}.sessions FROM ${who}`);
+    await client.query(`GRANT SELECT ON ${name}.sessions TO ${who}`);
+    await client.query(`GRANT UPDATE (active, wake_at, status) ON ${name}.sessions TO ${who}`);
     await opened("sessions");
     await policy("sessions", "see", `FOR SELECT TO ${who} USING (true)`);
     await policy("sessions", "wake", `FOR UPDATE TO ${who} USING (role = '${role}') WITH CHECK (role = '${role}')`);
-    await client.query(`GRANT SELECT, INSERT, UPDATE ON ${name}.mailbox TO ${who}`);
+    await client.query(`REVOKE UPDATE ON ${name}.mailbox FROM ${who}`);
+    await client.query(`GRANT SELECT, INSERT ON ${name}.mailbox TO ${who}`);
+    await client.query(`GRANT UPDATE (attempts, last_error, dead_at, acked_at) ON ${name}.mailbox TO ${who}`);
     await opened("mailbox");
     await policy("mailbox", "read", `FOR SELECT TO ${who} USING (${mine("mailbox.session_id")})`);
     await policy("mailbox", "ack", `FOR UPDATE TO ${who} USING (${mine("mailbox.session_id")}) WITH CHECK (${mine("mailbox.session_id")})`);
