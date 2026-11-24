@@ -1,7 +1,13 @@
 packages:
   - "packages/*"
+  - "e2e"
 
 # pi-ai が引き込む SDK の postinstall は formica では使わないので、実行しない。
 allowBuilds:
   "@google/genai": false
   protobufjs: false
+
+minimumReleaseAgeExclude:
+  - "@aws-sdk/client-eventbridge@3.1176.0"
+  - "@aws-sdk/client-s3@3.1176.0"
+  - "@aws-sdk/client-sqs@3.1176.0"
