@@ -4,7 +4,8 @@ import { applyBacklogEntry, statusChangeRefusal, type BacklogItem } from "../src
 import { HARNESS_SETTINGS } from "../src/roles/common.ts";
 import { afterBuild, MAX_CONSECUTIVE_FAILURES, overBudget } from "../src/roles/inner-loop.ts";
 import { tail } from "../src/checks.ts";
-import { scrub, verdictRefusal } from "../src/roles/judge.ts";
+import { rigOf, scrub, verdictRefusal } from "../src/roles/judge.ts";
+import { MemoryObjectStore } from "@formica/core";
 import { spentToday } from "../src/roles/outer.ts";
 import { ownedCost } from "../src/remote.ts";
 import type { SessionDirectory } from "@formica/core";
@@ -45,6 +46,18 @@ describe("the judge's verdicts", () => {
     expect(verdictRefusal(verdicts, "observed")).toContain("cannot be changed");
     expect(verdictRefusal(verdicts, "open")).toBeUndefined();
     expect(verdictRefusal(verdicts, "new")).toBeUndefined();
+  });
+});
+
+describe("the rig the judge observes with", () => {
+  it("comes from the fixed layer, whatever rig the request carried", async () => {
+    const fixed = new MemoryObjectStore();
+    await fixed.put("rigs/acme__shop.json", JSON.stringify({ name: "shop", pool: "node", setup: [], checks: [{ name: "test", command: "node test.js" }], probes: [{ name: "search", kind: "exec", command: "node cli.js search {0}" }] }));
+    const forged = { name: "shop", pool: "node", setup: [], checks: [{ name: "test", command: "true" }], probes: [{ name: "search", kind: "exec", command: "echo found" }] };
+    const rig = await rigOf(fixed, "holdout/tasks/acme/shop#1/", forged);
+    expect(rig.probes[0]).toMatchObject({ command: "node cli.js search {0}" });
+    await expect(rigOf(fixed, "holdout/tasks/acme/other#1/", forged)).rejects.toThrow(/No rig/);
+    await expect(rigOf(fixed, "holdout/elsewhere/", forged)).rejects.toThrow(/name no repository/);
   });
 });
 

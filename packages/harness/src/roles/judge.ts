@@ -52,6 +52,20 @@ export function scrub(text: string, scenarios: readonly ScenarioText[]): string 
   return out;
 }
 
+/**
+ * judge が使う rig。rig は固定層に属し、probe は judge が製品を観察する道具なので、依頼に付いてきた rig は使わず、
+ * scenario の置き場の task の key からリポジトリを決めて固定層から読む。依頼した側が probe を書き換えて、judge に見えるものを
+ * 都合よく変えられないようにする。固定層の無い手元のテストでだけ、依頼の rig を使う。
+ */
+export async function rigOf(fixed: ObjectStore | undefined, prefix: string, requested: unknown): Promise<RigManifest> {
+  if (fixed === undefined) return parseRigManifest(requested);
+  const repo = /^holdout\/tasks\/([\w.-]+\/[\w.-]+)#\d+\/$/.exec(prefix)?.[1];
+  if (repo === undefined) throw new Error(`The scenarios at ${prefix} name no repository`);
+  const raw = textOf(await fixed.get(`rigs/${repo.replace("/", "__")}.json`));
+  if (raw === undefined) throw new Error(`No rig for ${repo} in the fixed layer`);
+  return parseRigManifest(JSON.parse(raw));
+}
+
 export interface StepOutcome {
   readonly scenario: string;
   readonly result: "passed" | "failed" | "undecided";
@@ -145,7 +159,7 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
       const load = async (api: ToolExecutionApi, ctx: Context) => {
         const request = (await api.snapshot(RequestDoc, api.conversationId, ctx))?.data ?? {};
         const prefix = typeof request.scenarioPrefix === "string" ? request.scenarioPrefix : "holdout/none/";
-        const rig: RigManifest = parseRigManifest(request.rig);
+        const rig: RigManifest = await rigOf(deps.fixed, prefix, request.rig);
         return { prefix, rig, ...(await loadScenarios(holdout, prefix)) };
       };
 
