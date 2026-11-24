@@ -54,6 +54,13 @@ describe("the deploy manifests", () => {
     expect(roles).toEqual(["builder", "judge", "meta", "outer", "planner", "pm", "publisher", "qa", "triage"]);
   });
 
+  it("run triage on the small model and keep the long-lived conversations folded with acp-kernel", () => {
+    const agents = Object.fromEntries(all.filter((d) => d.kind === "Agent").map((d) => [(d.spec as { role: string }).role, d.spec as { model: { modelId: string }; smallModel?: { modelId: string }; extensions?: string[] }]));
+    expect(agents.triage!.model.modelId).toBe(agents.pm!.smallModel?.modelId);
+    expect(agents.triage!.extensions).toContain("context");
+    expect(agents.pm!.extensions).toContain("context");
+  });
+
   it("give the GitHub token only to the publisher", () => {
     for (const agent of all.filter((d) => d.kind === "Agent")) {
       const spec = agent.spec as { role: string; secretNames?: string[] };
