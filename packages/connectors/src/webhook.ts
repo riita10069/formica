@@ -34,7 +34,12 @@ export function githubBody(payload: Record<string, unknown>, actor: string | und
   const review = pick(payload.review);
   const issue = pick(payload.issue) ?? pick(payload.pull_request);
   const said = comment ?? review;
-  const parts = [by(issue) ? issue?.title : undefined, said !== undefined ? (by(said) ? said.body : undefined) : by(issue) ? issue?.body : undefined].filter(
+  // Issue と PR の題と本文は、書き込める人なら誰でも後から書き換えられ、payload には書き換えた人が載らない。作者の言葉と
+  // 言えるのは立てたときだけなので、opened のときだけ作者の言葉として渡す。ラベルを付けたときは、付けた人がその時の内容を
+  // 認めたものとして渡し、信頼するかは付けた人で決める。reopened や edited では題と本文を渡さない。
+  const action = payload.action;
+  const own = (action === "opened" && by(issue)) || (action === "labeled" && (payload.sender as { login?: string } | undefined)?.login === actor);
+  const parts = [own ? issue?.title : undefined, said !== undefined ? (by(said) ? said.body : undefined) : own ? issue?.body : undefined].filter(
     (p): p is string => typeof p === "string" && p !== "",
   );
   return parts.length === 0 ? undefined : parts.join("\n\n");

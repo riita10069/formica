@@ -138,8 +138,9 @@ export function normalizeGitHub(name: string, delivery: string, payload: Record<
       return {
         ...base,
         type: `github.issues.${action}`,
-        // ラベルは付けた人の名で信頼を判断するので、付けた人を一緒に残す。
-        actor: actorOf(action === "labeled" ? issue.user : (sender ?? issue.user)),
+        // ラベルは付けた人の名で信頼を判断するので、付けた人を actor にし、ラベルにも残す。Issue の作者を actor にすると、
+        // 信頼しない人が信頼する人の Issue にラベルを付けただけで、作者の信頼で本文が渡る。
+        actor: actorOf(sender ?? issue.user),
         refs: { ...(repo === undefined ? {} : { repo }), issue: issue.number },
         ...(action === "labeled" && labelName !== undefined ? { labels: [{ name: labelName, by: actorOf(sender) }] } : {}),
       };
