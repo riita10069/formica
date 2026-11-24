@@ -125,7 +125,7 @@ docs の文書に書いた要件を一行に一つずつ書き出し、実装し
 | E14 | mock はイベントを差し込む API と、formica が書き込んだ内容を記録する仕組みを持つ | packages/mocks/src/http.ts、packages/mocks/src/github.ts、packages/mocks/src/slack.ts | packages/mocks/test/mocks.test.ts | 済 |
 | E15 | ベンチマークも mock の上で流し、本物のサービスなしで formica 全体を試せる | packages/harness/src/loops/benchmark.ts、packages/harness/src/loops/mock-factory.ts | e2e/benchmark.e2e.ts | 済 |
 | E16 | 公開の webhook の口は enable_public_webhooks が true のときだけ作り、既定では作らない | terraform/webhooks.tf、terraform/variables.tf | terraform/tests/security.tftest.hcl の nothing_is_public_by_default と webhooks_appear_only_when_asked_for | 済 |
-| E17 | 公開の口の Lambda は署名を確かめ、署名のない要求はバスに入る前に捨てる | packages/connectors/src/lambda.ts、packages/connectors/src/signature.ts | packages/connectors/test/lambda.test.ts、packages/connectors/test/connectors.test.ts | 済 |
+| E17 | 公開の口の Lambda は署名を確かめ、署名のない要求はバスに入る前に捨てる | packages/connectors/src/lambda.ts、packages/connectors/src/signature.ts、tools/lambda/build.mjs | packages/connectors/test/lambda.test.ts、packages/connectors/test/connectors.test.ts、tools/lambda/lambda.test.ts | 済 |
 | E18 | Slack は Socket Mode で formica から外へつなぎ、Outlook は delta query で取りに行くので公開口が要らない | packages/connectors/src/slack.ts、packages/connectors/src/outlook.ts | packages/connectors/test/connectors.test.ts、packages/mocks/test/mocks.test.ts | 済 |
 | E19 | Pi Durable の signal とバスには大きなものを入れず、参照で送る | packages/connectors/src/connector.ts、packages/harness/src/inbox.ts | packages/connectors/test/connectors.test.ts | 済 |
 | E20 | 直したあとに同じ障害が再発したら、PM に届いて backlog の項目が開き直る | packages/harness/src/roles/triage.ts、packages/harness/src/roles/backlog.ts の applyBacklogEntry | packages/harness/test/inner-loop.test.ts | 済 |

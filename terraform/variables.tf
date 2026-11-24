@@ -69,7 +69,7 @@ variable "github_app_login" {
 }
 
 variable "webhook_lambda_zip" {
-  description = "公開の webhook の Lambda のコードの zip。enable_public_webhooks が true のときだけ使う。"
+  description = "公開の webhook の Lambda のコードの zip。node tools/lambda/build.mjs が作る webhook-lambda.zip を渡す。enable_public_webhooks が true のときだけ使う。"
   type        = string
   default     = ""
 }
