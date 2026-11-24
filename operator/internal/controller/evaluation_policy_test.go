@@ -1,0 +1,144 @@
+package controller
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/envtest"
+)
+
+const evaluatorRepository = "000000000000.dkr.ecr.ap-northeast-1.amazonaws.com/formica/fixed/evaluator"
+const harnessRepository = "000000000000.dkr.ecr.ap-northeast-1.amazonaws.com/formica/harness"
+
+// applyEvaluationPolicy は deploy/jobs/evaluation.yaml の namespace と admission の policy を、本物の kube-apiserver に入れる。
+// ほかの部品の CRD は envtest に無いので、ExternalSecret などは入れない。
+func applyEvaluationPolicy(t *testing.T, c client.Client) {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "deploy", "jobs", "evaluation.yaml"))
+	if err != nil {
+		t.Fatalf("read manifest: %v", err)
+	}
+	text := strings.NewReplacer("${IMAGE_EVALUATOR_REPOSITORY}", evaluatorRepository, "${IMAGE_HARNESS_REPOSITORY}", harnessRepository).Replace(string(raw))
+	decoder := utilyaml.NewYAMLOrJSONDecoder(bytes.NewBufferString(text), 4096)
+	for {
+		var object unstructured.Unstructured
+		if err := decoder.Decode(&object.Object); err != nil {
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			t.Fatalf("decode: %v", err)
+		}
+		switch object.GetKind() {
+		case "Namespace", "ServiceAccount", "ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding":
+			if err := c.Create(context.Background(), &object); err != nil {
+				t.Fatalf("create %s %s: %v", object.GetKind(), object.GetName(), err)
+			}
+		}
+	}
+}
+
+// evaluationJob は KubeJobRunner が作る Job と同じ形。TypeScript の側のテストが、この fixture と一致することを確かめている。
+func evaluationJob(t *testing.T, name string) *batchv1.Job {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "test", "fixtures", "evaluation-job.json"))
+	if err != nil {
+		t.Fatalf("read fixture: %v", err)
+	}
+	var job batchv1.Job
+	if err := json.Unmarshal(raw, &job); err != nil {
+		t.Fatalf("decode fixture: %v", err)
+	}
+	job.Name = name
+	job.Namespace = "formica-evaluation"
+	return &job
+}
+
+func TestEvaluationJobsKeepTheirFixedShape(t *testing.T) {
+	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
+		t.Fatal("KUBEBUILDER_ASSETS must point at a directory with kube-apiserver and etcd")
+	}
+	env := &envtest.Environment{}
+	config, err := env.Start()
+	if err != nil {
+		t.Fatalf("start envtest: %v", err)
+	}
+	defer func() { _ = env.Stop() }()
+	c, err := client.New(config, client.Options{})
+	if err != nil {
+		t.Fatalf("client: %v", err)
+	}
+	applyEvaluationPolicy(t, c)
+	ctx := context.Background()
+
+	// policy は入れてから効くまで少しかかる。わざと壊した Job が拒まれるようになるまで待つ。
+	stolen := evaluationJob(t, "stolen-identity")
+	stolen.Spec.Template.Spec.ServiceAccountName = "formica-publisher"
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		err := c.Create(ctx, stolen.DeepCopy())
+		if err != nil && strings.Contains(err.Error(), "runner or the scorer") {
+			break
+		}
+		if err == nil {
+			_ = c.Delete(ctx, stolen.DeepCopy())
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the policy never refused a job with another identity: %v", err)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+
+	if err := c.Create(ctx, evaluationJob(t, "scorer")); err != nil {
+		t.Fatalf("the job KubeJobRunner creates must be allowed: %v", err)
+	}
+
+	broken := map[string]func(job *batchv1.Job){
+		"the scorer runs the fixed evaluator image": func(job *batchv1.Job) {
+			job.Spec.Template.Spec.Containers[0].Image = harnessRepository + ":main"
+		},
+		"settings from the formica-evaluation ConfigMap only": func(job *batchv1.Job) {
+			job.Spec.Template.Spec.Containers[0].Env = []corev1.EnvVar{{Name: "DATABASE_URL", Value: "postgres://elsewhere"}}
+		},
+		"mount the evaluation ConfigMap, the database Secret and scratch space only": func(job *batchv1.Job) {
+			job.Spec.Template.Spec.Volumes = append(job.Spec.Template.Spec.Volumes, corev1.Volume{Name: "github", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: "formica-github"}}}) //nolint:gosec // Secret の名前で、秘密そのものではない
+		},
+		"exactly one container": func(job *batchv1.Job) {
+			job.Spec.Template.Spec.InitContainers = []corev1.Container{{Name: "x", Image: harnessRepository + ":main"}}
+		},
+	}
+	for message, breakIt := range broken {
+		job := evaluationJob(t, "broken")
+		breakIt(job)
+		err := c.Create(ctx, job)
+		if err == nil || !strings.Contains(err.Error(), message) {
+			t.Errorf("expected the policy to refuse with %q, got %v", message, err)
+			_ = c.Delete(ctx, job)
+		}
+	}
+
+	runner := evaluationJob(t, "runner")
+	runner.Spec.Template.Spec.ServiceAccountName = "formica-evaluation-runner"
+	runner.Spec.Template.Spec.Containers[0].Image = evaluatorRepository + ":2026-11-24"
+	if err := c.Create(ctx, runner); err == nil || !strings.Contains(err.Error(), "the runner runs the harness image") {
+		t.Errorf("the runner must not run the evaluator image: %v", err)
+	}
+	runner = evaluationJob(t, "runner")
+	runner.Spec.Template.Spec.ServiceAccountName = "formica-evaluation-runner"
+	runner.Spec.Template.Spec.Containers[0].Image = harnessRepository + ":0123456789abcdef0123456789abcdef01234567"
+	if err := c.Create(ctx, runner); err != nil {
+		t.Errorf("the runner on the harness image must be allowed: %v", err)
+	}
+}

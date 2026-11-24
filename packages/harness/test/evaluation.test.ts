@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { MemoryObjectStore } from "@formica/core";
 import { describe, expect, it } from "vitest";
 import { JobEvaluations } from "../src/loops/evaluation.ts";
@@ -52,5 +53,17 @@ describe("jobManifest", () => {
     expect(pod.containers[0]!.envFrom).toEqual([{ configMapRef: { name: "formica-evaluation" } }]);
     expect(pod.volumes!.map((v) => Object.keys(v).filter((k) => k !== "name")[0])).toEqual(["configMap", "secret", "emptyDir"]);
     expect(pod.containers[0]!.securityContext).toMatchObject({ readOnlyRootFilesystem: true, allowPrivilegeEscalation: false });
+  });
+});
+
+describe("the job the operator test feeds to the admission policy", () => {
+  it("is exactly what KubeJobRunner creates, so the policy is tested against the real shape", () => {
+    const fixture = JSON.parse(readFileSync(new URL("../../../operator/test/fixtures/evaluation-job.json", import.meta.url), "utf8")) as unknown;
+    const job = jobManifest("formica-x-score", {
+      image: "000000000000.dkr.ecr.ap-northeast-1.amazonaws.com/formica/fixed/evaluator:2026-11-24",
+      args: ["score", "--run", "x", "--kind", "benchmark"],
+      serviceAccountName: "formica-evaluation-scorer",
+    });
+    expect(JSON.parse(JSON.stringify(job))).toEqual(fixture);
   });
 });
