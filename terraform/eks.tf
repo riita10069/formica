@@ -82,6 +82,11 @@ resource "aws_eks_node_group" "system" {
   instance_types  = var.system_instance_types
   ami_type        = "AL2023_x86_64_STANDARD"
 
+  launch_template {
+    id      = aws_launch_template.node["system"].id
+    version = aws_launch_template.node["system"].latest_version
+  }
+
   labels = { "formica.dev/pool" = "system" }
 
   scaling_config {
@@ -106,6 +111,11 @@ resource "aws_eks_node_group" "sandbox" {
   subnet_ids      = aws_subnet.private[*].id
   instance_types  = var.sandbox_instance_types
   ami_type        = "AL2023_x86_64_STANDARD"
+
+  launch_template {
+    id      = aws_launch_template.node["sandbox"].id
+    version = aws_launch_template.node["sandbox"].latest_version
+  }
 
   labels = { "formica.dev/pool" = "sandbox" }
 
@@ -133,11 +143,34 @@ resource "aws_eks_node_group" "sandbox" {
 }
 
 resource "aws_eks_addon" "this" {
-  for_each     = toset(["vpc-cni", "coredns", "kube-proxy", "eks-pod-identity-agent"])
+  for_each     = toset(["coredns", "kube-proxy", "eks-pod-identity-agent"])
   cluster_name = aws_eks_cluster.this.name
   addon_name   = each.value
 
   depends_on = [aws_eks_node_group.system]
+}
+
+# VPC CNI は、既定では NetworkPolicy を確かめない。sandbox の egress を registry の proxy だけにする NetworkPolicy を効かせるため、
+# network policy agent を有効にする。
+resource "aws_eks_addon" "vpc_cni" {
+  cluster_name         = aws_eks_cluster.this.name
+  addon_name           = "vpc-cni"
+  configuration_values = jsonencode({ enableNetworkPolicy = "true" })
+
+  depends_on = [aws_eks_node_group.system]
+}
+
+# node の IMDS は IMDSv2 だけにし、hop limit を 1 にする。Pod や sandbox の guest から node の IAM role の認証情報を取らせない。
+# formica の Pod は Pod Identity で認証情報を得るので、IMDS を使わない。
+resource "aws_launch_template" "node" {
+  for_each = toset(["system", "sandbox"])
+  name     = "${var.name}-${each.key}"
+
+  metadata_options {
+    http_endpoint               = "enabled"
+    http_tokens                 = "required"
+    http_put_response_hop_limit = 1
+  }
 }
 
 resource "aws_eks_addon" "ebs" {

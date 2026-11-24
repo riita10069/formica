@@ -46,6 +46,9 @@ mock_provider "aws" {
   mock_resource "aws_eks_node_group" {
     defaults = { resources = [{ autoscaling_groups = [{ name = "formica-sandbox" }], remote_access_security_group_id = "" }] }
   }
+  mock_resource "aws_launch_template" {
+    defaults = { id = "lt-0123456789abcdef0", latest_version = 1 }
+  }
   mock_resource "aws_ecr_repository" {
     defaults = { arn = "arn:aws:ecr:ap-northeast-1:000000000000:repository/formica" }
   }
@@ -257,6 +260,23 @@ run "webhooks_appear_only_when_asked_for" {
       st.Action == "secretsmanager:GetSecretValue" && st.Resource == aws_secretsmanager_secret.this["webhooks"].arn
     ])
     error_message = "the Lambda may read only the webhook secrets"
+  }
+}
+
+run "network_policies_are_enforced_and_nodes_hide_imds" {
+  command = apply
+
+  assert {
+    condition     = jsondecode(aws_eks_addon.vpc_cni.configuration_values).enableNetworkPolicy == "true"
+    error_message = "the VPC CNI must enforce NetworkPolicy, or the sandbox egress rules do nothing"
+  }
+  assert {
+    condition     = alltrue([for t in aws_launch_template.node : t.metadata_options[0].http_tokens == "required" && t.metadata_options[0].http_put_response_hop_limit == 1])
+    error_message = "nodes require IMDSv2 with a hop limit of 1 so pods cannot take the node role"
+  }
+  assert {
+    condition     = aws_eks_node_group.sandbox.launch_template[0].id == aws_launch_template.node["sandbox"].id && aws_eks_node_group.system.launch_template[0].id == aws_launch_template.node["system"].id
+    error_message = "every node group uses the hardened launch template"
   }
 }
 
