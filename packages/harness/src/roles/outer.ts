@@ -216,6 +216,9 @@ export function outerRole(deps: OuterDeps): RoleRuntime {
                 { id: `outer-${at}-${p.role}-${p.version}`, variant: { role: p.role, version: p.version, regressionPrefix, against: baseline } },
               ];
               for (const step of steps) {
+                // 今の版のベンチマークが失敗したら、比べる相手が無いので新しい版は流さない。流しても採点する Job が来ない点を
+                // 待ち続け、その間ほかの評価を止めるだけになる。decide では、点の無い提案を採らない。
+                if (step.id !== baseline && (await deps.evaluations.benchmarkResult(baseline)) === "failed") break;
                 if ((await runtime.memo<boolean>(`started-${step.id}`, ctx)) === undefined) {
                   try {
                     await deps.evaluations.startBenchmark(step.id, step.variant);
@@ -239,9 +242,10 @@ export function outerRole(deps: OuterDeps): RoleRuntime {
             const proposals = ((await runtime.snapshot(OuterDoc, ctx))?.proposals ?? []).filter((p) => p.at >= at);
             const adopted: string[] = [];
             for (const p of proposals) {
-              const judged = await deps.evaluations.outerDecision(`outer-${at}-${p.role}-${p.version}`);
               // 比べた今の版のベンチマークも、終わったことを見届ける。見届けると評価の印が外れ、Meta の候補を止めなくなる。
               const baseline = await deps.evaluations.benchmarkResult(`outer-${at}-${p.role}-baseline`);
+              // 今の版が失敗した提案は、新しい版を流していないので採らない。
+              const judged = baseline === "failed" ? "failed" : await deps.evaluations.outerDecision(`outer-${at}-${p.role}-${p.version}`);
               if (judged === undefined || baseline === undefined) {
                 // まだ終わっていない。眠ってから見直す。
                 await runtime.sleepUntil(runtime.now() + POLL_MS, { phase: "decide", at }, ctx);
