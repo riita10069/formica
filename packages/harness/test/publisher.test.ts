@@ -24,11 +24,28 @@ import { TOOL_CATALOG } from "../src/catalog.ts";
 import { sh } from "../src/checks.ts";
 import { Inbox } from "../src/inbox.ts";
 import { createRemoteReplyTask, type RemoteReply, type RemoteReplyInput } from "../src/remote.ts";
-import { ciPassedKey, commentTargets, publisherRole } from "../src/roles/publisher.ts";
+import { ciPassedKey, commentTargets, mergeRefusal, publisherRole } from "../src/roles/publisher.ts";
 import { CiFinished } from "../src/signals.ts";
 import type { OpenedSession } from "../src/worker.ts";
 
 const port = (server: Server) => (server.address() as { port: number }).port;
+
+describe("merging a Meta change", () => {
+  it("needs the fixed scorer's decision to adopt exactly that commit", async () => {
+    const objects = new MemoryObjectStore();
+    const sha = "a".repeat(40);
+    const key = "evaluations/scores/meta-1-new/decision.json";
+    expect(await mergeRefusal(objects, key, sha)).toBe("the scorer has not decided");
+    await objects.put(key, JSON.stringify({ sha, allow: false, reasons: ["x"] }));
+    expect(await mergeRefusal(objects, key, sha)).toBe("the scorer did not adopt the change");
+    await objects.put(key, JSON.stringify({ sha: "b".repeat(40), allow: true, reasons: [] }));
+    expect(await mergeRefusal(objects, key, sha)).toContain("not");
+    await objects.put(key, JSON.stringify({ sha, allow: true, reasons: [] }));
+    expect(await mergeRefusal(objects, key, sha)).toBeUndefined();
+    await objects.put("evaluations/runs/meta-1-new/decision.json", JSON.stringify({ sha, allow: true }));
+    expect(await mergeRefusal(objects, "evaluations/runs/meta-1-new/decision.json", sha)).toContain("is not where");
+  });
+});
 
 describe("publisher", () => {
   it("pushes the bundle, opens a pull request, waits for CI through the inbox, merges, and replies", async () => {

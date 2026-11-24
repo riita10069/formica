@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 import type { Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import { defineTask, Harness, createRegistry, defineExtension } from "@earendil-works/pi-durable";
-import type { CorrelationStore } from "@formica/core";
+import { textOf, type CorrelationStore, type ObjectStore } from "@formica/core";
 import { ciKey, originKey, prKey } from "../inbox.ts";
 import { replyToRemote, type RemoteReply, type RemoteReplyInput } from "../remote.ts";
 import { CiFinished } from "../signals.ts";
@@ -15,6 +15,20 @@ import type { RoleDeps } from "./common.ts";
 
 const run = promisify(execFile);
 const HOUR = 60 * 60 * 1000;
+
+/** 採点する Job の採否の置き場は、点の置き場の decision.json だけ。ほかの場所を指させない。 */
+const DECISION_KEY = /^evaluations\/scores\/[a-z0-9-]{1,40}\/decision\.json$/;
+
+/** Meta の候補を merge してよいか。採点する Job の決定がこの commit を採るとなっていれば undefined を返す。 */
+export async function mergeRefusal(objects: ObjectStore, decisionKey: string, sha: string): Promise<string | undefined> {
+  if (!DECISION_KEY.test(decisionKey)) return `${decisionKey} is not where the scorer writes its decisions`;
+  const text = textOf(await objects.get(decisionKey));
+  if (text === undefined) return "the scorer has not decided";
+  const decision = JSON.parse(text) as { sha?: string; allow?: boolean };
+  if (decision.sha !== sha) return `the scorer decided about ${String(decision.sha)}, not ${sha}`;
+  if (decision.allow !== true) return "the scorer did not adopt the change";
+  return undefined;
+}
 
 /** CI が通った commit の記録の鍵。publisher だけが書き、merge の前に確かめる。 */
 export const ciPassedKey = (repo: string, sha: string): string => `ci-passed:${repo}@${sha}`;
@@ -41,7 +55,8 @@ export type PublishRequest =
       /** false なら CI を待つが merge しない。Harness Improvement Loop は再生で採否を決めてから merge する。 */
       readonly merge?: boolean;
     }
-  | { readonly op: "merge"; readonly repo: string; readonly pr: number; readonly sha: string }
+  /** Meta の候補の merge。decisionKey は、固定層の採点する Job が書いた採否の置き場。 */
+  | { readonly op: "merge"; readonly repo: string; readonly pr: number; readonly sha: string; readonly decisionKey: string }
   | { readonly op: "comment"; readonly repo: string; readonly issue: number; readonly body: string }
   | { readonly op: "issue"; readonly repo: string; readonly title: string; readonly body: string };
 
@@ -117,6 +132,9 @@ export function publisherRole(deps: RoleDeps): RoleRuntime {
               allow(policy.authorizeOutput({ role: "publisher", action: "github_merge_pr", repo: request.repo }), "the merge");
               // CI が通った commit でなければ merge しない。依頼した側の判断には頼らない。
               if ((await events.find(ciPassedKey(request.repo, request.sha))) === undefined) throw new Error(`CI has not passed for ${request.sha}; refusing to merge`);
+              // 採否は Meta ではなく、固定層の採点する Job が決める。その決定がこの commit を採るとなっていなければ merge しない。
+              const refusal = await mergeRefusal(deps.objects, request.decisionKey, request.sha);
+              if (refusal !== undefined) throw new Error(refusal);
               const current = await github.getPullRequest(request.repo, request.pr);
               const mergedSha = current.merged ? "" : (await github.mergePullRequest(request.repo, request.pr, request.sha)).sha;
               next = { phase: "done", reply: { status: "done", result: { pr: request.pr, merged: true, mergedSha } } };
