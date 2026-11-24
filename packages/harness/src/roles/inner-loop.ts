@@ -337,6 +337,9 @@ export function createInnerLoopTask(deps: RoleDeps, owner: SessionServices) {
             }
           }
         }
+        // 終わった task の planner、QA、builder、judge、publisher の session を閉じ、sandbox と作業領域を手放す。
+        // 止める知らせと同じ道を通るので、受けた worker が会話を止め、sandbox を消して lease を返す。
+        await abortOwnedSessions(services(), task.id, "the task finished");
         const pm = await runtime.conversation(task.input.pmConversation as ConversationId, context);
         await runtime.commit(async (tx) => {
           // task の完了で PM を起こす。同じ requestId なので、やり直しても一度しか入らない。
