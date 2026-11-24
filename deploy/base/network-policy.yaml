@@ -8,16 +8,15 @@ spec:
   podSelector: {}
   policyTypes: [Ingress]
 ---
-# harness は Aurora、AWS の API、mock、MCP の proxy にだけ出る。DNS も許す。
+# formica の namespace の Pod は、Aurora、AWS の API、mock、MCP の proxy にだけ出る。DNS も許す。harness、publisher、connector、
+# operator のどれも、インターネットには出られない。GitHub のトークンを持つ publisher も、トークンを外へ持ち出せない。
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: harness-egress
+  name: default-egress
   namespace: formica
 spec:
-  podSelector:
-    matchLabels:
-      app.kubernetes.io/component: harness
+  podSelector: {}
   policyTypes: [Egress]
   egress:
     - to:
@@ -38,7 +37,15 @@ spec:
               app.kubernetes.io/name: formica-mcp-proxy
       ports:
         - { protocol: TCP, port: 8080 }
-    # Aurora と、VPC endpoint 越しの Bedrock、S3、EventBridge、SQS、Secrets Manager、EKS の API。
-    - ports:
+    # Aurora と、VPC endpoint 越しの Bedrock、S3、EventBridge、SQS、Secrets Manager、EKS の API。どれも VPC の中にあり、
+    # インターネットには出ない。NAT gateway を使うのは package registry の proxy だけ。
+    - to:
+        - ipBlock: { cidr: "${VPC_CIDR}" }
+      ports:
         - { protocol: TCP, port: 5432 }
         - { protocol: TCP, port: 443 }
+    # EKS Pod Identity の agent。node の上で認証情報を渡す。
+    - to:
+        - ipBlock: { cidr: 169.254.170.23/32 }
+      ports:
+        - { protocol: TCP, port: 80 }

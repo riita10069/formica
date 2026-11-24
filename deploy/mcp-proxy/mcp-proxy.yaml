@@ -118,3 +118,19 @@ spec:
               app.kubernetes.io/component: harness
       ports:
         - { protocol: TCP, port: 8080 }
+---
+# MCP の proxy だけは、認証情報が要る本物の MCP サーバーに HTTPS で出る。トークンを持つのは proxy だけで、harness と sandbox は
+# この口を通してしか MCP サーバーに届かない。
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: formica-mcp-proxy-egress
+  namespace: formica
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: formica-mcp-proxy
+  policyTypes: [Egress]
+  egress:
+    - ports:
+        - { protocol: TCP, port: 443 }

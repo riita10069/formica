@@ -73,6 +73,14 @@ describe("the deploy manifests", () => {
     expect(config.FORMICA_SANDBOX_NAMESPACE).toBe("formica-evaluation-sandbox");
   });
 
+  it("keep every pod in the formica namespace off the internet, except the MCP proxy that holds the upstream tokens", () => {
+    const policy = find("NetworkPolicy", "default-egress", "formica") as { spec: { podSelector: unknown; egress: { to?: { ipBlock?: { cidr: string } }[] }[] } };
+    expect(policy.spec.podSelector).toEqual({});
+    for (const rule of policy.spec.egress) expect(rule.to, JSON.stringify(rule)).toBeDefined();
+    const open = all.filter((d) => d.kind === "NetworkPolicy" && d.metadata?.namespace === "formica" && JSON.stringify((d.spec as { egress?: { to?: unknown }[] }).egress ?? []).includes('"ports"') && ((d.spec as { egress?: { to?: unknown }[] }).egress ?? []).some((r) => r.to === undefined));
+    expect(open.map((d) => d.metadata?.name)).toEqual(["formica-mcp-proxy-egress"]);
+  });
+
   it("let the evaluation namespace reach only DNS, the VPC's Aurora and AWS endpoints, and Pod Identity", () => {
     const policy = find("NetworkPolicy", "evaluation-isolation", "formica-evaluation") as { spec: { policyTypes: string[]; ingress: unknown[]; egress: { to: { ipBlock?: { cidr: string } }[] }[] } };
     expect(policy.spec.policyTypes).toEqual(["Ingress", "Egress"]);
