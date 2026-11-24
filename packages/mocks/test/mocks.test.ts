@@ -127,6 +127,44 @@ describe("mock-slack", () => {
   });
 });
 
+describe("Socket Mode client", () => {
+  it("acks only what it took in, and reconnects after Slack drops the connection", async () => {
+    const slack = new MockSlack({ botToken: "xoxb", appToken: "xapp", adminToken: "admin", botUserId: "UBOT" });
+    const server = await slack.listen(0);
+    const client = new SlackClient({ baseUrl: `http://127.0.0.1:${port(server)}/api`, token: () => Promise.resolve("xoxb") });
+    const errors: unknown[] = [];
+    const socket = new SlackSocketMode(client, () => Promise.resolve("xapp"), { onError: (e) => errors.push(e), retryMs: 20 });
+    const received: string[] = [];
+    let failing = true;
+    const wait = async (done: () => boolean) => {
+      for (let i = 0; i < 200 && !done(); i++) await new Promise((r) => setTimeout(r, 10));
+    };
+    try {
+      await socket.start((event) => {
+        if (failing) return Promise.reject(new Error("the bus is down"));
+        received.push(event.type);
+        return Promise.resolve();
+      });
+      await wait(() => slack.connected === 1);
+      slack.inject({ user: "U0ALICE", text: "lost?", channel: "C0DEV" });
+      await wait(() => errors.length > 0);
+      // 取り込めなかった envelope は ack せず、Slack に送り直させる。
+      expect(slack.acked).toEqual([]);
+      failing = false;
+      slack.disconnect();
+      await wait(() => slack.connected === 0);
+      await wait(() => slack.connected === 1);
+      slack.inject({ user: "U0ALICE", text: "again", channel: "C0DEV" });
+      await wait(() => received.length > 0);
+      expect(received).toEqual(["slack.message"]);
+      expect(slack.acked).toHaveLength(1);
+    } finally {
+      socket.stop();
+      await slack.close();
+    }
+  });
+});
+
 describe("mock-sentry and mock-outlook", () => {
   it("send signed Sentry webhooks and answer Graph delta queries", async () => {
     const sentry = new MockSentry({ webhookUrl: `${webhookUrl}/webhooks/sentry`, clientSecret: "sentry-secret", adminToken: "admin" });

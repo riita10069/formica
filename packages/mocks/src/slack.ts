@@ -107,6 +107,11 @@ export class MockSlack {
     return this.#server;
   }
 
+  /** Slack が接続を切り替えるときのように、つながっている WebSocket をすべて切る。 */
+  disconnect(): void {
+    for (const socket of this.#sockets) socket.terminate();
+  }
+
   async close(): Promise<void> {
     for (const socket of this.#sockets) socket.close();
     await new Promise<void>((resolve) => (this.#server === undefined ? resolve() : this.#server.close(() => resolve())));

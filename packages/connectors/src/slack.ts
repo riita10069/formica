@@ -38,39 +38,62 @@ interface SocketEnvelope {
 
 /**
  * Slack の Socket Mode。formica から外へ WebSocket をつなぐので、イベントを受けるのに公開の口が要らない。
- * 受けた envelope はすぐに ack し、Slack が同じものを送り直さないようにする。
+ * イベントの envelope は取り込み終えてから ack する。取り込みに失敗したら ack せず、Slack が送り直すのを待つ。
+ * 接続が切れたら、つながるまで間を空けながらつなぎ直す。
  */
 export class SlackSocketMode {
   readonly #client: SlackClient;
   readonly #appToken: () => Promise<string>;
   #socket: WebSocket | undefined;
   #stopped = false;
+  readonly #onError: (error: unknown) => void;
+  readonly #retryMs: number;
 
-  constructor(client: SlackClient, appToken: () => Promise<string>) {
+  constructor(client: SlackClient, appToken: () => Promise<string>, options: { readonly onError?: (error: unknown) => void; readonly retryMs?: number } = {}) {
     this.#client = client;
     this.#appToken = appToken;
+    this.#onError = options.onError ?? (() => undefined);
+    this.#retryMs = options.retryMs ?? 1_000;
   }
 
   async start(onEvent: (event: FormicaEvent, raw: Record<string, unknown>) => Promise<void>): Promise<void> {
     const opened = await this.#client.call<{ ok: boolean; url: string }>("apps.connections.open", {}, await this.#appToken());
     const socket = new WebSocket(opened.url);
     this.#socket = socket;
+    const ack = (id: string | undefined) => {
+      if (id !== undefined && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ envelope_id: id }));
+    };
     socket.on("message", (data: WebSocket.RawData) => {
-      const text = Array.isArray(data) ? Buffer.concat(data).toString("utf8") : Buffer.from(data as ArrayBuffer).toString("utf8");
-      const envelope = JSON.parse(text) as SocketEnvelope;
-      if (envelope.envelope_id !== undefined) socket.send(JSON.stringify({ envelope_id: envelope.envelope_id }));
-      if (envelope.type !== "events_api" || envelope.payload?.event === undefined) return;
-      const event = normalizeSlack(envelope.payload.event_id ?? envelope.envelope_id ?? "", envelope.payload.event, new Date().toISOString());
-      if (event !== undefined) void onEvent(event, envelope.payload.event);
+      void (async () => {
+        const text = Array.isArray(data) ? Buffer.concat(data).toString("utf8") : Buffer.from(data as ArrayBuffer).toString("utf8");
+        const envelope = JSON.parse(text) as SocketEnvelope;
+        if (envelope.type !== "events_api" || envelope.payload?.event === undefined) return ack(envelope.envelope_id);
+        const event = normalizeSlack(envelope.payload.event_id ?? envelope.envelope_id ?? "", envelope.payload.event, new Date().toISOString());
+        if (event !== undefined) await onEvent(event, envelope.payload.event);
+        ack(envelope.envelope_id);
+      })().catch(this.#onError);
     });
+    // 開いたあとの誤りも受ける。受け手が無いと process ごと落ちる。誤りのあとは close が来て、つなぎ直す。
+    socket.on("error", this.#onError);
     socket.on("close", () => {
       // Slack は接続を定期的に切り替えるので、止めていなければつなぎ直す。
-      if (!this.#stopped) setTimeout(() => void this.start(onEvent).catch(() => undefined), 1_000);
+      if (!this.#stopped) this.#reconnect(onEvent, this.#retryMs);
     });
     await new Promise<void>((resolve, reject) => {
       socket.once("open", () => resolve());
       socket.once("error", reject);
     });
+  }
+
+  /** つながるまで、間を倍にしながら試し続ける。一度失敗しただけで、Slack のイベントを受けなくならないようにする。 */
+  #reconnect(onEvent: (event: FormicaEvent, raw: Record<string, unknown>) => Promise<void>, delayMs: number): void {
+    setTimeout(() => {
+      if (this.#stopped) return;
+      this.start(onEvent).catch((error: unknown) => {
+        this.#onError(error);
+        this.#reconnect(onEvent, Math.min(delayMs * 2, 60_000));
+      });
+    }, delayMs);
   }
 
   stop(): void {

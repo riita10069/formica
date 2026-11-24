@@ -186,7 +186,9 @@ async function main(): Promise<void> {
     const server = await startWebhookServer({ connector, secrets }, { port: config.port, host: config.bindHost });
     if (config.slackUrl !== undefined) {
       const slack = new SlackClient({ baseUrl: config.slackUrl, token: () => secrets.get("slack-bot-token") });
-      await new SlackSocketMode(slack, () => secrets.get("slack-app-token")).start((event, raw) => connector.ingest(event, slackBody(raw)).then(() => undefined));
+      await new SlackSocketMode(slack, () => secrets.get("slack-app-token"), { onError: (error) => log("slack socket failed", { error: String(error) }) }).start((event, raw) =>
+        connector.ingest(event, slackBody(raw)).then(() => undefined),
+      );
     }
     const alarms = process.env.FORMICA_ALARM_QUEUE_URL;
     if (alarms !== undefined && alarms !== "") {
