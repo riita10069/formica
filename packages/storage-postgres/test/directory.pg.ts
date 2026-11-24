@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
-import { createPool, LeaseManager, migrate, PostgresSessionDirectory } from "../src/index.ts";
+import { createPool, LeaseManager, MAX_MAILBOX_ATTEMPTS, migrate, PostgresSessionDirectory } from "../src/index.ts";
 
 const pool = createPool({ connectionString: inject("pgUrl") });
 const schema = "formica_directory_test";
@@ -24,6 +24,19 @@ describe("PostgresSessionDirectory", () => {
     await directory.create({ sessionId, role: "builder", owner });
     await directory.create({ sessionId, role: "builder", owner });
     expect(await directory.ownedBy(owner)).toEqual([{ sessionId, role: "builder", owner, status: "open" }]);
+  });
+
+  it("moves a message that keeps failing to the dead letters so it stops blocking the ones behind it", async () => {
+    const sessionId = randomUUID();
+    await directory.create({ sessionId, role: "planner" });
+    await directory.send("poison", sessionId, { kind: "signal", taskId: 1, signal: "nope", key: "k", value: null });
+    await directory.send("next", sessionId, { kind: "submit", requestId: "r", content: "c" });
+    for (let i = 1; i < MAX_MAILBOX_ATTEMPTS; i++) expect(await directory.fail("poison", "Unknown signal nope")).toBe(false);
+    expect((await directory.pending(sessionId, 10)).map((p) => p.id)).toEqual(["poison", "next"]);
+    expect(await directory.fail("poison", "Unknown signal nope")).toBe(true);
+    expect((await directory.pending(sessionId, 10)).map((p) => p.id)).toEqual(["next"]);
+    const dead = await pool.query<{ last_error: string }>(`SELECT last_error FROM ${schema}.mailbox WHERE id = 'poison' AND dead_at IS NOT NULL`);
+    expect(dead.rows).toEqual([{ last_error: "Unknown signal nope" }]);
   });
 
   it("delivers a message once even when it is sent twice, until it is acked", async () => {

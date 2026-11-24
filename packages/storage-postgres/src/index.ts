@@ -1,6 +1,6 @@
 export { LeaseLost, LeaseManager, type Lease, type LeaseOptions } from "./lease.ts";
 export { migrate, MIGRATIONS } from "./migrations.ts";
-export { MAILBOX_CHANNEL, PostgresSessionDirectory } from "./directory.ts";
+export { MAILBOX_CHANNEL, MAX_MAILBOX_ATTEMPTS, PostgresSessionDirectory } from "./directory.ts";
 export { PostgresMemoryStore } from "./memories.ts";
 export { PostgresEventStore } from "./stores.ts";
 export { PostgresConfigRegistry } from "./configs.ts";

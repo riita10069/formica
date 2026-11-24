@@ -175,6 +175,15 @@ export const MIGRATIONS: readonly { readonly version: number; readonly statement
       `CREATE UNIQUE INDEX config_versions_one_active ON config_versions (role) WHERE active`,
     ],
   },
+  {
+    // 何度試しても処理できない mailbox の指示を、後ろの指示を塞がないよう dead letter に移すための列。
+    version: 6,
+    statements: [
+      `ALTER TABLE mailbox ADD COLUMN attempts integer NOT NULL DEFAULT 0`,
+      `ALTER TABLE mailbox ADD COLUMN dead_at timestamptz`,
+      `ALTER TABLE mailbox ADD COLUMN last_error text`,
+    ],
+  },
 ];
 
 /** 何台の Pod が同時に起動しても migration が一度だけ流れるよう、transaction の advisory lock で順に並べる。 */

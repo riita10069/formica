@@ -23,6 +23,9 @@ const toInfo = (row: SessionRow): SessionInfo => ({
  * session の一覧と mailbox を PostgreSQL に置く。session の storage と同じ database にあるので、
  * session を作ってから最初の指示を送るまでの間に Pod が落ちても、作り直しと再送はどちらも冪等で済む。
  */
+/** mailbox の指示を試す回数の上限。超えた指示は dead letter に移す。 */
+export const MAX_MAILBOX_ATTEMPTS = 5;
+
 export class PostgresSessionDirectory implements SessionDirectory {
   readonly #pool: Pool;
   readonly #sessions: string;
@@ -105,6 +108,17 @@ export class PostgresSessionDirectory implements SessionDirectory {
       sessionId: row.session_id,
       message: JSON.parse(row.message) as MailboxMessage,
     }));
+  }
+
+  async fail(id: string, error: string): Promise<boolean> {
+    const result = await this.#pool.query<{ dead: boolean }>(
+      `UPDATE ${this.#mailbox} SET attempts = attempts + 1, last_error = $2,
+         dead_at = CASE WHEN attempts + 1 >= $3 THEN now() ELSE NULL END,
+         acked_at = CASE WHEN attempts + 1 >= $3 THEN now() ELSE acked_at END
+       WHERE id = $1 AND acked_at IS NULL RETURNING dead_at IS NOT NULL AS dead`,
+      [id, error.slice(0, 2000), MAX_MAILBOX_ATTEMPTS],
+    );
+    return result.rows[0]?.dead === true;
   }
 
   async ack(id: string): Promise<void> {

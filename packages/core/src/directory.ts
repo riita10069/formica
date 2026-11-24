@@ -73,4 +73,9 @@ export interface SessionDirectory {
   send(id: string, sessionId: string, message: MailboxMessage): Promise<void>;
   pending(sessionId: string, limit: number): Promise<readonly PendingMessage[]>;
   ack(id: string): Promise<void>;
+  /**
+   * 処理できなかった指示を数える。決まった回数を超えたら dead letter に移して待ちから外し、true を返す。
+   * 後ろに並んだ指示を一つの壊れた指示が塞がないようにする。
+   */
+  fail(id: string, error: string): Promise<boolean>;
 }
