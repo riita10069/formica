@@ -10,6 +10,7 @@ import {
   type FixedLayerRules,
   type FormicaEvent,
   type ObjectStore,
+  type Role,
 } from "@formica/core";
 import { MockGitHub, MockSlack } from "@formica/mocks";
 import type { TrustPolicy } from "@formica/policy";
@@ -37,8 +38,20 @@ export interface MockFactoryOptions {
   /** 本番のイベントの本文の置き場。再生のときに、本文の参照を読めるようにする。 */
   readonly eventBodies?: ObjectStore;
   readonly sandboxes?: SandboxProvider;
+  /**
+   * この process で動かす役割。評価の Job では judge と QA を外し、固定層のイメージで動く採点の Job が同じ schema の上で受け持つ。
+   * 省くと全部の役割を動かす。
+   */
+  readonly roles?: readonly Role[];
+  /** 作業ツリーの bundle や spec の置き場。採点の Job と分け合うときに渡す。省くとこの process のメモリに置く。 */
+  readonly objects?: ObjectStore;
+  /** holdout。judge と QA をこの process で動かすときだけ使う。 */
+  readonly holdout?: ObjectStore;
   readonly log?: (message: string, fields?: Record<string, unknown>) => void;
 }
+
+/** formica 全体を動かすときの役割。 */
+export const FACTORY_ROLES: readonly Role[] = ["triage", "pm", "qa", "planner", "builder", "judge", "publisher"];
 
 export interface TaskOutcome {
   readonly key: string;
@@ -73,8 +86,8 @@ export class MockFactory {
 
   static async start(options: MockFactoryOptions): Promise<MockFactory> {
     const bus = new MemoryBus();
-    const objects = new MemoryObjectStore();
-    const holdout = new MemoryObjectStore();
+    const objects = options.objects ?? new MemoryObjectStore();
+    const holdout = options.holdout ?? new MemoryObjectStore();
     const connector = new Connector({ bus, objects, rules: { selfGitHub: ["formica[bot]"], selfSlack: ["UFORMICA"], dropTypes: [] } });
     // mock の秘密は、この process の中だけで使う使い捨ての値にする。
     const secret = crypto.randomUUID();
@@ -90,7 +103,7 @@ export class MockFactory {
       pool: options.pool,
       schema: options.schema,
       holder: "mock-factory",
-      roles: ["triage", "pm", "qa", "planner", "builder", "judge", "publisher"],
+      roles: options.roles ?? FACTORY_ROLES,
       models: options.models,
       model: options.model,
       rules: options.rules,
