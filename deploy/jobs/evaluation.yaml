@@ -57,8 +57,9 @@ spec:
   secretStoreRef: { kind: ClusterSecretStore, name: formica }
   target: { name: formica-database }
   data:
+    # 評価の Job は formica_evaluation の利用者でつなぐ。本番の schema には触れない。
     - secretKey: database-url
-      remoteRef: { key: formica/database, property: url }
+      remoteRef: { key: formica/database-evaluation, property: url }
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
