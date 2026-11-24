@@ -162,7 +162,9 @@ export function normalizeGitHub(name: string, delivery: string, payload: Record<
       const title = (pr as { title?: string }).title ?? "";
       const body = (pr as { body?: string | null }).body ?? "";
       // revert の PR は、元の PR を指す反応として扱う。GitHub の Revert ボタンは本文に "Reverts owner/repo#N" と書く。
-      const reverted = /^Revert "/.test(title) ? /Reverts [\w.-]+\/[\w.-]+#(\d+)/.exec(body)?.[1] : undefined;
+      // 本文の Reverts owner/repo#N は、このリポジトリの PR を指すときだけ revert として扱う。
+      const match = /^Revert "/.test(title) ? /Reverts ([\w.-]+\/[\w.-]+)#(\d+)/.exec(body) : null;
+      const reverted = match !== null && match[1] === repo ? match[2] : undefined;
       if (action === "closed" && pr.merged === true && reverted !== undefined) {
         return {
           ...base,

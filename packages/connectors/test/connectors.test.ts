@@ -64,6 +64,14 @@ describe("normalizers", () => {
       now,
     );
     expect(event).toMatchObject({ type: "github.pull_request.reverted", refs: { pullRequest: 8 } });
+    // ほかのリポジトリの PR を指す revert は、このリポジトリの PR の revert にしない。
+    const other = normalizeGitHub(
+      "pull_request",
+      "d2b",
+      { action: "closed", sender: { login: "alice" }, pull_request: { number: 10, merged: true, title: 'Revert "x"', body: "Reverts other/repo#8" }, repository: { full_name: "acme/shop" } },
+      now,
+    );
+    expect(other?.type).not.toBe("github.pull_request.reverted");
   });
 
   it("reports CI results as system events tied to the pull request", () => {
