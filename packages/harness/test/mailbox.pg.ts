@@ -1,0 +1,50 @@
+import { randomUUID } from "node:crypto";
+import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
+import { createModels } from "@earendil-works/pi-ai/models";
+import { createRegistry, Harness, MemoryStorage } from "@earendil-works/pi-durable";
+import { createPool, migrate, PostgresSessionDirectory } from "@formica/storage-postgres";
+import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
+import { createRemoteReplyTask, deliverMailbox, MailboxDoc } from "../src/index.ts";
+
+const pool = createPool({ connectionString: inject("pgUrl") });
+const schema = "formica_mailbox_test";
+beforeAll(async () => {
+  const client = await pool.connect();
+  try {
+    await migrate(client, schema);
+  } finally {
+    client.release();
+  }
+});
+afterAll(() => pool.end());
+
+describe("deliverMailbox", () => {
+  it("puts a request into the conversation once even when the pod died between the commit and the ack", async () => {
+    const directory = new PostgresSessionDirectory(pool, schema);
+    const sessionId = `pm-${randomUUID()}`;
+    await directory.create({ sessionId, role: "pm" });
+    await directory.send(`candidate-${sessionId}`, sessionId, { kind: "submit", requestId: "candidate:acme/shop#1", content: "a candidate", entry: { kind: "formica.candidate", data: { key: "acme/shop#1" } } });
+
+    const harness = await Harness.open(new MemoryStorage(), { models: createModels(), registry: createRegistry() }, context);
+    const root = await harness.root(context);
+    const services = { sessionId, directory };
+    const seen: string[] = [];
+    const handlers = {
+      conversationFor: () => Promise.resolve(root.id as number),
+      abort: () => Promise.resolve(),
+      report: () => undefined,
+      onEntry: (_tx: unknown, _id: number, entry: { kind: string }) => (seen.push(entry.kind), Promise.resolve()),
+    };
+    // 一回目は commit のあと、ack の前に Pod が落ちたことにする。ack が届かないので、指示は待ちに残る。
+    const crashing = { ...services, directory: Object.assign(Object.create(directory) as PostgresSessionDirectory, { ack: () => Promise.reject(new Error("the pod died")) }) };
+    await deliverMailbox(harness, crashing, createRemoteReplyTask(services), handlers, context).catch(() => undefined);
+    expect((await directory.pending(sessionId, 10)).map((p) => p.id)).toEqual([`candidate-${sessionId}`]);
+
+    // 別の Pod が同じ指示をもう一度受け取っても、処理済みの印があるので会話には入らず、ack だけする。
+    await deliverMailbox(harness, services, createRemoteReplyTask(services), handlers, context);
+    expect(seen).toEqual(["formica.candidate"]);
+    expect(Object.keys((await harness.snapshot(MailboxDoc, context))?.processed ?? {})).toEqual([`candidate-${sessionId}`]);
+    expect(await directory.pending(sessionId, 10)).toEqual([]);
+    await harness.close(context);
+  });
+});
