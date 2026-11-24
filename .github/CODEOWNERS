@@ -1,48 +1,10 @@
-# 固定層と、権限と、評価の境界を決めるところは人間だけが書き換える。ここに触る PR だけが Code Owner のレビューを待ち、
-# それ以外の PR は Meta の改善役が自動で merge できる。fixed-layer/examples/adoption/meta.rego の protected と同じ範囲にする。
+# formica のリポジトリは、自動で merge してよいとした path のほかを、すべて人間の Code Owner が書き換える。
+# 下に owner の無い path が、Meta の改善役が自動で merge できる範囲。fixed-layer/examples/adoption/meta.rego の automatic と同じにする。
 # formica の GitHub App は owner に入れない。
-/fixed-layer/ @riita10069
-/terraform/ @riita10069
-/deploy/ @riita10069
-/operator/ @riita10069
-/images/ @riita10069
-/.github/ @riita10069
-/packages/policy/ @riita10069
-/tools/manifests/ @riita10069
-/packages/harness/src/loops/ @riita10069
-/packages/harness/src/roles/judge.ts @riita10069
-/packages/harness/src/roles/qa.ts @riita10069
-/packages/harness/src/roles/publisher.ts @riita10069
-/packages/harness/src/roles/outer.ts @riita10069
-/packages/harness/src/roles/meta.ts @riita10069
-/packages/harness/src/roles/common.ts @riita10069
-/packages/harness/src/extensions/guard.ts @riita10069
-/packages/harness/src/holdout.ts @riita10069
-/packages/harness/src/mcp-proxy.ts @riita10069
-/packages/harness/src/main.ts @riita10069
-/packages/harness/src/runtime.ts @riita10069
-/packages/harness/src/inbox.ts @riita10069
-/packages/harness/src/roles/triage.ts @riita10069
-/packages/adapters/ @riita10069
-/packages/connectors/ @riita10069
-/packages/harness/src/roles/backlog.ts @riita10069
-/packages/harness/src/catalog.ts @riita10069
-/packages/storage-postgres/ @riita10069
-/packages/core/src/ @riita10069
-/packages/harness/src/worker.ts @riita10069
-/packages/harness/src/remote.ts @riita10069
-/packages/harness/src/mailbox.ts @riita10069
-/packages/harness/src/docs.ts @riita10069
-/packages/harness/src/signals.ts @riita10069
-/packages/harness/src/roles/inner-loop.ts @riita10069
-/packages/harness/src/roles/pm.ts @riita10069
-/packages/harness/src/extensions/ralph.ts @riita10069
-/packages/harness/src/usage.ts @riita10069
-/packages/harness/src/config.ts @riita10069
-/packages/harness/src/sandbox-env.ts @riita10069
-/packages/harness/src/extensions/coding.ts @riita10069
-/packages/sandbox/ @riita10069
-/packages/harness/src/roles/prompts.ts @riita10069
-/packages/harness/src/extensions/context.ts @riita10069
-/packages/harness/src/roles/schedule.ts @riita10069
-/packages/harness/src/roles/planner.ts @riita10069
+* @riita10069
+/packages/harness/src/roles/builder.ts
+/packages/harness/src/extensions/review.ts
+/packages/harness/src/extensions/memory.ts
+/packages/harness/src/extensions/subagent.ts
+/packages/harness/src/extensions/lsp.ts
+/packages/harness/src/extensions/lsp-client.ts

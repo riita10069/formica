@@ -38,3 +38,13 @@ test_leaves_permissions_and_evaluation_boundaries_to_humans if {
 test_rejects_different_ranges if {
 	not meta.allow with input as object.union(good, {"new": {"from": "other"}})
 }
+
+test_leaves_new_files_and_unlisted_paths_to_humans if {
+	every path in ["packages/harness/src/phases.ts", "packages/harness/src/checks.ts", "packages/mocks/src/github.ts", "packages/harness/src/extensions/new-tool.ts", "docs/loops.md", "pnpm-lock.yaml"] {
+		not meta.allow with input as object.union(good, {"change": {"paths": [path]}})
+	}
+}
+
+test_merges_changes_to_the_builder_on_its_own if {
+	meta.allow with input as object.union(good, {"change": {"paths": ["packages/harness/src/roles/builder.ts", "packages/harness/src/extensions/review.ts"]}})
+}

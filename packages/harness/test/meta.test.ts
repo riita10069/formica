@@ -140,7 +140,7 @@ async function runWeek(path: string, sneak?: string, move?: string, stopOnPublis
 
 describe("Harness Improvement Loop", () => {
   it("opens a pull request for its own change, replays both versions, and merges when the Rego allows", async () => {
-    const { publisherRequests, doc, order, toPm } = await runWeek("packages/a.ts");
+    const { publisherRequests, doc, order, toPm } = await runWeek("packages/harness/src/roles/builder.ts");
     expect(publisherRequests.map((r) => r.op)).toEqual(["base", "publish", "merge"]);
     // merge したら、閉じた PR の Issue を改善された harness で作り直させる。
     expect(toPm).toHaveLength(1);
