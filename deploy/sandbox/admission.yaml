@@ -1,0 +1,47 @@
+# formica の役割が Sandbox に許されるのは、一時停止と再開のための operatingMode の書き換えだけ。RBAC の patch は Sandbox の
+# どの欄でも書き換えられるので、Pod の雛形、イメージ、volume、ServiceAccount を替えて、sandbox の隔離の外に出られないよう、
+# admission の policy でほかの欄の変更を拒む。agent-sandbox の controller は formica の ServiceAccount ではないので対象にしない。
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: formica-sandbox-updates
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [agents.x-k8s.io]
+        apiVersions: ["*"]
+        operations: [UPDATE]
+        resources: [sandboxes]
+  matchConditions:
+    - name: formica-service-accounts
+      expression: request.userInfo.username.startsWith('system:serviceaccount:formica')
+  validations:
+    - expression: >-
+        (has(object.spec.podTemplate) == has(oldObject.spec.podTemplate)) && (!has(object.spec.podTemplate) || object.spec.podTemplate == oldObject.spec.podTemplate) &&
+        (has(object.spec.volumeClaimTemplates) == has(oldObject.spec.volumeClaimTemplates)) && (!has(object.spec.volumeClaimTemplates) || object.spec.volumeClaimTemplates == oldObject.spec.volumeClaimTemplates) &&
+        (has(object.spec.service) == has(oldObject.spec.service)) && (!has(object.spec.service) || object.spec.service == oldObject.spec.service) &&
+        (has(object.spec.failedPodPolicy) == has(oldObject.spec.failedPodPolicy)) && (!has(object.spec.failedPodPolicy) || object.spec.failedPodPolicy == oldObject.spec.failedPodPolicy) &&
+        (has(object.spec.shutdownPolicy) == has(oldObject.spec.shutdownPolicy)) && (!has(object.spec.shutdownPolicy) || object.spec.shutdownPolicy == oldObject.spec.shutdownPolicy) &&
+        (has(object.spec.shutdownTime) == has(oldObject.spec.shutdownTime)) && (!has(object.spec.shutdownTime) || object.spec.shutdownTime == oldObject.spec.shutdownTime)
+      message: formica may only suspend and resume a sandbox
+    - expression: >-
+        (has(object.metadata.labels) == has(oldObject.metadata.labels)) && (!has(object.metadata.labels) || object.metadata.labels == oldObject.metadata.labels) &&
+        (has(object.metadata.annotations) == has(oldObject.metadata.annotations)) && (!has(object.metadata.annotations) || object.metadata.annotations == oldObject.metadata.annotations) &&
+        (has(object.metadata.ownerReferences) == has(oldObject.metadata.ownerReferences)) && (!has(object.metadata.ownerReferences) || object.metadata.ownerReferences == oldObject.metadata.ownerReferences) &&
+        (has(object.metadata.finalizers) == has(oldObject.metadata.finalizers)) && (!has(object.metadata.finalizers) || object.metadata.finalizers == oldObject.metadata.finalizers)
+      message: formica may not relabel or reown a sandbox
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: formica-sandbox-updates
+spec:
+  policyName: formica-sandbox-updates
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: In
+          values: [formica-sandbox, formica-judge-sandbox, formica-evaluation-sandbox, formica-scorer-sandbox]
