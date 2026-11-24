@@ -221,6 +221,14 @@ export function itemRefs(candidate: CandidateRefs | undefined, repo: string | un
   return repo === undefined ? {} : { repo };
 }
 
+/** spec でリポジトリを決めてよいか。Issue を持つ項目は、その Issue のリポジトリから動かせない。 */
+export function repoChangeRefusal(item: BacklogItem, repo: string): string | undefined {
+  if (item.issue !== undefined && item.repo !== undefined && item.repo !== repo) {
+    return `${item.key} comes from issue ${item.repo}#${item.issue}; its spec must target ${item.repo}.`;
+  }
+  return undefined;
+}
+
 /** formica が Slack で関わったスレッドと、最後に進捗を書いた時刻。投稿の可否をモデルの申告ではなく記録から決める。 */
 export const SlackDoc = defineDoc<{ threads: string[]; lastProgressAt: number }>({
   kind: "formica.pm-slack",

@@ -5,7 +5,7 @@ import { CANDIDATE_KINDS, isStopped, parseRigManifest, textOf, type RigManifest 
 import { createContextExtension } from "../extensions/context.ts";
 import { sendRemote } from "../remote.ts";
 import type { RoleRuntime } from "../worker.ts";
-import { BacklogDoc, CandidateDoc, itemRefs, rememberCandidate, dispatchRefusal, leaksScenarios, renderSpec, summarizeSignals, applyBacklogEntry, statusChangeRefusal, SlackDoc, slackPostFacts, type BacklogItem } from "./backlog.ts";
+import { BacklogDoc, CandidateDoc, itemRefs, rememberCandidate, repoChangeRefusal, dispatchRefusal, leaksScenarios, renderSpec, summarizeSignals, applyBacklogEntry, statusChangeRefusal, SlackDoc, slackPostFacts, type BacklogItem } from "./backlog.ts";
 import { asSession, openRole, type RoleDeps } from "./common.ts";
 import { createInnerLoopTask } from "./inner-loop.ts";
 import { nextHour, nextWeekday } from "./schedule.ts";
@@ -147,6 +147,10 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
           const items = (await api.snapshot(BacklogDoc, api.conversationId, ctx))?.items ?? [];
           const item = items.find((i) => i.key === args.key);
           if (item === undefined) return { output: text(`No item ${args.key}.`), isError: true };
+          // 候補から来た項目の Issue とスレッドは、その候補のリポジトリのもの。別のリポジトリにすると、publisher が関係のない
+          // リポジトリの同じ番号の Issue を閉じ、そこにコメントする。
+          const refusal = repoChangeRefusal(item, args.repo);
+          if (refusal !== undefined) return { output: text(refusal), isError: true };
           const specKey = `specs/${args.key.replace(/[^\w.-]+/g, "-")}-${item.attempts}.md`;
           await deps.objects.put(specKey, renderSpec(item.title, args));
           const result = await update(api, ctx, (list) => {

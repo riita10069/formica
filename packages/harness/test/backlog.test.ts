@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { dispatchRefusal, leaksScenarios, renderSpec, summarizeSignals, type BacklogItem } from "../src/roles/backlog.ts";
 import { buildCandidate, candidateKey, mentionedByTrusted } from "../src/roles/triage.ts";
-import { itemRefs, rememberCandidate, type CandidateRefs } from "../src/roles/backlog.ts";
+import { itemRefs, rememberCandidate, repoChangeRefusal, type CandidateRefs } from "../src/roles/backlog.ts";
 import { nextHour, nextWeekday } from "../src/roles/schedule.ts";
 
 const item = (key: string, extra: Partial<BacklogItem> = {}): BacklogItem => ({
@@ -168,5 +168,14 @@ describe("item references", () => {
     expect(itemRefs(refs["acme/shop#7"], "acme/other")).toEqual({ repo: "acme/shop", issue: 7, thread: { channel: "C", ts: "1.0" } });
     // 候補の無い vision の項目は、リポジトリだけを持つ。
     expect(itemRefs(refs["search"], "acme/shop")).toEqual({ repo: "acme/shop" });
+  });
+});
+
+describe("repoChangeRefusal", () => {
+  it("keeps an item that came from an issue on the issue's repository", () => {
+    const fromIssue = item("acme/shop#7", { repo: "acme/shop", issue: 7 });
+    expect(repoChangeRefusal(fromIssue, "acme/shop")).toBeUndefined();
+    expect(repoChangeRefusal(fromIssue, "acme/other")).toMatch(/must target acme\/shop/);
+    expect(repoChangeRefusal(item("search"), "acme/other")).toBeUndefined();
   });
 });
