@@ -1,0 +1,10 @@
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+__pycache__/
+.terraform/
+.terraform.lock.hcl.bak
+.direnv/
+/bin/
+/tmp/
