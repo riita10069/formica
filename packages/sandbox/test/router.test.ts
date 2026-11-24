@@ -139,6 +139,30 @@ describe("SandboxRouter", () => {
     for (const { env } of again) expect(getOrThrow(await env.exec(["true"], undefined, context)).exitCode).toBe(0);
   });
 
+  it("claims a sandbox again only after it finished pausing, so it is never paused under a new call", async () => {
+    let now = 0;
+    const inner = new LocalDaemonProvider();
+    const order: string[] = [];
+    const slow: SandboxProvider = {
+      claim: async (key, options) => (order.push("claim"), inner.claim(key, options)),
+      async pause(key) {
+        order.push("pause");
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        await inner.pause(key);
+        order.push("paused");
+      },
+      release: (key) => inner.release(key),
+    };
+    const router = newRouter(slow, () => now);
+    await router.heavy("task-pause");
+    now = 5000;
+    const sweeping = router.sweep();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const again = router.heavy("task-pause");
+    await Promise.all([sweeping, again]);
+    expect(order).toEqual(["claim", "pause", "paused", "claim"]);
+  });
+
   it("stops minding a sandbox once its session is handed over, so the old pod never pauses it under the new one", async () => {
     let now = 0;
     const provider = new LocalDaemonProvider();

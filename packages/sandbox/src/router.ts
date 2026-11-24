@@ -44,6 +44,7 @@ export interface RouterOptions {
 export class SandboxRouter {
   readonly #options: RouterOptions;
   readonly #light = new Map<string, JustBashEnv>();
+  readonly #pausing = new Map<string, Promise<void>>();
   readonly #heavy = new Map<string, HeavyEntry>();
   readonly #claiming = new Map<string, Promise<HeavyEntry>>();
 
@@ -84,6 +85,8 @@ export class SandboxRouter {
         broken.connection.close();
       }
       claiming = (async () => {
+        // 眠らせている途中の sandbox は、眠り終えてから取る。先に取ると、まだ動いていると見てつないだあとで眠らされる。
+        await this.#pausing.get(key)?.catch(() => undefined);
         if (broken !== undefined) await this.#options.provider.release(key);
         return this.#claim(key, labels, prepare);
       })().finally(() => this.#claiming.delete(key));
@@ -178,13 +181,22 @@ export class SandboxRouter {
   }
 
   /** 使われていない重い sandbox を pause する。worker が定期的に呼ぶ。 */
+  /** sandbox を眠らせる。眠らせている間は、同じ key の取り直しを待たせる。 */
+  async #pause(key: string): Promise<void> {
+    const pausing = this.#options.provider.pause(key).finally(() => {
+      if (this.#pausing.get(key) === pausing) this.#pausing.delete(key);
+    });
+    this.#pausing.set(key, pausing);
+    await pausing;
+  }
+
   async sweep(): Promise<readonly string[]> {
     const paused: string[] = [];
     for (const [key, entry] of this.#heavy) {
       if (entry.inflight > 0 || this.#now() - entry.lastUsed < this.#options.idleMs) continue;
       this.#heavy.delete(key);
       entry.connection.close();
-      await this.#options.provider.pause(key);
+      await this.#pause(key);
       paused.push(key);
     }
     return paused;
@@ -210,7 +222,7 @@ export class SandboxRouter {
     if (entry === undefined) return;
     this.#heavy.delete(key);
     entry.connection.close();
-    if (pause && entry.inflight === 0) await this.#options.provider.pause(key);
+    if (pause && entry.inflight === 0) await this.#pause(key);
   }
 
   /** task が終わったとき、その task の sandbox をすべて消す。軽い sandbox は会話ごとに key の後ろに会話の ID を付けて作るので、それも消す。 */
