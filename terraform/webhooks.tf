@@ -1,0 +1,105 @@
+# 本物の GitHub と Sentry の webhook を受ける公開の口。enable_public_webhooks を true にしたときだけ作り、既定では作らない。
+# Lambda が GitHub の X-Hub-Signature-256 や Sentry の署名を確かめ、通ったものだけを EventBridge に入れる。
+resource "aws_iam_role" "webhook" {
+  count = var.enable_public_webhooks ? 1 : 0
+  name  = "${var.name}-webhook"
+  assume_role_policy = jsonencode({
+    Version   = "2012-10-17"
+    Statement = [{ Effect = "Allow", Principal = { Service = "lambda.amazonaws.com" }, Action = "sts:AssumeRole" }]
+  })
+}
+
+resource "aws_iam_role_policy" "webhook" {
+  count = var.enable_public_webhooks ? 1 : 0
+  role  = aws_iam_role.webhook[0].id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      { Effect = "Allow", Action = "events:PutEvents", Resource = aws_cloudwatch_event_bus.formica.arn },
+      { Effect = "Allow", Action = "s3:PutObject", Resource = "${aws_s3_bucket.this["objects"].arn}/events/*" },
+      { Effect = "Allow", Action = "secretsmanager:GetSecretValue", Resource = "arn:${data.aws_partition.current.partition}:secretsmanager:${var.region}:${data.aws_caller_identity.current.account_id}:secret:${var.name}/webhook/*" },
+      { Effect = "Allow", Action = ["logs:CreateLogStream", "logs:PutLogEvents"], Resource = "${aws_cloudwatch_log_group.webhook[0].arn}:*" },
+      local.kms_use,
+    ]
+  })
+}
+
+resource "aws_cloudwatch_log_group" "webhook" {
+  count             = var.enable_public_webhooks ? 1 : 0
+  name              = "/aws/lambda/${var.name}-webhook"
+  retention_in_days = 30
+  kms_key_id        = aws_kms_key.this.arn
+}
+
+resource "aws_lambda_function" "webhook" {
+  count         = var.enable_public_webhooks ? 1 : 0
+  function_name = "${var.name}-webhook"
+  role          = aws_iam_role.webhook[0].arn
+  filename      = var.webhook_lambda_zip
+  handler       = "lambda.handler"
+  runtime       = "nodejs24.x"
+  timeout       = 10
+  memory_size   = 256
+
+  environment {
+    variables = {
+      FORMICA_EVENT_BUS      = aws_cloudwatch_event_bus.formica.name
+      FORMICA_OBJECTS_BUCKET = aws_s3_bucket.this["objects"].bucket
+      FORMICA_SECRET_PREFIX  = "${var.name}/webhook/"
+    }
+  }
+
+  tracing_config {
+    mode = "Active"
+  }
+
+  lifecycle {
+    precondition {
+      condition     = var.webhook_lambda_zip != ""
+      error_message = "Set webhook_lambda_zip to the built Lambda package when enable_public_webhooks is true."
+    }
+  }
+}
+
+resource "aws_apigatewayv2_api" "webhook" {
+  count         = var.enable_public_webhooks ? 1 : 0
+  name          = "${var.name}-webhook"
+  protocol_type = "HTTP"
+}
+
+resource "aws_apigatewayv2_integration" "webhook" {
+  count                  = var.enable_public_webhooks ? 1 : 0
+  api_id                 = aws_apigatewayv2_api.webhook[0].id
+  integration_type       = "AWS_PROXY"
+  integration_uri        = aws_lambda_function.webhook[0].invoke_arn
+  payload_format_version = "2.0"
+}
+
+# 受けるのは GitHub と Sentry の webhook の二つの path だけ。
+resource "aws_apigatewayv2_route" "webhook" {
+  for_each  = var.enable_public_webhooks ? toset(["POST /webhooks/github", "POST /webhooks/sentry"]) : toset([])
+  api_id    = aws_apigatewayv2_api.webhook[0].id
+  route_key = each.value
+  target    = "integrations/${aws_apigatewayv2_integration.webhook[0].id}"
+}
+
+resource "aws_apigatewayv2_stage" "webhook" {
+  count       = var.enable_public_webhooks ? 1 : 0
+  api_id      = aws_apigatewayv2_api.webhook[0].id
+  name        = "$default"
+  auto_deploy = true
+
+  default_route_settings {
+    throttling_burst_limit = 50
+    throttling_rate_limit  = 20
+  }
+}
+
+resource "aws_lambda_permission" "webhook" {
+  count         = var.enable_public_webhooks ? 1 : 0
+  statement_id  = "AllowApiGateway"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.webhook[0].function_name
+  principal     = "apigateway.amazonaws.com"
+  source_arn    = "${aws_apigatewayv2_api.webhook[0].execution_arn}/*/*"
+}
