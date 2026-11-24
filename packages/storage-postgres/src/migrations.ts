@@ -260,9 +260,13 @@ export async function grantCandidate(client: PoolClient, schema: string, user = 
     // 採点する Job は、この決まりに縛られない。
     const scoring = (column: string) =>
       `EXISTS (SELECT 1 FROM ${name}.sessions s WHERE s.session_id = ${column} AND s.role IN ('judge', 'qa'))`;
+    // 書けるのは、judge でも QA でもないと決まった session の行だけ。まだ無い session の行を書かせると、judge の session が
+    // できる前に、その lease や会話を仕込める。
+    const own = (column: string) =>
+      `EXISTS (SELECT 1 FROM ${name}.sessions s WHERE s.session_id = ${column} AND s.role NOT IN ('judge', 'qa'))`;
     for (const table of SESSION_TABLES) {
       await client.query(`ALTER TABLE ${name}.${table} ENABLE ROW LEVEL SECURITY`);
-      await client.query(`CREATE POLICY candidate_outside_scoring ON ${name}.${table} TO ${who} USING (NOT ${scoring(`${table}.session_id`)}) WITH CHECK (NOT ${scoring(`${table}.session_id`)})`);
+      await client.query(`CREATE POLICY candidate_outside_scoring ON ${name}.${table} TO ${who} USING (NOT ${scoring(`${table}.session_id`)}) WITH CHECK (${own(`${table}.session_id`)})`);
     }
     await client.query(`ALTER TABLE ${name}.mailbox ENABLE ROW LEVEL SECURITY`);
     await client.query(`CREATE POLICY candidate_reads_outside_scoring ON ${name}.mailbox FOR SELECT TO ${who} USING (NOT ${scoring("mailbox.session_id")})`);

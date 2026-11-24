@@ -106,6 +106,9 @@ describe("the Meta candidate's database user", () => {
       await expect(candidate.query(`INSERT INTO ${ours}.leases (session_id, holder, token, expires_at) VALUES ('judge-1', 'x', 1, now())`)).rejects.toThrow(/row-level security/);
       expect((await candidate.query(`UPDATE ${ours}.sessions SET role = 'builder' WHERE session_id = 'judge-1'`)).rowCount).toBe(0);
       await expect(candidate.query(`UPDATE ${ours}.sessions SET role = 'judge' WHERE session_id = 'builder-1'`)).rejects.toThrow(/row-level security/);
+      // judge の session ができる前に、その lease を仕込んでおくこともできない。
+      await expect(candidate.query(`INSERT INTO ${ours}.leases (session_id, holder, token, expires_at) VALUES ('judge-2', 'x', 1, now())`)).rejects.toThrow(/row-level security/);
+      await candidate.query(`INSERT INTO ${ours}.leases (session_id, holder, token, expires_at) VALUES ('builder-1', 'x', 1, now())`);
       await expect(candidate.query(`SELECT * FROM ${others}.mailbox`)).rejects.toThrow(/permission denied/);
       await expect(candidate.query(`CREATE SCHEMA formica_eval_planted`)).rejects.toThrow(/permission denied/);
     } finally {
