@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { exampleRules } from "../../core/test/rules.ts";
 import { applyBacklogEntry, type BacklogItem } from "../src/roles/backlog.ts";
 import { HARNESS_SETTINGS } from "../src/roles/common.ts";
-import { overBudget } from "../src/roles/inner-loop.ts";
+import { afterBuild, MAX_CONSECUTIVE_FAILURES, overBudget } from "../src/roles/inner-loop.ts";
+import { tail } from "../src/checks.ts";
 import { scrub } from "../src/roles/judge.ts";
 
 describe("the Inner Loop's limits", () => {
@@ -60,5 +61,32 @@ describe("the harness settings every role shares", () => {
     expect(HARNESS_SETTINGS.afterFailedRun).toBe("continue");
     expect(HARNESS_SETTINGS.retry.maxRetries).toBeGreaterThan(0);
     expect(HARNESS_SETTINGS.compaction).toEqual({ enabled: true, reserveTokens: 8_192, backgroundTokens: 0 });
+  });
+});
+
+describe("the Ralph loop over the plan", () => {
+  const start = { builds: 0, cost: 0, index: 0, failures: 0 };
+
+  it("moves to the next item when the build passed and remembers the passing tree", () => {
+    const step = afterBuild(start, { status: "done", sha: "abc", bundleKey: "bundles/abc", cost: 0.5 });
+    expect(step).toEqual({ progress: { builds: 1, cost: 0.5, index: 1, failures: 0, last: { sha: "abc", bundleKey: "bundles/abc" } } });
+  });
+
+  it("retries the same item, and gives the plan back to the PM when it keeps failing", () => {
+    let progress = start;
+    for (let i = 1; i < MAX_CONSECUTIVE_FAILURES; i++) {
+      const step = afterBuild(progress, { status: "failed" });
+      expect(step.replan).toBeUndefined();
+      expect(step.progress).toMatchObject({ index: 0, failures: i });
+      progress = step.progress;
+    }
+    expect(afterBuild(progress, { status: "failed" }).replan).toBe("the plan stopped making progress at item 1");
+  });
+
+  it("keeps only the end of long tool output so compiler errors do not fill the context", () => {
+    const noisy = `${"error TS2322\n".repeat(2_000)}the last line`;
+    const cut = tail(noisy, 100);
+    expect(cut.length).toBeLessThanOrEqual(103);
+    expect(cut.endsWith("the last line")).toBe(true);
   });
 });
