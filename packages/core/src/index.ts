@@ -13,5 +13,6 @@ export type { Actor, EventRefs, EventSource, FormicaEvent } from "./events.ts";
 export { isStopped, parseFixedLayerRules, type FixedLayerRules, type Loop } from "./fixed-layer.ts";
 export type { JsonValue } from "./json.ts";
 export { MemoryBus, MemoryObjectStore } from "./memory.ts";
+export type { MemoryStore } from "./memory-store.ts";
 export { textOf, type ObjectStore } from "./objects.ts";
 export { FileSecretSource, type SecretSource } from "./secrets.ts";
