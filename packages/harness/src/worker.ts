@@ -1,0 +1,271 @@
+import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
+import type { Harness, Task, Wake } from "@earendil-works/pi-durable";
+import type { Role } from "@formica/core";
+import {
+  LeaseManager,
+  MAILBOX_CHANNEL,
+  PostgresSessionDirectory,
+  PostgresStorage,
+  type Lease,
+} from "@formica/storage-postgres";
+import type { Pool, PoolClient } from "pg";
+import { deliverMailbox } from "./mailbox.ts";
+import { createRemoteReplyTask, type RemoteReplyInput, type SessionServices } from "./remote.ts";
+
+/** worker が開いた一つの session。役割ごとの部品は role.open が組み立てる。 */
+export interface OpenedSession {
+  readonly harness: Harness;
+  /** mailbox の依頼を入れる会話。 */
+  conversationFor(context: Context): Promise<number>;
+  /** 持ち主の task に止められたとき、会話と sandbox を止める。 */
+  abort(reason: string, context: Context): Promise<void>;
+  /** session を手放す前の後片付け。 */
+  close?(context: Context): Promise<void>;
+}
+
+export interface SessionContext {
+  readonly sessionId: string;
+  readonly storage: PostgresStorage;
+  readonly services: SessionServices;
+  readonly replyTask: Task<RemoteReplyInput, { phase: "submit" } | { phase: "reply" }, null, object>;
+  /** Harness.open の onWake に渡す。眠りの時刻を PostgreSQL に残し、Pod を手放しても起こせるようにする。 */
+  readonly onWake: (wake: Wake) => void;
+}
+
+export interface RoleRuntime {
+  readonly role: Role;
+  open(session: SessionContext, context: Context): Promise<OpenedSession>;
+}
+
+export interface WorkerOptions {
+  readonly pool: Pool;
+  readonly schema: string;
+  readonly role: RoleRuntime;
+  /** Pod の名前。lease の holder になる。 */
+  readonly holder: string;
+  readonly capacity?: number;
+  readonly leaseTtlMs?: number;
+  readonly pollMs?: number;
+  /** 仕事が無くなってから session を手放すまでの猶予。すぐに次の依頼が来るときの開き直しを避ける。 */
+  readonly idleGraceMs?: number;
+  readonly now?: () => number;
+  readonly log?: (message: string, fields?: Record<string, unknown>) => void;
+}
+
+interface OpenEntry {
+  readonly sessionId: string;
+  readonly lease: Lease;
+  readonly opened: OpenedSession;
+  wake: Wake;
+  renewedAt: number;
+  lastActivity: number;
+  failed: boolean;
+}
+
+/**
+ * 役割ごとの worker。状態を持たない Deployment の Pod として動き、lease が空いている session を拾って開き、
+ * mailbox の指示を渡し、眠った session は閉じて Pod を手放す。Pod が落ちれば lease が切れ、別の Pod が resume する。
+ */
+export class Worker {
+  readonly #options: WorkerOptions;
+  readonly #directory: PostgresSessionDirectory;
+  readonly #leases: LeaseManager;
+  readonly #open = new Map<string, OpenEntry>();
+  #listener: PoolClient | undefined;
+  #wakeUp: (() => void) | undefined;
+  #stopped = false;
+
+  constructor(options: WorkerOptions) {
+    this.#options = options;
+    this.#directory = new PostgresSessionDirectory(options.pool, options.schema);
+    this.#leases = new LeaseManager({ pool: options.pool, schema: options.schema, ttlMs: options.leaseTtlMs ?? 30_000 });
+  }
+
+  get directory(): PostgresSessionDirectory {
+    return this.#directory;
+  }
+
+  get openSessions(): readonly string[] {
+    return [...this.#open.keys()];
+  }
+
+  harness(sessionId: string): Harness | undefined {
+    return this.#open.get(sessionId)?.opened.harness;
+  }
+
+  #now(): number {
+    return (this.#options.now ?? Date.now)();
+  }
+
+  #log(message: string, fields?: Record<string, unknown>): void {
+    this.#options.log?.(message, { role: this.#options.role.role, holder: this.#options.holder, ...fields });
+  }
+
+  /** NOTIFY で起こされるか、poll の間隔が過ぎるまで待っては巡回する。 */
+  async run(signal: AbortSignal): Promise<void> {
+    this.#listener = await this.#options.pool.connect();
+    this.#listener.on("notification", (notification) => {
+      if (notification.payload === this.#options.role.role) this.#wakeUp?.();
+    });
+    await this.#listener.query(`LISTEN ${MAILBOX_CHANNEL}`);
+    signal.addEventListener("abort", () => this.#wakeUp?.(), { once: true });
+    try {
+      while (!signal.aborted) {
+        await this.tick(BACKGROUND_CONTEXT);
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, this.#options.pollMs ?? 1_000);
+          this.#wakeUp = () => {
+            clearTimeout(timer);
+            resolve();
+          };
+        });
+      }
+    } finally {
+      await this.stop();
+    }
+  }
+
+  /** 一回の巡回。テストからも呼ぶ。 */
+  async tick(context: Context): Promise<void> {
+    if (this.#stopped) return;
+    await this.#claim(context);
+    for (const entry of [...this.#open.values()]) {
+      try {
+        await this.#serve(entry, context);
+      } catch (error) {
+        this.#log("session failed", { sessionId: entry.sessionId, error: String(error) });
+        await this.#drop(entry, false, context);
+      }
+    }
+  }
+
+  async #claim(context: Context): Promise<void> {
+    const room = (this.#options.capacity ?? 20) - this.#open.size;
+    if (room <= 0) return;
+    const ids = await this.#directory.claimable(this.#options.role.role, room, [...this.#open.keys()]);
+    for (const sessionId of ids) {
+      const lease = await this.#leases.acquire(sessionId, this.#options.holder);
+      if (lease === undefined) continue;
+      try {
+        await this.#openSession(sessionId, lease, context);
+      } catch (error) {
+        this.#log("could not open session", { sessionId, error: String(error) });
+        await this.#leases.release(lease);
+      }
+    }
+  }
+
+  async #openSession(sessionId: string, lease: Lease, context: Context): Promise<void> {
+    const storage = await PostgresStorage.open({
+      pool: this.#options.pool,
+      schema: this.#options.schema,
+      sessionId,
+      lease: { manager: this.#leases, lease },
+    });
+    const services: SessionServices = { sessionId, directory: this.#directory };
+    const entryRef: { current?: OpenEntry } = {};
+    const onWake = (wake: Wake) => {
+      if (entryRef.current !== undefined) entryRef.current.wake = wake;
+      this.#directory.setWake(sessionId, wake).catch((error: unknown) => {
+        this.#log("could not record wake", { sessionId, error: String(error) });
+      });
+    };
+    const opened = await this.#options.role.open(
+      { sessionId, storage, services, replyTask: createRemoteReplyTask(services), onWake },
+      context,
+    );
+    const now = this.#now();
+    const entry: OpenEntry = {
+      sessionId,
+      lease,
+      opened,
+      wake: opened.harness.wake(),
+      renewedAt: now,
+      lastActivity: now,
+      failed: false,
+    };
+    entryRef.current = entry;
+    this.#open.set(sessionId, entry);
+    void opened.harness.closed.then((end) => {
+      if (end.kind === "failed") entry.failed = true;
+    });
+    // 前の Pod が残した仕事と、期限の来た眠りを続ける。
+    await this.#directory.setWake(sessionId, { active: true });
+    opened.harness.resume();
+    this.#log("opened session", { sessionId, token: lease.token });
+  }
+
+  async #serve(entry: OpenEntry, context: Context): Promise<void> {
+    if (entry.failed) throw new Error("harness failed");
+    const now = this.#now();
+    if (now - entry.renewedAt >= this.#leases.ttlMs / 3) {
+      if (!(await this.#leases.renew(entry.lease))) throw new Error("lease lost");
+      entry.renewedAt = now;
+    }
+    const { harness } = entry.opened;
+    const result = await deliverMailbox(
+      harness,
+      { sessionId: entry.sessionId, directory: this.#directory },
+      createRemoteReplyTask({ sessionId: entry.sessionId, directory: this.#directory }),
+      {
+        conversationFor: (ctx) => entry.opened.conversationFor(ctx),
+        abort: async (reason, ctx) => {
+          await entry.opened.abort(reason, ctx);
+          await this.#directory.close(entry.sessionId);
+        },
+        report: (error, message) => this.#log("mailbox delivery failed", { id: message.id, error: String(error) }),
+      },
+      context,
+    );
+    if (result.aborted) {
+      await this.#drop(entry, true, context);
+      return;
+    }
+    if (result.delivered > 0) entry.lastActivity = now;
+    const wake = harness.wake();
+    entry.wake = wake;
+    if (wake.active) {
+      entry.lastActivity = now;
+      return;
+    }
+    if (wake.at !== undefined && wake.at <= now) {
+      // onWake を渡すと Harness は眠りの timer を持たないので、期限が来たら worker が起こす。
+      harness.resume();
+      entry.lastActivity = now;
+      return;
+    }
+    if (now - entry.lastActivity >= (this.#options.idleGraceMs ?? 10_000)) {
+      // 何もすることが無い session は閉じて、Pod の資源を手放す。期限か指示が来れば、どこかの Pod がまた開く。
+      await this.#drop(entry, true, context);
+    }
+  }
+
+  async #drop(entry: OpenEntry, clean: boolean, context: Context): Promise<void> {
+    this.#open.delete(entry.sessionId);
+    // 閉じる前の wake を残す。動いている仕事があれば active のままにして、別の Pod がすぐに拾えるようにする。
+    const wake = entry.failed ? entry.wake : entry.opened.harness.wake();
+    try {
+      await entry.opened.close?.(context);
+      await entry.opened.harness.close(context);
+    } catch (error) {
+      this.#log("close failed", { sessionId: entry.sessionId, error: String(error) });
+    }
+    if (clean) {
+      await this.#directory.setWake(entry.sessionId, wake);
+      await this.#leases.release(entry.lease);
+    }
+    this.#log("released session", { sessionId: entry.sessionId, clean });
+  }
+
+  async stop(): Promise<void> {
+    if (this.#stopped) return;
+    this.#stopped = true;
+    // rolling update で止まるときは、閉じてから lease を手放す。lease の期限を待たずに別の Pod が続きを拾う。
+    for (const entry of [...this.#open.values()]) await this.#drop(entry, true, BACKGROUND_CONTEXT);
+    if (this.#listener !== undefined) {
+      await this.#listener.query(`UNLISTEN ${MAILBOX_CHANNEL}`).catch(() => undefined);
+      this.#listener.release();
+      this.#listener = undefined;
+    }
+  }
+}
