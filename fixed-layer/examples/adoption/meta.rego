@@ -22,8 +22,16 @@ deny contains "the two replays did not cover the same events" if {
 	object.get(input.old, "to", "") != object.get(input.new, "to", "")
 }
 
+# 再生は予算を使い切ったところで止めるので、止めるまでに走っていた分だけ予算を少し越える。止まらずに大きく越えたなら、
+# 同じ予算で比べたことにならないので、新旧のどちらでも採らない。
+overrun := 1.25
+
 deny contains "the new formica spent more than the budget" if {
-	input.new.cost > input.new.budget
+	input.new.cost > input.new.budget * overrun
+}
+
+deny contains "the current formica spent more than the budget, so the two were not compared on the same budget" if {
+	input.old.cost > input.old.budget * overrun
 }
 
 deny contains sprintf("the new formica did not raise satisfaction (%v against %v)", [input.new.satisfaction, input.old.satisfaction]) if {

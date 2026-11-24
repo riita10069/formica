@@ -22,7 +22,15 @@ test_rejects_different_budgets if {
 }
 
 test_rejects_over_budget if {
-	not meta.allow with input as object.union(good, {"new": {"satisfaction": 0.9, "cost": 55, "budget": 50, "events": 120}})
+	not meta.allow with input as object.union(good, {"new": {"satisfaction": 0.9, "cost": 70, "budget": 50, "events": 120}})
+}
+
+test_tolerates_what_was_running_when_the_budget_ran_out if {
+	meta.allow with input as object.union(good, {"new": {"satisfaction": 0.9, "cost": 55, "budget": 50, "events": 120, "from": "f", "to": "t"}})
+}
+
+test_rejects_a_comparison_where_the_current_formica_overspent if {
+	not meta.allow with input as object.union(good, {"old": {"satisfaction": 0.6, "cost": 70, "budget": 50, "events": 120, "from": "f", "to": "t"}})
 }
 
 test_leaves_fixed_layer_schema_changes_to_humans if {

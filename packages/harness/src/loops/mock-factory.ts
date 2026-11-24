@@ -145,11 +145,13 @@ export class MockFactory {
    * backlog の項目がどれも終わるか、回数が尽きるまで回す。expected を省くと、項目が終わったまま quiet 回だけ
    * 何も増えなくなるまで回す。再生では、流したイベントからいくつの項目ができるかを前もって知らないため。
    */
-  async run(rounds: number, expected?: number, quiet = 200): Promise<void> {
+  async run(rounds: number, expected?: number, quiet = 200, budget?: number): Promise<void> {
     let still = 0;
     let seen = -1;
     for (let i = 0; i < rounds; i++) {
       await this.formica.tick(BACKGROUND_CONTEXT);
+      // 予算を使い切ったら、そこで止める。新旧を同じ予算で比べるので、どちらも予算の中で終えたものだけが点になる。
+      if (budget !== undefined && i % 20 === 0 && (await totalCost(this.#options.pool, this.#options.schema)) >= budget) return;
       const items = await this.#backlog();
       const settled = items.every((item) => ["done", "failed", "dropped", "waiting-harness"].includes(item.status));
       if (expected !== undefined) {

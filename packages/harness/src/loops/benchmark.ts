@@ -115,7 +115,7 @@ export async function runReplay(options: RunnerOptions & { readonly events: Asyn
       await factory.inject(event);
       events++;
     }
-    await factory.run(options.rounds ?? 3000);
+    await factory.run(options.rounds ?? 3000, undefined, 200, options.budget);
     const { cost } = await factory.results();
     return { cost, events, budget: options.budget, mains: await mains(factory, cases) };
   } finally {
