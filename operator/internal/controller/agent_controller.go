@@ -264,6 +264,13 @@ func mutateDeployment(deployment *appsv1.Deployment, agent *formicav1alpha1.Agen
 		volumes = append(volumes, corev1.Volume{Name: "secrets", VolumeSource: corev1.VolumeSource{Projected: &corev1.ProjectedVolumeSource{Sources: sources, DefaultMode: ptr.To[int32](0o400)}}})
 		mounts = append(mounts, corev1.VolumeMount{Name: "secrets", MountPath: secretsMountPath, ReadOnly: true})
 	}
+	if slices.ContainsFunc(agent.Spec.MCP, func(server formicav1alpha1.MCPServer) bool { return server.Location == "harness" }) {
+		// harness 側の proxy の後ろの MCP サーバーには、proxy 専用の audience の token で名乗る。upstream のトークンは proxy だけが持つ。
+		volumes = append(volumes, corev1.Volume{Name: "mcp-token", VolumeSource: corev1.VolumeSource{Projected: &corev1.ProjectedVolumeSource{
+			Sources: []corev1.VolumeProjection{{ServiceAccountToken: &corev1.ServiceAccountTokenProjection{Audience: "formica-mcp-proxy", ExpirationSeconds: ptr.To[int64](3600), Path: "mcp-token"}}},
+		}}})
+		mounts = append(mounts, corev1.VolumeMount{Name: "mcp-token", MountPath: "/var/run/secrets/formica", ReadOnly: true})
+	}
 	template := &deployment.Spec.Template
 	template.Labels = labels(agent)
 	template.Spec.ServiceAccountName = serviceAccountName(agent)

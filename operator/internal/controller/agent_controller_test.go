@@ -162,6 +162,30 @@ func TestAgentBecomesAHarnessDeployment(t *testing.T) {
 	})
 }
 
+func TestHarnessMCPServersGetAProxyToken(t *testing.T) {
+	k8s, stop := startEnv(t, false)
+	defer stop()
+	ctx := context.Background()
+	pm := agent("pm-mcp", "pm")
+	pm.Spec.MCP = []formicav1alpha1.MCPServer{{Name: "issues", Location: "harness", URL: "http://formica-mcp-proxy.formica/servers/issues/mcp", Group: "pm"}}
+	if err := k8s.Create(ctx, pm); err != nil {
+		t.Fatal(err)
+	}
+	var deployment appsv1.Deployment
+	eventually(t, "the deployment", func() bool {
+		return k8s.Get(ctx, types.NamespacedName{Namespace: "default", Name: "formica-pm-mcp"}, &deployment) == nil
+	})
+	found := false
+	for _, volume := range deployment.Spec.Template.Spec.Volumes {
+		if volume.Projected != nil && len(volume.Projected.Sources) == 1 && volume.Projected.Sources[0].ServiceAccountToken != nil {
+			found = volume.Projected.Sources[0].ServiceAccountToken.Audience == "formica-mcp-proxy"
+		}
+	}
+	if !found {
+		t.Fatal("the PM needs a token for the MCP proxy's audience")
+	}
+}
+
 func TestRolesWithoutKubernetesGetNoToken(t *testing.T) {
 	k8s, stop := startEnv(t, false)
 	defer stop()
