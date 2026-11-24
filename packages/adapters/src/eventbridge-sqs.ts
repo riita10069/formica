@@ -76,6 +76,7 @@ export class EventBridgeSqsBus implements Bus {
         QueueUrl: queueUrl,
         MaxNumberOfMessages: Math.min(10, Math.max(1, max)),
         WaitTimeSeconds: Math.min(20, Math.floor(waitMs / 1000)),
+        MessageSystemAttributeNames: ["ApproximateReceiveCount"],
       }),
     );
     return (result.Messages ?? []).map((message) => ({
@@ -83,8 +84,12 @@ export class EventBridgeSqsBus implements Bus {
       ack: async () => {
         await sqs.send(new DeleteMessageCommand({ QueueUrl: queueUrl, ReceiptHandle: message.ReceiptHandle }));
       },
+      // すぐ見えるように返すと、データベースが落ちている数十秒の間に受け取りの回数を使い切り、dead letter に移る。受け取った
+      // 回数に合わせて、次に見えるまでの間を倍にしていく。
       retry: async () => {
-        await sqs.send(new ChangeMessageVisibilityCommand({ QueueUrl: queueUrl, ReceiptHandle: message.ReceiptHandle, VisibilityTimeout: 0 }));
+        const received = Number(message.Attributes?.ApproximateReceiveCount ?? "1");
+        const delay = Math.min(900, 30 * 2 ** Math.max(0, received - 1));
+        await sqs.send(new ChangeMessageVisibilityCommand({ QueueUrl: queueUrl, ReceiptHandle: message.ReceiptHandle, VisibilityTimeout: delay }));
       },
     }));
   }

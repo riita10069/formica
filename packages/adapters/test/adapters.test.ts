@@ -31,7 +31,7 @@ function fakeClient(answer: (name: string, input: Record<string, unknown>) => un
 describe("EventBridgeSqsBus", () => {
   it("publishes to the formica bus, reads the inbox queue, and acks or retries each message", async () => {
     const eventBridge = fakeClient(() => ({ FailedEntryCount: 0 }));
-    const queued = [{ Body: JSON.stringify({ detail: event("e1", "2026-11-24T00:00:00Z") }), ReceiptHandle: "r1" }];
+    const queued = [{ Body: JSON.stringify({ detail: event("e1", "2026-11-24T00:00:00Z") }), ReceiptHandle: "r1", Attributes: { ApproximateReceiveCount: "3" } }];
     const sqs = fakeClient((name) => (name === "ReceiveMessageCommand" ? { Messages: queued.splice(0) } : {}));
     const bus = new EventBridgeSqsBus({ eventBridge, sqs, eventBusName: "formica", queueUrl: "https://sqs/inbox" });
     await bus.publish(event("e1", "2026-11-24T00:00:00Z"));
@@ -42,6 +42,8 @@ describe("EventBridgeSqsBus", () => {
     await delivery!.ack();
     expect(sqs.sent.map((s) => s.name)).toEqual(["ReceiveMessageCommand", "ChangeMessageVisibilityCommand", "DeleteMessageCommand"]);
     expect(sqs.sent[0]!.input).toMatchObject({ WaitTimeSeconds: 20, MaxNumberOfMessages: 5 });
+    // 三度目の受け取りで失敗したものは、すぐには返さず二分待たせる。
+    expect(sqs.sent[1]!.input).toMatchObject({ VisibilityTimeout: 120 });
   });
 
   it("joins a replay another process started, without starting one, and can hand one replay to several rules", async () => {
