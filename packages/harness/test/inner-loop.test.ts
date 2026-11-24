@@ -4,7 +4,7 @@ import { applyBacklogEntry, slackPostFacts, statusChangeRefusal, type BacklogIte
 import { HARNESS_SETTINGS } from "../src/roles/common.ts";
 import { afterBuild, MAX_CONSECUTIVE_FAILURES, overBudget } from "../src/roles/inner-loop.ts";
 import { tail } from "../src/checks.ts";
-import { critiqueReason, loadScenarios, rigOf, scrub, stepValues, verdictRefusal } from "../src/roles/judge.ts";
+import { critiqueReason, judgePrefix, loadScenarios, rigOf, scrub, stepValues, verdictRefusal } from "../src/roles/judge.ts";
 import { reserveScenarioNames } from "../src/roles/qa.ts";
 import { MemoryObjectStore } from "@formica/core";
 import { spentToday } from "../src/roles/outer.ts";
@@ -44,6 +44,14 @@ describe("the judge's critique", () => {
     const values = stepValues(scenarios, [{ pattern: "^When I GET (\\S+)$", probe: "http", args: ["$1"] }]);
     expect(values).toContain("/cart/discount");
     expect(scrub("- the http probe observed exit 0, status 404, output: Cannot GET /cart/discount", scenarios, values)).not.toContain("/cart/discount");
+  });
+
+  it("reads only the task and regression scenarios, never the scoring ones a request names", () => {
+    expect(judgePrefix("holdout/tasks/acme/shop/acme/shop#1/")).toBe("holdout/tasks/acme/shop/acme/shop#1/");
+    expect(judgePrefix("holdout/regression/1/")).toBe("holdout/regression/1/");
+    expect(judgePrefix("holdout/scoring/acme/shop/acme/shop#1/")).toBe("holdout/none/");
+    expect(judgePrefix("holdout/tasks/../scoring/x/")).toBe("holdout/none/");
+    expect(judgePrefix(undefined)).toBe("holdout/none/");
   });
 
   it("leaves the product's output out, since the product can encode the scenario's values in it", () => {

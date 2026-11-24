@@ -172,6 +172,14 @@ export async function runDefinedSteps(
 }
 
 /**
+ * judge が依頼に従って読む scenario の置き場。読ませてよいのは task と回帰の置き場だけで、採点用の置き場を名指されても読まない。
+ * 評価される候補は評価の schema の judge に依頼を出せるので、名指すだけで採点用の scenario を読ませられてしまう。
+ */
+export function judgePrefix(asked: unknown): string {
+  return typeof asked === "string" && !asked.includes("..") && /^holdout\/(tasks|regression)\/.+\/$/.test(asked) ? asked : "holdout/none/";
+}
+
+/**
  * 観察した失敗の理由から、製品の出力を外す。出力は builder の作った製品が書くので、probe に渡した scenario の値を
  * base64 や逆順に変えて載せれば、scrub の照らし合わせをすり抜けて holdout の値を builder に運べる。probe の名前と
  * exit と status は rig と製品の振る舞いから決まり、scenario の値を運ばない。
@@ -248,7 +256,7 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
 
       const load = async (api: ToolExecutionApi, ctx: Context) => {
         const request = (await api.snapshot(RequestDoc, api.conversationId, ctx))?.data ?? {};
-        const prefix = typeof request.scenarioPrefix === "string" ? request.scenarioPrefix : "holdout/none/";
+        const prefix = judgePrefix(request.scenarioPrefix);
         const rig: RigManifest = await rigOf(deps.fixed, prefix, request.rig);
         return { prefix, rig, ...(await loadScenarios(holdout, prefix)) };
       };
