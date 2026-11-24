@@ -1,0 +1,305 @@
+// Package controller は Agent を読んで harness の Deployment を作る。
+package controller
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"time"
+
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	policyv1 "k8s.io/api/policy/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/utils/ptr"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/log"
+
+	formicav1alpha1 "github.com/riita10069/formica/operator/api/v1alpha1"
+)
+
+const (
+	configMountPath  = "/etc/formica"
+	secretsMountPath = "/var/run/formica/secrets" //nolint:gosec // 秘密を置くディレクトリの場所で、秘密そのものではない
+
+	roleLabel  = "formica.dev/role"
+	agentLabel = "formica.dev/agent"
+)
+
+// scaledObjectGVK は KEDA の ScaledObject。KEDA が入っているクラスタでだけ使い、仕事の無い役割を 0 まで縮める。
+var scaledObjectGVK = schema.GroupVersionKind{Group: "keda.sh", Version: "v1alpha1", Kind: "ScaledObject"}
+
+// rolesUsingKubernetes は Kubernetes の API を使う役割。重い sandbox を SandboxClaim で取る役割と、Job を作る改善のループ。
+// ほかの役割の Pod には ServiceAccount のトークンをつながない。
+var rolesUsingKubernetes = []string{"builder", "judge", "outer", "meta"}
+
+// AgentReconciler は Agent を読み、役割ごとの harness を動かす。
+type AgentReconciler struct {
+	client.Client
+	Scheme *runtime.Scheme
+}
+
+// +kubebuilder:rbac:groups=formica.dev,resources=agents,verbs=get;list;watch
+// +kubebuilder:rbac:groups=formica.dev,resources=agents/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups="",resources=configmaps;serviceaccounts,verbs=get;list;watch;create;update;patch
+// +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch;create;update;patch
+// +kubebuilder:rbac:groups=policy,resources=poddisruptionbudgets,verbs=get;list;watch;create;update;patch
+// +kubebuilder:rbac:groups=keda.sh,resources=scaledobjects,verbs=get;list;watch;create;update;patch
+
+// Reconcile は Agent ごとに ConfigMap、ServiceAccount、Deployment、PodDisruptionBudget と、あれば ScaledObject をそろえる。
+func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+	logger := log.FromContext(ctx)
+	var agent formicav1alpha1.Agent
+	if err := r.Get(ctx, req.NamespacedName, &agent); err != nil {
+		return ctrl.Result{}, client.IgnoreNotFound(err)
+	}
+
+	config, err := agentConfig(&agent)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	configMap := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "formica-agent-" + agent.Name, Namespace: agent.Namespace}}
+	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, configMap, func() error {
+		configMap.Labels = labels(&agent)
+		configMap.Data = map[string]string{"agent.json": config}
+		return controllerutil.SetControllerReference(&agent, configMap, r.Scheme)
+	}); err != nil {
+		return ctrl.Result{}, fmt.Errorf("config map: %w", err)
+	}
+
+	serviceAccount := &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: serviceAccountName(&agent), Namespace: agent.Namespace}}
+	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, serviceAccount, func() error {
+		serviceAccount.Labels = labels(&agent)
+		// Pod Identity の関連付けは Terraform が名前で作る。トークンは Kubernetes の API を使う役割にだけつなぐ。
+		serviceAccount.AutomountServiceAccountToken = ptr.To(slices.Contains(rolesUsingKubernetes, agent.Spec.Role))
+		return controllerutil.SetControllerReference(&agent, serviceAccount, r.Scheme)
+	}); err != nil {
+		return ctrl.Result{}, fmt.Errorf("service account: %w", err)
+	}
+
+	keda, err := r.kedaInstalled()
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	deployment := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "formica-" + agent.Name, Namespace: agent.Namespace}}
+	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, deployment, func() error {
+		mutateDeployment(deployment, &agent, configMap.Name, keda)
+		return controllerutil.SetControllerReference(&agent, deployment, r.Scheme)
+	}); err != nil {
+		return ctrl.Result{}, fmt.Errorf("deployment: %w", err)
+	}
+
+	budget := &policyv1.PodDisruptionBudget{ObjectMeta: metav1.ObjectMeta{Name: "formica-" + agent.Name, Namespace: agent.Namespace}}
+	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, budget, func() error {
+		budget.Labels = labels(&agent)
+		// 落ちる Pod の session は lease が切れて別の Pod が拾うが、一度に全部が止まらないようにする。
+		budget.Spec.MaxUnavailable = ptr.To(intstr.FromInt32(1))
+		budget.Spec.Selector = &metav1.LabelSelector{MatchLabels: selector(&agent)}
+		return controllerutil.SetControllerReference(&agent, budget, r.Scheme)
+	}); err != nil {
+		return ctrl.Result{}, fmt.Errorf("pod disruption budget: %w", err)
+	}
+
+	if keda {
+		if err := r.reconcileScaledObject(ctx, &agent, deployment.Name); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
+
+	ready := deployment.Status.ReadyReplicas
+	condition := metav1.Condition{Type: "Ready", Status: metav1.ConditionTrue, Reason: "Reconciled", Message: "the harness Deployment is up to date", ObservedGeneration: agent.Generation}
+	if ready == 0 && agent.Spec.Replicas.Min > 0 {
+		condition.Status = metav1.ConditionFalse
+		condition.Reason = "Starting"
+		condition.Message = "waiting for the harness Pods"
+	}
+	agent.Status.ObservedGeneration = agent.Generation
+	agent.Status.ReadyReplicas = ready
+	meta.SetStatusCondition(&agent.Status.Conditions, condition)
+	if err := r.Status().Update(ctx, &agent); err != nil {
+		if apierrors.IsConflict(err) {
+			// 別の書き込みと重なったら、少し待って読み直す。
+			return ctrl.Result{RequeueAfter: time.Second}, nil
+		}
+		return ctrl.Result{}, err
+	}
+	logger.V(1).Info("reconciled agent", "role", agent.Spec.Role, "keda", keda)
+	return ctrl.Result{}, nil
+}
+
+func (r *AgentReconciler) kedaInstalled() (bool, error) {
+	_, err := r.RESTMapper().RESTMapping(scaledObjectGVK.GroupKind(), scaledObjectGVK.Version)
+	if meta.IsNoMatchError(err) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// reconcileScaledObject は、その役割の開くべき session の数で Pod を増減させる ScaledObject を作る。
+// 仕事が無ければ min まで縮め、min が 0 なら Pod を手放す。
+func (r *AgentReconciler) reconcileScaledObject(ctx context.Context, agent *formicav1alpha1.Agent, deployment string) error {
+	scaled := &unstructured.Unstructured{}
+	scaled.SetGroupVersionKind(scaledObjectGVK)
+	scaled.SetName("formica-" + agent.Name)
+	scaled.SetNamespace(agent.Namespace)
+	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, scaled, func() error {
+		scaled.SetLabels(labels(agent))
+		spec := map[string]any{
+			"scaleTargetRef":  map[string]any{"name": deployment},
+			"minReplicaCount": int64(agent.Spec.Replicas.Min),
+			"maxReplicaCount": int64(agent.Spec.Replicas.Max),
+			"cooldownPeriod":  int64(300),
+			"triggers": []any{map[string]any{
+				"type": "postgresql",
+				"metadata": map[string]any{
+					"query": fmt.Sprintf(
+						"SELECT count(*) FROM formica.sessions s LEFT JOIN formica.leases l USING (session_id) WHERE s.role = '%s' AND s.status = 'open' AND (s.active OR s.wake_at <= now() OR EXISTS (SELECT 1 FROM formica.mailbox m WHERE m.session_id = s.session_id AND m.acked_at IS NULL))",
+						agent.Spec.Role,
+					),
+					"targetQueryValue": "10",
+				},
+				"authenticationRef": map[string]any{"name": "formica-database"},
+			}},
+		}
+		if err := unstructured.SetNestedField(scaled.Object, spec, "spec"); err != nil {
+			return err
+		}
+		return controllerutil.SetControllerReference(agent, scaled, r.Scheme)
+	})
+	if err != nil {
+		return fmt.Errorf("scaled object: %w", err)
+	}
+	return nil
+}
+
+// agentConfig は harness が /etc/formica/agent.json として読む設定。秘密は入れない。
+func agentConfig(agent *formicav1alpha1.Agent) (string, error) {
+	config := map[string]any{"role": agent.Spec.Role, "model": agent.Spec.Model}
+	if agent.Spec.SmallModel != nil {
+		config["smallModel"] = agent.Spec.SmallModel
+	}
+	if agent.Spec.ContextWindow != nil {
+		config["contextWindow"] = *agent.Spec.ContextWindow
+	}
+	if agent.Spec.Extensions != nil {
+		config["extensions"] = agent.Spec.Extensions
+	}
+	if len(agent.Spec.LSP) > 0 {
+		config["lsp"] = agent.Spec.LSP
+	}
+	if len(agent.Spec.MCP) > 0 {
+		config["mcp"] = agent.Spec.MCP
+	}
+	if agent.Spec.Sandbox != nil {
+		config["sandbox"] = agent.Spec.Sandbox
+	}
+	out, err := json.Marshal(config)
+	return string(out), err
+}
+
+func serviceAccountName(agent *formicav1alpha1.Agent) string {
+	return "formica-" + agent.Spec.Role
+}
+
+func selector(agent *formicav1alpha1.Agent) map[string]string {
+	return map[string]string{agentLabel: agent.Name}
+}
+
+func labels(agent *formicav1alpha1.Agent) map[string]string {
+	return map[string]string{
+		"app.kubernetes.io/name":       "formica",
+		"app.kubernetes.io/component":  "harness",
+		"app.kubernetes.io/managed-by": "formica-operator",
+		roleLabel:                      agent.Spec.Role,
+		agentLabel:                     agent.Name,
+	}
+}
+
+// mutateDeployment は harness の Deployment の形を決める。状態を持たない Pod で、root で動かさず、
+// 書き込めるのは一時ディレクトリだけにする。rolling update では一つずつ入れ替え、止まる Pod は lease を手放す。
+func mutateDeployment(deployment *appsv1.Deployment, agent *formicav1alpha1.Agent, configMap string, keda bool) {
+	deployment.Labels = labels(agent)
+	if !keda || deployment.Spec.Replicas == nil {
+		// KEDA が入っていれば Pod の数は KEDA が決める。無ければ min と 1 の大きい方で動かす。
+		deployment.Spec.Replicas = ptr.To(max(agent.Spec.Replicas.Min, 1))
+	}
+	deployment.Spec.Selector = &metav1.LabelSelector{MatchLabels: selector(agent)}
+	deployment.Spec.Strategy = appsv1.DeploymentStrategy{
+		Type: appsv1.RollingUpdateDeploymentStrategyType,
+		RollingUpdate: &appsv1.RollingUpdateDeployment{
+			MaxUnavailable: ptr.To(intstr.FromInt32(0)),
+			MaxSurge:       ptr.To(intstr.FromInt32(1)),
+		},
+	}
+	env := []corev1.EnvVar{
+		{Name: "POD_NAME", ValueFrom: &corev1.EnvVarSource{FieldRef: &corev1.ObjectFieldSelector{FieldPath: "metadata.name"}}},
+		{Name: "FORMICA_AGENT_FILE", Value: configMountPath + "/agent.json"},
+		{Name: "FORMICA_SECRETS_DIR", Value: secretsMountPath},
+		{Name: "DATABASE_URL_FILE", Value: secretsMountPath + "/database-url"},
+		{Name: "HOME", Value: "/tmp"},
+	}
+	env = append(env, agent.Spec.Env...)
+	volumes := []corev1.Volume{
+		{Name: "config", VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{LocalObjectReference: corev1.LocalObjectReference{Name: configMap}}}},
+		{Name: "tmp", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
+	}
+	mounts := []corev1.VolumeMount{
+		{Name: "config", MountPath: configMountPath, ReadOnly: true},
+		{Name: "tmp", MountPath: "/tmp"},
+	}
+	if len(agent.Spec.SecretNames) > 0 {
+		sources := make([]corev1.VolumeProjection, 0, len(agent.Spec.SecretNames))
+		for _, name := range agent.Spec.SecretNames {
+			sources = append(sources, corev1.VolumeProjection{Secret: &corev1.SecretProjection{LocalObjectReference: corev1.LocalObjectReference{Name: name}}})
+		}
+		volumes = append(volumes, corev1.Volume{Name: "secrets", VolumeSource: corev1.VolumeSource{Projected: &corev1.ProjectedVolumeSource{Sources: sources, DefaultMode: ptr.To[int32](0o400)}}})
+		mounts = append(mounts, corev1.VolumeMount{Name: "secrets", MountPath: secretsMountPath, ReadOnly: true})
+	}
+	template := &deployment.Spec.Template
+	template.Labels = labels(agent)
+	template.Spec.ServiceAccountName = serviceAccountName(agent)
+	template.Spec.AutomountServiceAccountToken = ptr.To(slices.Contains(rolesUsingKubernetes, agent.Spec.Role))
+	// 止まる Pod は session を閉じて lease を手放すので、別の Pod が期限を待たずに続きを拾える。
+	template.Spec.TerminationGracePeriodSeconds = ptr.To[int64](60)
+	template.Spec.SecurityContext = &corev1.PodSecurityContext{
+		RunAsNonRoot:   ptr.To(true),
+		RunAsUser:      ptr.To[int64](10001),
+		FSGroup:        ptr.To[int64](10001),
+		SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
+	}
+	template.Spec.Volumes = volumes
+	template.Spec.Containers = []corev1.Container{{
+		Name:         "harness",
+		Image:        agent.Spec.Image,
+		Args:         []string{"worker"},
+		Env:          env,
+		Resources:    agent.Spec.Resources,
+		VolumeMounts: mounts,
+		SecurityContext: &corev1.SecurityContext{
+			AllowPrivilegeEscalation: ptr.To(false),
+			ReadOnlyRootFilesystem:   ptr.To(true),
+			Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
+		},
+	}}
+}
+
+// SetupWithManager は Agent と、Agent が持つものの変化で Reconcile を呼ぶ。
+func (r *AgentReconciler) SetupWithManager(mgr ctrl.Manager) error {
+	return ctrl.NewControllerManagedBy(mgr).
+		For(&formicav1alpha1.Agent{}).
+		Owns(&corev1.ConfigMap{}).
+		Owns(&corev1.ServiceAccount{}).
+		Owns(&appsv1.Deployment{}).
+		Owns(&policyv1.PodDisruptionBudget{}).
+		Named("agent").
+		Complete(r)
+}
