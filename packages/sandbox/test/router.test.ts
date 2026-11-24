@@ -111,6 +111,35 @@ describe("SandboxRouter", () => {
     expect(getOrThrow(await second.env.exec(["true"], undefined, context)).exitCode).toBe(0);
   });
 
+  it("claims a replacement for a lost sandbox once, after the old one is gone, however many calls come at once", async () => {
+    const inner = new LocalDaemonProvider();
+    let breakNext = true;
+    const order: string[] = [];
+    const slow: SandboxProvider = {
+      async claim(key, options) {
+        order.push("claim");
+        const handle = await inner.claim(key, options);
+        if (!breakNext) return handle;
+        breakNext = false;
+        return { ...handle, daemonCommand: () => Promise.resolve(["sh", "-c", "exit 1"]) } satisfies SandboxHandle;
+      },
+      pause: (key) => inner.pause(key),
+      async release(key) {
+        order.push("release");
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        await inner.release(key);
+        order.push("released");
+      },
+    };
+    const router = newRouter(slow);
+    const first = await router.heavy("task-race");
+    expect((await first.env.exec(["true"], undefined, context)).ok).toBe(false);
+    const again = await Promise.all([router.heavy("task-race"), router.heavy("task-race"), router.heavy("task-race")]);
+    expect(order).toEqual(["claim", "release", "released", "claim"]);
+    for (const { env } of again) expect(getOrThrow(await env.exec(["true"], undefined, context)).exitCode).toBe(0);
+  });
+
+
   it("pauses heavy sandboxes nobody used for a while", async () => {
     let now = 0;
     const provider = new LocalDaemonProvider();

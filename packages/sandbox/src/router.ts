@@ -74,15 +74,19 @@ export class SandboxRouter {
       existing.lastUsed = this.#now();
       return { env: this.#guard(key, existing), fresh: false };
     }
-    if (existing?.broken === true) {
-      this.#heavy.delete(key);
-      existing.connection.close();
-      // 壊れた sandbox は作業領域ごと捨て、新しい sandbox を git bundle から戻す。
-      await this.#options.provider.release(key);
-    }
     let claiming = this.#claiming.get(key);
     if (claiming === undefined) {
-      claiming = this.#claim(key, labels, prepare).finally(() => this.#claiming.delete(key));
+      // 壊れた sandbox は作業領域ごと捨て、新しい sandbox を git bundle から戻す。捨てるところから一つの claim にして、
+      // 最初の await より前に登録する。捨てている間に来た呼び出しが、消している途中の claim を掴まないようにする。
+      const broken = existing?.broken === true ? existing : undefined;
+      if (broken !== undefined) {
+        this.#heavy.delete(key);
+        broken.connection.close();
+      }
+      claiming = (async () => {
+        if (broken !== undefined) await this.#options.provider.release(key);
+        return this.#claim(key, labels, prepare);
+      })().finally(() => this.#claiming.delete(key));
       this.#claiming.set(key, claiming);
     }
     const entry = await claiming;
