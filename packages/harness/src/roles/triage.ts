@@ -3,6 +3,7 @@ import type { Context } from "@earendil-works/chord/context";
 import { defineExtension, defineTool } from "@earendil-works/pi-durable";
 import { arr, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import { CANDIDATE_KINDS, type FormicaEvent, type TaskCandidate } from "@formica/core";
+import type { TrustPolicy } from "@formica/policy";
 import { createContextExtension } from "../extensions/context.ts";
 import type { RoleRuntime } from "../worker.ts";
 import { asSession, openRole, type RoleDeps } from "./common.ts";
@@ -33,6 +34,20 @@ export function candidateKey(events: readonly FormicaEvent[], proposed: string |
 /** triage が返信してよいスレッドか。信頼する人が formica を名指したスレッドだけを、formica が関わったスレッドとみなす。 */
 export const mentionedByTrusted = (event: FormicaEvent, isTrusted: (actor: FormicaEvent["actor"]) => boolean): boolean =>
   event.type === "slack.app_mention" && isTrusted(event.actor);
+
+/**
+ * モデルが並べたイベントのうち、その種類の候補を作ってよい送り手のものだけで候補を組み立てる。一つも無ければ理由を返す。
+ * 信頼しない人のイベントを許されたイベントと一緒に並べても、その鍵や参照は候補に入らない。
+ */
+export function candidateFrom(
+  policy: Pick<TrustPolicy, "authorizeCandidate">,
+  found: readonly FormicaEvent[],
+  args: { readonly kind: TaskCandidate["kind"]; readonly title: string; readonly summary: string; readonly key?: string | undefined },
+): TaskCandidate | string {
+  const allowed = found.filter((e) => policy.authorizeCandidate(e.actor, args.kind, (e.labels ?? []).map((l) => l.by)).allowed);
+  if (allowed.length === 0) return `No sender of these events may create a ${args.kind} candidate.`;
+  return buildCandidate(allowed, args);
+}
 
 /**
  * 候補を組み立てる。鍵と参照は、候補を作ってよい送り手のイベントからだけ取る。信頼しない人の Issue やスレッドを、
@@ -89,12 +104,8 @@ export function triageRole(deps: RoleDeps): RoleRuntime {
             if (event === undefined) return { output: text(`Unknown event ${id}`), isError: true };
             found.push(event);
           }
-          const policy = deps.policy();
-          const allowed = found.filter((e) => policy.authorizeCandidate(e.actor, args.kind, (e.labels ?? []).map((l) => l.by)).allowed);
-          if (allowed.length === 0) {
-            return { output: text(`No sender of these events may create a ${args.kind} candidate.`), isError: true };
-          }
-          const candidate = buildCandidate(allowed, args);
+          const candidate = candidateFrom(deps.policy(), found, args);
+          if (typeof candidate === "string") return { output: text(candidate), isError: true };
           const key = candidate.key;
           // 同じイベントからの同じ候補は同じ requestId になり、PM の会話には一度しか入らない。同じ障害でも、新しいイベントが
           // 来れば別の知らせになるので、直したあとに再発したことは PM に届く。

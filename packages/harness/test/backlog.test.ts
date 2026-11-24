@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { dispatchRefusal, leaksScenarios, renderSpec, summarizeSignals, type BacklogItem } from "../src/roles/backlog.ts";
-import { buildCandidate, candidateKey, mentionedByTrusted } from "../src/roles/triage.ts";
+import { buildCandidate, candidateFrom, candidateKey, mentionedByTrusted } from "../src/roles/triage.ts";
 import { itemRefs, rememberCandidate, repoChangeRefusal, type CandidateRefs } from "../src/roles/backlog.ts";
 import { nextHour, nextWeekday } from "../src/roles/schedule.ts";
 
@@ -177,5 +177,22 @@ describe("repoChangeRefusal", () => {
     expect(repoChangeRefusal(fromIssue, "acme/shop")).toBeUndefined();
     expect(repoChangeRefusal(fromIssue, "acme/other")).toMatch(/must target acme\/shop/);
     expect(repoChangeRefusal(item("search"), "acme/other")).toBeUndefined();
+  });
+});
+
+describe("candidateFrom", () => {
+  it("builds a candidate only from the events whose senders may create that kind, whatever else the model listed", async () => {
+    const { loadPolicyFiles, TrustPolicy } = await import("@formica/policy");
+    const { exampleRules } = await import("../../core/test/rules.ts");
+    const { TOOL_CATALOG } = await import("../src/catalog.ts");
+    const files = await loadPolicyFiles();
+    const policy = TrustPolicy.load({ policies: files.examplePolicies, schema: files.schema, rules: exampleRules, tools: TOOL_CATALOG });
+    const github = { source: "github" as const, type: "github.issues.opened", occurredAt: "" };
+    const alice = { ...github, id: "a", actor: { kind: "person" as const, github: "alice" }, refs: { repo: "acme/shop", issue: 1 } };
+    const mallory = { ...github, id: "m", actor: { kind: "person" as const, github: "mallory" }, refs: { repo: "acme/other", issue: 9 } };
+    // 信頼しない人の Issue を並べても、その鍵も参照も候補に入らない。
+    expect(candidateFrom(policy, [mallory, alice], { kind: "feature", title: "t", summary: "s" })).toMatchObject({ key: "acme/shop#1", repo: "acme/shop", issue: 1, sourceEvents: [{ id: "a", source: "github" }] });
+    // 送り手のだれも作れない種類なら、候補を作らない。
+    expect(candidateFrom(policy, [mallory], { kind: "feature", title: "t", summary: "s" })).toMatch(/No sender/);
   });
 });
