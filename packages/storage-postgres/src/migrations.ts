@@ -112,6 +112,23 @@ export const MIGRATIONS: readonly { readonly version: number; readonly statement
       `CREATE INDEX document_revisions_by_kind ON document_revisions (session_id, document_id, kind, seq DESC)`,
     ],
   },
+  {
+    // session を眠らせて Pod を手放すための列と、session の間の mailbox。
+    version: 2,
+    statements: [
+      `ALTER TABLE sessions ADD COLUMN active boolean NOT NULL DEFAULT true`,
+      `ALTER TABLE sessions ADD COLUMN wake_at timestamptz`,
+      `CREATE INDEX sessions_due ON sessions (role, status, active, wake_at)`,
+      `CREATE TABLE mailbox (
+        id text PRIMARY KEY,
+        session_id text NOT NULL,
+        message text NOT NULL,
+        created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+        acked_at timestamptz
+      )`,
+      `CREATE INDEX mailbox_pending ON mailbox (session_id, created_at) WHERE acked_at IS NULL`,
+    ],
+  },
 ];
 
 /** 何台の Pod が同時に起動しても migration が一度だけ流れるよう、transaction の advisory lock で順に並べる。 */

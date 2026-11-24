@@ -185,6 +185,8 @@ importers:
         specifier: ^5.1.1
         version: 5.1.1(@types/node@26.6.6)(vite@8.3.8(@types/node@26.6.6))
 
+  packages/core: {}
+
   packages/storage-postgres:
     dependencies:
       '@earendil-works/chord':
@@ -196,6 +198,9 @@ importers:
       '@earendil-works/pi-durable':
         specifier: 1.6.0
         version: 1.6.0(@aws-sdk/credential-provider-node@3.972.98)(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(ws@8.23.0)
+      '@formica/core':
+        specifier: workspace:*
+        version: link:../core
       pg:
         specifier: ^8.23.1
         version: 8.23.1
