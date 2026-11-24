@@ -1,3 +1,8 @@
+output "name" {
+  description = "instance の名前。Secrets Manager の秘密の名前の先頭に付き、ExternalSecret の key になる。"
+  value       = var.name
+}
+
 output "cluster_name" {
   description = "EKS の cluster の名前。"
   value       = aws_eks_cluster.this.name

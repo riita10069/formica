@@ -64,7 +64,7 @@ spec:
   data:
     # 評価の Job は formica_evaluation の利用者でつなぐ。本番の schema には触れない。
     - secretKey: database-url
-      remoteRef: { key: formica/database-evaluation, property: url }
+      remoteRef: { key: "${NAME}/database-evaluation", property: url }
 ---
 # Meta の候補を流す Job の接続。formica_candidate は、採点する Job が許したその一回の schema にしか触れない。
 apiVersion: external-secrets.io/v1
@@ -78,7 +78,7 @@ spec:
   target: { name: formica-database-candidate }
   data:
     - secretKey: database-url
-      remoteRef: { key: formica/database-candidate, property: url }
+      remoteRef: { key: "${NAME}/database-candidate", property: url }
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role

@@ -16,11 +16,11 @@ spec:
     - secretKey: password
       remoteRef: { key: "${DATABASE_ADMIN_SECRET}", property: password }
     - secretKey: app-password
-      remoteRef: { key: formica/database-roles, property: app-password }
+      remoteRef: { key: "${NAME}/database-roles", property: app-password }
     - secretKey: evaluation-password
-      remoteRef: { key: formica/database-roles, property: evaluation-password }
+      remoteRef: { key: "${NAME}/database-roles", property: evaluation-password }
     - secretKey: candidate-password
-      remoteRef: { key: formica/database-roles, property: candidate-password }
+      remoteRef: { key: "${NAME}/database-roles", property: candidate-password }
 ---
 apiVersion: batch/v1
 kind: Job

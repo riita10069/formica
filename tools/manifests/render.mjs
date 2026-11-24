@@ -35,6 +35,7 @@ export function values(outputs, instance) {
     AWS_REGION: out("region"),
     VPC_CIDR: out("vpc_cidr"),
     CLUSTER_NAME: out("cluster_name"),
+    NAME: out("name"),
     DATABASE_ENDPOINT: out("database_endpoint"),
     DATABASE_ADMIN_SECRET: out("database_admin_secret"),
     FORMICA_REPO: instance.formicaRepo,

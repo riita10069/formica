@@ -109,8 +109,19 @@ describe("the deploy manifests", () => {
   it("let the mocks read only their own secret, never the publisher's token or the real webhook secrets", () => {
     for (const doc of all.filter((d) => d.kind === "ExternalSecret" && d.metadata?.namespace === "formica-mocks")) {
       const keys = ((doc.spec as { data: { remoteRef: { key: string } }[] }).data ?? []).map((d) => d.remoteRef.key);
-      expect(new Set(keys), doc.metadata?.name).toEqual(new Set(["formica/mocks"]));
+      expect(new Set(keys), doc.metadata?.name).toEqual(new Set(["${NAME}/mocks"]));
     }
+  });
+
+  it("read every secret from the instance's own Secrets Manager names", () => {
+    const keys = all
+      .filter((d) => d.kind === "ExternalSecret")
+      .flatMap((d) => {
+        const spec = d.spec as { data?: { remoteRef: { key: string } }[]; dataFrom?: { extract: { key: string } }[] };
+        return [...(spec.data ?? []).map((x) => x.remoteRef.key), ...(spec.dataFrom ?? []).map((x) => x.extract.key)];
+      });
+    // RDS の管理者の秘密だけは Terraform の出力の ARN を差し込む。
+    expect(keys.filter((k) => k !== "${DATABASE_ADMIN_SECRET}").every((k) => k.startsWith("${NAME}/"))).toBe(true);
   });
 
   it("run judge and QA on the fixed evaluator image, which only the apply role can push", () => {
@@ -138,7 +149,7 @@ describe("the deploy manifests", () => {
 
   it("deliver MCP tokens from Secrets Manager to the MCP proxy only", () => {
     const secret = find("ExternalSecret", "formica-mcp") as { spec: { dataFrom: { extract: { key: string } }[] } } | undefined;
-    expect(secret?.spec.dataFrom).toEqual([{ extract: { key: "formica/mcp" } }]);
+    expect(secret?.spec.dataFrom).toEqual([{ extract: { key: "${NAME}/mcp" } }]);
     const users = all.filter((d) => ["Deployment", "Job", "SandboxTemplate"].includes(d.kind ?? "") && JSON.stringify(d).includes('"formica-mcp"'));
     expect(users.map((d) => d.metadata?.name)).toEqual(["formica-mcp-proxy"]);
     for (const agent of all.filter((d) => d.kind === "Agent")) expect((agent.spec as { secretNames?: string[] }).secretNames ?? []).not.toContain("formica-mcp");
