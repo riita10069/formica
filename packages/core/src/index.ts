@@ -14,5 +14,6 @@ export { isStopped, parseFixedLayerRules, type FixedLayerRules, type Loop } from
 export type { JsonValue } from "./json.ts";
 export { MemoryBus, MemoryObjectStore } from "./memory.ts";
 export type { MemoryStore } from "./memory-store.ts";
+export { parseRigManifest, type Probe, type RigManifest } from "./rig.ts";
 export { textOf, type ObjectStore } from "./objects.ts";
 export { FileSecretSource, type SecretSource } from "./secrets.ts";
