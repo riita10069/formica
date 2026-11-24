@@ -19,6 +19,8 @@ resource "aws_iam_role_policy" "webhook" {
       { Effect = "Allow", Action = "s3:PutObject", Resource = "${aws_s3_bucket.this["objects"].arn}/events/*" },
       { Effect = "Allow", Action = "secretsmanager:GetSecretValue", Resource = aws_secretsmanager_secret.this["webhooks"].arn },
       { Effect = "Allow", Action = ["logs:CreateLogStream", "logs:PutLogEvents"], Resource = "${aws_cloudwatch_log_group.webhook[0].arn}:*" },
+      # tracing を Active にした Lambda は、実行 role に X-Ray へ書く許しが無いと作れない。この二つは Resource を選べない。
+      { Effect = "Allow", Action = ["xray:PutTraceSegments", "xray:PutTelemetryRecords"], Resource = "*" },
       local.kms_use,
     ]
   })
