@@ -20,47 +20,54 @@ function setup() {
     runnerServiceAccount: "formica-evaluation-runner",
     scorerServiceAccount: "formica-evaluation-scorer",
   });
-  return { started, states, objects, evaluations };
+  // 評価の一回の id は、始めるときに乱数を足して置き場に覚える。
+  const runOf = async (id: string) => (JSON.parse(new TextDecoder().decode(await objects.get(`evaluations/ids/${id}.json`))) as { run: string }).run;
+  return { started, states, objects, evaluations, runOf };
 }
 
 describe("JobEvaluations", () => {
   it("runs the formica under test and the fixed scorer as two jobs with different identities", async () => {
-    const { started, evaluations } = setup();
+    const { started, evaluations, runOf } = setup();
+    await evaluations.startReplay("meta-1-old", { ref: "current", from: "f", to: "t", budget: 30 });
     await evaluations.startReplay("meta-1-new", { candidate: { sha: "a".repeat(40), bundleKey: "bundles/meta/a.bundle", base: "b".repeat(40), against: "meta-1-old" }, from: "f", to: "t", budget: 30 });
-    const run = started.get("formica-meta-1-new-run")!;
-    const score = started.get("formica-meta-1-new-score")!;
+    const id = await runOf("meta-1-new");
+    expect(id).toMatch(/^meta-1-new-[0-9a-f]{8}$/);
+    const run = started.get(`formica-${id}-run`)!;
+    const score = started.get(`formica-${id}-score`)!;
     expect(run).toMatchObject({ image: "registry/formica/harness:main", serviceAccountName: "formica-evaluation-runner" });
     expect(run.args.slice(0, 6)).toEqual(["candidate", "--bundle", "bundles/meta/a.bundle", "--sha", "a".repeat(40), "--"]);
     expect(run.args).toContain("replay");
-    expect(score).toEqual({ image: "registry/formica/fixed/evaluator:v1", serviceAccountName: "formica-evaluation-scorer", args: ["score", "--run", "meta-1-new", "--kind", "replay", "--from", "f", "--to", "t", "--adopt", "meta", "--against", "meta-1-old", "--bundle", "bundles/meta/a.bundle", "--sha", "a".repeat(40), "--base", "b".repeat(40), "--budget", "30"],
+    expect(score).toEqual({ image: "registry/formica/fixed/evaluator:v1", serviceAccountName: "formica-evaluation-scorer", args: ["score", "--run", id, "--kind", "replay", "--from", "f", "--to", "t", "--adopt", "meta", "--against", await runOf("meta-1-old"), "--bundle", "bundles/meta/a.bundle", "--sha", "a".repeat(40), "--base", "b".repeat(40), "--budget", "30"],
     });
   });
 
   it("copies the configurations the run compares, so the run never reads the production database", async () => {
-    const { objects, evaluations } = setup();
+    const { objects, evaluations, runOf } = setup();
     await evaluations.startBenchmark("outer-2-builder-2", { role: "builder", version: 2 });
-    const snapshot = JSON.parse(new TextDecoder().decode(await objects.get("evaluations/runs/outer-2-builder-2/configs.json"))) as Record<string, { version: number }>;
+    const snapshot = JSON.parse(new TextDecoder().decode(await objects.get(`evaluations/runs/${await runOf("outer-2-builder-2")}/configs.json`))) as Record<string, { version: number }>;
     expect(snapshot.builder?.version).toBe(2);
     await evaluations.startReplay("meta-2-old", { ref: "current", from: "f", to: "t", budget: 30 });
-    const current = JSON.parse(new TextDecoder().decode(await objects.get("evaluations/runs/meta-2-old/configs.json"))) as Record<string, { version: number }>;
+    const current = JSON.parse(new TextDecoder().decode(await objects.get(`evaluations/runs/${await runOf("meta-2-old")}/configs.json`))) as Record<string, { version: number }>;
     expect(current.builder?.version).toBe(1);
   });
 
   it("takes satisfaction from the scorer and only the cost from the run", async () => {
-    const { started, states, objects, evaluations } = setup();
+    const { started, states, objects, evaluations, runOf } = setup();
+    await evaluations.startBenchmark("outer-1-builder-baseline", { role: "builder" });
     await evaluations.startBenchmark("outer-1-builder-2", { role: "builder", version: 2, regressionPrefix: "holdout/regression/1/", against: "outer-1-builder-baseline" });
-    expect(started.get("formica-outer-1-builder-2-score")?.args).toEqual(["score", "--run", "outer-1-builder-2", "--kind", "benchmark", "--regression", "holdout/regression/1/", "--adopt", "outer", "--against", "outer-1-builder-baseline", "--role", "builder", "--version", "2"]);
+    const run = await runOf("outer-1-builder-2");
+    expect(started.get(`formica-${run}-score`)?.args).toEqual(["score", "--run", run, "--kind", "benchmark", "--regression", "holdout/regression/1/", "--adopt", "outer", "--against", await runOf("outer-1-builder-baseline"), "--role", "builder", "--version", "2"]);
     expect(await evaluations.benchmarkResult("outer-1-builder-2")).toBeUndefined();
-    states.set("formica-outer-1-builder-2-run", "succeeded");
-    states.set("formica-outer-1-builder-2-score", "succeeded");
-    await objects.put("evaluations/runs/outer-1-builder-2/report.json", JSON.stringify({ cost: 4, mains: [], satisfaction: 1 }));
-    await objects.put("evaluations/scores/outer-1-builder-2/score.json", JSON.stringify({ satisfaction: 0.5, tasks: 2, regression: { passed: 1, total: 1 } }));
+    states.set(`formica-${run}-run`, "succeeded");
+    states.set(`formica-${run}-score`, "succeeded");
+    await objects.put(`evaluations/runs/${run}/report.json`, JSON.stringify({ cost: 4, mains: [], satisfaction: 1 }));
+    await objects.put(`evaluations/scores/${run}/score.json`, JSON.stringify({ satisfaction: 0.5, tasks: 2, regression: { passed: 1, total: 1 } }));
     expect(await evaluations.benchmarkResult("outer-1-builder-2")).toEqual({ satisfaction: 0.5, cost: 4, regression: { passed: 1, total: 1 } });
     // 終わった Job が ttlSecondsAfterFinished で消えたあとも、結果は置き場から読める。
-    states.set("formica-outer-1-builder-2-run", "gone");
-    states.set("formica-outer-1-builder-2-score", "gone");
+    states.set(`formica-${run}-run`, "gone");
+    states.set(`formica-${run}-score`, "gone");
     expect(await evaluations.benchmarkResult("outer-1-builder-2")).toEqual({ satisfaction: 0.5, cost: 4, regression: { passed: 1, total: 1 } });
-    states.set("formica-outer-1-builder-2-score", "failed");
+    states.set(`formica-${run}-score`, "failed");
     expect(await evaluations.benchmarkResult("outer-1-builder-2")).toBe("failed");
   });
 });

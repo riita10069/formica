@@ -74,7 +74,7 @@ async function runWeek(path: string, sneak?: string, move?: string) {
     outerDecision: () => Promise.resolve(undefined),
     metaDecision: async (id) => {
       const c = candidate!;
-      return { sha: c.sha, ...(await decideMeta({ objects, adoption, run: JobEvaluations.runId(id), change: { ...c, against: JobEvaluations.runId(c.against), budget: 30 }, workDir: tmpdir() })) };
+      return { key: `evaluations/scores/${JobEvaluations.runId(id)}/decision.json`, sha: c.sha, ...(await decideMeta({ objects, adoption, run: JobEvaluations.runId(id), change: { ...c, against: JobEvaluations.runId(c.against), budget: 30 }, workDir: tmpdir() })) };
     },
   };
   const faux = fauxProvider({ provider: "faux-meta" });

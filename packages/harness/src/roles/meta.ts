@@ -8,7 +8,7 @@ import { RequestDoc } from "../docs.ts";
 import { CodingExtension } from "../extensions/coding.ts";
 import { createContextExtension } from "../extensions/context.ts";
 import { createReviewExtension } from "../extensions/review.ts";
-import { JobEvaluations, type Evaluations } from "../loops/evaluation.ts";
+import type { Evaluations } from "../loops/evaluation.ts";
 import { readRemote, sendRemote } from "../remote.ts";
 import { ProvisionExtension } from "../sandbox-env.ts";
 import { RemoteSettled } from "../signals.ts";
@@ -218,7 +218,7 @@ export function metaRole(deps: MetaDeps): RoleRuntime {
                 requestId: `meta-merge:${at}`,
                 key: `merge-${at}`,
                 content: "Merge the adopted change",
-                data: { op: "merge", repo: deps.formicaRepo, pr, sha: change.sha, decisionKey: `evaluations/scores/${JobEvaluations.runId(`meta-${at}-new`)}/decision.json` },
+                data: { op: "merge", repo: deps.formicaRepo, pr, sha: change.sha, decisionKey: judged === "failed" ? "" : judged.key },
               });
               await runtime.commit(() => ({ status: "sleeping", signals: [RemoteSettled.key(`merge-${at}`)], checkpoint: { phase: "merged", at } }), ctx);
               return;

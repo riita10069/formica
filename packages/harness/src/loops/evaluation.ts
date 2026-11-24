@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import type { ConfigRegistry, ConfigVersion, ObjectStore, Role } from "@formica/core";
 import { OUTER_WRITABLE, textOf } from "@formica/core";
 import type { JobRunner, JobState } from "./jobs.ts";
@@ -26,6 +27,8 @@ export type ReplayTarget =
 
 /** 採点する Job が書いた Meta の候補の採否。 */
 export interface MetaDecision {
+  /** 決定の置き場。publisher はここを照らしてから merge する。 */
+  readonly key: string;
   readonly sha: string;
   readonly allow: boolean;
   readonly reasons: readonly string[];
@@ -118,12 +121,26 @@ export class JobEvaluations implements Evaluations {
     return id.toLowerCase().replace(/[^a-z0-9-]+/g, "-").slice(0, 40).replace(/-+$/, "");
   }
 
-  static jobName(id: string, side: "run" | "score"): string {
-    return `formica-${JobEvaluations.runId(id)}-${side}`;
+  static jobName(run: string, side: "run" | "score"): string {
+    return `formica-${run}-${side}`;
+  }
+
+  /**
+   * 評価の一回の id。呼び手の決める名前は予定から予測できるので、始めるときに乱数を足して置き場に覚え、評価される候補が
+   * 次の評価の schema や置き場を先に作って中身を仕込めないようにする。覚えた乱数は流す Job の役割からは書けない置き場に置く。
+   */
+  async #run(id: string): Promise<string> {
+    const base = JobEvaluations.runId(id).slice(0, 31).replace(/-+$/, "");
+    const key = `evaluations/ids/${base}.json`;
+    const known = textOf(await this.#options.objects.get(key));
+    if (known !== undefined) return (JSON.parse(known) as { run: string }).run;
+    const run = `${base}-${randomBytes(4).toString("hex")}`;
+    if (!(await this.#options.objects.putIfAbsent(key, JSON.stringify({ run })))) return (JSON.parse(textOf(await this.#options.objects.get(key))!) as { run: string }).run;
+    return run;
   }
 
   async startBenchmark(id: string, variant: { role: Role; version?: number; regressionPrefix?: string; against?: string }): Promise<void> {
-    const run = JobEvaluations.runId(id);
+    const run = await this.#run(id);
     await this.#writeConfigs(run, await snapshotConfigs(this.#options.configs, variant));
     // 比べる版は configs.json に写すので、流す Job の引数は評価の一回の名前だけにする。
     await this.#start(id, ["benchmark", "--run", run], [
@@ -135,7 +152,7 @@ export class JobEvaluations implements Evaluations {
       ...(variant.regressionPrefix === undefined ? [] : ["--regression", variant.regressionPrefix]),
       ...(variant.against === undefined || variant.version === undefined
         ? []
-        : ["--adopt", "outer", "--against", JobEvaluations.runId(variant.against), "--role", variant.role, "--version", String(variant.version)]),
+        : ["--adopt", "outer", "--against", await this.#run(variant.against), "--role", variant.role, "--version", String(variant.version)]),
     ]);
   }
 
@@ -146,7 +163,7 @@ export class JobEvaluations implements Evaluations {
   }
 
   async startReplay(id: string, variant: ReplayTarget & { from: string; to: string; budget: number }): Promise<void> {
-    const run = JobEvaluations.runId(id);
+    const run = await this.#run(id);
     await this.#writeConfigs(run, await snapshotConfigs(this.#options.configs));
     const replay = ["replay", "--run", run, "--from", variant.from, "--to", variant.to, "--budget", String(variant.budget)];
     // 提案した commit は、今のイメージの依存を借りて、ソースだけを commit のものに替えて流す。
@@ -154,7 +171,7 @@ export class JobEvaluations implements Evaluations {
     const scorer = ["score", "--run", run, "--kind", "replay", "--from", variant.from, "--to", variant.to];
     if ("candidate" in variant) {
       const c = variant.candidate;
-      scorer.push("--adopt", "meta", "--against", JobEvaluations.runId(c.against), "--bundle", c.bundleKey, "--sha", c.sha, "--base", c.base, "--budget", String(variant.budget));
+      scorer.push("--adopt", "meta", "--against", await this.#run(c.against), "--bundle", c.bundleKey, "--sha", c.sha, "--base", c.base, "--budget", String(variant.budget));
     }
     await this.#start(id, runner, scorer);
   }
@@ -168,15 +185,16 @@ export class JobEvaluations implements Evaluations {
   async outerDecision(id: string): Promise<{ allow: boolean; reasons: readonly string[] } | "failed" | undefined> {
     const done = await this.#done(id);
     if (done === undefined || done === "failed") return done;
-    const text = textOf(await this.#options.objects.get(`evaluations/scores/${JobEvaluations.runId(id)}/decision.json`));
+    const text = textOf(await this.#options.objects.get(`evaluations/scores/${await this.#run(id)}/decision.json`));
     return text === undefined ? "failed" : (JSON.parse(text) as { allow: boolean; reasons: string[] });
   }
 
   async metaDecision(id: string): Promise<MetaDecision | "failed" | undefined> {
     const done = await this.#done(id);
     if (done === undefined || done === "failed") return done;
-    const text = textOf(await this.#options.objects.get(`evaluations/scores/${JobEvaluations.runId(id)}/decision.json`));
-    return text === undefined ? "failed" : (JSON.parse(text) as MetaDecision);
+    const key = `evaluations/scores/${await this.#run(id)}/decision.json`;
+    const text = textOf(await this.#options.objects.get(key));
+    return text === undefined ? "failed" : { ...(JSON.parse(text) as Omit<MetaDecision, "key">), key };
   }
 
   async #writeConfigs(run: string, snapshot: ConfigSnapshot): Promise<void> {
@@ -184,16 +202,18 @@ export class JobEvaluations implements Evaluations {
   }
 
   async #start(id: string, runner: readonly string[], scorer: readonly string[]): Promise<void> {
-    await this.#options.jobs.start(JobEvaluations.jobName(id, "score"), { image: this.#options.scorerImage, serviceAccountName: this.#options.scorerServiceAccount, args: scorer });
-    await this.#options.jobs.start(JobEvaluations.jobName(id, "run"), { image: this.#options.runnerImage, serviceAccountName: this.#options.runnerServiceAccount, args: runner });
+    const run = await this.#run(id);
+    // 採点する側が先に評価の schema を作り、流す側はそれを待つ。
+    await this.#options.jobs.start(JobEvaluations.jobName(run, "score"), { image: this.#options.scorerImage, serviceAccountName: this.#options.scorerServiceAccount, args: scorer });
+    await this.#options.jobs.start(JobEvaluations.jobName(run, "run"), { image: this.#options.runnerImage, serviceAccountName: this.#options.runnerServiceAccount, args: runner });
   }
 
   async #done(id: string): Promise<{ report: RunnerReport; score: Score } | "failed" | undefined> {
-    const states: JobState[] = [await this.#options.jobs.state(JobEvaluations.jobName(id, "run")), await this.#options.jobs.state(JobEvaluations.jobName(id, "score"))];
+    const run = await this.#run(id);
+    const states: JobState[] = [await this.#options.jobs.state(JobEvaluations.jobName(run, "run")), await this.#options.jobs.state(JobEvaluations.jobName(run, "score"))];
     if (states.includes("failed")) return "failed";
     if (states.includes("running")) return undefined;
     // 消えた Job は、終わったあとに消えたもの。結果の置き場に点と報告があれば終わっていて、無ければ失敗とみなす。
-    const run = JobEvaluations.runId(id);
     const report = textOf(await this.#options.objects.get(`evaluations/runs/${run}/report.json`));
     const score = textOf(await this.#options.objects.get(`evaluations/scores/${run}/score.json`));
     if (report === undefined || score === undefined) return "failed";
