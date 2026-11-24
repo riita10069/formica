@@ -5,13 +5,16 @@ metadata:
   namespace: formica
 automountServiceAccountToken: true
 ---
+# operator が作るのは formica の namespace の Deployment と ServiceAccount と ConfigMap だけなので、その namespace の権限だけを持つ。
+# クラスタ全体に書けると、任意の namespace に任意の ServiceAccount の Pod を作れ、ほかの部品の秘密に届く。
 apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
+kind: RoleBinding
 metadata:
   name: formica-operator
+  namespace: formica
 roleRef:
   apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
+  kind: Role
   name: formica-operator
 subjects:
   - kind: ServiceAccount

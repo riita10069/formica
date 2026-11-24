@@ -82,6 +82,12 @@ describe("the deploy manifests", () => {
     expect(proxy).toMatch(/"image":"ubuntu\/squid:[\d.]+-24\.04_\w+@sha256:[0-9a-f]{64}"/);
   });
 
+  it("give the operator rights only in the formica namespace", () => {
+    expect(all.filter((d) => (d.kind === "ClusterRole" || d.kind === "ClusterRoleBinding") && d.metadata?.name === "formica-operator")).toEqual([]);
+    expect(find("Role", "formica-operator", "formica")).toBeDefined();
+    expect(find("RoleBinding", "formica-operator", "formica")).toBeDefined();
+  });
+
   it("keep no sandbox waiting, so the sandbox nodes can scale to zero", () => {
     const pools = all.filter((d) => d.kind === "SandboxWarmPool");
     expect(pools.length).toBeGreaterThan(0);

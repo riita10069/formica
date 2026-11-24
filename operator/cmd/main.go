@@ -4,6 +4,7 @@ package main
 import (
 	"flag"
 	"os"
+	"sigs.k8s.io/controller-runtime/pkg/cache"
 
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
@@ -18,12 +19,13 @@ import (
 )
 
 func main() {
-	var metricsAddr, probeAddr string
+	var metricsAddr, probeAddr, watchNamespace string
 	var leaderElection bool
 	// metrics は既定では loopback にだけ出す。health probe は kubelet が Pod の IP に来るので Pod の中で待ち受けるが、Service は作らない。
 	flag.StringVar(&metricsAddr, "metrics-bind-address", "127.0.0.1:8080", "metrics endpoint")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "health probe endpoint")
 	flag.BoolVar(&leaderElection, "leader-elect", true, "run one active operator at a time")
+	flag.StringVar(&watchNamespace, "namespace", "formica", "the only namespace whose Agents the operator reconciles")
 	opts := zap.Options{}
 	opts.BindFlags(flag.CommandLine)
 	flag.Parse()
@@ -33,7 +35,9 @@ func main() {
 	utilruntime.Must(clientgoscheme.AddToScheme(scheme))
 	utilruntime.Must(formicav1alpha1.AddToScheme(scheme))
 
+	// 見て書くのは formica の namespace だけ。ほかの namespace に Agent を作られても、そこに Deployment は作らない。
 	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
+		Cache:                  cache.Options{DefaultNamespaces: map[string]cache.Config{watchNamespace: {}}},
 		Scheme:                 scheme,
 		Metrics:                metricsserver.Options{BindAddress: metricsAddr},
 		HealthProbeBindAddress: probeAddr,
