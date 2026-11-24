@@ -178,6 +178,10 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
           if (!rules.allowlist.repos.includes(item.repo)) return { output: text(`${item.repo} is not on the allowlist.`), isError: true };
           const rig = await rigFor(item.repo);
           const taskId = await api.commit(async (tx) => {
+            // snapshot で確かめたあとに別の dispatch が先に入っていないよう、書く commit の中でもう一度確かめる。
+            const current = (await tx.doc(BacklogDoc, api.conversationId)).items;
+            const again = dispatchRefusal(current, args.key, { wip: rules.wip.maxRunningTasks, stopped: isStopped(rules, "inner") });
+            if (again !== undefined) return again;
             const id = await tx.createTask(
               innerLoop,
               {
@@ -201,6 +205,7 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
             target.attempts += 1;
             return id;
           }, ctx);
+          if (typeof taskId === "string") return { output: text(taskId), isError: true };
           return { output: text(`Dispatched ${args.key} as task ${taskId}.`) };
         },
       });
