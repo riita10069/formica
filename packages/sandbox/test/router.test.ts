@@ -177,6 +177,38 @@ describe("SandboxRouter", () => {
     for (const { env } of again) expect(getOrThrow(await env.exec(["true"], undefined, context)).exitCode).toBe(0);
   });
 
+  it("claims a sandbox again only after the sweep finished removing the broken one", async () => {
+    let now = 0;
+    const inner = new LocalDaemonProvider();
+    let breakNext = true;
+    const order: string[] = [];
+    const slow: SandboxProvider = {
+      async claim(key, options) {
+        order.push("claim");
+        const handle = await inner.claim(key, options);
+        if (!breakNext) return handle;
+        breakNext = false;
+        return { ...handle, daemonCommand: () => Promise.resolve(["sh", "-c", "exit 1"]) } satisfies SandboxHandle;
+      },
+      pause: (key) => inner.pause(key),
+      async release(key) {
+        order.push("release");
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        await inner.release(key);
+        order.push("released");
+      },
+    };
+    const router = newRouter(slow, () => now);
+    const first = await router.heavy("task-swept");
+    expect((await first.env.exec(["true"], undefined, context)).ok).toBe(false);
+    now = 5000;
+    const sweeping = router.sweep();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const again = router.heavy("task-swept");
+    await Promise.all([sweeping, again]);
+    expect(order).toEqual(["claim", "release", "released", "claim"]);
+  });
+
   it("claims a sandbox again only after it finished pausing, so it is never paused under a new call", async () => {
     let now = 0;
     const inner = new LocalDaemonProvider();

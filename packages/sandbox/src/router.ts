@@ -183,11 +183,27 @@ export class SandboxRouter {
   /** 使われていない重い sandbox を pause する。worker が定期的に呼ぶ。 */
   /** sandbox を眠らせる。眠らせている間は、同じ key の取り直しを待たせる。 */
   async #pause(key: string): Promise<void> {
-    const pausing = this.#options.provider.pause(key).finally(() => {
-      if (this.#pausing.get(key) === pausing) this.#pausing.delete(key);
+    await this.#settle(key, () => this.#options.provider.pause(key));
+  }
+
+  /**
+   * sandbox を消す。眠らせるときと同じく、終わるまで次の claim を待たせる。消している途中の claim を次の呼び出しが掴むと、
+   * 壊れる途中の sandbox に命令を送るか、claim が消えるまで待って失敗する。
+   */
+  async #remove(key: string): Promise<void> {
+    await this.#settle(key, () => this.#options.provider.release(key));
+  }
+
+  async #settle(key: string, op: () => Promise<void>): Promise<void> {
+    const earlier = this.#pausing.get(key);
+    const settling = (async () => {
+      await earlier?.catch(() => undefined);
+      await op();
+    })().finally(() => {
+      if (this.#pausing.get(key) === settling) this.#pausing.delete(key);
     });
-    this.#pausing.set(key, pausing);
-    await pausing;
+    this.#pausing.set(key, settling);
+    await settling;
   }
 
   async sweep(): Promise<readonly string[]> {
@@ -197,7 +213,7 @@ export class SandboxRouter {
         // 壊れた sandbox は眠らせずに消す。眠らせて手元から外すと、次の呼び出しが壊れたことを知らずに同じものを取り直す。
         this.#heavy.delete(key);
         entry.connection.close();
-        await this.#options.provider.release(key);
+        await this.#remove(key);
         continue;
       }
       if (entry.inflight > 0 || this.#now() - entry.lastUsed < this.#options.idleMs) continue;
@@ -230,7 +246,7 @@ export class SandboxRouter {
     this.#heavy.delete(key);
     entry.connection.close();
     // 壊れた sandbox は、手放す前に消す。眠らせて残すと、次に開いた Pod が壊れたものを取り直す。
-    if (entry.broken && pause) await this.#options.provider.release(key);
+    if (entry.broken && pause) await this.#remove(key);
     else if (pause && entry.inflight === 0) await this.#pause(key);
   }
 
@@ -240,7 +256,7 @@ export class SandboxRouter {
     const entry = this.#heavy.get(key);
     this.#heavy.delete(key);
     entry?.connection.close();
-    await this.#options.provider.release(key);
+    await this.#remove(key);
   }
 
   close(_context: Context): Promise<void> {
