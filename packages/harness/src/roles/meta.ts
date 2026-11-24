@@ -8,7 +8,7 @@ import { RequestDoc } from "../docs.ts";
 import { CodingExtension } from "../extensions/coding.ts";
 import { createContextExtension } from "../extensions/context.ts";
 import { createReviewExtension } from "../extensions/review.ts";
-import type { Evaluations } from "../loops/evaluation.ts";
+import { EvaluationBusy, type Evaluations } from "../loops/evaluation.ts";
 import { readRemote, sendRemote } from "../remote.ts";
 import { ProvisionExtension } from "../sandbox-env.ts";
 import { RemoteSettled } from "../signals.ts";
@@ -175,7 +175,12 @@ export function metaRole(deps: MetaDeps): RoleRuntime {
             const range = { from: new Date(at - 7 * DAY).toISOString(), to: new Date(at).toISOString() };
             // 同じ一週間のイベントを、同じ予算で新旧の formica に流し直す。今の版を先に流し終えてから候補を流すので、
             // 候補のコードが同じ時に走る今の版の再生を邪魔して、相手の点を下げることはできない。
-            await deps.evaluations.startReplay(`meta-${at}-old`, { ref: "current", ...range, budget });
+            try {
+              await deps.evaluations.startReplay(`meta-${at}-old`, { ref: "current", ...range, budget });
+            } catch (error) {
+              if (error instanceof EvaluationBusy) return void (await runtime.sleepUntil(runtime.now() + POLL_MS, { phase: "replay", at }, ctx));
+              throw error;
+            }
             await runtime.sleepUntil(runtime.now() + POLL_MS, { phase: "decide", at }, ctx);
           },
           decide: async (task, runtime, ctx) => {
@@ -190,11 +195,17 @@ export function metaRole(deps: MetaDeps): RoleRuntime {
               const budget = deps.rules().budgets.benchmark.maxCostUsd;
               const range = { from: new Date(at - 7 * DAY).toISOString(), to: new Date(at).toISOString() };
               // 採否は、候補の再生を採点する固定層の Job が、今の版の点と自分で数えた変更の path から決める。
-              await deps.evaluations.startReplay(`meta-${at}-new`, {
-                candidate: { sha: proposed.sha, bundleKey: proposed.bundleKey, base: proposed.base, against: `meta-${at}-old` },
-                ...range,
-                budget,
-              });
+              try {
+                await deps.evaluations.startReplay(`meta-${at}-new`, {
+                  candidate: { sha: proposed.sha, bundleKey: proposed.bundleKey, base: proposed.base, against: `meta-${at}-old` },
+                  ...range,
+                  budget,
+                });
+              } catch (error) {
+                // 候補はほかの評価が一つも走っていないときにだけ流す。
+                if (error instanceof EvaluationBusy) return void (await runtime.sleepUntil(runtime.now() + POLL_MS, { phase: "decide", at }, ctx));
+                throw error;
+              }
               await runtime.memo(`new-started-${at}`, true, ctx);
             }
             const judged = await deps.evaluations.metaDecision(`meta-${at}-new`);
