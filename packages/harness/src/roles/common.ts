@@ -131,8 +131,11 @@ function configExtension(config: RoleConfig): Extension {
   });
 }
 
-/** prompt を固定層から読む役割。judge と QA は評価する側で、PM はどのループからも書き換えない。 */
-export const FIXED_PROMPT_ROLES: readonly Role[] = ["judge", "qa", "pm"];
+/**
+ * prompt を固定層から読む役割。judge と QA は評価する側で、PM はどのループからも書き換えない。triage は外からの文章に
+ * 最初に触れる役割なので、その prompt は instance の CI が本物のモデルで Promptfoo にかけてから固定層に置く。
+ */
+export const FIXED_PROMPT_ROLES: readonly Role[] = ["judge", "qa", "pm", "triage"];
 
 /**
  * 固定層の prompts/<role>.md を読む。固定層が無い手元のテストでは undefined を返して既定の prompt を使う。
