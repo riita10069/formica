@@ -293,7 +293,8 @@ export class MockGitHub {
     try {
       git(work, "clone", "-q", bare, ".");
       git(work, "checkout", "-q", pr.pull_request!.base);
-      git(work, "merge", "-q", "--squash", `origin/${pr.pull_request!.head}`);
+      // CI が通ったと知らせた commit を merge する。branch の先は確かめたあとに push で動いていることがある。
+      git(work, "merge", "-q", "--squash", pr.pull_request!.head_sha);
       git(work, "commit", "-qm", `${pr.title} (#${pr.number})`);
       git(work, "push", "-q", "origin", pr.pull_request!.base);
       pr.state = "closed";
