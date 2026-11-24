@@ -53,6 +53,15 @@ protected := [
 	"packages/harness/src/runtime.ts",
 	"packages/core/src/configs.ts",
 	"packages/storage-postgres/src/configs.ts",
+	# 停止スイッチと allowlist、信頼しない送信者の本文を隠すところ、候補を作れる送信元の確かめ、webhook の署名、バスと再生の分け方。
+	"packages/core/src/fixed-layer.ts",
+	"packages/harness/src/inbox.ts",
+	"packages/harness/src/roles/triage.ts",
+	"packages/connectors/src/signature.ts",
+	"packages/connectors/src/webhook.ts",
+	"packages/connectors/src/lambda.ts",
+	"packages/connectors/src/connector.ts",
+	"packages/adapters/",
 ]
 
 deny contains sprintf("the change touches %v and needs a Code Owner", [path]) if {
