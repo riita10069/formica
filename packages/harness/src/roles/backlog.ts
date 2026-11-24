@@ -23,8 +23,8 @@ export type BacklogItem = {
   attempts: number;
   /** 最後の結果の短い説明。何回続けても進まなければ、PM が分け直すか捨てる。 */
   note?: string;
-  /** 改善された harness の版を待っている項目が、どの版より新しいものを待つか。 */
-  awaitingAfter?: string;
+  /** 改善待ちの項目の PR が閉じられた時刻。この時刻より後に読み始めた改善だけが、その PR のレビューを入力にしている。 */
+  awaitingAfter?: number;
 };
 
 /**
@@ -149,6 +149,8 @@ export function applyBacklogEntry(items: BacklogItem[], entry: { readonly kind: 
     const item = items.find((i) => i.taskId === taskId);
     if (item !== undefined) {
       item.status = "waiting-harness";
+      const closedAt = Number((entry.data as { closedAt?: number } | undefined)?.closedAt);
+      if (Number.isFinite(closedAt)) item.awaitingAfter = closedAt;
       item.note = "Its pull request was closed or reverted; it waits for a harness improvement.";
     }
   } else if (entry.kind === "formica.candidate") {
@@ -164,8 +166,13 @@ export function applyBacklogEntry(items: BacklogItem[], entry: { readonly kind: 
       item.note = "It happened again after it was done.";
     }
   } else if (entry.kind === "formica.harness-improved") {
+    // 改善の回が反応を読み始めた時刻より前に閉じられた PR だけが、その改善の入力になっている。後で閉じた PR の項目は、
+    // そのレビューを読んだ次の改善まで待たせる。
+    const at = Number((entry.data as { at?: number } | undefined)?.at);
     for (const item of items) {
       if (item.status !== "waiting-harness") continue;
+      if (item.awaitingAfter !== undefined && !(at >= item.awaitingAfter)) continue;
+      delete item.awaitingAfter;
       item.status = "new";
       delete item.specKey;
       item.note = "The harness improved; implement it again from scratch.";

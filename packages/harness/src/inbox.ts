@@ -107,7 +107,7 @@ export class Inbox {
           // reopen して閉じ直すたびに別の知らせになるよう、イベントの ID を入れる。
           requestId: `${event.type}:${repo}#${pullRequest}:${event.id}`,
           content: `The pull request ${repo}#${pullRequest} of task ${owner.taskId} was ${event.type.endsWith("reverted") ? "reverted" : "closed without merging"}. Its issue waits for a harness improvement and is then implemented again from scratch.`,
-          entry: { kind: "formica.pr-closed", data: { repo, pullRequest, taskId: owner.taskId } },
+          entry: { kind: "formica.pr-closed", data: { repo, pullRequest, taskId: owner.taskId, closedAt: Date.parse(event.occurredAt) } },
         });
       }
     }

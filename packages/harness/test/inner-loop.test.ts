@@ -115,6 +115,15 @@ describe("the backlog after a pull request is closed", () => {
     expect(items[0]!.specKey).toBeUndefined();
   });
 
+  it("waits for an improvement that read the closed pull request, not one that started before it was closed", () => {
+    const items = [item()];
+    applyBacklogEntry(items, { kind: "formica.pr-closed", data: { taskId: 4, closedAt: 1_000 } });
+    applyBacklogEntry(items, { kind: "formica.harness-improved", data: { at: 500 } });
+    expect(items[0]).toMatchObject({ status: "waiting-harness" });
+    applyBacklogEntry(items, { kind: "formica.harness-improved", data: { at: 2_000 } });
+    expect(items[0]).toMatchObject({ status: "new" });
+  });
+
   it("does not let the PM's tools bring a waiting, done or failed item back", () => {
     for (const status of ["waiting-harness", "done", "failed"] as const) {
       expect(statusChangeRefusal({ ...item(), status }, "new"), status).toBeDefined();
