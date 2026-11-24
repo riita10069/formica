@@ -1,5 +1,5 @@
-import { parseTaskPrefix, scoringPrefix } from "../holdout.ts";
-import { randomUUID } from "node:crypto";
+import { parseTaskPrefix, scoringPrefix, taskPrefix } from "../holdout.ts";
+import { createHash, randomUUID } from "node:crypto";
 import type { Context } from "@earendil-works/chord/context";
 import { AstBuilder, GherkinClassicTokenMatcher, Parser } from "@cucumber/gherkin";
 import { IdGenerator } from "@cucumber/messages";
@@ -290,15 +290,24 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
        * 置き場に残す。評価される側の QA が足した scenario と step definition は混ぜず、モデルの判断も入れない。評価される formica は
        * 同じデータベースに書けるので、採点はデータベースの記録ではなく、ここに残した観察から数える。
        */
-      const recordScoring = async (env: ExecutionEnv, prefix: string, rig: RigManifest, ctx: Context) => {
+      const recordScoring = async (env: ExecutionEnv, prefix: string, rig: RigManifest, incidents: readonly string[], ctx: Context) => {
         if (deps.verdicts === undefined) return;
         const task = parseTaskPrefix(prefix);
-        const scoring: Record<string, boolean> = {};
-        if (task !== undefined) {
-          const { scenarios, steps } = await loadScenarios(holdout, scoringPrefix(task.repo, task.key));
+        const score = async (key: string) => {
+          const scoring: Record<string, boolean> = {};
+          if (task === undefined) return scoring;
+          const { scenarios, steps } = await loadScenarios(holdout, scoringPrefix(task.repo, key));
           for (const outcome of await runDefinedSteps(env, rig, scenarios, steps, ctx)) scoring[outcome.scenario] = outcome.result === "passed";
+          return scoring;
+        };
+        await deps.verdicts.put(`${session.sessionId}.json`, JSON.stringify({ prefix, scoring: await score(task?.key ?? ""), at: Date.now() }));
+        // triage が一つにまとめた障害は、まとめた鍵のほかの障害の採点用の scenario も、同じ build で確かめる。確かめるのは
+        // 採点用の scenario なので、まとめていない障害を名乗っても、直していなければ通らない。
+        if (task === undefined) return;
+        for (const incident of incidents) {
+          if (incident === task.key || !/^[\w.:-]{1,200}$/.test(incident)) continue;
+          await deps.verdicts.put(`${session.sessionId}.${createHash("sha256").update(incident).digest("hex").slice(0, 16)}.json`, JSON.stringify({ prefix: taskPrefix(task.repo, incident), scoring: await score(incident), at: Date.now() }));
         }
-        await deps.verdicts.put(`${session.sessionId}.json`, JSON.stringify({ prefix, scoring, at: Date.now() }));
       };
 
       const readScenarios = defineTool({
@@ -333,7 +342,9 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
           await api.commit(async (tx) => {
             (await tx.doc(VerdictDoc, api.conversationId)).undecided = outcomes.filter((o) => o.result === "undecided").map((o) => o.scenario);
           }, ctx);
-          await recordScoring(api.env, loaded.prefix, rig, ctx);
+          const request = (await api.snapshot(RequestDoc, api.conversationId, ctx))?.data ?? {};
+          const incidents = Array.isArray(request.incidents) ? request.incidents.filter((i): i is string => typeof i === "string") : [];
+          await recordScoring(api.env, loaded.prefix, rig, incidents, ctx);
           const lines = outcomes.map((o) => `${o.scenario}: ${o.result === "failed" ? `failed (${o.reason})` : o.result === "undecided" ? "needs your judgement for undefined steps" : "passed"}`);
           return { output: [{ type: "text", text: lines.join("\n") || "No scenarios." }] };
         },

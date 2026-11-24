@@ -17,6 +17,8 @@ export type InnerLoopInput = {
   repo: string;
   issue?: number;
   thread?: { channel: string; ts: string };
+  /** 項目のもとになった障害。triage が Sentry と alarm をまとめた項目なら両方。 */
+  incidents?: string[];
   specKey: string;
   rig: RigManifest;
   attempt: number;
@@ -251,7 +253,7 @@ export function createInnerLoopTask(deps: RoleDeps, owner: SessionServices) {
             requestId: `judge:${task.id}:${round}`,
             key: `judge-${round}`,
             content: "Evaluate this build against the scenarios.",
-            data: { rig: task.input.rig as never, base: build as never, scenarioPrefix: progress.scenarioPrefix ?? "" },
+            data: { rig: task.input.rig as never, base: build as never, scenarioPrefix: progress.scenarioPrefix ?? "", incidents: (task.input.incidents ?? []) as never },
           },
           { ...progress, phase: "judged", rounds: round },
           context,

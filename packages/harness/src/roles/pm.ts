@@ -195,6 +195,7 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
                 kind: item.kind,
                 title: item.title,
                 repo: item.repo!,
+                ...(item.incidents === undefined ? {} : { incidents: [...item.incidents] }),
                 specKey: item.specKey!,
                 rig,
                 attempt: item.attempts + 1,
