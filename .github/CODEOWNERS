@@ -42,3 +42,7 @@
 /packages/harness/src/sandbox-env.ts @riita10069
 /packages/harness/src/extensions/coding.ts @riita10069
 /packages/sandbox/ @riita10069
+/packages/harness/src/roles/prompts.ts @riita10069
+/packages/harness/src/extensions/context.ts @riita10069
+/packages/harness/src/roles/schedule.ts @riita10069
+/packages/harness/src/roles/planner.ts @riita10069

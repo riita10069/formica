@@ -155,7 +155,7 @@ export async function openRole(session: SessionContext, deps: RoleDeps, spec: Ro
   for (const extension of selectExtensions([...spec.extensions, ...(deps.extraExtensions ?? [])], deps.selectedExtensions)) registry.install(extension);
   const fixedPrompt = await fixedInstructions(deps, spec.role);
   let current = fixedPrompt === undefined ? ((await deps.configs.active(spec.role)) ?? undefined) : undefined;
-  let config = fixedPrompt === undefined ? (current?.data ?? DEFAULT_CONFIGS[spec.role]) : { ...DEFAULT_CONFIGS[spec.role], instructions: fixedPrompt };
+  let config = fixedPrompt === undefined ? (current?.data ?? DEFAULT_CONFIGS[spec.role]) : { ...DEFAULT_CONFIGS[spec.role], instructions: fixedPrompt, skills: [] };
   registry.install(configExtension(config));
   registry.install(createGuardExtension({ role: spec.role, loop: spec.loop, policy: deps.policy, rules: deps.rules }));
   const rootRef: { id?: Conversation["id"] } = {};

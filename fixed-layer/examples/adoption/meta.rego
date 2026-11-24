@@ -85,6 +85,11 @@ protected := [
 	"packages/harness/src/sandbox-env.ts",
 	"packages/harness/src/extensions/coding.ts",
 	"packages/sandbox/",
+	# PM、judge、QA が読み込むコード。固定層の prompt の役割の設定の既定と、PM の context を毎回組み立てるもの。
+	"packages/harness/src/roles/prompts.ts",
+	"packages/harness/src/extensions/context.ts",
+	"packages/harness/src/roles/schedule.ts",
+	"packages/harness/src/roles/planner.ts",
 ]
 
 deny contains sprintf("the change touches %v and needs a Code Owner", [path]) if {
