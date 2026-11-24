@@ -54,11 +54,11 @@ describe("writing to GitHub again after a crash", () => {
     const mark = publishMark("publisher", 7);
     // 人が印を真似て書いても、App のコメントとは数えない。
     comments.push({ id: 99, body: `copied ${mark}`, bot: false });
-    await commentOnce(github as never, "acme/shop", 1, "done", mark);
-    await commentOnce(github as never, "acme/shop", 1, "done", mark);
+    await commentOnce(github, "acme/shop", 1, "done", mark);
+    await commentOnce(github, "acme/shop", 1, "done", mark);
     expect(comments.filter((c) => c.bot)).toHaveLength(1);
-    const first = await openIssueOnce(github as never, "acme/shop", { title: "t", body: "b" }, mark);
-    const again = await openIssueOnce(github as never, "acme/shop", { title: "t", body: "b" }, mark);
+    const first = await openIssueOnce(github, "acme/shop", { title: "t", body: "b" }, mark);
+    const again = await openIssueOnce(github, "acme/shop", { title: "t", body: "b" }, mark);
     expect([first.number, again.number, issues.length]).toEqual([1, 1, 1]);
   });
 });
