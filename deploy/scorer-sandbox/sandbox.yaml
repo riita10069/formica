@@ -111,17 +111,9 @@ spec:
     - Ingress
     - Egress
   ingress: []
-  egress:
-    - to:
-        - namespaceSelector: {}
-          podSelector:
-            matchLabels:
-              k8s-app: kube-dns
-      ports:
-        - protocol: UDP
-          port: 53
-        - protocol: TCP
-          port: 53
+  # 評価の sandbox は package registry の proxy を使わないので、名前を引く必要も無い。DNS の問い合わせに載せて外へ
+  # 書き出せないよう、どこにも出さない。
+  egress: []
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role

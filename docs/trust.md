@@ -21,7 +21,7 @@ allowlist にない人の Issue も、allowlist の人がラベルを付けた�
 
 | 持ち主 | 持つ権限 |
 |---|---|
-| sandbox の Pod | なし。Pod Identity も ServiceAccount のトークンも持たない。egress は package registry の proxy だけ |
+| sandbox の Pod | なし。Pod Identity も ServiceAccount のトークンも持たない。egress は package registry の proxy だけ。proxy の名前を引く DNS は、VPC の DNS Firewall が決めた名前にしか答えない。評価の sandbox は DNS にも出ない |
 | planner と builder | Bedrock の呼び出し |
 | judge | Bedrock の呼び出しと holdout の読み取り |
 | QA | Bedrock の呼び出しと holdout への追記。上書きと削除はできない |

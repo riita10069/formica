@@ -154,6 +154,10 @@ describe("the deploy manifests", () => {
       expect(JSON.stringify(find("NetworkPolicy", "sandbox-isolation", ns)), ns).not.toContain("formica-registry-proxy");
     }
     expect(JSON.stringify(find("NetworkPolicy", "formica-registry-proxy", "formica-registry-proxy"))).not.toMatch(/formica-(evaluation|scorer)-sandbox/);
+    // 評価の sandbox は proxy を使わないので、DNS にも出さない。名前の問い合わせに載せて外へ書き出せないようにする。
+    for (const ns of ["formica-evaluation-sandbox", "formica-scorer-sandbox"]) {
+      expect((find("NetworkPolicy", "sandbox-isolation", ns) as { spec: { egress: unknown[] } }).spec.egress, ns).toEqual([]);
+    }
     for (const ns of ["formica-sandbox", "formica-evaluation-sandbox", "formica-scorer-sandbox", "formica-judge-sandbox", "formica-meta-sandbox"]) {
       expect((find("NetworkPolicy", "default-deny-egress", ns) as { spec: unknown } | undefined)?.spec, ns).toEqual({ podSelector: {}, policyTypes: ["Egress"], egress: [] });
     }
