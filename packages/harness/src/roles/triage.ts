@@ -22,6 +22,10 @@ export function candidateKey(events: readonly FormicaEvent[], proposed: string |
   return events[0]!.id;
 }
 
+/** triage が返信してよいスレッドか。信頼する人が formica を名指したスレッドだけを、formica が関わったスレッドとみなす。 */
+export const mentionedByTrusted = (event: FormicaEvent, isTrusted: (actor: FormicaEvent["actor"]) => boolean): boolean =>
+  event.type === "slack.app_mention" && isTrusted(event.actor);
+
 /**
  * 候補を組み立てる。鍵と参照は、候補を作ってよい送り手のイベントからだけ取る。信頼しない人の Issue やスレッドを、
  * 許されたイベントと一緒に渡して候補に紛れ込ませないようにする。
@@ -94,7 +98,7 @@ export function triageRole(deps: RoleDeps): RoleRuntime {
       });
       const reply = defineTool({
         name: "slack_reply",
-        description: "Reply in the Slack thread of an event from a trusted person, for example to acknowledge a report.",
+        description: "Reply in the Slack thread where a trusted person mentioned formica, for example to acknowledge a report.",
         parameters: obj({ eventId: str(), text: str({ minLength: 1, maxLength: 3000 }) }),
         execute: async (args) => {
           const event = await events.get(args.eventId);
@@ -105,8 +109,9 @@ export function triageRole(deps: RoleDeps): RoleRuntime {
             role: "triage",
             action: "slack_post",
             channel: event.refs.channel,
-            // 信頼する人が formica に向けて書いたスレッドは、formica が関わったスレッドとして扱う。
-            involvedThread: deps.policy().isTrusted(event.actor),
+            // 信頼する人が formica を名指したスレッドだけを、formica が関わったスレッドとして扱う。チャンネルの
+            // ほかの発言のスレッドに、呼ばれていない formica が割り込まないようにする。
+            involvedThread: mentionedByTrusted(event, (actor) => deps.policy().isTrusted(actor)),
             weeklyProgress: false,
             consultation: false,
           });

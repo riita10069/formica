@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { dispatchRefusal, leaksScenarios, renderSpec, summarizeSignals, type BacklogItem } from "../src/roles/backlog.ts";
-import { buildCandidate, candidateKey } from "../src/roles/triage.ts";
+import { buildCandidate, candidateKey, mentionedByTrusted } from "../src/roles/triage.ts";
 import { nextHour, nextWeekday } from "../src/roles/schedule.ts";
 
 const item = (key: string, extra: Partial<BacklogItem> = {}): BacklogItem => ({
@@ -119,5 +119,15 @@ describe("dispatchRefusal, again", () => {
 
   it("does not dispatch an item that failed and came back unchanged", () => {
     expect(dispatchRefusal([item("a", [], "failed")], "a", { wip: 5, stopped: false })).toContain("failed");
+  });
+});
+
+describe("mentionedByTrusted", () => {
+  it("counts a thread as formica's only where a trusted person mentioned formica", () => {
+    const event = (type: string, slack: string) => ({ id: "x", source: "slack" as const, type, occurredAt: "", actor: { kind: "person" as const, slack }, refs: { channel: "C", thread: "1" } });
+    const trusted = (actor: { kind: string; slack?: string }) => actor.slack === "U0ALICE";
+    expect(mentionedByTrusted(event("slack.app_mention", "U0ALICE"), trusted)).toBe(true);
+    expect(mentionedByTrusted(event("slack.message", "U0ALICE"), trusted)).toBe(false);
+    expect(mentionedByTrusted(event("slack.app_mention", "U0MALLORY"), trusted)).toBe(false);
   });
 });
