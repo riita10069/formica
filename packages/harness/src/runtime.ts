@@ -11,6 +11,8 @@ import {
   PostgresEventStore,
   PostgresMemoryStore,
   PostgresSessionDirectory,
+  migrateConfigs,
+  shareSchema,
 } from "@formica/storage-postgres";
 import type { Pool } from "pg";
 import type { LspServerConfig } from "./extensions/lsp.ts";
@@ -62,6 +64,12 @@ export interface FormicaOptions {
   readonly log?: (message: string, fields?: Record<string, unknown>) => void;
   /** 設定の版の置き場。ベンチマークでは、比べる版に固定したものを渡す。 */
   readonly configs?: ConfigRegistry;
+  /** 設定の版の schema。本番では Outer の改善役の利用者が持つ別の schema で、ほかの役割は読むだけ。無ければ schema と同じ。 */
+  readonly configsSchema?: string;
+  /** この process が設定の版の schema の持ち主なら、読ませる利用者。Outer の改善役の process だけが渡す。 */
+  readonly configsReaders?: readonly string[];
+  /** 本番の schema の持ち主が、表を使わせるほかの利用者。Outer の改善役の利用者に session の表を使わせる。 */
+  readonly shareWith?: readonly string[];
   /** Agent の YAML で選んだ extension と、足した extension。 */
   readonly selectedExtensions?: readonly string[];
   readonly extraExtensions?: RoleDeps["extraExtensions"];
@@ -122,6 +130,8 @@ export async function startFormica(options: FormicaOptions): Promise<Formica> {
   const client = await options.pool.connect();
   try {
     await migrate(client, options.schema);
+    if (options.shareWith !== undefined && options.shareWith.length > 0) await shareSchema(client, options.schema, options.shareWith);
+    if (options.configsSchema !== undefined && options.configsReaders !== undefined) await migrateConfigs(client, options.configsSchema, options.configsReaders);
   } finally {
     client.release();
   }
@@ -166,7 +176,7 @@ export async function startFormica(options: FormicaOptions): Promise<Formica> {
     policy: options.policy,
     objects: options.objects,
     router,
-    configs: options.configs ?? new PostgresConfigRegistry(options.pool, options.schema),
+    configs: options.configs ?? new PostgresConfigRegistry(options.pool, options.configsSchema ?? options.schema),
     memory: new PostgresMemoryStore(options.pool, options.schema),
     events,
     sessions: WELL_KNOWN_SESSIONS,

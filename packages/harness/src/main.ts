@@ -439,6 +439,9 @@ async function main(): Promise<void> {
     ...(config.formicaRepo === undefined ? {} : { formicaRepo: config.formicaRepo }),
     pool,
     schema: config.schema,
+    ...(process.env.FORMICA_CONFIGS_SCHEMA === undefined ? {} : { configsSchema: process.env.FORMICA_CONFIGS_SCHEMA }),
+    ...(process.env.FORMICA_CONFIGS_READERS === undefined ? {} : { configsReaders: process.env.FORMICA_CONFIGS_READERS.split(",").filter(Boolean) }),
+    ...(process.env.FORMICA_SHARE_SCHEMA_WITH === undefined ? {} : { shareWith: process.env.FORMICA_SHARE_SCHEMA_WITH.split(",").filter(Boolean) }),
     holder: config.holder,
     roles,
     models,
@@ -471,7 +474,7 @@ async function main(): Promise<void> {
             evaluations: new JobEvaluations({
               jobs: new KubeJobRunner(config.jobs.namespace),
               objects,
-              configs: new PostgresConfigRegistry(pool, config.schema),
+              configs: new PostgresConfigRegistry(pool, process.env.FORMICA_CONFIGS_SCHEMA ?? config.schema),
               runnerImage: config.jobs.image,
               scorerImage: config.jobs.scorerImage,
               runnerServiceAccount: config.jobs.serviceAccount,
