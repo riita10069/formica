@@ -246,7 +246,24 @@ export async function waitForSchema(client: PoolClient, schema: string, timeoutM
 export async function grantCandidate(client: PoolClient, schema: string, user = "formica_candidate"): Promise<void> {
   const name = quoteIdent(schema);
   const who = quoteIdent(user);
-  await client.query(`GRANT USAGE ON SCHEMA ${name} TO ${who}`);
-  await client.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA ${name} TO ${who}`);
-  await client.query(`GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA ${name} TO ${who}`);
+  // 許しは一度に入れる。表だけが先に見えると、流す側が sequence を使えない間に動き出してしまう。
+  await client.query("BEGIN");
+  try {
+    await client.query(`GRANT USAGE ON SCHEMA ${name} TO ${who}`);
+    await client.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA ${name} TO ${who}`);
+    await client.query(`GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA ${name} TO ${who}`);
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  }
+}
+
+/**
+ * 評価の一回が終わったら、その schema を消す。候補の利用者への許しも一緒に消えるので、過去の評価の schema に触れ続けることはなく、
+ * 使わなくなった表も Aurora に残らない。
+ */
+export async function dropEvaluationSchema(client: PoolClient, schema: string): Promise<void> {
+  if (!/_eval_/.test(schema)) throw new Error(`Refusing to drop ${schema}, which is not an evaluation schema`);
+  await client.query(`DROP SCHEMA IF EXISTS ${quoteIdent(schema)} CASCADE`);
 }

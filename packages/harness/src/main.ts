@@ -12,7 +12,7 @@ import { AlarmQueuePoller, Connector, GitHubClient, OutlookDeltaPoller, SlackCli
 import { FileSecretSource, parseFixedLayerRules, PrefixedObjectStore, textOf, type Bus, type FormicaEvent, type FixedLayerRules, type ObjectStore, type Role } from "@formica/core";
 import { loadPolicyFiles, TrustPolicy, type ToolDescriptor } from "@formica/policy";
 import { AgentSandboxProvider, kubeObjects, LocalDaemonProvider, type SandboxProvider } from "@formica/sandbox";
-import { createPool, createSchemaExclusively, grantCandidate, PostgresConfigRegistry, waitForSchema } from "@formica/storage-postgres";
+import { createPool, createSchemaExclusively, dropEvaluationSchema, grantCandidate, PostgresConfigRegistry, waitForSchema } from "@formica/storage-postgres";
 import { TOOL_CATALOG } from "./catalog.ts";
 import { flag, parseAgentConfig, parseProcessConfig, parseServeConfig, parseStoreLocation, type ProcessConfig, type StoreLocation } from "./config.ts";
 import { OpaAdoption } from "./loops/adoption.ts";
@@ -329,6 +329,15 @@ async function main(): Promise<void> {
         configs: await runConfigs(run),
       });
       await run.put("report.json", JSON.stringify(report));
+    }
+    if (config.command === "score") {
+      // 採点が終われば、この一回の schema は要らない。消せば候補の利用者への許しも消え、表も Aurora に残らない。
+      const client = await pool.connect();
+      try {
+        await dropEvaluationSchema(client, schema);
+      } finally {
+        client.release();
+      }
     }
     await pool.end();
     return;

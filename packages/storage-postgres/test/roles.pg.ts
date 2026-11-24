@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterAll, describe, expect, inject, it } from "vitest";
-import { createPool, createSchemaExclusively, grantCandidate, migrate, waitForSchema } from "../src/index.ts";
+import { createPool, createSchemaExclusively, dropEvaluationSchema, grantCandidate, migrate, waitForSchema } from "../src/index.ts";
 
 const admin = createPool({ connectionString: inject("pgUrl") });
 afterAll(() => admin.end());
@@ -96,6 +96,22 @@ describe("the Meta candidate's database user", () => {
       await expect(candidate.query(`CREATE SCHEMA formica_eval_planted`)).rejects.toThrow(/permission denied/);
     } finally {
       await candidate.end();
+    }
+    // 評価が終わると schema ごと消え、候補はもう触れない。
+    const cleaner = as("formica_evaluation", "e");
+    await cleaner.connect();
+    try {
+      await dropEvaluationSchema(cleaner as never, ours);
+      await expect(dropEvaluationSchema(cleaner as never, "formica")).rejects.toThrow(/not an evaluation schema/);
+    } finally {
+      await cleaner.end();
+    }
+    const after = as("formica_candidate", "c");
+    await after.connect();
+    try {
+      await expect(after.query(`SELECT * FROM ${ours}.mailbox`)).rejects.toThrow(/does not exist/);
+    } finally {
+      await after.end();
     }
   });
 });
