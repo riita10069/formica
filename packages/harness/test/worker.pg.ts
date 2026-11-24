@@ -5,7 +5,7 @@ import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/provid
 import { createRegistry, defineExtension, defineTask, Harness } from "@earendil-works/pi-durable";
 import { createPool, migrate } from "@formica/storage-postgres";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
-import { readRemote, sendRemote, Worker, type RoleRuntime, type SessionServices } from "../src/index.ts";
+import { abortOwnedSessions, readRemote, sendRemote, Worker, type RoleRuntime, type SessionServices } from "../src/index.ts";
 import { RemoteSettled } from "../src/signals.ts";
 
 const pool = createPool({ connectionString: inject("pgUrl"), max: 30 });
@@ -121,6 +121,24 @@ describe("Worker", () => {
     ]);
     await until(() => Promise.resolve(!planner.openSessions.includes(plannerSession)), [planner]);
     await pm.stop();
+    await planner.stop();
+  });
+
+  it("stops every session a task owns when the task is stopped", async () => {
+    const pmSession = `pm-${randomUUID()}`;
+    const owned = [`planner-${randomUUID()}`, `planner-${randomUUID()}`];
+    const planner = new Worker({ pool, schema, role: plannerRole, holder: "planner-pod", idleGraceMs: 60_000 });
+    const svc: SessionServices = { sessionId: pmSession, directory: planner.directory };
+    await planner.directory.create({ sessionId: pmSession, role: "pm" });
+    for (const sessionId of owned) {
+      await sendRemote(svc, 7, { role: "planner", sessionId, requestId: `ask:${sessionId}`, content: "plan it", key: sessionId });
+    }
+    faux.setResponses([fauxAssistantMessage("a"), fauxAssistantMessage("b")]);
+    await until(() => Promise.resolve(owned.every((id) => planner.openSessions.includes(id))), [planner]);
+    await abortOwnedSessions(svc, 7, "the task was stopped");
+    // 止める知らせは mailbox で届き、受けた worker が会話を止めて session を閉じ、lease を手放す。
+    await until(async () => (await Promise.all(owned.map((id) => planner.directory.get(id)))).every((info) => info?.status === "closed"), [planner]);
+    await until(() => Promise.resolve(owned.every((id) => !planner.openSessions.includes(id))), [planner]);
     await planner.stop();
   });
 
