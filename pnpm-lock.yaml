@@ -253,6 +253,15 @@ importers:
 
   packages/harness:
     dependencies:
+      '@aws-sdk/client-eventbridge':
+        specifier: 3.1176.0
+        version: 3.1176.0
+      '@aws-sdk/client-s3':
+        specifier: 3.1176.0
+        version: 3.1176.0
+      '@aws-sdk/client-sqs':
+        specifier: 3.1176.0
+        version: 3.1176.0
       '@cucumber/gherkin':
         specifier: 43.0.0
         version: 43.0.0

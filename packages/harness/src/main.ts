@@ -1,0 +1,236 @@
+// formica の process の入口。役割の worker、connector、ベンチマークと再生の Job、読み取り専用の観察を起動する。
+import { readFileSync } from "node:fs";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { createModels } from "@earendil-works/pi-ai/models";
+import { amazonBedrockProvider } from "@earendil-works/pi-ai/providers/amazon-bedrock";
+import { EventBridgeClient } from "@aws-sdk/client-eventbridge";
+import { S3Client } from "@aws-sdk/client-s3";
+import { SQSClient } from "@aws-sdk/client-sqs";
+import { DirectoryObjectStore, EventBridgeSqsBus, NatsJetStreamBus, S3ObjectStore } from "@formica/adapters";
+import { Connector, GitHubClient, OutlookDeltaPoller, SlackClient, SlackSocketMode, slackBody, startWebhookServer } from "@formica/connectors";
+import { FileSecretSource, parseFixedLayerRules, textOf, type Bus, type FixedLayerRules, type ObjectStore, type Role } from "@formica/core";
+import { loadPolicyFiles, TrustPolicy, type ToolDescriptor } from "@formica/policy";
+import { AgentSandboxProvider, kubeObjects, LocalDaemonProvider } from "@formica/sandbox";
+import { createPool, PostgresConfigRegistry } from "@formica/storage-postgres";
+import { TOOL_CATALOG } from "./catalog.ts";
+import { flag, parseAgentConfig, parseProcessConfig, type ProcessConfig, type StoreLocation } from "./config.ts";
+import { OpaAdoption } from "./loops/adoption.ts";
+import { pinned, runBenchmark, runReplay } from "./loops/benchmark.ts";
+import { readSession } from "./loops/costs.ts";
+import { JobEvaluations } from "./loops/evaluation.ts";
+import { KubeJobRunner } from "./loops/jobs.ts";
+import { startFormica } from "./runtime.ts";
+import { createMcpExtension } from "./extensions/mcp.ts";
+import { StreamableHttpTransport } from "@earendil-works/pi-mcp";
+
+const log = (message: string, fields?: Record<string, unknown>) =>
+  process.stdout.write(`${JSON.stringify({ at: new Date().toISOString(), message, ...fields })}\n`);
+
+function store(location: StoreLocation): ObjectStore {
+  return location.kind === "s3" ? new S3ObjectStore({ s3: new S3Client({}), bucket: location.bucket, prefix: location.prefix }) : new DirectoryObjectStore(location.dir);
+}
+
+/**
+ * 固定層の規則と信頼ポリシーを読む。人間が terraform apply で固定層を書き換えたら、次の読み直しから効く。
+ * 読み直しに失敗したときは前の値を使い続け、壊れた固定層で権限が緩むことはない。
+ */
+async function fixedLayer(fixed: ObjectStore, tools: readonly ToolDescriptor[]) {
+  const { schema } = await loadPolicyFiles();
+  let rules: FixedLayerRules | undefined;
+  let policy: TrustPolicy | undefined;
+  const load = async () => {
+    const nextRules = parseFixedLayerRules(textOf(await fixed.get("rules.json")) ?? "");
+    const policies = textOf(await fixed.get("policy/trust.cedar")) ?? "";
+    const nextPolicy = TrustPolicy.load({ policies, schema, rules: nextRules, tools });
+    rules = nextRules;
+    policy = nextPolicy;
+  };
+  await load();
+  setInterval(() => void load().catch((error: unknown) => log("could not reload the fixed layer", { error: String(error) })), 60_000).unref();
+  return { rules: () => rules!, policy: () => policy! };
+}
+
+function bus(config: ProcessConfig): Promise<Bus> | undefined {
+  const location = config.bus;
+  if (location.kind === "eventbridge") {
+    return Promise.resolve(
+      new EventBridgeSqsBus({
+        eventBridge: new EventBridgeClient({}),
+        sqs: new SQSClient({}),
+        eventBusName: location.eventBusName,
+        queueUrl: location.queueUrl,
+        ...(location.replay === undefined ? {} : { replay: location.replay }),
+      }),
+    );
+  }
+  if (location.kind === "nats") return NatsJetStreamBus.open({ servers: location.servers, stream: location.stream, durable: "inbox" });
+  return undefined;
+}
+
+async function main(): Promise<void> {
+  const argv = process.argv.slice(2);
+  const config = parseProcessConfig(argv, process.env);
+  const secrets = new FileSecretSource(config.secretsDir);
+  const objects = store(config.objects);
+  const fixed = store(config.fixed);
+  const pool = createPool({ connectionString: config.databaseUrl, max: 20 });
+  const stop = new AbortController();
+  for (const signal of ["SIGTERM", "SIGINT"] as const) process.once(signal, () => stop.abort());
+
+  if (config.command === "connector") {
+    // connector は取り込みだけをする。Slack は Socket Mode で、Outlook は delta query で formica から外へつなぐ。
+    const target = await bus(config);
+    if (target === undefined) throw new Error("the connector needs FORMICA_BUS");
+    const self = JSON.parse(readFileSync(process.env.FORMICA_CONNECTOR_RULES_FILE ?? "/etc/formica/connector.json", "utf8")) as { selfGitHub: string[]; selfSlack: string[]; dropTypes: string[] };
+    const connector = new Connector({ bus: target, objects, rules: self });
+    const server = await startWebhookServer({ connector, secrets }, { port: config.port, host: config.bindHost });
+    if (config.slackUrl !== undefined) {
+      const slack = new SlackClient({ baseUrl: config.slackUrl, token: () => secrets.get("slack-bot-token") });
+      await new SlackSocketMode(slack, () => secrets.get("slack-app-token")).start((event, raw) => connector.ingest(event, slackBody(raw)).then(() => undefined));
+    }
+    if (config.outlookUrl !== undefined) {
+      const poller = new OutlookDeltaPoller({ baseUrl: config.outlookUrl, token: () => secrets.get("graph-token") });
+      setInterval(() => {
+        void poller
+          .poll()
+          .then(async (mail) => {
+            for (const { event, body } of mail) await connector.ingest(event, body);
+          })
+          .catch((error: unknown) => log("outlook poll failed", { error: String(error) }));
+      }, 60_000);
+    }
+    stop.signal.addEventListener("abort", () => server.close());
+    return;
+  }
+
+  const agent = parseAgentConfig(readFileSync(process.env.FORMICA_AGENT_FILE ?? "/etc/formica/agent.json", "utf8"));
+  const models = createModels();
+  // モデルは Pod Identity の認証情報で Amazon Bedrock を呼ぶ。API キーは持たない。
+  models.setProvider(amazonBedrockProvider());
+  const roles: Role[] = [agent.role];
+  const mcp =
+    agent.mcp === undefined || agent.mcp.length === 0
+      ? undefined
+      : await createMcpExtension({ servers: agent.mcp, connectHarness: (server) => new StreamableHttpTransport({ url: server.url }) });
+  // MCP の道具も、一覧に足して Cedar の判定に載せる。
+  const layer = await fixedLayer(fixed, [...TOOL_CATALOG, ...(mcp?.descriptors ?? [])]);
+
+  if (config.command === "benchmark" || config.command === "replay") {
+    const out = flag(argv, "out");
+    if (out === undefined) throw new Error("--out is required");
+    const configs = new PostgresConfigRegistry(pool, config.schema);
+    const schema = `${config.schema}_eval_${Date.now()}`;
+    const common = { pool, schema, models, model: agent.model, rules: layer.rules, policy: layer.policy, fixed, log };
+    if (config.command === "benchmark") {
+      const role = (flag(argv, "role") ?? "builder") as Role;
+      const version = flag(argv, "version");
+      const regression = flag(argv, "regression");
+      const holdout = config.holdout === undefined ? undefined : store(config.holdout);
+      if (holdout === undefined) throw new Error("benchmarks need FORMICA_HOLDOUT to check regression scenarios");
+      const result = await runBenchmark({
+        ...common,
+        holdout,
+        configs: pinned(configs, role, version === undefined ? undefined : Number(version)),
+        ...(regression === undefined ? {} : { regressionPrefix: regression }),
+      });
+      await objects.put(out, JSON.stringify(result));
+    } else {
+      const target = await bus(config);
+      if (target === undefined) throw new Error("replays need FORMICA_BUS with an archive");
+      const result = await runReplay({
+        ...common,
+        events: target.replay({ from: flag(argv, "from") ?? "", to: flag(argv, "to") ?? "" }),
+        budget: Number(flag(argv, "budget") ?? "0"),
+        eventBodies: objects,
+        configs,
+      });
+      await objects.put(out, JSON.stringify(result));
+    }
+    await pool.end();
+    return;
+  }
+
+  if (config.command === "watch") {
+    // 同じ会話を何人もが見られるよう、lease を取らずに読み取り専用で開いて表示する。書き込みはしない。
+    const sessionId = argv[1] ?? "pm";
+    await readSession(pool, config.schema, sessionId, async (harness) => {
+      const root = await harness.root(BACKGROUND_CONTEXT);
+      const { items } = await root.entries({ order: "ascending" }, 200, undefined, BACKGROUND_CONTEXT);
+      for (const entry of items) process.stdout.write(`${entry.kind}\t${JSON.stringify(entry.model ?? entry.data ?? null).slice(0, 400)}\n`);
+    });
+    await pool.end();
+    return;
+  }
+
+  const sandboxes =
+    config.sandbox.kind === "agent-sandbox"
+      ? new AgentSandboxProvider({
+          api: kubeObjects(config.sandbox.namespace),
+          namespace: config.sandbox.namespace,
+          daemonPath: "/usr/local/bin/sandboxd",
+          workdir: "/workspace",
+          container: "sandbox",
+        })
+      : new LocalDaemonProvider();
+  const holdout = config.holdout === undefined ? undefined : store(config.holdout);
+  const github = config.github;
+  const formica = await startFormica({
+    pool,
+    schema: config.schema,
+    holder: config.holder,
+    roles,
+    models,
+    model: agent.model,
+    ...(agent.smallModel === undefined ? {} : { smallModel: agent.smallModel }),
+    rules: layer.rules,
+    policy: layer.policy,
+    objects,
+    ...(holdout === undefined ? {} : { holdout }),
+    fixed,
+    sandboxes,
+    sandboxPool: agent.sandbox?.pool ?? "default",
+    ...(agent.sandbox?.idleSeconds === undefined ? {} : { sandboxIdleMs: agent.sandbox.idleSeconds * 1000 }),
+    ...(github === undefined
+      ? {}
+      : {
+          github: new GitHubClient({ baseUrl: github.apiUrl, token: () => secrets.get("github-token") }),
+          git: { baseUrl: github.gitUrl, token: () => secrets.get("github-token") },
+        }),
+    ...(config.slackUrl === undefined ? {} : { slack: new SlackClient({ baseUrl: config.slackUrl, token: () => secrets.get("slack-bot-token") }) }),
+    ...(agent.role === "triage" ? { bus: (await bus(config))! } : {}),
+    ...(agent.lsp === undefined ? {} : { lsp: agent.lsp }),
+    ...(agent.extensions === undefined ? {} : { selectedExtensions: agent.extensions }),
+    ...(mcp === undefined ? {} : { extraExtensions: [mcp.extension] }),
+    ...(agent.contextWindow === undefined ? {} : { contextWindow: agent.contextWindow }),
+    ...(config.jobs === undefined || config.formicaRepo === undefined
+      ? {}
+      : {
+          loops: {
+            adoption: new OpaAdoption({
+              policies: async () => ({
+                "outer.rego": textOf(await fixed.get("adoption/outer.rego")) ?? "",
+                "meta.rego": textOf(await fixed.get("adoption/meta.rego")) ?? "",
+              }),
+              log: objects,
+            }),
+            evaluations: new JobEvaluations({
+              jobs: new KubeJobRunner(config.jobs.namespace),
+              objects,
+              image: (ref) => (ref === "current" ? config.jobs!.image : `${config.jobs!.image.replace(/:[^:/]+$/, "")}:${ref}`),
+              serviceAccount: config.jobs.serviceAccount,
+            }),
+            formicaRepo: config.formicaRepo,
+          },
+        }),
+    log,
+  });
+  log("formica started", { role: agent.role, holder: config.holder });
+  await formica.run(stop.signal);
+  await mcp?.close();
+  await pool.end();
+}
+
+main().catch((error: unknown) => {
+  log("formica stopped with an error", { error: error instanceof Error ? (error.stack ?? error.message) : String(error) });
+  process.exit(1);
+});
