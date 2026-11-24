@@ -6,7 +6,7 @@ import { isStopped, textOf, type RoleConfig } from "@formica/core";
 import { viewForAgent } from "@formica/policy";
 import { createContextExtension } from "../extensions/context.ts";
 import { EvaluationBusy, type Evaluations } from "../loops/evaluation.ts";
-import { sendRemote } from "../remote.ts";
+import { readRemote, sendRemote } from "../remote.ts";
 import { RemoteSettled } from "../signals.ts";
 import { conversationCost } from "../usage.ts";
 import { withRetries } from "../phases.ts";
@@ -213,6 +213,9 @@ export function outerRole(deps: OuterDeps): RoleRuntime {
               return void (await runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), ctx));
             }
             const at = task.state.checkpoint.at;
+            // QA が回帰 scenario を一つも書かなかった回は、採用条件の Rego が必ず拒むので、ベンチマークを流さずに終える。
+            const regress = await readRemote(runtime, `regress-${at}`, ctx);
+            if (regress?.status !== "done" || Number(regress.result?.scenarios ?? 0) === 0) return void (await finish(runtime, at, ctx));
             const proposals = ((await runtime.snapshot(OuterDoc, ctx))?.proposals ?? []).filter((p) => p.at >= at);
             for (const p of proposals) {
               // 同じ回帰 scenario と同じ固定のベンチマークで、新しい版と今の版を比べる。
