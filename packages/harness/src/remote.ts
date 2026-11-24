@@ -9,7 +9,7 @@ import {
   type TaskRuntime,
 } from "@earendil-works/pi-durable";
 import type { MailboxMessage, Role, SessionDirectory } from "@formica/core";
-import { ResultDoc } from "./docs.ts";
+import { RequestDoc, ResultDoc } from "./docs.ts";
 import { RemoteSettled } from "./signals.ts";
 
 export interface RemoteReplyInput {
@@ -41,21 +41,33 @@ export function answerText(entry: EntryRecord | undefined): string | undefined {
  * 別の session から届いた依頼を会話に入れ、答えが出たら依頼した task に signal で返す task。
  * 依頼は SubmissionSettled の通知を待って眠るので、答えが出るまで何も持たない。Pod が落ちても眠りは storage に残る。
  */
-export function createRemoteReplyTask(services: SessionServices) {
-  const reply = async (
-    input: RemoteReplyInput,
-    taskId: number,
-    value: { status: "done" | "unanswered" | "aborted"; answer?: string; reason?: string; result?: Record<string, JsonValue> },
-  ) => {
-    const message: MailboxMessage = {
-      kind: "signal",
-      taskId: input.replyTo.taskId,
-      signal: RemoteSettled.name,
-      key: input.replyTo.key,
-      value: value as JsonValue,
-    };
-    await services.directory.send(`reply:${services.sessionId}:${taskId}`, input.replyTo.sessionId, message);
+export type RemoteReply = {
+  status: "done" | "unanswered" | "aborted";
+  answer?: string;
+  reason?: string;
+  result?: Record<string, JsonValue>;
+};
+
+/** 依頼した task に返事を送る。返事の id は返す側の task から決まるので、やり直しても一度しか届かない。 */
+export async function replyToRemote(
+  services: SessionServices,
+  replyTo: RemoteReplyInput["replyTo"],
+  taskId: number,
+  value: RemoteReply,
+): Promise<void> {
+  const message: MailboxMessage = {
+    kind: "signal",
+    taskId: replyTo.taskId,
+    signal: RemoteSettled.name,
+    key: replyTo.key,
+    value: value as JsonValue,
   };
+  await services.directory.send(`reply:${services.sessionId}:${taskId}`, replyTo.sessionId, message);
+}
+
+export function createRemoteReplyTask(services: SessionServices) {
+  const reply = (input: RemoteReplyInput, taskId: number, value: RemoteReply) =>
+    replyToRemote(services, input.replyTo, taskId, value);
   return defineTask<RemoteReplyInput, ReplyState, null>({
     name: "formica.remote-reply",
     version: 1,
@@ -73,8 +85,11 @@ export function createRemoteReplyTask(services: SessionServices) {
             notify: { taskId: task.id, key: "settled" },
             ...(task.input.entry === undefined ? {} : { entry: task.input.entry }),
           });
-          // 前の依頼の結果が混ざらないよう、依頼を入れるのと同じ commit で空にする。
+          // 前の依頼の結果が混ざらないよう、依頼を入れるのと同じ commit で空にし、付いてきたデータを置く。
           (await tx.doc(ResultDoc, conversationId)).value = {};
+          const data = task.input.entry?.data;
+          (await tx.doc(RequestDoc, conversationId)).data =
+            data !== undefined && data !== null && typeof data === "object" && !Array.isArray(data) ? (data) : {};
           return { status: "sleeping", signals: [SubmissionSettled.key("settled")], checkpoint: { phase: "reply" } };
         }, context);
       },
@@ -82,6 +97,8 @@ export function createRemoteReplyTask(services: SessionServices) {
         const state = await runtime.readSignal(SubmissionSettled, "settled", context);
         const settled = state !== undefined && "value" in state ? state.value : undefined;
         const conversationId = task.input.conversationId as ConversationId;
+        // afterRun の task は答えが出て submission が settle したあとで走る。結果はそこで書かれるので、会話が止まるまで待つ。
+        await (await runtime.conversation(conversationId, context))?.waitForIdle(context);
         const result = (await runtime.snapshot(ResultDoc, conversationId, context))?.value ?? {};
         if (settled?.status === "done" && "answer" in settled && settled.answer !== undefined) {
           const answer = answerText(await runtime.entry(settled.answer, context));
