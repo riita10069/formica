@@ -1,0 +1,266 @@
+import type { Context } from "@earendil-works/chord/context";
+import type { JsonValue } from "@earendil-works/chord/json";
+import { defineDoc, defineExtension, defineTask, defineTool, SubmissionSettled } from "@earendil-works/pi-durable";
+import { arr, int, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
+import { isStopped, textOf, type RoleConfig } from "@formica/core";
+import { viewForAgent } from "@formica/policy";
+import { createContextExtension } from "../extensions/context.ts";
+import type { Adoption } from "../loops/adoption.ts";
+import type { Evaluations } from "../loops/evaluation.ts";
+import { sendRemote } from "../remote.ts";
+import { RemoteSettled } from "../signals.ts";
+import { conversationCost } from "../usage.ts";
+import type { RoleRuntime } from "../worker.ts";
+import { asSession, openRole, type RoleDeps } from "./common.ts";
+import { DEFAULT_CONFIGS } from "./prompts.ts";
+import { nextHour } from "./schedule.ts";
+
+const text = (value: string) => [{ type: "text" as const, text: value }];
+const POLL_MS = 60_000;
+
+type Hypothesis = { at: number; hypothesis: string; evidence: string[] };
+type Proposal = { at: number; role: "planner" | "builder"; version: number; reason: string };
+
+/** Outer Loop の記録。仮説と、足した版と、最後に読んだ反応の時刻。Harness Improvement Loop が読む。 */
+export const OuterDoc = defineDoc<{ since: string; hypotheses: Hypothesis[]; proposals: Proposal[] }>({
+  kind: "formica.outer",
+  version: 1,
+  scope: "session",
+  initial: () => ({ since: "1970-01-01T00:00:00.000Z", hypotheses: [], proposals: [] }),
+  checkpointWhen: (_v, _o, info) => info.deltasSinceBase >= 16,
+});
+
+export interface InnerResult {
+  readonly key: string;
+  readonly status: string;
+  readonly attempts: number;
+  readonly note?: string;
+}
+
+export interface OuterDeps extends RoleDeps {
+  readonly adoption: Adoption;
+  readonly evaluations: Evaluations;
+  /** PM の backlog を読む。Inner Loop の結果を、PM の session に書かずに見る。 */
+  readonly innerResults: () => Promise<readonly InnerResult[]>;
+}
+
+type DailyState =
+  | { phase: "wait" }
+  | { phase: "ask"; at: number }
+  | { phase: "regress"; at: number }
+  | { phase: "bench"; at: number }
+  | { phase: "decide"; at: number };
+
+/**
+ * Outer Loop の役割。毎日、閉じた PR のレビュー、Slack の反応、revert と reopen、merge 後の Sentry と alarm、
+ * Inner Loop の結果を読み、何が悪かったかという仮説に直してから、planner と builder の設定の新しい版を足す。
+ * 反応の文章を prompt にそのまま貼らず、文章は信頼する送信者の分だけを読む。scenario は書けないので、反応は QA に渡して
+ * 回帰 scenario にさせる。採否は固定層の Rego が決め、採った版は registry の差し替えで反映する。
+ */
+export function outerRole(deps: OuterDeps): RoleRuntime {
+  return {
+    role: "outer",
+    async open(session, context: Context) {
+      const events = deps.events;
+      if (events === undefined) throw new Error("outer needs the event store");
+
+      const listReactions = defineTool({
+        name: "list_reactions",
+        description: "List reactions since the last run. Text appears only for trusted senders; others show as counts and IDs.",
+        parameters: obj({}),
+        replay: "safe",
+        execute: async (_args, api, ctx) => {
+          const since = (await api.snapshot(OuterDoc, ctx))?.since ?? "1970-01-01T00:00:00.000Z";
+          const reactions = await events.since(since, 200);
+          const views = await Promise.all(
+            reactions.map(async (event) => viewForAgent(deps.policy(), event, event.bodyRef === undefined ? undefined : textOf(await deps.objects.get(event.bodyRef)))),
+          );
+          return { output: text(views.map((v) => v.text).join("\n\n") || "No reactions.") };
+        },
+      });
+      const listInner = defineTool({
+        name: "list_inner_results",
+        description: "List the outcomes of Inner Loop tasks from the PM's backlog.",
+        parameters: obj({}),
+        replay: "safe",
+        execute: async () => {
+          const results = await deps.innerResults();
+          return { output: text(results.map((r) => `${r.key}: ${r.status} after ${r.attempts} attempt(s). ${r.note ?? ""}`).join("\n") || "No tasks yet.") };
+        },
+      });
+      const recordHypothesis = defineTool({
+        name: "record_hypothesis",
+        description: "Record what went wrong as a hypothesis in your own words, with the IDs of the reactions behind it.",
+        parameters: obj({ hypothesis: str({ minLength: 1, maxLength: 2000 }), evidence: arr(str(), { minItems: 1 }) }),
+        execute: async (args, api, ctx) => {
+          await api.commit(async (tx) => {
+            (await tx.doc(OuterDoc)).hypotheses.push({ at: api.now(), hypothesis: args.hypothesis, evidence: [...args.evidence] });
+          }, ctx);
+          return { output: text("Recorded.") };
+        },
+      });
+      const proposeConfig = defineTool({
+        name: "propose_config",
+        description: "Propose a new version of the planner's or builder's prompt, skills and tool settings. It is adopted only if the fixed layer's adoption rule passes.",
+        parameters: obj({
+          role: oneOf(["planner", "builder"] as const),
+          instructions: str({ minLength: 1 }),
+          skills: opt(arr(obj({ name: str(), text: str() }))),
+          maxContinues: opt(int({ minimum: 1, maximum: 20 })),
+          reason: str({ minLength: 1 }),
+        }),
+        execute: async (args, api, ctx) => {
+          const current: RoleConfig = (await deps.configs.active(args.role))?.data ?? DEFAULT_CONFIGS[args.role];
+          const data: RoleConfig = {
+            instructions: args.instructions,
+            skills: args.skills ?? current.skills,
+            tools: { ...current.tools, ...(args.maxContinues === undefined ? {} : { maxContinues: args.maxContinues }) },
+          };
+          const version = await deps.configs.propose(args.role, data, "outer", args.reason);
+          await api.commit(async (tx) => {
+            (await tx.doc(OuterDoc)).proposals.push({ at: api.now(), role: args.role, version, reason: args.reason });
+          }, ctx);
+          return { output: text(`Proposed ${args.role} version ${version}. It is benchmarked before adoption.`) };
+        },
+      });
+
+      const Daily = defineTask<null, DailyState, null>({
+        name: "formica.outer-daily",
+        version: 1,
+        initial: () => ({ phase: "wait" }),
+        phases: {
+          wait: async (_task, runtime, ctx) => {
+            const at = nextHour(runtime.now(), deps.rules().schedule.outerHourUtc);
+            await runtime.sleepUntil(at, { phase: "ask", at }, ctx);
+          },
+          ask: async (task, runtime, ctx) => {
+            if (task.state.checkpoint.phase !== "ask") return;
+            const at = task.state.checkpoint.at;
+            if (isStopped(deps.rules(), "outer")) return void (await runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), ctx));
+            const root = await runtime.conversation(runtime.conversationId, ctx);
+            await runtime.commit(async (tx) => {
+              await root?.submit(tx, {
+                type: "input",
+                content: "Daily improvement: read the reactions and the Inner Loop results, record hypotheses, and propose configuration changes that would have prevented the problems.",
+                requestId: `outer:${at}`,
+                notify: { taskId: task.id, key: `day-${at}` },
+              });
+              return { status: "sleeping", signals: [SubmissionSettled.key(`day-${at}`)], checkpoint: { phase: "regress", at } };
+            }, ctx);
+          },
+          regress: async (task, runtime, ctx) => {
+            if (task.state.checkpoint.phase !== "regress") return;
+            const at = task.state.checkpoint.at;
+            const doc = await runtime.snapshot(OuterDoc, ctx);
+            const evidence = [...new Set((doc?.hypotheses ?? []).filter((h) => h.at >= at).flatMap((h) => h.evidence))];
+            const proposals = (doc?.proposals ?? []).filter((p) => p.at >= at);
+            if (proposals.length === 0) return void (await finish(runtime, at, ctx));
+            const views: string[] = [];
+            for (const id of evidence) {
+              const event = await events.get(id);
+              if (event !== undefined) views.push(viewForAgent(deps.policy(), event, event.bodyRef === undefined ? undefined : textOf(await deps.objects.get(event.bodyRef))).text);
+            }
+            // 反応は QA に渡し、QA が回帰 scenario に直して holdout に足す。Outer Loop は scenario を書けない。
+            await sendRemote(session.services, task.id, {
+              role: "qa",
+              sessionId: `qa-outer-${at}`,
+              requestId: `regress:${at}`,
+              key: `regress-${at}`,
+              content: `Turn these reactions into regression scenarios and step definitions.\n\n${views.join("\n\n")}`,
+              data: { scenarioPrefix: `holdout/regression/${at}/` },
+            });
+            await runtime.commit(() => ({ status: "sleeping", signals: [RemoteSettled.key(`regress-${at}`)], checkpoint: { phase: "bench", at } }), ctx);
+          },
+          bench: async (task, runtime, ctx) => {
+            if (task.state.checkpoint.phase !== "bench") return;
+            const at = task.state.checkpoint.at;
+            const proposals = ((await runtime.snapshot(OuterDoc, ctx))?.proposals ?? []).filter((p) => p.at >= at);
+            for (const p of proposals) {
+              // 同じ回帰 scenario と同じ固定のベンチマークで、新しい版と今の版を比べる。
+              const regressionPrefix = `holdout/regression/${at}/`;
+              await deps.evaluations.startBenchmark(`outer-${at}-${p.role}-${p.version}`, { role: p.role, version: p.version, regressionPrefix });
+              await deps.evaluations.startBenchmark(`outer-${at}-${p.role}-baseline`, { role: p.role, regressionPrefix });
+            }
+            await runtime.sleepUntil(runtime.now() + POLL_MS, { phase: "decide", at }, ctx);
+          },
+          decide: async (task, runtime, ctx) => {
+            if (task.state.checkpoint.phase !== "decide") return;
+            const at = task.state.checkpoint.at;
+            const proposals = ((await runtime.snapshot(OuterDoc, ctx))?.proposals ?? []).filter((p) => p.at >= at);
+            const adopted: string[] = [];
+            for (const p of proposals) {
+              const candidate = await deps.evaluations.benchmarkResult(`outer-${at}-${p.role}-${p.version}`);
+              const baseline = await deps.evaluations.benchmarkResult(`outer-${at}-${p.role}-baseline`);
+              if (candidate === undefined || baseline === undefined) {
+                // まだ終わっていない。眠ってから見直す。
+                await runtime.sleepUntil(runtime.now() + POLL_MS, { phase: "decide", at }, ctx);
+                return;
+              }
+              const decisionKey = `decision-${p.role}-${p.version}`;
+              if ((await runtime.memo<boolean>(decisionKey, ctx)) !== undefined) continue;
+              const input = {
+                role: p.role,
+                version: p.version,
+                baseline: baseline === "failed" ? { satisfaction: 1, cost: 0 } : baseline,
+                candidate: candidate === "failed" ? { satisfaction: 0, cost: Number.MAX_SAFE_INTEGER, regression: { passed: 0, total: 0 } } : candidate,
+              };
+              const decision = await deps.adoption.decide("outer", input);
+              if (decision.allow) {
+                await deps.configs.activate(p.role, p.version);
+                adopted.push(`${p.role} v${p.version}`);
+              }
+              await runtime.memo(decisionKey, decision.allow, ctx);
+            }
+            if (adopted.length > 0) {
+              // 改善を待っていた Issue を、PM が改善された harness でもう一度実装する。
+              await session.services.directory.send(`improved:${at}`, deps.sessions.pm, {
+                kind: "submit",
+                requestId: `improved:${at}`,
+                content: `The harness improved: adopted ${adopted.join(", ")}. Items waiting for a harness improvement can be implemented again from scratch.`,
+                entry: { kind: "formica.harness-improved", data: { adopted, at } as JsonValue },
+              });
+            }
+            await finish(runtime, at, ctx);
+          },
+        },
+        abort: (_task, runtime, ctx) => runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), ctx),
+      });
+
+      const finish = async (runtime: Parameters<(typeof Daily.definition.phases)["wait"]>[1], at: number, ctx: Context) => {
+        await runtime.commit(async (tx) => {
+          (await tx.doc(OuterDoc)).since = new Date(at).toISOString();
+          return { status: "running", checkpoint: { phase: "wait" } };
+        }, ctx);
+      };
+
+      const opened = await openRole(
+        session,
+        deps,
+        {
+          role: "outer",
+          loop: "outer",
+          defaultMode: "light",
+          tasks: [Daily],
+          extensions: [
+            defineExtension({ name: "formica.outer", tools: [listReactions, listInner, recordHypothesis, proposeConfig] }),
+            createContextExtension({ contextWindow: deps.contextWindow ?? 200_000 }),
+          ],
+          maxTurns: 40,
+        },
+        context,
+      );
+      // Outer Loop の予算は固定層にある。会話が予算を超えたら、その日の改善を止める。
+      const overBudget = async (ctx: Context) => (await conversationCost(opened.harness, opened.root.id, ctx)) > deps.rules().budgets.outer.maxCostUsd;
+      await opened.harness.commit(async (tx) => {
+        const { items } = await tx.scanTasks({ kind: Daily.definition.name }, 1);
+        if (items.length === 0) await tx.createTask(Daily, null, { ownership: { kind: "conversation" }, conversationId: opened.root.id, background: true });
+      }, context);
+      return asSession(opened, {
+        refresh: async (ctx) => {
+          await opened.refresh(ctx);
+          if (await overBudget(ctx)) await opened.root.abort(ctx);
+        },
+      });
+    },
+  };
+}
