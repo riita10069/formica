@@ -370,11 +370,14 @@ export async function confineRole(
         await client.query(`CREATE POLICY ${quoteIdent(`${other}_all`)} ON ${name}.${table} TO ${quoteIdent(other)} USING (true) WITH CHECK (true)`);
       }
     };
-    for (const table of SESSION_TABLES) {
+    // correlations は外の出来事を待つ task と CI が通った記録の対応で、縛る役割は使わない。行の session を自分のものにすれば
+    // 書けてしまうので、許しを与えない。
+    for (const table of SESSION_TABLES.filter((t) => t !== "correlations")) {
       await client.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON ${name}.${table} TO ${who}`);
       await opened(table);
       await policy(table, "own", `TO ${who} USING (${mine(`${table}.session_id`)}) WITH CHECK (${mine(`${table}.session_id`)})`);
     }
+    await client.query(`REVOKE ALL ON ${name}.correlations FROM ${who}`);
     await client.query(`GRANT SELECT, UPDATE ON ${name}.sessions TO ${who}`);
     await opened("sessions");
     await policy("sessions", "see", `FOR SELECT TO ${who} USING (true)`);

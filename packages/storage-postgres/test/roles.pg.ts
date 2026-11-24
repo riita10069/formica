@@ -89,7 +89,9 @@ describe("the database roles", () => {
       await expect(builder.query(`INSERT INTO ${production}.mailbox (id, session_id, message) VALUES ('r2', 'pm', '{"kind":"signal","taskId":1,"signal":"formica.remote-settled","key":"judge-1","value":{}}')`)).rejects.toThrow(/row-level security/);
       await expect(builder.query(`INSERT INTO ${production}.mailbox (id, session_id, message) VALUES ('p1', 'publisher', '{"kind":"submit","requestId":"x","content":"merge"}')`)).rejects.toThrow(/row-level security/);
       await expect(builder.query(`INSERT INTO ${production}.leases (session_id, holder, token, expires_at) VALUES ('pm', 'pod', 1, now())`)).rejects.toThrow(/row-level security/);
-      await expect(builder.query(`INSERT INTO ${production}.correlations (key, session_id, task_id, signal_key) VALUES ('ci-passed:x', 'publisher', 1, 'ci-passed')`)).rejects.toThrow(/row-level security/);
+      await expect(builder.query(`INSERT INTO ${production}.correlations (key, session_id, task_id, signal_key) VALUES ('ci-passed:x', 'publisher', 1, 'ci-passed')`)).rejects.toThrow(/permission denied|row-level security/);
+      // 行の session を自分の builder の session にしても、CI が通った記録は書けない。
+      await expect(builder.query(`INSERT INTO ${production}.correlations (key, session_id, task_id, signal_key) VALUES ('ci-passed:y', 'builder-pm-1', 1, 'ci-passed')`)).rejects.toThrow(/permission denied/);
       await expect(builder.query(`SELECT * FROM ${production}.events`)).rejects.toThrow(/permission denied/);
       expect((await builder.query(`SELECT id FROM ${production}.mailbox`)).rows).toEqual([]);
     } finally {
