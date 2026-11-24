@@ -5,7 +5,7 @@ import { CANDIDATE_KINDS, isStopped, parseRigManifest, textOf, type RigManifest 
 import { createContextExtension } from "../extensions/context.ts";
 import { sendRemote } from "../remote.ts";
 import type { RoleRuntime } from "../worker.ts";
-import { BacklogDoc, dispatchRefusal, leaksScenarios, renderSpec, summarizeSignals, applyBacklogEntry, statusChangeRefusal, type BacklogItem } from "./backlog.ts";
+import { BacklogDoc, dispatchRefusal, leaksScenarios, renderSpec, summarizeSignals, applyBacklogEntry, statusChangeRefusal, SlackDoc, slackPostFacts, type BacklogItem } from "./backlog.ts";
 import { asSession, openRole, type RoleDeps } from "./common.ts";
 import { createInnerLoopTask } from "./inner-loop.ts";
 import { nextHour, nextWeekday } from "./schedule.ts";
@@ -209,18 +209,21 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
         name: "slack_post",
         description: "Post to an allowlisted Slack channel: the weekly progress, a reply in a thread formica is part of, or a new thread to consult people.",
         parameters: obj({ channel: str(), text: str({ minLength: 1, maxLength: 4000 }), purpose: oneOf(["progress", "reply", "consultation"] as const), threadTs: opt(str()) }),
-        execute: async (args) => {
-          const decision = deps.policy().authorizeOutput({
-            role: "pm",
-            action: "slack_post",
-            channel: args.channel,
-            involvedThread: args.purpose === "reply" && args.threadTs !== undefined,
-            weeklyProgress: args.purpose === "progress",
-            consultation: args.purpose === "consultation",
-          });
+        execute: async (args, api, ctx) => {
+          const record = (await api.snapshot(SlackDoc, ctx)) ?? { threads: [], lastProgressAt: 0 };
+          const items = (await api.snapshot(BacklogDoc, api.conversationId, ctx))?.items ?? [];
+          const facts = slackPostFacts(record, items, args, api.now());
+          if (typeof facts === "string") return { output: text(facts), isError: true };
+          const decision = deps.policy().authorizeOutput({ role: "pm", action: "slack_post", channel: args.channel, ...facts });
           if (!decision.allowed) return { output: text("The trust policy does not allow that post."), isError: true };
           if (deps.slack === undefined) return { output: text("Slack is not configured"), isError: true };
-          await deps.slack.postMessage({ channel: args.channel, text: args.text, ...(args.threadTs === undefined ? {} : { thread_ts: args.threadTs }) });
+          const posted = await deps.slack.postMessage({ channel: args.channel, text: args.text, ...(args.threadTs === undefined ? {} : { thread_ts: args.threadTs }) });
+          await api.commit(async (tx) => {
+            const doc = await tx.doc(SlackDoc);
+            // 新しく立てたスレッドは、formica が関わったスレッドとして覚え、あとの返信を許す。
+            if (args.threadTs === undefined) doc.threads = [...doc.threads, `${args.channel}:${posted.ts}`].slice(-500);
+            if (facts.weeklyProgress) doc.lastProgressAt = api.now();
+          }, ctx);
           return { output: text("Posted.") };
         },
       });

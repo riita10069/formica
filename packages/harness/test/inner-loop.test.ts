@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { exampleRules } from "../../core/test/rules.ts";
-import { applyBacklogEntry, statusChangeRefusal, type BacklogItem } from "../src/roles/backlog.ts";
+import { applyBacklogEntry, slackPostFacts, statusChangeRefusal, type BacklogItem } from "../src/roles/backlog.ts";
 import { HARNESS_SETTINGS } from "../src/roles/common.ts";
 import { afterBuild, MAX_CONSECUTIVE_FAILURES, overBudget } from "../src/roles/inner-loop.ts";
 import { tail } from "../src/checks.ts";
@@ -152,5 +152,24 @@ describe("the Outer Loop's daily budget", () => {
     expect(spentToday(120, 110)).toBe(10);
     expect(spentToday(5, 0)).toBe(5);
     expect(spentToday(3, 7)).toBe(0);
+  });
+});
+
+describe("what the PM may post to Slack", () => {
+  const day = 24 * 60 * 60 * 1000;
+  const items: BacklogItem[] = [{ key: "k", kind: "fix", title: "t", summary: "", status: "running", touches: [], dependsOn: [], attempts: 1, thread: { channel: "C1", ts: "100.1" } }];
+  const record = { threads: ["C1:200.2"], lastProgressAt: 0 };
+
+  it("replies only in threads formica started or an item came from", () => {
+    expect(slackPostFacts(record, items, { channel: "C1", purpose: "reply", threadTs: "100.1" }, 0)).toMatchObject({ involvedThread: true });
+    expect(slackPostFacts(record, items, { channel: "C1", purpose: "reply", threadTs: "200.2" }, 0)).toMatchObject({ involvedThread: true });
+    expect(slackPostFacts(record, items, { channel: "C1", purpose: "reply", threadTs: "999.9" }, 0)).toBe("formica takes no part in that thread.");
+  });
+
+  it("posts progress once a week and consults only in a new thread", () => {
+    expect(slackPostFacts(record, items, { channel: "C1", purpose: "progress" }, 10 * day)).toMatchObject({ weeklyProgress: true });
+    expect(slackPostFacts({ ...record, lastProgressAt: 10 * day }, items, { channel: "C1", purpose: "progress" }, 12 * day)).toContain("already posted");
+    expect(slackPostFacts(record, items, { channel: "C1", purpose: "consultation", threadTs: "100.1" }, 0)).toContain("new thread");
+    expect(slackPostFacts(record, items, { channel: "C1", purpose: "consultation" }, 0)).toMatchObject({ consultation: true });
   });
 });

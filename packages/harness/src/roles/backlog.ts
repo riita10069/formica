@@ -165,3 +165,40 @@ export function statusChangeRefusal(item: BacklogItem, status: BacklogStatus): s
   if (status === "waiting-harness") return "Only a closed pull request puts an item in waiting-harness.";
   return undefined;
 }
+
+/** formica が Slack で関わったスレッドと、最後に進捗を書いた時刻。投稿の可否をモデルの申告ではなく記録から決める。 */
+export const SlackDoc = defineDoc<{ threads: string[]; lastProgressAt: number }>({
+  kind: "formica.pm-slack",
+  version: 1,
+  scope: "session",
+  initial: () => ({ threads: [], lastProgressAt: 0 }),
+  checkpointWhen: (_v, _o, info) => info.deltasSinceBase >= 16,
+});
+
+const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
+ * PM の Slack への投稿が、trust.md の三つのどれに当たるかを記録から決める。関わったスレッドへの返信は、formica が書いたか
+ * backlog の項目が元にしたスレッドだけ。相談は新しいスレッドだけ。進捗は新しいスレッドで、前の進捗から一週間近く空いたときだけ。
+ * 当たらなければ理由を返す。
+ */
+export function slackPostFacts(
+  record: { readonly threads: readonly string[]; readonly lastProgressAt: number },
+  items: readonly BacklogItem[],
+  post: { readonly channel: string; readonly purpose: "progress" | "reply" | "consultation"; readonly threadTs?: string },
+  now: number,
+): { involvedThread: boolean; weeklyProgress: boolean; consultation: boolean } | string {
+  if (post.purpose === "reply") {
+    if (post.threadTs === undefined) return "A reply needs the thread it answers.";
+    const id = `${post.channel}:${post.threadTs}`;
+    const involved = record.threads.includes(id) || items.some((i) => i.thread !== undefined && `${i.thread.channel}:${i.thread.ts}` === id);
+    if (!involved) return "formica takes no part in that thread.";
+    return { involvedThread: true, weeklyProgress: false, consultation: false };
+  }
+  if (post.threadTs !== undefined) return "Progress and consultations start a new thread.";
+  if (post.purpose === "progress") {
+    if (now - record.lastProgressAt < WEEK_MS - 24 * 60 * 60 * 1000) return "The progress for this week was already posted.";
+    return { involvedThread: false, weeklyProgress: true, consultation: false };
+  }
+  return { involvedThread: false, weeklyProgress: false, consultation: true };
+}
