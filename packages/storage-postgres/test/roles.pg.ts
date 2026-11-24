@@ -92,6 +92,20 @@ describe("the Meta candidate's database user", () => {
       // 流す側は、採点する側が作った schema の上で、作り直さずに動く。
       await migrate(candidate as never, ours);
       await candidate.query(`INSERT INTO ${ours}.mailbox (id, session_id, message) VALUES ('m', 's', '{}')`);
+      // judge の会話には holdout の scenario が入る。候補は judge に依頼を送れるが、judge の記録は読めず書けない。
+      await candidate.query(`INSERT INTO ${ours}.sessions (session_id, role, status) VALUES ('judge-1', 'judge', 'open'), ('builder-1', 'builder', 'open')`);
+      await candidate.query(`INSERT INTO ${ours}.mailbox (id, session_id, message) VALUES ('ask', 'judge-1', '{}')`);
+      const scorer = as("formica_evaluation", "e");
+      await scorer.connect();
+      try {
+        expect((await scorer.query(`SELECT id FROM ${ours}.mailbox WHERE session_id = 'judge-1'`)).rows).toEqual([{ id: "ask" }]);
+      } finally {
+        await scorer.end();
+      }
+      expect((await candidate.query(`SELECT id FROM ${ours}.mailbox WHERE session_id = 'judge-1'`)).rows).toEqual([]);
+      await expect(candidate.query(`INSERT INTO ${ours}.leases (session_id, holder, token, expires_at) VALUES ('judge-1', 'x', 1, now())`)).rejects.toThrow(/row-level security/);
+      expect((await candidate.query(`UPDATE ${ours}.sessions SET role = 'builder' WHERE session_id = 'judge-1'`)).rowCount).toBe(0);
+      await expect(candidate.query(`UPDATE ${ours}.sessions SET role = 'judge' WHERE session_id = 'builder-1'`)).rejects.toThrow(/row-level security/);
       await expect(candidate.query(`SELECT * FROM ${others}.mailbox`)).rejects.toThrow(/permission denied/);
       await expect(candidate.query(`CREATE SCHEMA formica_eval_planted`)).rejects.toThrow(/permission denied/);
     } finally {

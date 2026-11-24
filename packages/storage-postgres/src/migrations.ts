@@ -242,6 +242,9 @@ export async function waitForSchema(client: PoolClient, schema: string, timeoutM
   }
 }
 
+/** session ごとの記録を持つ表。採点する Job の judge と QA の行を、候補の利用者から隠す。 */
+const SESSION_TABLES = ["leases", "metadata", "record_ids", "conversations", "entries", "tasks", "submissions", "documents", "document_revisions", "correlations"] as const;
+
 /** Meta の候補の利用者に、この一回の schema の表だけを使わせる。schema を作ることも、ほかの schema に触れることもできない。 */
 export async function grantCandidate(client: PoolClient, schema: string, user = "formica_candidate"): Promise<void> {
   const name = quoteIdent(schema);
@@ -252,6 +255,25 @@ export async function grantCandidate(client: PoolClient, schema: string, user = 
     await client.query(`GRANT USAGE ON SCHEMA ${name} TO ${who}`);
     await client.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA ${name} TO ${who}`);
     await client.query(`GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA ${name} TO ${who}`);
+    // 採点する Job の judge と QA も同じ schema で動き、その会話には holdout の scenario が入る。候補の利用者には、judge と QA の
+    // session の行を読ませも書かせもしない。依頼を送るための mailbox への追加と session を作ることだけは許す。表の持ち主の
+    // 採点する Job は、この決まりに縛られない。
+    const scoring = (column: string) =>
+      `EXISTS (SELECT 1 FROM ${name}.sessions s WHERE s.session_id = ${column} AND s.role IN ('judge', 'qa'))`;
+    for (const table of SESSION_TABLES) {
+      await client.query(`ALTER TABLE ${name}.${table} ENABLE ROW LEVEL SECURITY`);
+      await client.query(`CREATE POLICY candidate_outside_scoring ON ${name}.${table} TO ${who} USING (NOT ${scoring(`${table}.session_id`)}) WITH CHECK (NOT ${scoring(`${table}.session_id`)})`);
+    }
+    await client.query(`ALTER TABLE ${name}.mailbox ENABLE ROW LEVEL SECURITY`);
+    await client.query(`CREATE POLICY candidate_reads_outside_scoring ON ${name}.mailbox FOR SELECT TO ${who} USING (NOT ${scoring("mailbox.session_id")})`);
+    await client.query(`CREATE POLICY candidate_changes_outside_scoring ON ${name}.mailbox FOR UPDATE TO ${who} USING (NOT ${scoring("mailbox.session_id")}) WITH CHECK (NOT ${scoring("mailbox.session_id")})`);
+    await client.query(`CREATE POLICY candidate_removes_outside_scoring ON ${name}.mailbox FOR DELETE TO ${who} USING (NOT ${scoring("mailbox.session_id")})`);
+    await client.query(`CREATE POLICY candidate_sends ON ${name}.mailbox FOR INSERT TO ${who} WITH CHECK (true)`);
+    await client.query(`ALTER TABLE ${name}.sessions ENABLE ROW LEVEL SECURITY`);
+    await client.query(`CREATE POLICY candidate_sees_sessions ON ${name}.sessions FOR SELECT TO ${who} USING (true)`);
+    await client.query(`CREATE POLICY candidate_opens_sessions ON ${name}.sessions FOR INSERT TO ${who} WITH CHECK (true)`);
+    await client.query(`CREATE POLICY candidate_changes_its_sessions ON ${name}.sessions FOR UPDATE TO ${who} USING (role NOT IN ('judge', 'qa')) WITH CHECK (role NOT IN ('judge', 'qa'))`);
+    await client.query(`CREATE POLICY candidate_removes_its_sessions ON ${name}.sessions FOR DELETE TO ${who} USING (role NOT IN ('judge', 'qa'))`);
     await client.query("COMMIT");
   } catch (error) {
     await client.query("ROLLBACK");
