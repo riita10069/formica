@@ -1,0 +1,216 @@
+# 固定層の境界、holdout、公開の口を、AWS を呼ばずに確かめる。provider は偽物に差し替え、
+# terraform test が計画と偽物の apply の上で値を確かめるので、リソースは作られず課金もされない。
+mock_provider "aws" {
+  mock_data "aws_availability_zones" {
+    defaults = { names = ["ap-northeast-1a", "ap-northeast-1c", "ap-northeast-1d"] }
+  }
+  mock_data "aws_partition" {
+    defaults = { partition = "aws" }
+  }
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "000000000000" }
+  }
+  mock_data "aws_iam_policy_document" {
+    defaults = { json = "{\"Version\":\"2012-10-17\",\"Statement\":[]}" }
+  }
+  mock_resource "aws_sqs_queue" {
+    defaults = { arn = "arn:aws:sqs:ap-northeast-1:000000000000:formica", url = "https://sqs.ap-northeast-1.amazonaws.com/000000000000/formica" }
+  }
+  mock_resource "aws_cloudwatch_event_bus" {
+    defaults = { arn = "arn:aws:events:ap-northeast-1:000000000000:event-bus/formica" }
+  }
+  mock_resource "aws_iam_role" {
+    defaults = { arn = "arn:aws:iam::000000000000:role/formica" }
+  }
+  mock_resource "aws_kms_key" {
+    defaults = { arn = "arn:aws:kms:ap-northeast-1:000000000000:key/formica" }
+  }
+  mock_resource "aws_s3_bucket" {
+    defaults = { arn = "arn:aws:s3:::formica" }
+  }
+  mock_resource "aws_cloudwatch_log_group" {
+    defaults = { arn = "arn:aws:logs:ap-northeast-1:000000000000:log-group:formica" }
+  }
+  mock_resource "aws_lambda_function" {
+    defaults = { arn = "arn:aws:lambda:ap-northeast-1:000000000000:function:formica", invoke_arn = "arn:aws:apigateway:ap-northeast-1:lambda:path/formica" }
+  }
+  mock_resource "aws_eks_cluster" {
+    defaults = { arn = "arn:aws:eks:ap-northeast-1:000000000000:cluster/formica" }
+  }
+  mock_resource "aws_ecr_repository" {
+    defaults = { arn = "arn:aws:ecr:ap-northeast-1:000000000000:repository/formica" }
+  }
+}
+
+override_resource {
+  target = aws_iam_role.pod["judge"]
+  values = { arn = "arn:aws:iam::000000000000:role/formica-judge" }
+}
+
+override_resource {
+  target = aws_iam_role.pod["evaluation"]
+  values = { arn = "arn:aws:iam::000000000000:role/formica-evaluation" }
+}
+
+override_resource {
+  target = aws_iam_role.pod["builder"]
+  values = { arn = "arn:aws:iam::000000000000:role/formica-builder" }
+}
+
+override_resource {
+  target = aws_iam_role.pod["planner"]
+  values = { arn = "arn:aws:iam::000000000000:role/formica-planner" }
+}
+
+override_resource {
+  target = aws_iam_role.pod["pm"]
+  values = { arn = "arn:aws:iam::000000000000:role/formica-pm" }
+}
+
+override_resource {
+  target = aws_iam_role.pod["triage"]
+  values = { arn = "arn:aws:iam::000000000000:role/formica-triage" }
+}
+
+override_resource {
+  target = aws_iam_role.pod["qa"]
+  values = { arn = "arn:aws:iam::000000000000:role/formica-qa" }
+}
+
+override_resource {
+  target = aws_iam_role.pod["meta"]
+  values = { arn = "arn:aws:iam::000000000000:role/formica-meta" }
+}
+
+override_resource {
+  target = aws_iam_role.pod["outer"]
+  values = { arn = "arn:aws:iam::000000000000:role/formica-outer" }
+}
+
+override_resource {
+  target = aws_iam_role.fixed_layer_apply
+  values = { arn = "arn:aws:iam::000000000000:role/formica-fixed-layer-apply" }
+}
+
+override_resource {
+  target = aws_s3_bucket.this["holdout"]
+  values = { arn = "arn:aws:s3:::formica-holdout" }
+}
+
+variables {
+  fixed_layer_apply_principals = ["arn:aws:iam::000000000000:role/fixed-layer-ci"]
+}
+
+run "nothing_is_public_by_default" {
+  command = apply
+
+  assert {
+    condition     = length(aws_apigatewayv2_api.webhook) == 0 && length(aws_lambda_function.webhook) == 0
+    error_message = "the public webhook must not exist unless enable_public_webhooks is true"
+  }
+  assert {
+    condition     = aws_eks_cluster.this.vpc_config[0].endpoint_public_access == false
+    error_message = "the EKS API must stay private"
+  }
+  assert {
+    condition     = alltrue([for i in aws_rds_cluster_instance.this : i.publicly_accessible == false])
+    error_message = "Aurora must not be reachable from the internet"
+  }
+  assert {
+    condition     = alltrue([for b in aws_s3_bucket_public_access_block.this : b.block_public_acls && b.block_public_policy && b.ignore_public_acls && b.restrict_public_buckets])
+    error_message = "every bucket keeps all four public access blocks"
+  }
+}
+
+run "only_the_apply_role_writes_the_fixed_layer" {
+  command = apply
+
+  assert {
+    condition = anytrue([
+      for st in jsondecode(aws_s3_bucket_policy.fixed.policy).Statement :
+      try(st.Sid, "") == "OnlyTheApplyRoleWrites" && st.Effect == "Deny" && st.Principal == "*" && contains(st.Action, "s3:PutObject") && contains(st.Action, "s3:DeleteObject") && st.Condition.ArnNotEquals["aws:PrincipalArn"] == aws_iam_role.fixed_layer_apply.arn
+    ])
+    error_message = "the fixed bucket must deny writes from everyone but the apply role"
+  }
+  assert {
+    condition = alltrue(flatten([
+      for k, p in aws_iam_role_policy.pod : [for st in jsondecode(p.policy).Statement : !contains(flatten([st.Action]), "sts:AssumeRole")]
+    ]))
+    error_message = "no loop role may assume another role"
+  }
+  assert {
+    condition     = length(setintersection(toset(var.fixed_layer_apply_principals), toset([for r in aws_iam_role.pod : r.arn]))) == 0
+    error_message = "no loop role may be allowed to assume the apply role"
+  }
+}
+
+run "the_holdout_only_grows_and_only_the_judge_reads_it" {
+  command = apply
+
+  assert {
+    condition = anytrue([
+      for st in jsondecode(aws_s3_bucket_policy.holdout.policy).Statement :
+      try(st.Sid, "") == "NobodyDeletes" && st.Effect == "Deny" && st.Principal == "*" && contains(st.Action, "s3:DeleteObject") && try(st.Condition, null) == null
+    ])
+    error_message = "nobody may delete from the holdout"
+  }
+  assert {
+    condition = anytrue([
+      for st in jsondecode(aws_s3_bucket_policy.holdout.policy).Statement :
+      try(st.Sid, "") == "WritesNeverOverwrite" && st.Effect == "Deny" && st.Action == "s3:PutObject" && st.Condition.Null["s3:if-none-match"] == "true"
+    ])
+    error_message = "writes to the holdout must never overwrite"
+  }
+  assert {
+    condition = anytrue([
+      for st in jsondecode(aws_s3_bucket_policy.holdout.policy).Statement :
+      try(st.Sid, "") == "OnlyJudgeAndEvaluationRead" && st.Effect == "Deny" && st.Action == "s3:GetObject" &&
+      contains(st.Condition.ArnNotEquals["aws:PrincipalArn"], aws_iam_role.pod["judge"].arn) &&
+      alltrue([for r in ["builder", "planner", "pm", "triage", "qa", "outer", "meta"] : !contains(st.Condition.ArnNotEquals["aws:PrincipalArn"], aws_iam_role.pod[r].arn)])
+    ])
+    error_message = "only the judge and the evaluation job may read the holdout"
+  }
+  assert {
+    condition = alltrue([
+      for st in jsondecode(aws_iam_role_policy.pod["qa"].policy).Statement :
+      !contains(flatten([st.Action]), "s3:PutObject") || try(st.Condition.StringEquals["s3:if-none-match"], "") == "*"
+    ])
+    error_message = "QA may only add new keys to the holdout"
+  }
+  assert {
+    condition = alltrue(flatten([
+      for role in ["builder", "planner", "pm", "triage", "qa"] : [
+        for st in jsondecode(aws_iam_role_policy.pod[role].policy).Statement :
+        !(contains(flatten([st.Action]), "s3:GetObject") && contains(flatten([st.Resource]), "${aws_s3_bucket.this["holdout"].arn}/*"))
+      ]
+    ]))
+    error_message = "the builder, planner, PM, triage and QA must not read the holdout"
+  }
+}
+
+run "the_sandbox_gets_no_aws_identity" {
+  command = apply
+
+  assert {
+    condition     = alltrue([for a in aws_eks_pod_identity_association.pod : !strcontains(a.service_account, "sandbox")])
+    error_message = "the sandbox service account must not have Pod Identity"
+  }
+  assert {
+    condition     = alltrue([for st in jsondecode(aws_iam_role_policy.pod["publisher"].policy).Statement : !contains(flatten([st.Action]), "bedrock:InvokeModel")])
+    error_message = "the publisher has no model and does not call Bedrock"
+  }
+}
+
+run "webhooks_appear_only_when_asked_for" {
+  command = plan
+
+  variables {
+    enable_public_webhooks = true
+    webhook_lambda_zip     = "tests/empty.zip"
+  }
+
+  assert {
+    condition     = length(aws_apigatewayv2_api.webhook) == 1 && length(aws_lambda_function.webhook) == 1
+    error_message = "enable_public_webhooks must create the webhook"
+  }
+}
