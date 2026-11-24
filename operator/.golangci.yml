@@ -1,0 +1,18 @@
+version: "2"
+linters:
+  enable:
+    - errcheck
+    - govet
+    - ineffassign
+    - staticcheck
+    - unused
+    - misspell
+    - gosec
+  settings:
+    gosec:
+      excludes:
+        # ScaledObject の SQL に埋めるのは CRD の enum で検証済みの役割の名前だけ。
+        - G201
+formatters:
+  enable:
+    - gofmt
