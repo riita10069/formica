@@ -50,7 +50,7 @@ describe("the rules that keep the fixed layer for humans", () => {
     // builder.ts は guard を入れるかどうかも決められるので、止める確かめは自動で merge できない runtime と worker に置く。
     const automatic = read("fixed-layer/examples/adoption/meta.rego");
     expect(automatic).not.toMatch(/runtime\.ts|worker\.ts/);
-    expect(read("packages/harness/src/runtime.ts")).toMatch(/role === "builder" \? \{ halted: \(\) => \(isStopped\(options\.rules\(\), "inner"\)/);
+    expect(read("packages/harness/src/runtime.ts")).toMatch(/role === "builder" \|\| role === "triage" \? \{ halted: \(\) => \(isStopped\(options\.rules\(\), "inner"\)/);
     expect(read("packages/harness/src/worker.ts")).toContain("this.#options.halted?.()");
   });
 
