@@ -1,0 +1,17 @@
+{
+  "name": "@formica/adapters",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@aws-sdk/client-eventbridge": "3.1176.0",
+    "@aws-sdk/client-s3": "3.1176.0",
+    "@aws-sdk/client-sqs": "3.1176.0",
+    "@formica/core": "workspace:*",
+    "nats": "2.29.3"
+  }
+}
