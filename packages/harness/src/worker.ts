@@ -9,7 +9,7 @@ import {
   type Lease,
 } from "@formica/storage-postgres";
 import type { Pool, PoolClient } from "pg";
-import { deliverMailbox } from "./mailbox.ts";
+import { deliverMailbox, type MailboxHandlers } from "./mailbox.ts";
 import { createRemoteReplyTask, type RemoteReplyInput, type SessionServices } from "./remote.ts";
 
 /** worker が開いた一つの session。役割ごとの部品は role.open が組み立てる。 */
@@ -21,6 +21,8 @@ export interface OpenedSession {
   abort(reason: string, context: Context): Promise<void>;
   /** session を手放す前の後片付け。 */
   close?(context: Context): Promise<void>;
+  /** 依頼を会話ではなく自分の task で受ける役割のために、mailbox に渡す。 */
+  requestTask?: MailboxHandlers["requestTask"];
 }
 
 export interface SessionContext {
@@ -214,6 +216,7 @@ export class Worker {
           await this.#directory.close(entry.sessionId);
         },
         report: (error, message) => this.#log("mailbox delivery failed", { id: message.id, error: String(error) }),
+        ...(entry.opened.requestTask === undefined ? {} : { requestTask: entry.opened.requestTask }),
       },
       context,
     );

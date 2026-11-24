@@ -36,7 +36,7 @@ const plannerRole: RoleRuntime = {
     return {
       harness,
       conversationFor: () => Promise.resolve(root.id),
-      abort: (_reason, ctx) => root.abort(ctx),
+      abort: (_reason, ctx) => root.abort(ctx, { background: true }),
     };
   },
 };
@@ -78,7 +78,7 @@ const pmRole: RoleRuntime = {
     registry.install(defineExtension({ name: "test.pm", tasks: [askTask(() => session.services)] }));
     const harness = await Harness.open(session.storage, { models, registry, onWake: session.onWake }, context);
     const root = await harness.root(context, { agent: { model } });
-    return { harness, conversationFor: () => Promise.resolve(root.id), abort: (_r, ctx) => root.abort(ctx) };
+    return { harness, conversationFor: () => Promise.resolve(root.id), abort: (_r, ctx) => root.abort(ctx, { background: true }) };
   },
 };
 

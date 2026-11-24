@@ -1,6 +1,6 @@
 import type { Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
-import type { Harness, SignalToken, Task } from "@earendil-works/pi-durable";
+import type { AnyTask, Harness, SignalToken, Task } from "@earendil-works/pi-durable";
 import type { PendingMessage } from "@formica/core";
 import { MailboxDoc } from "./docs.ts";
 import type { RemoteReplyInput, SessionServices } from "./remote.ts";
@@ -15,6 +15,11 @@ export interface MailboxHandlers {
   /** 持ち主の task が止められたとき。会話を止め、sandbox を消し、session を閉じる。 */
   abort(reason: string, context: Context): Promise<void>;
   report(error: unknown, message: PendingMessage): void;
+  /**
+   * モデルを使わない役割は、依頼を会話に入れずに自分の task で受ける。publisher の push と merge がそうで、
+   * 手順が決まった仕事にモデルの判断を挟まない。
+   */
+  requestTask?(input: RemoteReplyInput): { readonly task: AnyTask; readonly input: JsonValue } | undefined;
 }
 
 /**
@@ -52,16 +57,20 @@ export async function deliverMailbox(
                   ...(message.entry === undefined ? {} : { entry: message.entry as { kind: string; data: JsonValue } }),
                 });
               } else {
+                const input: RemoteReplyInput = {
+                  conversationId,
+                  requestId: message.requestId,
+                  content: message.content,
+                  replyTo: message.replyTo,
+                  ...(message.entry === undefined ? {} : { entry: message.entry as { kind: string; data: JsonValue } }),
+                };
+                const own = handlers.requestTask?.(input);
                 marker = await tx.createTask(
-                  replyTask,
-                  {
-                    conversationId,
-                    requestId: message.requestId,
-                    content: message.content,
-                    replyTo: message.replyTo,
-                    ...(message.entry === undefined ? {} : { entry: message.entry as { kind: string; data: JsonValue } }),
-                  },
-                  { ownership: { kind: "conversation" }, conversationId: conversationId as never },
+                  (own?.task ?? replyTask) as typeof replyTask,
+                  (own?.input ?? input) as RemoteReplyInput,
+                  // 返事を待つ task は会話の仕事に数えない。数えると、会話が止まるのを待つ task が自分を待ち続ける。
+                  // 会話を止めるときは background の仕事もまとめて止める。
+                  { ownership: { kind: "conversation" }, conversationId: conversationId as never, background: true },
                 );
               }
               const doc = await tx.doc(MailboxDoc);
