@@ -67,6 +67,11 @@ protected := [
 	"packages/connectors/",
 	"packages/harness/src/roles/backlog.ts",
 	"packages/harness/src/catalog.ts",
+	# judge の閾値で製品の PR を merge へ進める Inner Loop、予算と回数の上限、PM。PM はどのループからも書き換えない。
+	"packages/harness/src/roles/inner-loop.ts",
+	"packages/harness/src/roles/pm.ts",
+	"packages/harness/src/extensions/ralph.ts",
+	"packages/harness/src/usage.ts",
 ]
 
 deny contains sprintf("the change touches %v and needs a Code Owner", [path]) if {

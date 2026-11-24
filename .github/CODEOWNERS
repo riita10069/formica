@@ -34,3 +34,7 @@
 /packages/harness/src/mailbox.ts @riita10069
 /packages/harness/src/docs.ts @riita10069
 /packages/harness/src/signals.ts @riita10069
+/packages/harness/src/roles/inner-loop.ts @riita10069
+/packages/harness/src/roles/pm.ts @riita10069
+/packages/harness/src/extensions/ralph.ts @riita10069
+/packages/harness/src/usage.ts @riita10069
