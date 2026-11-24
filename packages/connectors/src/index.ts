@@ -1,3 +1,4 @@
+export { AlarmQueuePoller } from "./alarms.ts";
 export { cloudWatchBody, normalizeCloudWatch } from "./cloudwatch.ts";
 export { Connector, type ConnectorRules } from "./connector.ts";
 export { GitHubClient, GitHubError, normalizeGitHub } from "./github.ts";
