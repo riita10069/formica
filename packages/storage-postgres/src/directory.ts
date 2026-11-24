@@ -1,0 +1,149 @@
+import type { MailboxMessage, PendingMessage, Role, SessionDirectory, SessionInfo, SessionOwner } from "@formica/core";
+import type { Pool } from "pg";
+import { quoteIdent } from "./migrations.ts";
+
+/** mailbox に何か届いたことを、その役割の worker に知らせる channel。 */
+export const MAILBOX_CHANNEL = "formica_mailbox";
+
+interface SessionRow {
+  session_id: string;
+  role: Role;
+  owner: SessionOwner | null;
+  status: "open" | "closed";
+}
+
+const toInfo = (row: SessionRow): SessionInfo => ({
+  sessionId: row.session_id,
+  role: row.role,
+  status: row.status,
+  ...(row.owner === null ? {} : { owner: row.owner }),
+});
+
+/**
+ * session の一覧と mailbox を PostgreSQL に置く。session の storage と同じ database にあるので、
+ * session を作ってから最初の指示を送るまでの間に Pod が落ちても、作り直しと再送はどちらも冪等で済む。
+ */
+export class PostgresSessionDirectory implements SessionDirectory {
+  readonly #pool: Pool;
+  readonly #sessions: string;
+  readonly #mailbox: string;
+  readonly #leases: string;
+
+  constructor(pool: Pool, schema: string) {
+    this.#pool = pool;
+    const s = quoteIdent(schema);
+    this.#sessions = `${s}.sessions`;
+    this.#mailbox = `${s}.mailbox`;
+    this.#leases = `${s}.leases`;
+  }
+
+  async create(info: { sessionId: string; role: Role; owner?: SessionOwner }): Promise<void> {
+    await this.#pool.query(
+      `INSERT INTO ${this.#sessions} (session_id, role, owner, status) VALUES ($1, $2, $3, 'open')
+       ON CONFLICT (session_id) DO NOTHING`,
+      [info.sessionId, info.role, info.owner === undefined ? null : JSON.stringify(info.owner)],
+    );
+  }
+
+  async get(sessionId: string): Promise<SessionInfo | undefined> {
+    const result = await this.#pool.query<SessionRow>(
+      `SELECT session_id, role, owner, status FROM ${this.#sessions} WHERE session_id = $1`,
+      [sessionId],
+    );
+    const row = result.rows[0];
+    return row === undefined ? undefined : toInfo(row);
+  }
+
+  async ownedBy(owner: SessionOwner): Promise<readonly SessionInfo[]> {
+    const result = await this.#pool.query<SessionRow>(
+      `SELECT session_id, role, owner, status FROM ${this.#sessions}
+       WHERE owner->>'sessionId' = $1 AND (owner->>'taskId')::bigint = $2 ORDER BY session_id`,
+      [owner.sessionId, owner.taskId],
+    );
+    return result.rows.map(toInfo);
+  }
+
+  async close(sessionId: string): Promise<void> {
+    await this.#pool.query(`UPDATE ${this.#sessions} SET status = 'closed', active = false WHERE session_id = $1`, [
+      sessionId,
+    ]);
+  }
+
+  async send(id: string, sessionId: string, message: MailboxMessage): Promise<void> {
+    const client = await this.#pool.connect();
+    try {
+      await client.query("BEGIN");
+      const inserted = await client.query(
+        `INSERT INTO ${this.#mailbox} (id, session_id, message) VALUES ($1, $2, $3) ON CONFLICT (id) DO NOTHING`,
+        [id, sessionId, JSON.stringify(message)],
+      );
+      if (inserted.rowCount === 1) {
+        const role = await client.query<{ role: string }>(`SELECT role FROM ${this.#sessions} WHERE session_id = $1`, [
+          sessionId,
+        ]);
+        if (role.rows[0] === undefined) throw new Error(`Unknown session: ${sessionId}`);
+        // NOTIFY は commit のときに届くので、受け手が mailbox を読んだときには行が見える。
+        await client.query("SELECT pg_notify($1, $2)", [MAILBOX_CHANNEL, role.rows[0].role]);
+      }
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  async pending(sessionId: string, limit: number): Promise<readonly PendingMessage[]> {
+    const result = await this.#pool.query<{ id: string; session_id: string; message: string }>(
+      `SELECT id, session_id, message FROM ${this.#mailbox}
+       WHERE session_id = $1 AND acked_at IS NULL ORDER BY created_at, id LIMIT $2`,
+      [sessionId, limit],
+    );
+    return result.rows.map((row) => ({
+      id: row.id,
+      sessionId: row.session_id,
+      message: JSON.parse(row.message) as MailboxMessage,
+    }));
+  }
+
+  async ack(id: string): Promise<void> {
+    await this.#pool.query(`UPDATE ${this.#mailbox} SET acked_at = now() WHERE id = $1 AND acked_at IS NULL`, [id]);
+  }
+
+  /**
+   * この役割の worker が開くべき session。lease が空いていて、仕事があるか、眠りの期限が来たか、
+   * mailbox に未処理の指示があるもの。古い順に返し、取り残される session を作らない。
+   */
+  async claimable(role: Role, limit: number, exclude: readonly string[]): Promise<readonly string[]> {
+    const result = await this.#pool.query<{ session_id: string }>(
+      `SELECT s.session_id FROM ${this.#sessions} s
+       LEFT JOIN ${this.#leases} l ON l.session_id = s.session_id
+       WHERE s.role = $1 AND s.status = 'open' AND (l.session_id IS NULL OR l.expires_at <= now())
+         AND NOT (s.session_id = ANY($3::text[]))
+         AND (s.active OR s.wake_at <= now()
+              OR EXISTS (SELECT 1 FROM ${this.#mailbox} m WHERE m.session_id = s.session_id AND m.acked_at IS NULL))
+       ORDER BY s.created_at, s.session_id LIMIT $2`,
+      [role, limit, exclude],
+    );
+    return result.rows.map((row) => row.session_id);
+  }
+
+  /** Harness の onWake の知らせを記録する。眠った session は wake_at か mailbox の指示で起こされる。 */
+  async setWake(sessionId: string, wake: { active: boolean; at?: number }): Promise<void> {
+    await this.#pool.query(`UPDATE ${this.#sessions} SET active = $2, wake_at = $3 WHERE session_id = $1`, [
+      sessionId,
+      wake.active,
+      wake.at === undefined ? null : new Date(wake.at),
+    ]);
+  }
+
+  /** 次に眠りから覚める session の時刻。worker はそこまでを上限に待つ。 */
+  async nextWake(role: Role): Promise<Date | undefined> {
+    const result = await this.#pool.query<{ at: Date | null }>(
+      `SELECT min(wake_at) AS at FROM ${this.#sessions} WHERE role = $1 AND status = 'open' AND NOT active`,
+      [role],
+    );
+    return result.rows[0]?.at ?? undefined;
+  }
+}
