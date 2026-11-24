@@ -24,11 +24,19 @@ import { TOOL_CATALOG } from "../src/catalog.ts";
 import { sh } from "../src/checks.ts";
 import { Inbox } from "../src/inbox.ts";
 import { createRemoteReplyTask, type RemoteReply, type RemoteReplyInput } from "../src/remote.ts";
-import { ciPassedKey, commentTargets, mergeRefusal, publisherRole } from "../src/roles/publisher.ts";
+import { ciPassedKey, commentTargets, mergeRefusal, publisherRole, publishMerges } from "../src/roles/publisher.ts";
 import { CiFinished } from "../src/signals.ts";
 import type { OpenedSession } from "../src/worker.ts";
 
 const port = (server: Server) => (server.address() as { port: number }).port;
+
+describe("merging after a publish", () => {
+  it("never merges formica's own repository on its own, only product repositories", () => {
+    expect(publishMerges({ repo: "acme/shop" }, "acme/formica")).toBe(true);
+    expect(publishMerges({ repo: "acme/shop", merge: false }, "acme/formica")).toBe(false);
+    expect(publishMerges({ repo: "acme/formica" }, "acme/formica")).toBe(false);
+  });
+});
 
 describe("merging a Meta change", () => {
   it("needs the fixed scorer's decision to adopt exactly that commit", async () => {
@@ -109,6 +117,7 @@ describe("publisher", () => {
         github: new GitHubClient({ baseUrl: base, token: () => Promise.resolve("ghs_app") }),
         git: { baseUrl: base, token: () => Promise.resolve("ghs_app") },
         sessions: { pm: "pm", triage: "triage", publisher: "publisher-1" },
+        formicaRepo: "acme/formica",
       });
       const services = { sessionId: "publisher-1", directory };
       opened = await role.open(

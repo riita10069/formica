@@ -65,6 +65,7 @@ describe("Inner Loop on the mocks", () => {
       holdout,
       fixed,
       sandboxes,
+      formicaRepo: "acme/formica",
       sandboxPool: "node",
       github: new GitHubClient({ baseUrl: githubUrl, token: () => Promise.resolve("ghs_formica") }),
       git: { baseUrl: githubUrl, token: () => Promise.resolve("ghs_formica") },

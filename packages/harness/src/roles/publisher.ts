@@ -30,6 +30,14 @@ export async function mergeRefusal(objects: ObjectStore, decisionKey: string, sh
   return undefined;
 }
 
+/**
+ * publish の操作のあとで、CI が通ればそのまま merge するか。formica 自身のリポジトリは、採点する Job の決定を照らす
+ * merge の操作でしか merge しない。Inner Loop の task が formica のリポジトリに流れても、採否の関門を抜けないようにする。
+ */
+export function publishMerges(request: { readonly repo: string; readonly merge?: boolean }, formicaRepo: string): boolean {
+  return request.merge !== false && request.repo !== formicaRepo;
+}
+
 /** CI が通った commit の記録の鍵。publisher だけが書き、merge の前に確かめる。 */
 export const ciPassedKey = (repo: string, sha: string): string => `ci-passed:${repo}@${sha}`;
 
@@ -76,6 +84,8 @@ export function publisherRole(deps: RoleDeps): RoleRuntime {
   const { github, git, events } = deps;
   if (github === undefined || git === undefined || events === undefined) throw new Error("publisher needs GitHub and the event store");
 
+  const formicaRepo = deps.formicaRepo;
+  if (formicaRepo === undefined) throw new Error("the publisher needs FORMICA_REPO to keep formica's own repository behind the scorer's decision");
   const allow = (decision: { allowed: boolean; reasons: readonly string[]; errors: readonly string[] }, what: string) => {
     if (!decision.allowed) throw new Error(`The trust policy refuses ${what}: ${[...decision.reasons, ...decision.errors].join(", ") || "no policy permits it"}`);
   };
@@ -195,7 +205,8 @@ export function publisherRole(deps: RoleDeps): RoleRuntime {
             let reply: RemoteReply;
             if (state === undefined || !("value" in state)) {
               reply = { status: "unanswered", reason: "CI did not report in time", result: { pr } };
-            } else if (state.value.conclusion !== "success" || request.merge === false) {
+            } else if (state.value.conclusion !== "success" || !publishMerges(request, formicaRepo)) {
+              // formica 自身のリポジトリへの変更は、ここでは merge しない。採点する Job の決定を照らす merge の操作だけが merge する。
               // あとで merge を頼まれたときに確かめられるよう、CI が通った commit を記録する。
               if (state.value.conclusion === "success") await events.expect(ciPassedKey(request.repo, request.sha), { sessionId: services.sessionId, taskId: task.id, signalKey: "ci-passed" });
               reply = { status: "done", result: { pr, ci: state.value.conclusion, merged: false } };

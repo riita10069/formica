@@ -104,6 +104,8 @@ export class MockFactory {
       schema: options.schema,
       holder: "mock-factory",
       roles: options.roles ?? FACTORY_ROLES,
+      // mock の上の formica 自身のリポジトリ。ベンチマークの case には無いので、ここへの merge は起きない。
+      formicaRepo: "acme/formica",
       models: options.models,
       model: options.model,
       rules: options.rules,

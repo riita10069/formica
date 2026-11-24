@@ -123,6 +123,11 @@ describe("the deploy manifests", () => {
     for (const agent of all.filter((d) => d.kind === "Agent")) expect((agent.spec as { secretNames?: string[] }).secretNames ?? []).not.toContain("formica-mcp");
   });
 
+  it("tell the publisher which repository is formica itself, so it never merges formica without the scorer", () => {
+    const publisher = all.find((d) => d.kind === "Agent" && (d.spec as { role: string }).role === "publisher")!.spec as { env: { name: string; value: string }[] };
+    expect(publisher.env).toContainEqual({ name: "FORMICA_REPO", value: "${FORMICA_REPO}" });
+  });
+
   it("give the GitHub token only to the publisher", () => {
     for (const agent of all.filter((d) => d.kind === "Agent")) {
       const spec = agent.spec as { role: string; secretNames?: string[] };

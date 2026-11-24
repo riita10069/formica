@@ -304,6 +304,7 @@ async function main(): Promise<void> {
   const holdout = config.holdout === undefined ? undefined : store(config.holdout);
   const github = config.github;
   const formica = await startFormica({
+    ...(config.formicaRepo === undefined ? {} : { formicaRepo: config.formicaRepo }),
     pool,
     schema: config.schema,
     holder: config.holder,

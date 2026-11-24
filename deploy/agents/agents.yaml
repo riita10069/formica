@@ -263,6 +263,8 @@ spec:
     limits:
       memory: 1Gi
   env:
+    - name: FORMICA_REPO
+      value: ${FORMICA_REPO}
     - name: FORMICA_OBJECTS
       value: s3://${OBJECTS_BUCKET}
     - name: FORMICA_FIXED
