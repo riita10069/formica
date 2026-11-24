@@ -1,0 +1,106 @@
+# sandbox の唯一の出口。package registry の名前だけを許す forward proxy で、それ以外の宛先には CONNECT させない。
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: formica-registry-proxy
+  namespace: formica-sandbox
+data:
+  squid.conf: |
+    http_port 3128
+    acl registries dstdomain registry.npmjs.org .pypi.org files.pythonhosted.org proxy.golang.org sum.golang.org crates.io static.crates.io index.crates.io
+    acl SSL_ports port 443
+    acl CONNECT method CONNECT
+    http_access deny CONNECT !SSL_ports
+    http_access allow registries
+    http_access deny all
+    cache deny all
+    access_log stdio:/dev/stdout
+    pid_filename none
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: formica-registry-proxy
+  namespace: formica-sandbox
+  labels:
+    app.kubernetes.io/name: formica-registry-proxy
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: formica-registry-proxy
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: formica-registry-proxy
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 13
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: squid
+          image: ubuntu/squid:6.10-24.10_beta
+          args: ["-N", "-f", "/etc/squid/conf/squid.conf"]
+          ports:
+            - containerPort: 3128
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - { name: config, mountPath: /etc/squid/conf, readOnly: true }
+            - { name: spool, mountPath: /var/spool/squid }
+      volumes:
+        - name: config
+          configMap:
+            name: formica-registry-proxy
+        - name: spool
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: formica-registry-proxy
+  namespace: formica-sandbox
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: formica-registry-proxy
+  ports:
+    - port: 3128
+      targetPort: 3128
+---
+# proxy に届くのは sandbox の Pod だけ。proxy は 443 の外にだけ出る。
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: formica-registry-proxy
+  namespace: formica-sandbox
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: formica-registry-proxy
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: formica-sandbox
+      ports:
+        - { protocol: TCP, port: 3128 }
+  egress:
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - { protocol: UDP, port: 53 }
+    - ports:
+        - { protocol: TCP, port: 443 }
