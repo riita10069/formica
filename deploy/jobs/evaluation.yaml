@@ -112,8 +112,24 @@ spec:
       message: evaluation jobs take their settings from the formica-evaluation ConfigMap only
     - expression: "!has(variables.pod.volumes) || variables.pod.volumes.all(v, has(v.emptyDir) || (has(v.configMap) && v.configMap.name == 'formica-evaluation') || (has(v.secret) && v.secret.secretName == 'formica-database'))"
       message: evaluation jobs mount the evaluation ConfigMap, the database Secret and scratch space only
-    - expression: "!has(variables.pod.hostNetwork) || !variables.pod.hostNetwork"
-      message: evaluation jobs never use the host network
+    - expression: "(!has(variables.pod.hostNetwork) || !variables.pod.hostNetwork) && (!has(variables.pod.hostPID) || !variables.pod.hostPID) && (!has(variables.pod.hostIPC) || !variables.pod.hostIPC)"
+      message: evaluation jobs never share the host's network or processes
+    - expression: "!has(variables.pod.containers[0].command)"
+      message: evaluation jobs run the image's own entrypoint
+    - expression: "!has(variables.pod.nodeName) && !has(variables.pod.nodeSelector) && !has(variables.pod.tolerations) && !has(variables.pod.affinity)"
+      message: evaluation jobs leave scheduling to the cluster
+    # 採点する Job が受け付ける引数は、採点の一回を名指すものだけ。固定層のイメージで別の command を動かさせない。
+    - expression: >-
+        !variables.scorer || (has(variables.pod.containers[0].args) &&
+        variables.pod.containers[0].args.size() in [5, 7] &&
+        variables.pod.containers[0].args[0] == 'score' && variables.pod.containers[0].args[1] == '--run' &&
+        variables.pod.containers[0].args[2].matches('^[a-z0-9-]{1,40}$') && variables.pod.containers[0].args[3] == '--kind' &&
+        variables.pod.containers[0].args[4] in ['benchmark', 'replay'] &&
+        (variables.pod.containers[0].args.size() == 5 ||
+        (variables.pod.containers[0].args[5] == '--regression' && variables.pod.containers[0].args[6].matches('^holdout/regression/[0-9]+/$'))))
+      message: the scorer only scores one evaluation run
+    - expression: "variables.scorer || (has(variables.pod.containers[0].args) && variables.pod.containers[0].args.size() > 0 && variables.pod.containers[0].args[0] in ['benchmark', 'replay', 'candidate'])"
+      message: the runner only runs a benchmark or a replay
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

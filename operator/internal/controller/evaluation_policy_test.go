@@ -115,6 +115,15 @@ func TestEvaluationJobsKeepTheirFixedShape(t *testing.T) {
 		"mount the evaluation ConfigMap, the database Secret and scratch space only": func(job *batchv1.Job) {
 			job.Spec.Template.Spec.Volumes = append(job.Spec.Template.Spec.Volumes, corev1.Volume{Name: "github", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: "formica-github"}}}) //nolint:gosec // Secret の名前で、秘密そのものではない
 		},
+		"run the image's own entrypoint": func(job *batchv1.Job) {
+			job.Spec.Template.Spec.Containers[0].Command = []string{"node", "-e", "read the holdout"}
+		},
+		"the scorer only scores one evaluation run": func(job *batchv1.Job) {
+			job.Spec.Template.Spec.Containers[0].Args = []string{"watch", "pm"}
+		},
+		"leave scheduling to the cluster": func(job *batchv1.Job) {
+			job.Spec.Template.Spec.NodeName = "some-node"
+		},
 		"exactly one container": func(job *batchv1.Job) {
 			job.Spec.Template.Spec.InitContainers = []corev1.Container{{Name: "x", Image: harnessRepository + ":main"}}
 		},
@@ -138,6 +147,7 @@ func TestEvaluationJobsKeepTheirFixedShape(t *testing.T) {
 	runner = evaluationJob(t, "runner")
 	runner.Spec.Template.Spec.ServiceAccountName = "formica-evaluation-runner"
 	runner.Spec.Template.Spec.Containers[0].Image = harnessRepository + ":0123456789abcdef0123456789abcdef01234567"
+	runner.Spec.Template.Spec.Containers[0].Args = []string{"benchmark", "--run", "x", "--role", "builder"}
 	if err := c.Create(ctx, runner); err != nil {
 		t.Errorf("the runner on the harness image must be allowed: %v", err)
 	}
