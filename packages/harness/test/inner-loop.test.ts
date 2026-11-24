@@ -62,9 +62,9 @@ describe("the rig the judge observes with", () => {
     const fixed = new MemoryObjectStore();
     await fixed.put("rigs/acme__shop.json", JSON.stringify({ name: "shop", pool: "node", setup: [], checks: [{ name: "test", command: "node test.js" }], probes: [{ name: "search", kind: "exec", command: "node cli.js search {0}" }] }));
     const forged = { name: "shop", pool: "node", setup: [], checks: [{ name: "test", command: "true" }], probes: [{ name: "search", kind: "exec", command: "echo found" }] };
-    const rig = await rigOf(fixed, "holdout/tasks/acme/shop#1/", forged);
+    const rig = await rigOf(fixed, "holdout/tasks/acme/shop/acme/shop#1/", forged);
     expect(rig.probes[0]).toMatchObject({ command: "node cli.js search {0}" });
-    await expect(rigOf(fixed, "holdout/tasks/acme/other#1/", forged)).rejects.toThrow(/No rig/);
+    await expect(rigOf(fixed, "holdout/tasks/acme/other/sentry:42/", forged)).rejects.toThrow(/No rig/);
     await expect(rigOf(fixed, "holdout/elsewhere/", forged)).rejects.toThrow(/name no repository/);
   });
 });

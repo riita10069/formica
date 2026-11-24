@@ -1,3 +1,4 @@
+import { taskPrefix } from "../holdout.ts";
 import type { Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import { defineDoc, defineTask, type ConversationId, type TaskRuntime } from "@earendil-works/pi-durable";
@@ -149,7 +150,7 @@ export function createInnerLoopTask(deps: RoleDeps, owner: SessionServices) {
         const { phase: _phase, ...progress } = task.state.checkpoint;
         const base = (await readRemote(runtime, "base", context))?.result as Snapshot | undefined;
         if (base?.sha === undefined) return giveBack(runtime, progress, "the base of the repository could not be fetched", context);
-        const prefix = `holdout/tasks/${task.input.key}/`;
+        const prefix = taskPrefix(task.input.repo, task.input.key);
         const vision = textOf(await deps.fixed?.get("vision.md")) ?? "";
         // QA は spec と vision から scenario を書く。PM は scenario を読まず、builder も planner も holdout を読めない。
         await ask(

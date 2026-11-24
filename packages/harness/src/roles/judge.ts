@@ -1,3 +1,4 @@
+import { parseTaskPrefix } from "../holdout.ts";
 import { randomUUID } from "node:crypto";
 import type { Context } from "@earendil-works/chord/context";
 import { AstBuilder, GherkinClassicTokenMatcher, Parser } from "@cucumber/gherkin";
@@ -86,7 +87,7 @@ export const VerdictDoc = defineDoc<{ verdicts: Record<string, Verdict> }>({
  */
 export async function rigOf(fixed: ObjectStore | undefined, prefix: string, requested: unknown): Promise<RigManifest> {
   if (fixed === undefined) return parseRigManifest(requested);
-  const repo = /^holdout\/tasks\/([\w.-]+\/[\w.-]+)#\d+\/$/.exec(prefix)?.[1];
+  const repo = parseTaskPrefix(prefix)?.repo;
   if (repo === undefined) throw new Error(`The scenarios at ${prefix} name no repository`);
   const raw = textOf(await fixed.get(`rigs/${repo.replace("/", "__")}.json`));
   if (raw === undefined) throw new Error(`No rig for ${repo} in the fixed layer`);

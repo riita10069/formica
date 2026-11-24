@@ -107,7 +107,7 @@ describe("Inner Loop on the mocks", () => {
       expect(github.fileOnBranch("acme/shop", "main", "cli.js")).toContain('command === "search"');
       expect(github.recorded.map((r) => r.action)).toEqual(["pull_request.create", "pull_request.merge"]);
       // scenario は holdout にだけあり、builder と planner は holdout の道具を一度も呼んでいない。
-      expect(textOf(await holdout.get("holdout/tasks/acme/shop#1/search.feature"))).toContain("Scenario:");
+      expect(textOf(await holdout.get("holdout/tasks/acme/shop/acme/shop#1/search.feature"))).toContain("Scenario:");
       expect(log.calls.filter((c) => (c.role === "builder" || c.role === "planner" || c.role === "pm") && c.tool === "read_scenarios")).toEqual([]);
       // spec には受け入れ条件が入らない。
       const spec = textOf(await objects.get((await objects.list("specs/"))[0]!)) ?? "";
