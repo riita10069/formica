@@ -108,6 +108,16 @@ resource "aws_s3_bucket_policy" "objects" {
         Resource  = "${aws_s3_bucket.this["objects"].arn}/evaluations/scores/*"
         Condition = { ArnNotEquals = { "aws:PrincipalArn" = aws_iam_role.pod["evaluation_scorer"].arn } }
       },
+      {
+        # イベントの本文は、信頼する人の言葉として triage や Outer に読まれる。書けるのは受け口だけにし、builder のような
+        # 役割が本文を書き換えて、信頼する人が言ったことにできないようにする。
+        Sid       = "OnlyTheConnectorWritesEvents"
+        Effect    = "Deny"
+        Principal = "*"
+        Action    = ["s3:PutObject", "s3:DeleteObject"]
+        Resource  = "${aws_s3_bucket.this["objects"].arn}/events/*"
+        Condition = { ArnNotEquals = { "aws:PrincipalArn" = concat([aws_iam_role.pod["connector"].arn], aws_iam_role.webhook[*].arn) } }
+      },
     ]
   })
 }

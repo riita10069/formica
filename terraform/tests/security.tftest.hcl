@@ -192,6 +192,19 @@ run "only_the_apply_role_writes_the_fixed_layer" {
   }
 }
 
+run "only_the_connector_writes_event_bodies" {
+  command = apply
+
+  assert {
+    condition = anytrue([
+      for st in jsondecode(aws_s3_bucket_policy.objects.policy).Statement :
+      try(st.Sid, "") == "OnlyTheConnectorWritesEvents" && st.Effect == "Deny" && st.Principal == "*" && contains(st.Action, "s3:PutObject") &&
+      st.Resource == "${aws_s3_bucket.this["objects"].arn}/events/*" && st.Condition.ArnNotEquals["aws:PrincipalArn"] == [aws_iam_role.pod["connector"].arn]
+    ])
+    error_message = "only the connector may write the bodies of events"
+  }
+}
+
 run "only_humans_and_the_apply_role_push_images" {
   command = apply
 
