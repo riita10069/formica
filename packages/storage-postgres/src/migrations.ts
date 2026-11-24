@@ -143,6 +143,21 @@ export const MIGRATIONS: readonly { readonly version: number; readonly statement
       `CREATE INDEX memories_by_repo ON memories (repo, id DESC)`,
     ],
   },
+  {
+    // 取り込んだイベントの索引、Outer Loop が読む反応、外の出来事を待つ task の対応。
+    version: 4,
+    statements: [
+      `CREATE TABLE events (id text PRIMARY KEY, event text NOT NULL, occurred_at timestamptz NOT NULL)`,
+      `CREATE TABLE reactions (event_id text PRIMARY KEY, event text NOT NULL, recorded_at timestamptz NOT NULL DEFAULT clock_timestamp())`,
+      `CREATE INDEX reactions_by_time ON reactions (recorded_at, event_id)`,
+      `CREATE TABLE correlations (
+        key text PRIMARY KEY,
+        session_id text NOT NULL,
+        task_id bigint NOT NULL,
+        signal_key text NOT NULL
+      )`,
+    ],
+  },
 ];
 
 /** 何台の Pod が同時に起動しても migration が一度だけ流れるよう、transaction の advisory lock で順に並べる。 */
