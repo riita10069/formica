@@ -48,6 +48,9 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
           },
           fire: async (task, runtime, ctx) => {
             if (task.state.checkpoint.phase !== "fire") return;
+            // Inner Loop が止まっている間は、朝の計画も週の進捗も頼まない。PM の道具は停止スイッチで拒まれるので、頼んでも
+            // モデルが何もできないまま回り、費用だけが掛かる。次の回を待つ。
+            if (isStopped(deps.rules(), "inner")) return void (await runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), ctx));
             const at = task.state.checkpoint.at;
             const root = await runtime.conversation(runtime.conversationId, ctx);
             await runtime.commit(async (tx) => {
