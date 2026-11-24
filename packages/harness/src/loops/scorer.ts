@@ -85,6 +85,12 @@ export interface ScoreOptions {
   readonly replayConditions?: { readonly budget: number; readonly from: string; readonly to: string };
   readonly sandboxes?: SandboxProvider;
   readonly rounds?: number;
+  /**
+   * 流す Job の報告を待つのをやめる時刻と、process を止める知らせ。どちらかで待つのをやめて投げ、呼び手の後片付けを走らせる。
+   * Job の期限で SIGKILL されると、評価の schema と sandbox が残り、候補の利用者への許しも残る。
+   */
+  readonly deadline?: number;
+  readonly signal?: AbortSignal;
   readonly pollMs?: number;
   readonly log?: (message: string, fields?: Record<string, unknown>) => void;
 }
@@ -173,6 +179,7 @@ export async function runScorer(options: ScoreOptions): Promise<Score> {
   let report: RunnerReport | undefined;
   try {
     for (let i = 0; i < (options.rounds ?? 100_000) && report === undefined; i++) {
+      if (options.signal?.aborted === true || (options.deadline !== undefined && Date.now() > options.deadline)) break;
       await formica.tick(BACKGROUND_CONTEXT);
       report = await options.report();
       if (report === undefined) await new Promise((resolve) => setTimeout(resolve, options.pollMs ?? 10));

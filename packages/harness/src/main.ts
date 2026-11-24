@@ -287,6 +287,9 @@ async function main(): Promise<void> {
         const regression = flag(argv, "regression");
         const score = await runScorer({
           ...common,
+          // Job は四時間で殺される。そのあとの Bedrock の記録の待ちと合わせて間に合うよう、二時間半で待つのをやめ、finally で schema と sandbox を片付ける。
+          deadline: Date.now() + Number(process.env.FORMICA_SCORE_WAIT_MS ?? 150 * 60_000),
+          signal: stop.signal,
           objects: run,
           holdout: new PrefixedObjectStore(holdout, `evaluations/${id}/`),
           verdicts: new PrefixedObjectStore(objects, `evaluations/scores/${id}/verdicts/`),
