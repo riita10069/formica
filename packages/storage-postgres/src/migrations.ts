@@ -293,3 +293,51 @@ export async function dropEvaluationSchema(client: PoolClient, schema: string): 
   if (!/_eval_/.test(schema)) throw new Error(`Refusing to drop ${schema}, which is not an evaluation schema`);
   await client.query(`DROP SCHEMA IF EXISTS ${quoteIdent(schema)} CASCADE`);
 }
+
+/**
+ * 設定の版の置き場を、本番の schema とは別の schema に作る。持ち主は Outer の改善役の利用者で、ほかの役割の利用者には読むこと
+ * だけを許す。trust.md の Outer の改善役が planner と builder の設定に新しい版を足す、を、どの役割のコードからでも書ける表では
+ * なく、データベースの権限で守る。
+ */
+export async function migrateConfigs(client: PoolClient, schema: string, readers: readonly string[]): Promise<void> {
+  const name = quoteIdent(schema);
+  await client.query("BEGIN");
+  try {
+    await client.query("SELECT pg_advisory_xact_lock(hashtextextended('formica-configs:' || $1, 0))", [schema]);
+    await client.query(`CREATE SCHEMA IF NOT EXISTS ${name}`);
+    await client.query(`CREATE TABLE IF NOT EXISTS ${name}.config_versions (
+      role text NOT NULL CHECK (role IN ('planner', 'builder')),
+      version integer NOT NULL,
+      data text NOT NULL,
+      author text NOT NULL,
+      reason text NOT NULL,
+      active boolean NOT NULL DEFAULT false,
+      created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+      PRIMARY KEY (role, version)
+    )`);
+    await client.query(`CREATE UNIQUE INDEX IF NOT EXISTS config_versions_one_active ON ${name}.config_versions (role) WHERE active`);
+    for (const reader of readers) {
+      await client.query(`GRANT USAGE ON SCHEMA ${name} TO ${quoteIdent(reader)}`);
+      await client.query(`GRANT SELECT ON ${name}.config_versions TO ${quoteIdent(reader)}`);
+    }
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  }
+}
+
+/** 本番の schema の持ち主が、その表をほかの利用者にも使わせる。Outer の改善役は自分の利用者で本番の session の表を使う。 */
+export async function shareSchema(client: PoolClient, schema: string, users: readonly string[]): Promise<void> {
+  const name = quoteIdent(schema);
+  for (const user of users) {
+    const who = quoteIdent(user);
+    const known = await client.query("SELECT 1 FROM pg_roles WHERE rolname = $1", [user]);
+    if ((known.rowCount ?? 0) === 0) continue;
+    await client.query(`GRANT USAGE ON SCHEMA ${name} TO ${who}`);
+    await client.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA ${name} TO ${who}`);
+    await client.query(`GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA ${name} TO ${who}`);
+    // 本番の schema の設定の版の表は使わせない。設定の版は Outer の改善役が持つ別の schema にある。
+    await client.query(`REVOKE ALL ON ${name}.config_versions FROM ${who}`);
+  }
+}

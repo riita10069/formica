@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterAll, describe, expect, inject, it } from "vitest";
-import { createPool, createSchemaExclusively, dropEvaluationSchema, grantCandidate, migrate, waitForSchema } from "../src/index.ts";
+import { createPool, createSchemaExclusively, dropEvaluationSchema, grantCandidate, migrate, migrateConfigs, shareSchema, waitForSchema } from "../src/index.ts";
 
 const admin = createPool({ connectionString: inject("pgUrl") });
 afterAll(() => admin.end());
@@ -17,7 +17,7 @@ describe("the database roles", () => {
     const evaluation = randomUUID();
     const client = await admin.connect();
     try {
-      await client.query(`SET formica.app_password = '${app}'; SET formica.evaluation_password = '${evaluation}'; SET formica.candidate_password = 'c'`);
+      await client.query(`SET formica.app_password = '${app}'; SET formica.outer_password = 'o'; SET formica.evaluation_password = '${evaluation}'; SET formica.candidate_password = 'c'`);
       await client.query(sql);
       // 二度流しても同じになる。
       await client.query(sql);
@@ -41,6 +41,35 @@ describe("the database roles", () => {
       expect((await evalClient.query(`SELECT count(*)::int AS n FROM ${production}_eval_x.sessions`)).rows[0]).toEqual({ n: 0 });
     } finally {
       await evalClient.end();
+    }
+    // 設定の版は Outer の改善役の利用者が持つ別の schema にあり、ほかの役割の利用者は読むことしかできない。
+    const configs = `${production}_configs`;
+    const outer = as("formica_outer", "o");
+    await outer.connect();
+    try {
+      await migrateConfigs(outer as never, configs, ["formica_app"]);
+      await outer.query(`INSERT INTO ${configs}.config_versions (role, version, data, author, reason) VALUES ('builder', 1, '{}', 'outer', 'test')`);
+    } finally {
+      await outer.end();
+    }
+    const owner = as("formica_app", app);
+    await owner.connect();
+    try {
+      await shareSchema(owner as never, production, ["formica_outer"]);
+      expect((await owner.query(`SELECT version FROM ${configs}.config_versions`)).rows).toEqual([{ version: 1 }]);
+      await expect(owner.query(`INSERT INTO ${configs}.config_versions (role, version, data, author, reason) VALUES ('builder', 2, '{}', 'builder', 'sneak')`)).rejects.toThrow(/permission denied/);
+      await expect(owner.query(`UPDATE ${configs}.config_versions SET active = true`)).rejects.toThrow(/permission denied/);
+    } finally {
+      await owner.end();
+    }
+    // Outer の改善役は、本番の session の表を使えるが、本番の schema の設定の版の表は使わない。
+    const outerAgain = as("formica_outer", "o");
+    await outerAgain.connect();
+    try {
+      await outerAgain.query(`INSERT INTO ${production}.mailbox (id, session_id, message) VALUES ('o', 'pm', '{}')`);
+      await expect(outerAgain.query(`SELECT * FROM ${production}.config_versions`)).rejects.toThrow(/permission denied/);
+    } finally {
+      await outerAgain.end();
     }
   });
 });
@@ -72,7 +101,7 @@ describe("the Meta candidate's database user", () => {
     const others = `formica_eval_${randomUUID().replace(/-/g, "_")}`;
     const client = await admin.connect();
     try {
-      await client.query(`SET formica.app_password = 'a'; SET formica.evaluation_password = 'e'; SET formica.candidate_password = 'c'`);
+      await client.query(`SET formica.app_password = 'a'; SET formica.outer_password = 'o'; SET formica.evaluation_password = 'e'; SET formica.candidate_password = 'c'`);
       await client.query(readFileSync(new URL("../../../deploy/database/roles.sql", import.meta.url), "utf8"));
     } finally {
       client.release();
