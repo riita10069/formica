@@ -59,16 +59,16 @@ describe("mock-github", () => {
       const client = new GitHubClient({ baseUrl: base, token: () => Promise.resolve("ghs_app") });
       await expect(new GitHubClient({ baseUrl: base, token: () => Promise.resolve("nope") }).createIssueComment("acme/shop", number, "x")).rejects.toThrow(/401/);
       const pr = await client.createPullRequest("acme/shop", { title: "Add search", head: "formica/search", base: "main", body: `Closes #${number}` });
-      const seen = await events(3);
-      expect(seen.map((e) => e.type)).toEqual(["github.issues.opened", "github.pull_request.opened", "github.check_suite.success"]);
-      // formica 自身の PR は自分への反応ではないが、CI の結果は system のイベントとして残る。
-      expect(seen[1]!.actor).toEqual({ kind: "system", name: "github" });
+      const seen = await events(2);
+      // formica 自身の PR の知らせは落ち、CI の結果だけが system のイベントとして残る。
+      expect(seen.map((e) => e.type)).toEqual(["github.issues.opened", "github.check_suite.success"]);
       await client.mergePullRequest("acme/shop", pr.number, pr.head.sha);
       await client.createIssueComment("acme/shop", number, "merged");
       expect(github.fileOnBranch("acme/shop", "main", "search.txt")).toBe("search");
       expect(github.recorded.map((r) => r.action)).toEqual(["pull_request.create", "pull_request.merge", "issue.comment"]);
       expect(github.deliveries.every((d) => d.status === 202)).toBe(true);
-      await events(1);
+      // merge とコメントも formica 自身の発言なので、バスには入らない。
+      expect(await bus.receive(10, 200)).toEqual([]);
     } finally {
       await github.close();
     }

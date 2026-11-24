@@ -101,6 +101,10 @@ describe("Connector", () => {
     const own = normalizeGitHub("issue_comment", "d-own", { action: "created", sender: { login: "formica[bot]", type: "Bot" }, issue: { number: 3, pull_request: {} }, repository: { full_name: "acme/shop" } }, now);
     expect(own?.actor).toEqual({ kind: "system", name: "github", login: "formica[bot]" });
     expect(await c.ingest(own!, "merged")).toBe("dropped");
+    // CI の結果は、formica の App が送り手でも落とさない。PR を待つ task に届けるため。
+    const ci = normalizeGitHub("check_suite", "d-ci", { action: "completed", sender: { login: "formica[bot]", type: "Bot" }, check_suite: { conclusion: "success", head_sha: "abc", pull_requests: [{ number: 3 }] }, repository: { full_name: "acme/shop" } }, now);
+    expect(ci?.type).toBe("github.check_suite.success");
+    expect(await c.ingest(ci!, undefined)).toBe("published");
     const [delivery] = await bus.receive(10, 10);
     expect(delivery!.event.bodyRef).toBe("events/b");
     expect(new TextDecoder().decode(await objects.get("events/b"))).toBe("please fix");

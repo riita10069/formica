@@ -27,8 +27,9 @@ export class Connector {
   dropped(event: FormicaEvent): boolean {
     const { actor } = event;
     // formica の GitHub App は Bot として届くので、人と bot のどちらの login も照らす。
+    // CI の結果は formica の PR を待つ task に届けるものなので、送信者が formica でも落とさない。
     const github = actor.kind === "person" ? actor.github : actor.name === "github" ? actor.login : undefined;
-    if (github !== undefined && this.#rules.selfGitHub.includes(github)) return true;
+    if (github !== undefined && this.#rules.selfGitHub.includes(github) && !event.type.startsWith("github.check_suite.")) return true;
     if (actor.kind === "person" && actor.slack !== undefined && this.#rules.selfSlack.includes(actor.slack)) return true;
     return this.#rules.dropTypes.some((prefix) => event.type.startsWith(prefix));
   }
