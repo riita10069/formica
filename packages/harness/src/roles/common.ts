@@ -59,6 +59,8 @@ export interface RoleDeps {
   readonly holdout?: ObjectStore;
   /** formica 自身のリポジトリ。publisher はここへの変更を、採点する Job の決定なしには merge しない。 */
   readonly formicaRepo?: string;
+  /** formica の GitHub App の login。書かなければ formica[bot]。 */
+  readonly appLogin?: string;
   /** 採点する process が自分で開いた QA だけが true。採点用の置き場に書ける。 */
   readonly scoringQa?: boolean;
   /** 評価の Job で、judge の判定を残す置き場。採点する process だけが書ける。 */

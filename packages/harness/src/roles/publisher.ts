@@ -116,6 +116,7 @@ export function publisherRole(deps: RoleDeps): RoleRuntime {
   if (github === undefined || git === undefined || events === undefined) throw new Error("publisher needs GitHub and the event store");
 
   const formicaRepo = deps.formicaRepo;
+  const appLogin = deps.appLogin ?? "formica[bot]";
   if (formicaRepo === undefined) throw new Error("the publisher needs FORMICA_REPO to keep formica's own repository behind the scorer's decision");
   const allow = (decision: { allowed: boolean; reasons: readonly string[]; errors: readonly string[] }, what: string) => {
     if (!decision.allowed) throw new Error(`The trust policy refuses ${what}: ${[...decision.reasons, ...decision.errors].join(", ") || "no policy permits it"}`);
@@ -181,7 +182,7 @@ export function publisherRole(deps: RoleDeps): RoleRuntime {
               allow(policy.authorizeOutput({ role: "publisher", action: "github_comment", repo: request.repo, ...targets }), "the comment");
               // 書いたあと checkpoint を進める前に落ちると、この phase はやり直される。本文に task の印を入れ、もう書いてあれば
               // 二度目は書かない。印は誰でも書けるので、App が書いたものだけを数える。
-              await commentOnce(github, request.repo, request.issue, request.body, publishMark(services.sessionId, task.id));
+              await commentOnce(github, request.repo, request.issue, request.body, publishMark(services.sessionId, task.id), appLogin);
               next = { phase: "done", reply: { status: "done" } };
             } else if (request.op === "merge") {
               allow(policy.authorizeOutput({ role: "publisher", action: "github_merge_pr", repo: request.repo }), "the merge");
@@ -198,7 +199,7 @@ export function publisherRole(deps: RoleDeps): RoleRuntime {
             } else if (request.op === "issue") {
               allow(policy.authorizeOutput({ role: "publisher", action: "github_create_issue", repo: request.repo }), "opening the issue");
               // コメントと同じく、やり直したときは本文の印でいま立てた Issue を探し、二つ目を立てない。
-              const created = await openIssueOnce(github, request.repo, { title: request.title, body: request.body }, publishMark(services.sessionId, task.id));
+              const created = await openIssueOnce(github, request.repo, { title: request.title, body: request.body }, publishMark(services.sessionId, task.id), appLogin);
               next = { phase: "done", reply: { status: "done", result: { issue: created.number } } };
             } else {
               if (!request.branch.startsWith("formica/")) throw new Error("formica only pushes branches under formica/");
@@ -313,14 +314,17 @@ export const publishMark = (sessionId: string, taskId: number | string) => `<!--
 
 type IssueWriter = Pick<GitHubClient, "issueComments" | "createIssueComment" | "recentIssues" | "createIssue">;
 
-/** 印の付いたコメントを App がもう書いていれば、二度目は書かない。印は誰でも書けるので、App が書いたものだけを数える。 */
-export async function commentOnce(github: IssueWriter, repo: string, issue: number, body: string, mark: string): Promise<void> {
-  const written = (await github.issueComments(repo, issue)).some((c) => c.bot && c.body.includes(mark));
+/**
+ * 印の付いたコメントを formica の App がもう書いていれば、二度目は書かない。印は session と task の番号から予想でき、人も
+ * ほかの App も真似て書けるので、formica の App の login で書いたものだけを数える。
+ */
+export async function commentOnce(github: IssueWriter, repo: string, issue: number, body: string, mark: string, appLogin: string): Promise<void> {
+  const written = (await github.issueComments(repo, issue)).some((c) => c.login === appLogin && c.body.includes(mark));
   if (!written) await github.createIssueComment(repo, issue, `${body}\n\n${mark}`);
 }
 
-/** 印の付いた Issue を App がもう立てていれば、それを返す。 */
-export async function openIssueOnce(github: IssueWriter, repo: string, issue: { title: string; body: string }, mark: string): Promise<{ number: number }> {
-  const found = (await github.recentIssues(repo)).find((i) => i.user?.type === "Bot" && (i.body ?? "").includes(mark));
+/** 印の付いた Issue を formica の App がもう立てていれば、それを返す。 */
+export async function openIssueOnce(github: IssueWriter, repo: string, issue: { title: string; body: string }, mark: string, appLogin: string): Promise<{ number: number }> {
+  const found = (await github.recentIssues(repo)).find((i) => i.user?.login === appLogin && (i.body ?? "").includes(mark));
   return found ?? (await github.createIssue(repo, { title: issue.title, body: `${issue.body}\n\n${mark}` }));
 }

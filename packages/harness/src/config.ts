@@ -63,6 +63,8 @@ export interface ProcessConfig {
   readonly bindHost: string;
   readonly port: number;
   readonly formicaRepo?: string;
+  /** formica の GitHub App の login。publisher は、やり直しで見つけた印の付いたものを、この書き手のものだけ数える。 */
+  readonly appLogin: string;
   /** 評価の Job。流す側は今のイメージで、採点する側は固定層のイメージで、別々の ServiceAccount で動く。 */
   readonly jobs?: { readonly namespace: string; readonly serviceAccount: string; readonly image: string; readonly scorerServiceAccount: string; readonly scorerImage: string };
 }
@@ -148,6 +150,7 @@ export function parseProcessConfig(argv: readonly string[], env: Env): ProcessCo
     bindHost: env.FORMICA_BIND_HOST ?? "127.0.0.1",
     port: Number(env.FORMICA_PORT ?? "8080"),
     ...(env.FORMICA_REPO === undefined ? {} : { formicaRepo: env.FORMICA_REPO }),
+    appLogin: env.FORMICA_APP_LOGIN ?? "formica[bot]",
     ...(env.FORMICA_JOB_IMAGE === undefined
       ? {}
       : {

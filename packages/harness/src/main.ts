@@ -449,6 +449,7 @@ async function main(): Promise<void> {
   const github = config.github;
   const formica = await startFormica({
     ...(config.formicaRepo === undefined ? {} : { formicaRepo: config.formicaRepo }),
+    appLogin: config.appLogin,
     pool,
     schema: config.schema,
     ...(process.env.FORMICA_CONFIGS_SCHEMA === undefined ? {} : { configsSchema: process.env.FORMICA_CONFIGS_SCHEMA }),

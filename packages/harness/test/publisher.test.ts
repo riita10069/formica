@@ -43,23 +43,24 @@ describe("the stop switch in the publisher", () => {
 
 describe("writing to GitHub again after a crash", () => {
   it("finds the comment or issue the App already wrote for the task instead of writing a second one", async () => {
-    const comments: { id: number; body: string; bot: boolean }[] = [];
-    const issues: { number: number; body: string; user: { type: string } }[] = [];
+    const comments: { id: number; body: string; login: string }[] = [];
+    const issues: { number: number; body: string; user: { login: string } }[] = [];
     const github = {
       issueComments: () => Promise.resolve(comments),
-      createIssueComment: (_r: string, _i: number, body: string) => (comments.push({ id: comments.length + 1, body, bot: true }), Promise.resolve({ id: comments.length })),
+      createIssueComment: (_r: string, _i: number, body: string) => (comments.push({ id: comments.length + 1, body, login: "formica[bot]" }), Promise.resolve({ id: comments.length })),
       recentIssues: () => Promise.resolve([...issues].reverse()),
-      createIssue: (_r: string, issue: { body: string }) => (issues.push({ number: issues.length + 1, body: issue.body, user: { type: "Bot" } }), Promise.resolve({ number: issues.length, html_url: "" })),
+      createIssue: (_r: string, issue: { body: string }) => (issues.push({ number: issues.length + 1, body: issue.body, user: { login: "formica[bot]" } }), Promise.resolve({ number: issues.length, html_url: "" })),
     };
     const mark = publishMark("publisher", 7);
-    // 人が印を真似て書いても、App のコメントとは数えない。
-    comments.push({ id: 99, body: `copied ${mark}`, bot: false });
-    await commentOnce(github, "acme/shop", 1, "done", mark);
-    await commentOnce(github, "acme/shop", 1, "done", mark);
-    expect(comments.filter((c) => c.bot)).toHaveLength(1);
-    const first = await openIssueOnce(github, "acme/shop", { title: "t", body: "b" }, mark);
-    const again = await openIssueOnce(github, "acme/shop", { title: "t", body: "b" }, mark);
-    expect([first.number, again.number, issues.length]).toEqual([1, 1, 1]);
+    // 人やほかの App が印を真似て書いても、formica の App のコメントとは数えない。
+    comments.push({ id: 98, body: `copied ${mark}`, login: "alice" }, { id: 99, body: `echoed ${mark}`, login: "github-actions[bot]" });
+    issues.push({ number: 1, body: `echoed ${mark}`, user: { login: "github-actions[bot]" } });
+    await commentOnce(github, "acme/shop", 1, "done", mark, "formica[bot]");
+    await commentOnce(github, "acme/shop", 1, "done", mark, "formica[bot]");
+    expect(comments.filter((c) => c.login === "formica[bot]")).toHaveLength(1);
+    const first = await openIssueOnce(github, "acme/shop", { title: "t", body: "b" }, mark, "formica[bot]");
+    const again = await openIssueOnce(github, "acme/shop", { title: "t", body: "b" }, mark, "formica[bot]");
+    expect([first.number, again.number, issues.length]).toEqual([2, 2, 2]);
   });
 });
 
