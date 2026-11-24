@@ -16,6 +16,9 @@ import type { RoleDeps } from "./common.ts";
 const run = promisify(execFile);
 const HOUR = 60 * 60 * 1000;
 
+/** CI が通った commit の記録の鍵。publisher だけが書き、merge の前に確かめる。 */
+export const ciPassedKey = (repo: string, sha: string): string => `ci-passed:${repo}@${sha}`;
+
 /** コメントの先が、publisher が作った PR か、その PR が閉じようとした元の Issue かを、PR を作ったときの記録から決める。 */
 export async function commentTargets(events: CorrelationStore, repo: string, issue: number): Promise<{ ownPullRequest: boolean; originIssue: boolean }> {
   return {
@@ -112,6 +115,8 @@ export function publisherRole(deps: RoleDeps): RoleRuntime {
               next = { phase: "done", reply: { status: "done" } };
             } else if (request.op === "merge") {
               allow(policy.authorizeOutput({ role: "publisher", action: "github_merge_pr", repo: request.repo }), "the merge");
+              // CI が通った commit でなければ merge しない。依頼した側の判断には頼らない。
+              if ((await events.find(ciPassedKey(request.repo, request.sha))) === undefined) throw new Error(`CI has not passed for ${request.sha}; refusing to merge`);
               const current = await github.getPullRequest(request.repo, request.pr);
               const mergedSha = current.merged ? "" : (await github.mergePullRequest(request.repo, request.pr, request.sha)).sha;
               next = { phase: "done", reply: { status: "done", result: { pr: request.pr, merged: true, mergedSha } } };
@@ -173,6 +178,8 @@ export function publisherRole(deps: RoleDeps): RoleRuntime {
             if (state === undefined || !("value" in state)) {
               reply = { status: "unanswered", reason: "CI did not report in time", result: { pr } };
             } else if (state.value.conclusion !== "success" || request.merge === false) {
+              // あとで merge を頼まれたときに確かめられるよう、CI が通った commit を記録する。
+              if (state.value.conclusion === "success") await events.expect(ciPassedKey(request.repo, request.sha), { sessionId: services.sessionId, taskId: task.id, signalKey: "ci-passed" });
               reply = { status: "done", result: { pr, ci: state.value.conclusion, merged: false } };
             } else {
               allow(deps.policy().authorizeOutput({ role: "publisher", action: "github_merge_pr", repo: request.repo }), "the merge");

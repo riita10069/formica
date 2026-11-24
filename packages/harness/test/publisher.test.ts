@@ -24,7 +24,7 @@ import { TOOL_CATALOG } from "../src/catalog.ts";
 import { sh } from "../src/checks.ts";
 import { Inbox } from "../src/inbox.ts";
 import { createRemoteReplyTask, type RemoteReply, type RemoteReplyInput } from "../src/remote.ts";
-import { commentTargets, publisherRole } from "../src/roles/publisher.ts";
+import { ciPassedKey, commentTargets, publisherRole } from "../src/roles/publisher.ts";
 import { CiFinished } from "../src/signals.ts";
 import type { OpenedSession } from "../src/worker.ts";
 
@@ -122,6 +122,8 @@ describe("publisher", () => {
       expect(replies[0]).toMatchObject({ status: "done", result: { pr: 1, ci: "success", merged: true } });
       expect(github.fileOnBranch("acme/shop", "main", "search.txt")).toBe("search");
       expect(github.recorded.map((r) => r.action)).toEqual(["pull_request.create", "pull_request.merge"]);
+      // merge を頼まれても、CI が通った記録の無い commit は merge しない。
+      expect(await stores.find(ciPassedKey("acme/shop", "0".repeat(40)))).toBeUndefined();
       // コメントしてよいのは、自分が作った PR と、その PR が閉じようとした元の Issue だけ。
       expect(await commentTargets(stores, "acme/shop", 1)).toEqual({ ownPullRequest: true, originIssue: true });
       const elsewhere = await commentTargets(stores, "acme/shop", 99);
