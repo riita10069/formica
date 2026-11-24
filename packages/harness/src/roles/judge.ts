@@ -1,0 +1,230 @@
+import type { Context } from "@earendil-works/chord/context";
+import { AstBuilder, GherkinClassicTokenMatcher, Parser } from "@cucumber/gherkin";
+import { IdGenerator } from "@cucumber/messages";
+import { defineExtension, defineTool, type ToolExecutionApi } from "@earendil-works/pi-durable";
+import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
+import { arr, bool, obj, opt, str } from "@earendil-works/pi-schema";
+import { parseRigManifest, textOf, type ObjectStore, type Probe, type RigManifest } from "@formica/core";
+import { sh, tail } from "../checks.ts";
+import { RequestDoc, ResultDoc } from "../docs.ts";
+import type { RoleRuntime } from "../worker.ts";
+import { asSession, openRole, type RoleDeps } from "./common.ts";
+import type { StepDefinition } from "./qa.ts";
+
+export interface ScenarioText {
+  readonly name: string;
+  readonly steps: readonly string[];
+}
+
+export function scenariosOf(gherkin: string): ScenarioText[] {
+  const document = new Parser(new AstBuilder(IdGenerator.uuid()), new GherkinClassicTokenMatcher()).parse(gherkin);
+  return (document.feature?.children ?? []).flatMap((child) =>
+    child.scenario === undefined ? [] : [{ name: child.scenario.name, steps: child.scenario.steps.map((s) => s.text) }],
+  );
+}
+
+const quote = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`;
+
+/** rig の probe を一回動かす。exec は引数を引用して埋め、http は sandbox の中の curl で取りに行く。 */
+export async function runProbe(env: ExecutionEnv, probe: Probe, args: readonly string[], context: Context) {
+  if (probe.kind === "exec") {
+    const command = probe.command.replace(/\{(\d+)\}/g, (_m, i: string) => quote(args[Number(i)] ?? ""));
+    const result = await sh(env, command, context);
+    return { exitCode: result.exitCode, status: undefined, output: result.output };
+  }
+  const url = `${probe.baseUrl.replace(/\/$/, "")}${args[0] ?? "/"}`;
+  const result = await sh(env, `curl -s -o /tmp/formica-probe.out -w '%{http_code}' ${quote(url)}; echo; cat /tmp/formica-probe.out`, context);
+  const [status, ...body] = result.output.split("\n");
+  return { exitCode: result.exitCode, status: Number(status), output: body.join("\n") };
+}
+
+/** 講評から scenario の step の文面を取り除く。judge は scenario を読めるが、builder に文面が渡ると holdout が成り立たない。 */
+export function scrub(text: string, scenarios: readonly ScenarioText[]): string {
+  let out = text;
+  for (const scenario of scenarios) {
+    for (const fragment of [scenario.name, ...scenario.steps]) {
+      if (fragment.trim().length < 8) continue;
+      out = out.split(fragment).join("[scenario text removed]");
+    }
+  }
+  return out;
+}
+
+interface Verdict {
+  satisfied: boolean;
+  reason: string;
+}
+
+/**
+ * judge の役割。新しい sandbox に build の bundle を戻し、rig の launch で製品を起動してから、holdout の scenario を流す。
+ * satisfaction は満たされた scenario の割合で、講評には scenario の文面を入れない。judge と rig と scenario は固定層に属し、
+ * どのループも書き換えられない。
+ */
+export function judgeRole(deps: RoleDeps): RoleRuntime {
+  return {
+    role: "judge",
+    async open(session, context: Context) {
+      const holdout: ObjectStore | undefined = deps.holdout;
+      if (holdout === undefined) throw new Error("judge needs the holdout store");
+      const launched = new Set<string>();
+
+      const load = async (api: ToolExecutionApi, ctx: Context) => {
+        const request = (await api.snapshot(RequestDoc, api.conversationId, ctx))?.data ?? {};
+        const prefix = typeof request.scenarioPrefix === "string" ? request.scenarioPrefix : "holdout/none/";
+        const rig: RigManifest = parseRigManifest(request.rig);
+        const scenarios: ScenarioText[] = [];
+        const steps: StepDefinition[] = [];
+        for (const key of await holdout.list(prefix)) {
+          const text = textOf(await holdout.get(key)) ?? "";
+          if (key.endsWith(".feature")) scenarios.push(...scenariosOf(text));
+          else if (key.endsWith(".steps.json")) steps.push(...(JSON.parse(text) as { steps: StepDefinition[] }).steps);
+        }
+        return { prefix, rig, scenarios, steps };
+      };
+
+      const ensureLaunched = async (env: ExecutionEnv, rig: RigManifest, ctx: Context) => {
+        if (rig.launch === undefined || launched.has(env.id)) return;
+        await sh(env, `nohup sh -c ${quote(rig.launch.command)} > /tmp/formica-launch.log 2>&1 &`, ctx);
+        if (rig.launch.ready !== undefined) {
+          const deadline = Date.now() + (rig.launch.timeoutSeconds ?? 60) * 1000;
+          while ((await sh(env, rig.launch.ready, ctx)).exitCode !== 0) {
+            if (Date.now() > deadline) throw new Error(`The product did not become ready: ${tail((await sh(env, "cat /tmp/formica-launch.log", ctx)).output, 1000)}`);
+            await new Promise((resolve) => setTimeout(resolve, 200));
+          }
+        }
+        launched.add(env.id);
+      };
+
+      const writeVerdicts = async (api: ToolExecutionApi, scenarios: readonly ScenarioText[], update: (v: Record<string, Verdict>) => void, ctx: Context) => {
+        await api.commit(async (tx) => {
+          const result = await tx.doc(ResultDoc, api.conversationId);
+          const verdicts = { ...((result.value.verdicts as unknown as Record<string, Verdict> | undefined) ?? {}) };
+          update(verdicts);
+          const total = scenarios.length;
+          const satisfied = scenarios.filter((s) => verdicts[s.name]?.satisfied === true).length;
+          result.value = {
+            verdicts: verdicts as never,
+            total,
+            satisfied,
+            satisfaction: total === 0 ? 0 : satisfied / total,
+            critique: scrub(
+              Object.entries(verdicts)
+                .filter(([, v]) => !v.satisfied)
+                .map(([, v]) => `- ${v.reason}`)
+                .join("\n"),
+              scenarios,
+            ),
+          };
+        }, ctx);
+      };
+
+      const readScenarios = defineTool({
+        name: "read_scenarios",
+        description: "Read the holdout scenarios for this build.",
+        parameters: obj({}),
+        replay: "safe",
+        execute: async (_args, api, ctx) => {
+          const { scenarios } = await load(api, ctx);
+          return {
+            output: [{ type: "text", text: scenarios.map((s) => `Scenario: ${s.name}\n${s.steps.map((t) => `  ${t}`).join("\n")}`).join("\n\n") || "No scenarios." }],
+          };
+        },
+      });
+
+      const runScenarios = defineTool({
+        name: "run_scenarios",
+        description: "Run every step that has a step definition against the launched product and record the scenarios whose steps are all defined.",
+        parameters: obj({}),
+        execute: async (_args, api, ctx) => {
+          if (api.env === undefined) return { output: [{ type: "text", text: "No sandbox" }], isError: true };
+          const { rig, scenarios, steps } = await load(api, ctx);
+          await ensureLaunched(api.env, rig, ctx);
+          const decided: Record<string, Verdict> = {};
+          const lines: string[] = [];
+          for (const scenario of scenarios) {
+            let undecided = false;
+            let failure: string | undefined;
+            for (const text of scenario.steps) {
+              const definition = steps.find((s) => new RegExp(s.pattern).test(text));
+              if (definition === undefined) {
+                undecided = true;
+                continue;
+              }
+              const probe = rig.probes.find((p) => p.name === definition.probe);
+              if (probe === undefined) {
+                failure = `the rig has no probe named ${definition.probe}`;
+                break;
+              }
+              const captured = new RegExp(definition.pattern).exec(text)!.slice(1);
+              const args = (definition.args ?? captured.map((_, i) => `$${i + 1}`)).map((a) => a.replace(/\$(\d+)/g, (_m, i: string) => captured[Number(i) - 1] ?? ""));
+              const observed = await runProbe(api.env, probe, args, ctx);
+              const expect = definition.expect ?? {};
+              const exitOk = expect.exitCode === undefined ? probe.kind !== "exec" || observed.exitCode === 0 : observed.exitCode === expect.exitCode;
+              const statusOk = expect.status === undefined || observed.status === expect.status;
+              const containsOk = expect.contains === undefined || observed.output.includes(expect.contains.replace(/\$(\d+)/g, (_m, i: string) => captured[Number(i) - 1] ?? ""));
+              if (!(exitOk && statusOk && containsOk)) {
+                failure = `the ${probe.name} probe observed exit ${observed.exitCode}${observed.status === undefined ? "" : `, status ${observed.status}`}, output: ${tail(observed.output, 300)}`;
+                break;
+              }
+            }
+            if (failure !== undefined) decided[scenario.name] = { satisfied: false, reason: failure };
+            else if (!undecided) decided[scenario.name] = { satisfied: true, reason: "every step was observed" };
+            lines.push(`${scenario.name}: ${failure !== undefined ? `failed (${failure})` : undecided ? "needs your judgement for undefined steps" : "passed"}`);
+          }
+          await writeVerdicts(api, scenarios, (v) => Object.assign(v, decided), ctx);
+          return { output: [{ type: "text", text: lines.join("\n") || "No scenarios." }] };
+        },
+      });
+
+      const probeTool = defineTool({
+        name: "probe",
+        description: "Observe the launched product with one of the rig's probes.",
+        parameters: obj({ name: str(), args: opt(arr(str())) }),
+        execute: async (args, api, ctx) => {
+          if (api.env === undefined) return { output: [{ type: "text", text: "No sandbox" }], isError: true };
+          const { rig } = await load(api, ctx);
+          const probe = rig.probes.find((p) => p.name === args.name);
+          if (probe === undefined) return { output: [{ type: "text", text: `No probe ${args.name}; probes: ${rig.probes.map((p) => p.name).join(", ")}` }], isError: true };
+          await ensureLaunched(api.env, rig, ctx);
+          const observed = await runProbe(api.env, probe, args.args ?? [], ctx);
+          return { output: [{ type: "text", text: `exit ${observed.exitCode}${observed.status === undefined ? "" : ` status ${observed.status}`}\n${tail(observed.output, 3000)}` }] };
+        },
+      });
+
+      const recordVerdict = defineTool({
+        name: "record_verdict",
+        description: "Record whether one scenario is satisfied, with a reason about observed behavior that does not quote the scenario.",
+        parameters: obj({ scenario: str(), satisfied: bool(), reason: str({ minLength: 1 }) }),
+        execute: async (args, api, ctx) => {
+          const { scenarios } = await load(api, ctx);
+          if (!scenarios.some((s) => s.name === args.scenario)) return { output: [{ type: "text", text: `No scenario named ${args.scenario}` }], isError: true };
+          await writeVerdicts(api, scenarios, (v) => (v[args.scenario] = { satisfied: args.satisfied, reason: args.reason }), ctx);
+          return { output: [{ type: "text", text: "Recorded." }] };
+        },
+      });
+
+      const opened = await openRole(
+        session,
+        deps,
+        {
+          role: "judge",
+          loop: "inner",
+          defaultMode: "heavy",
+          extensions: [defineExtension({ name: "formica.judge", tools: [readScenarios, runScenarios, probeTool, recordVerdict] })],
+          maxTurns: 80,
+        },
+        context,
+      );
+      return asSession(opened, {
+        abort: async (_reason, ctx) => {
+          await opened.root.abort(ctx, { background: true });
+          await deps.router.release(session.sessionId);
+        },
+        close: async () => {
+          // judge の sandbox は一回の採点のためのものなので、session を手放すときに消す。
+          await deps.router.release(session.sessionId);
+        },
+      });
+    },
+  };
+}
