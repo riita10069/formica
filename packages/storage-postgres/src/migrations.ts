@@ -129,6 +129,20 @@ export const MIGRATIONS: readonly { readonly version: number; readonly statement
       `CREATE INDEX mailbox_pending ON mailbox (session_id, created_at) WHERE acked_at IS NULL`,
     ],
   },
+  {
+    // リポジトリごとの memory。task ごとの session は使い捨てなので、次の task に残すものは session の外に置く。
+    version: 3,
+    statements: [
+      `CREATE TABLE memories (
+        id bigserial PRIMARY KEY,
+        repo text NOT NULL,
+        note text NOT NULL,
+        source_session text NOT NULL,
+        created_at timestamptz NOT NULL DEFAULT now()
+      )`,
+      `CREATE INDEX memories_by_repo ON memories (repo, id DESC)`,
+    ],
+  },
 ];
 
 /** 何台の Pod が同時に起動しても migration が一度だけ流れるよう、transaction の advisory lock で順に並べる。 */
