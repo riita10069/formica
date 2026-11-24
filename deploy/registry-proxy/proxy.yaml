@@ -1,9 +1,18 @@
 # sandbox の唯一の出口。package registry の名前だけを許す forward proxy で、それ以外の宛先には CONNECT させない。
+# proxy はインターネットに出られるので、sandbox とは別の namespace に置く。sandbox の namespace で pods/exec を持つ
+# builder が、proxy の Pod に exec して外へ出られないようにする。この namespace には誰の RoleBinding も置かない。
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: formica-registry-proxy
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: formica-registry-proxy
-  namespace: formica-sandbox
+  namespace: formica-registry-proxy
 data:
   squid.conf: |
     http_port 3128
@@ -21,7 +30,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: formica-registry-proxy
-  namespace: formica-sandbox
+  namespace: formica-registry-proxy
   labels:
     app.kubernetes.io/name: formica-registry-proxy
 spec:
@@ -67,7 +76,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: formica-registry-proxy
-  namespace: formica-sandbox
+  namespace: formica-registry-proxy
 spec:
   type: ClusterIP
   selector:
@@ -81,7 +90,7 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: formica-registry-proxy
-  namespace: formica-sandbox
+  namespace: formica-registry-proxy
 spec:
   podSelector:
     matchLabels:
@@ -89,7 +98,10 @@ spec:
   policyTypes: [Ingress, Egress]
   ingress:
     - from:
-        - podSelector:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: formica-sandbox
+          podSelector:
             matchLabels:
               app.kubernetes.io/name: formica-sandbox
       ports:
@@ -104,3 +116,14 @@ spec:
         - { protocol: UDP, port: 53 }
     - ports:
         - { protocol: TCP, port: 443 }
+---
+# proxy のほかの Pod は外へ出られない。
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-egress
+  namespace: formica-registry-proxy
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress: []

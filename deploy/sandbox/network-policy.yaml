@@ -21,7 +21,10 @@ spec:
         - { protocol: UDP, port: 53 }
         - { protocol: TCP, port: 53 }
     - to:
-        - podSelector:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: formica-registry-proxy
+          podSelector:
             matchLabels:
               app.kubernetes.io/name: formica-registry-proxy
       ports:

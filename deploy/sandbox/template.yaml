@@ -43,8 +43,8 @@ spec:
           workingDir: /workspace
           env:
             # sandbox の中の package manager は、registry の proxy を通してだけ外に出る。
-            - { name: HTTPS_PROXY, value: "http://formica-registry-proxy.formica-sandbox.svc:3128" }
-            - { name: HTTP_PROXY, value: "http://formica-registry-proxy.formica-sandbox.svc:3128" }
+            - { name: HTTPS_PROXY, value: "http://formica-registry-proxy.formica-registry-proxy.svc:3128" }
+            - { name: HTTP_PROXY, value: "http://formica-registry-proxy.formica-registry-proxy.svc:3128" }
             - { name: NO_PROXY, value: "localhost,127.0.0.1" }
           resources:
             requests: { cpu: "1", memory: 2Gi }

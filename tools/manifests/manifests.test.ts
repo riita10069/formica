@@ -52,6 +52,9 @@ describe("the deploy manifests", () => {
     expect(policy.spec.ingress).toEqual([]);
     const targets = policy.spec.egress.flatMap((rule) => rule.to.map((to) => to.podSelector?.matchLabels));
     expect(targets).toEqual([{ "k8s-app": "kube-dns" }, { "app.kubernetes.io/name": "formica-registry-proxy" }]);
+    // proxy は外に出られるので、sandbox の namespace の exec が届かない別の namespace に置き、そこには誰の権限も与えない。
+    expect(find("Deployment", "formica-registry-proxy")?.metadata?.namespace).toBe("formica-registry-proxy");
+    expect(all.filter((d) => /RoleBinding$/.test(d.kind ?? "") && d.metadata?.namespace === "formica-registry-proxy")).toEqual([]);
   });
 
   it("give the evaluation jobs their own sandboxes, shaped like production's, and keep them out of production's", () => {
@@ -66,7 +69,7 @@ describe("the deploy manifests", () => {
     for (const ns of ["formica-evaluation-sandbox", "formica-scorer-sandbox"]) {
       expect(JSON.stringify(find("NetworkPolicy", "sandbox-isolation", ns)), ns).not.toContain("formica-registry-proxy");
     }
-    expect(JSON.stringify(find("NetworkPolicy", "formica-registry-proxy", "formica-sandbox"))).not.toMatch(/formica-(evaluation|scorer)-sandbox/);
+    expect(JSON.stringify(find("NetworkPolicy", "formica-registry-proxy", "formica-registry-proxy"))).not.toMatch(/formica-(evaluation|scorer)-sandbox/);
     for (const ns of ["formica-sandbox", "formica-evaluation-sandbox", "formica-scorer-sandbox"]) {
       expect((find("NetworkPolicy", "default-deny-egress", ns) as { spec: unknown } | undefined)?.spec, ns).toEqual({ podSelector: {}, policyTypes: ["Egress"], egress: [] });
     }
