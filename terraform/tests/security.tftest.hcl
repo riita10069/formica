@@ -159,6 +159,15 @@ run "only_the_apply_role_writes_the_fixed_layer" {
   }
   assert {
     condition = anytrue([
+      for st in jsondecode(aws_s3_bucket_policy.fixed.policy).Statement :
+      try(st.Sid, "") == "OnlyTheScorerReadsBenchmarkScenarios" && st.Effect == "Deny" && st.Action == "s3:GetObject" &&
+      contains(st.Condition.ArnNotEquals["aws:PrincipalArn"], aws_iam_role.pod["evaluation_scorer"].arn) &&
+      alltrue([for r in ["builder", "planner", "pm", "evaluation_runner", "meta", "outer"] : !contains(st.Condition.ArnNotEquals["aws:PrincipalArn"], aws_iam_role.pod[r].arn)])
+    ])
+    error_message = "only the scorer may read the benchmark scenarios"
+  }
+  assert {
+    condition = anytrue([
       for st in jsondecode(aws_ecr_repository_policy.fixed["evaluator"].policy).Statement :
       st.Effect == "Deny" && contains(st.Action, "ecr:PutImage") && st.Condition.ArnNotEquals["aws:PrincipalArn"] == aws_iam_role.fixed_layer_apply.arn
     ])

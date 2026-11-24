@@ -128,6 +128,16 @@ resource "aws_s3_bucket_policy" "fixed" {
         Resource  = [aws_s3_bucket.this["fixed"].arn, "${aws_s3_bucket.this["fixed"].arn}/*"]
         Condition = { ArnNotEquals = { "aws:PrincipalArn" = local.apply_role_arn } }
       },
+      {
+        # ベンチマークの scenario は採点の基準なので、採点する Job のほかは読めない。評価される formica の builder や PM が
+        # 固定層を読む権限を持っていても、ここは読めない。
+        Sid       = "OnlyTheScorerReadsBenchmarkScenarios"
+        Effect    = "Deny"
+        Principal = "*"
+        Action    = "s3:GetObject"
+        Resource  = "${aws_s3_bucket.this["fixed"].arn}/benchmark/scenarios/*"
+        Condition = { ArnNotEquals = { "aws:PrincipalArn" = [aws_iam_role.pod["evaluation_scorer"].arn, local.apply_role_arn] } }
+      },
     ]
   })
 }
