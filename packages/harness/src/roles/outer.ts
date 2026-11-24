@@ -212,7 +212,8 @@ export function outerRole(deps: OuterDeps): RoleRuntime {
                 if (earlier) adopted.push(`${p.role} v${p.version}`);
                 continue;
               }
-              const decision = judged === "failed" ? { allow: false } : judged;
+              // 決定がこの版についてのものでなければ採らない。
+              const decision = judged === "failed" || judged.role !== p.role || judged.version !== p.version ? { allow: false } : judged;
               if (decision.allow) {
                 await deps.configs.activate(p.role, p.version);
                 adopted.push(`${p.role} v${p.version}`);

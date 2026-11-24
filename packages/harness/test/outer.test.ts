@@ -104,7 +104,7 @@ describe("Outer Loop", () => {
           await objects.put(`evaluations/scores/${key}/score.json`, JSON.stringify(score));
           await objects.put(`evaluations/runs/${key}/report.json`, JSON.stringify({ cost, mains: [] }));
         }
-        return decideOuter({ objects, adoption, run, change: { against, role: "builder", version: 1 }, pollMs: 1, deadlineMs: 10 });
+        return { role: "builder", version: 1, ...(await decideOuter({ objects, adoption, run, change: { against, role: "builder", version: 1 }, pollMs: 1, deadlineMs: 10 })) };
       },
     };
     const decided: string[] = [];

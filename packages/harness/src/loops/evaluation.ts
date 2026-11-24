@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import type { ConfigRegistry, ConfigVersion, ObjectStore, Role } from "@formica/core";
 import { OUTER_WRITABLE, textOf } from "@formica/core";
 import type { JobRunner, JobState } from "./jobs.ts";
@@ -47,7 +47,7 @@ export interface Evaluations {
   /** 提案した commit の再生を採点した Job が決めた採否。まだなら undefined。 */
   metaDecision(id: string): Promise<MetaDecision | "failed" | undefined>;
   /** Outer の候補の版のベンチマークを採点した Job が決めた採否。まだなら undefined。 */
-  outerDecision(id: string): Promise<{ readonly allow: boolean; readonly reasons: readonly string[] } | "failed" | undefined>;
+  outerDecision(id: string): Promise<{ readonly allow: boolean; readonly reasons: readonly string[]; readonly role?: string; readonly version?: number } | "failed" | undefined>;
 }
 
 /** 評価の一回で使う planner と builder の設定。評価の Job は本番のデータベースを読まないので、始める側が写して渡す。 */
@@ -125,12 +125,17 @@ export class JobEvaluations implements Evaluations {
     return `formica-${run}-${side}`;
   }
 
+  /** 長い id を切り詰めると別の評価と同じ名前になるので、読める先頭に、元の id 全体の hash を足して区別する。 */
+  static idBase(id: string): string {
+    return `${JobEvaluations.runId(id).slice(0, 22).replace(/-+$/, "")}-${createHash("sha256").update(id).digest("hex").slice(0, 8)}`;
+  }
+
   /**
    * 評価の一回の id。呼び手の決める名前は予定から予測できるので、始めるときに乱数を足して置き場に覚え、評価される候補が
    * 次の評価の schema や置き場を先に作って中身を仕込めないようにする。覚えた乱数は流す Job の役割からは書けない置き場に置く。
    */
   async #run(id: string): Promise<string> {
-    const base = JobEvaluations.runId(id).slice(0, 31).replace(/-+$/, "");
+    const base = JobEvaluations.idBase(id);
     const key = `evaluations/ids/${base}.json`;
     const known = textOf(await this.#options.objects.get(key));
     if (known !== undefined) return (JSON.parse(known) as { run: string }).run;
@@ -182,11 +187,11 @@ export class JobEvaluations implements Evaluations {
     return { satisfaction: done.score.satisfaction, cost: done.report.cost, budget: done.report.budget ?? 0, events: done.report.events ?? 0 };
   }
 
-  async outerDecision(id: string): Promise<{ allow: boolean; reasons: readonly string[] } | "failed" | undefined> {
+  async outerDecision(id: string): Promise<{ allow: boolean; reasons: readonly string[]; role?: string; version?: number } | "failed" | undefined> {
     const done = await this.#done(id);
     if (done === undefined || done === "failed") return done;
     const text = textOf(await this.#options.objects.get(`evaluations/scores/${await this.#run(id)}/decision.json`));
-    return text === undefined ? "failed" : (JSON.parse(text) as { allow: boolean; reasons: string[] });
+    return text === undefined ? "failed" : (JSON.parse(text) as { allow: boolean; reasons: string[]; role?: string; version?: number });
   }
 
   async metaDecision(id: string): Promise<MetaDecision | "failed" | undefined> {

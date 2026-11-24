@@ -21,7 +21,7 @@ function setup() {
     scorerServiceAccount: "formica-evaluation-scorer",
   });
   // 評価の一回の id は、始めるときに乱数を足して置き場に覚える。
-  const runOf = async (id: string) => (JSON.parse(new TextDecoder().decode(await objects.get(`evaluations/ids/${id}.json`))) as { run: string }).run;
+  const runOf = async (id: string) => (JSON.parse(new TextDecoder().decode(await objects.get(`evaluations/ids/${JobEvaluations.idBase(id)}.json`))) as { run: string }).run;
   return { started, states, objects, evaluations, runOf };
 }
 
@@ -31,7 +31,7 @@ describe("JobEvaluations", () => {
     await evaluations.startReplay("meta-1-old", { ref: "current", from: "f", to: "t", budget: 30 });
     await evaluations.startReplay("meta-1-new", { candidate: { sha: "a".repeat(40), bundleKey: "bundles/meta/a.bundle", base: "b".repeat(40), against: "meta-1-old" }, from: "f", to: "t", budget: 30 });
     const id = await runOf("meta-1-new");
-    expect(id).toMatch(/^meta-1-new-[0-9a-f]{8}$/);
+    expect(id).toMatch(/^meta-1-new-[0-9a-f]{8}-[0-9a-f]{8}$/);
     const run = started.get(`formica-${id}-run`)!;
     const score = started.get(`formica-${id}-score`)!;
     expect(run).toMatchObject({ image: "registry/formica/harness:main", serviceAccountName: "formica-evaluation-runner" });
@@ -69,6 +69,15 @@ describe("JobEvaluations", () => {
     expect(await evaluations.benchmarkResult("outer-1-builder-2")).toEqual({ satisfaction: 0.5, cost: 4, regression: { passed: 1, total: 1 } });
     states.set(`formica-${run}-score`, "failed");
     expect(await evaluations.benchmarkResult("outer-1-builder-2")).toBe("failed");
+  });
+});
+
+describe("evaluation ids", () => {
+  it("never give two long ids the same run, even when they share a long prefix", () => {
+    const a = JobEvaluations.idBase("outer-1764000000000-builder-1001");
+    const b = JobEvaluations.idBase("outer-1764000000000-builder-1002");
+    expect(a).not.toBe(b);
+    expect(`${a}-12345678`.length).toBeLessThanOrEqual(40);
   });
 });
 
