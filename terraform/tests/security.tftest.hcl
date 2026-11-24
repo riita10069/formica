@@ -205,6 +205,33 @@ run "only_the_connector_writes_event_bodies" {
   }
 }
 
+run "vpc_endpoints_and_dns_reach_only_what_formica_uses" {
+  command = apply
+
+  assert {
+    condition = alltrue([
+      for name in ["events", "sqs", "secretsmanager", "logs", "kms"] :
+      jsondecode(aws_vpc_endpoint.interface[name].policy).Statement[0].Condition.StringEquals["aws:ResourceAccount"] == "000000000000"
+    ])
+    error_message = "endpoints that can name other accounts' resources must reach only this account's"
+  }
+  assert {
+    condition = alltrue([
+      for p in [aws_vpc_endpoint.s3.policy, aws_vpc_endpoint.s3_interface.policy] :
+      alltrue([for st in jsondecode(p).Statement : try(st.Condition.StringEquals["aws:ResourceAccount"], "") == "000000000000" || (st.Action == "s3:GetObject" && endswith(st.Resource, "-starport-layer-bucket/*"))])
+    ])
+    error_message = "S3 must reach only this account's buckets and ECR's image layers"
+  }
+  assert {
+    condition     = aws_route53_resolver_firewall_rule.block.action == "BLOCK" && aws_route53_resolver_firewall_rule.allow.priority < aws_route53_resolver_firewall_rule.block.priority
+    error_message = "the DNS firewall must answer only the allowed names and block the rest"
+  }
+  assert {
+    condition     = aws_route53_resolver_firewall_domain_list.everything.domains == toset(["*"]) && aws_route53_resolver_firewall_rule_group_association.this.vpc_id == aws_vpc.this.id
+    error_message = "the DNS firewall must cover every other name in formica's VPC"
+  }
+}
+
 run "only_humans_and_the_apply_role_push_images" {
   command = apply
 

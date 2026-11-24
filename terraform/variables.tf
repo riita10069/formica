@@ -80,6 +80,19 @@ variable "fixed_layer_apply_principals" {
   default     = []
 }
 
+variable "allowed_domains" {
+  description = "VPC の DNS の resolver が答えてよい名前。AWS の API、registry の proxy が使う package registry、cluster の部品のイメージの置き場、node の名前。本物の外部サービスにつなぐときは、その名前を足す。"
+  type        = list(string)
+  default = [
+    "amazonaws.com.", "*.amazonaws.com.", "*.compute.internal.", "*.ec2.internal.",
+    "registry.npmjs.org.", "pypi.org.", "*.pypi.org.", "files.pythonhosted.org.",
+    "proxy.golang.org.", "sum.golang.org.", "crates.io.", "static.crates.io.", "index.crates.io.",
+    # cluster の部品のイメージの置き場。node が pull するので、ここで止めると cluster が立たない。
+    "registry.k8s.io.", "*.pkg.dev.", "ghcr.io.", "pkg-containers.githubusercontent.com.", "quay.io.", "*.quay.io.",
+    "docker.io.", "registry-1.docker.io.", "auth.docker.io.", "production.cloudflare.docker.com.",
+  ]
+}
+
 variable "image_push_principals" {
   description = "harness、sandbox、operator のイメージを push できる principal の ARN。人間が使う CD の role だけを書き、ループの role は書かない。"
   type        = list(string)

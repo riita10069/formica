@@ -109,6 +109,43 @@ resource "aws_security_group" "endpoints" {
 
 locals {
   interface_endpoints = ["bedrock-runtime", "events", "sqs", "secretsmanager", "sts", "ecr.api", "ecr.dkr", "eks", "eks-auth", "logs", "kms"]
+
+  # 置き場や queue のように、別の account のものを名指せる service の endpoint は、この account のものにだけ通す。
+  # Pod の中のコードが持ち込んだ別の account の認証情報で、VPC の中から外の bucket や queue にデータを書き出せないようにする。
+  # ECR、STS、EKS、Bedrock は AWS の account のものを読むので、endpoint では絞らず IAM に任せる。
+  own_account_endpoints = toset(["events", "sqs", "secretsmanager", "logs", "kms"])
+  own_account_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Sid       = "OnlyThisAccount"
+      Effect    = "Allow"
+      Principal = "*"
+      Action    = "*"
+      Resource  = "*"
+      Condition = { StringEquals = { "aws:ResourceAccount" = data.aws_caller_identity.current.account_id } }
+    }]
+  })
+  # S3 は、この account の bucket と、ECR がイメージの層を置く AWS の bucket だけに通す。
+  s3_endpoint_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid       = "OnlyThisAccount"
+        Effect    = "Allow"
+        Principal = "*"
+        Action    = "*"
+        Resource  = "*"
+        Condition = { StringEquals = { "aws:ResourceAccount" = data.aws_caller_identity.current.account_id } }
+      },
+      {
+        Sid       = "EcrImageLayers"
+        Effect    = "Allow"
+        Principal = "*"
+        Action    = "s3:GetObject"
+        Resource  = "arn:${data.aws_partition.current.partition}:s3:::prod-${var.region}-starport-layer-bucket/*"
+      },
+    ]
+  })
 }
 
 resource "aws_vpc_endpoint" "interface" {
@@ -119,6 +156,7 @@ resource "aws_vpc_endpoint" "interface" {
   subnet_ids          = aws_subnet.private[*].id
   security_group_ids  = [aws_security_group.endpoints.id]
   private_dns_enabled = true
+  policy              = contains(local.own_account_endpoints, each.value) ? local.own_account_policy : null
 
   tags = { Name = "${var.name}-${each.value}" }
 }
@@ -132,6 +170,7 @@ resource "aws_vpc_endpoint" "s3_interface" {
   subnet_ids          = aws_subnet.private[*].id
   security_group_ids  = [aws_security_group.endpoints.id]
   private_dns_enabled = true
+  policy              = local.s3_endpoint_policy
 
   dns_options {
     private_dns_only_for_inbound_resolver_endpoint = false
@@ -147,6 +186,47 @@ resource "aws_vpc_endpoint" "s3" {
   service_name      = "com.amazonaws.${var.region}.s3"
   vpc_endpoint_type = "Gateway"
   route_table_ids   = [aws_route_table.private.id]
+  policy            = local.s3_endpoint_policy
 
   tags = { Name = "${var.name}-s3" }
+}
+
+# VPC の DNS の resolver が答える名前を、決めた名前だけにする。sandbox は DNS には出られるので、名前の問い合わせに
+# データを載せて外の DNS サーバーへ書き出せる。cluster の中の名前は CoreDNS が答えるので、ここに届くのは外の名前だけ。
+resource "aws_route53_resolver_firewall_domain_list" "allowed" {
+  name    = "${var.name}-allowed"
+  domains = var.allowed_domains
+}
+
+resource "aws_route53_resolver_firewall_domain_list" "everything" {
+  name    = "${var.name}-everything"
+  domains = ["*"]
+}
+
+resource "aws_route53_resolver_firewall_rule_group" "this" {
+  name = "${var.name}-dns"
+}
+
+resource "aws_route53_resolver_firewall_rule" "allow" {
+  name                    = "allow-known-names"
+  action                  = "ALLOW"
+  firewall_domain_list_id = aws_route53_resolver_firewall_domain_list.allowed.id
+  firewall_rule_group_id  = aws_route53_resolver_firewall_rule_group.this.id
+  priority                = 100
+}
+
+resource "aws_route53_resolver_firewall_rule" "block" {
+  name                    = "block-everything-else"
+  action                  = "BLOCK"
+  block_response          = "NXDOMAIN"
+  firewall_domain_list_id = aws_route53_resolver_firewall_domain_list.everything.id
+  firewall_rule_group_id  = aws_route53_resolver_firewall_rule_group.this.id
+  priority                = 200
+}
+
+resource "aws_route53_resolver_firewall_rule_group_association" "this" {
+  name                   = "${var.name}-dns"
+  firewall_rule_group_id = aws_route53_resolver_firewall_rule_group.this.id
+  vpc_id                 = aws_vpc.this.id
+  priority               = 101
 }
