@@ -83,6 +83,23 @@ export function overBudget(rules: FixedLayerRules, progress: { readonly cost: nu
 export const MAX_CONSECUTIVE_FAILURES = 3;
 
 /**
+ * builder の run の結果から次の進み具合を決める。通れば plan の次の一件に進み、通らなければ同じ一件をやり直す。
+ * 何回続けても plan が進まなければ replan に理由を入れて返し、PM が plan を作り直すか task を分け直す。
+ */
+export function afterBuild<P extends { builds: number; cost: number; index: number; failures: number; last?: Snapshot }>(
+  progress: P,
+  result: Record<string, JsonValue | undefined>,
+): { progress: P; replan?: string } {
+  const next: P = { ...progress, builds: progress.builds + 1, cost: Math.max(progress.cost, Number(result.cost ?? 0)) };
+  if (result.status === "done" && typeof result.sha === "string" && typeof result.bundleKey === "string") {
+    return { progress: { ...next, index: next.index + 1, failures: 0, last: { sha: result.sha, bundleKey: result.bundleKey } } };
+  }
+  const failures = next.failures + 1;
+  if (failures >= MAX_CONSECUTIVE_FAILURES) return { progress: next, replan: `the plan stopped making progress at item ${next.index + 1}` };
+  return { progress: { ...next, failures } };
+}
+
+/**
  * Inner Loop の task。PM の spec を planner が手順に分け、builder が一件ずつ sandbox で実装し、judge が新しい sandbox で
  * scenario を流し、閾値を超えたら publisher が merge する。judge は講評だけを返し、scenario の文面は渡さない。
  * 各段は別の役割の session に依頼し、返事の signal で眠るので、待つ間は Pod も sandbox も持たない。この task が持つ session は、
@@ -210,14 +227,9 @@ export function createInnerLoopTask(deps: RoleDeps, owner: SessionServices) {
         const { phase: _phase, ...progress } = task.state.checkpoint;
         const reply = await readRemote(runtime, `build-${progress.builds}`, context);
         const result = reply?.result ?? {};
-        const next: Progress = { ...progress, builds: progress.builds + 1, cost: Math.max(progress.cost, Number(result.cost ?? 0)) };
-        if (result.status === "done" && typeof result.sha === "string" && typeof result.bundleKey === "string") {
-          return go(runtime, { ...next, phase: "build", index: next.index + 1, failures: 0, last: { sha: result.sha, bundleKey: result.bundleKey } }, context);
-        }
-        const failures = next.failures + 1;
-        // 何回続けても plan が進まなければ、PM が plan を作り直すか task を分け直す。
-        if (failures >= MAX_CONSECUTIVE_FAILURES) return giveBack(runtime, next, `the plan stopped making progress at item ${next.index + 1}`, context);
-        return go(runtime, { ...next, phase: "build", failures }, context);
+        const step = afterBuild(progress, result);
+        if (step.replan !== undefined) return giveBack(runtime, step.progress, step.replan, context);
+        return go(runtime, { ...step.progress, phase: "build" }, context);
       },
       judge: async (task, runtime, context) => {
         const { phase: _phase, ...progress } = task.state.checkpoint;
