@@ -139,6 +139,21 @@ describe("SandboxRouter", () => {
     for (const { env } of again) expect(getOrThrow(await env.exec(["true"], undefined, context)).exitCode).toBe(0);
   });
 
+  it("stops minding a sandbox once its session is handed over, so the old pod never pauses it under the new one", async () => {
+    let now = 0;
+    const provider = new LocalDaemonProvider();
+    const router = newRouter(provider, () => now);
+    await router.heavy("task-moved");
+    // lease を失ったときは眠らせずに手放す。sweep はもうその sandbox を見ない。
+    await router.detach("task-moved", false);
+    now = 5000;
+    expect(await router.sweep()).toEqual([]);
+    expect(provider.isPaused("task-moved")).toBe(false);
+    // 暇になって手放すときは、眠らせてから手放す。
+    await router.heavy("task-idle");
+    await router.detach("task-idle", true);
+    expect(provider.isPaused("task-idle")).toBe(true);
+  });
 
   it("pauses heavy sandboxes nobody used for a while", async () => {
     let now = 0;

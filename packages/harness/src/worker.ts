@@ -22,6 +22,8 @@ export interface OpenedSession {
   abort(reason: string, context: Context): Promise<void>;
   /** session を手放す前の後片付け。 */
   close?(context: Context): Promise<void>;
+  /** lease を失って手放すときの後片付け。外の資源には触らず、この Pod の手元の参照だけを外す。 */
+  forget?(): Promise<void>;
   /** 巡回のたびに呼ぶ。Outer Loop が有効にした設定の版を、再起動せずに入れ替える。 */
   refresh?(context: Context): Promise<void>;
   /** 依頼を会話ではなく自分の task で受ける役割のために、mailbox に渡す。 */
@@ -257,6 +259,7 @@ export class Worker {
     try {
       // lease を失ったときは、別の Pod がすでにこの session を開いて sandbox を使っている。外の資源には触らず、手元だけを閉じる。
       if (clean) await entry.opened.close?.(context);
+      else await entry.opened.forget?.();
       await entry.opened.harness.close(context);
     } catch (error) {
       this.#log("close failed", { sessionId: entry.sessionId, error: String(error) });

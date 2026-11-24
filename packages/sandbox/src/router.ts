@@ -199,6 +199,20 @@ export class SandboxRouter {
     for (const light of [...this.#light.keys()]) if (light.startsWith(`${key}:`)) this.#light.delete(light);
   }
 
+  /**
+   * session を手放すとき、この Pod が持つその session の sandbox を手元から外す。外した sandbox は、この Pod の sweep が
+   * 後から pause しない。別の Pod が同じ session を開いて同じ sandbox を使っていても、止めてしまわないため。
+   * pause を true にすると、手放す前に眠らせる。lease を失ったときは別の Pod が使っているかもしれないので眠らせない。
+   */
+  async detach(key: string, pause: boolean): Promise<void> {
+    this.dropLight(key);
+    const entry = this.#heavy.get(key);
+    if (entry === undefined) return;
+    this.#heavy.delete(key);
+    entry.connection.close();
+    if (pause && entry.inflight === 0) await this.#options.provider.pause(key);
+  }
+
   /** task が終わったとき、その task の sandbox をすべて消す。軽い sandbox は会話ごとに key の後ろに会話の ID を付けて作るので、それも消す。 */
   async release(key: string): Promise<void> {
     this.dropLight(key);
