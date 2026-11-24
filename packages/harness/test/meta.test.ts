@@ -25,7 +25,7 @@ const policies = async () => {
   return out;
 };
 
-async function runWeek(path: string, sneak?: string) {
+async function runWeek(path: string, sneak?: string, move?: string) {
   const files = await loadPolicyFiles();
   const policy = TrustPolicy.load({ policies: files.examplePolicies, schema: files.schema, rules: exampleRules, tools: TOOL_CATALOG });
   // 日曜 12 時。meta は土曜の 18 時に動く。
@@ -59,6 +59,7 @@ async function runWeek(path: string, sneak?: string) {
   const faux = fauxProvider({ provider: "faux-meta" });
   faux.setResponses([
     fauxAssistantMessage(fauxToolCall("list_config_history", {}), { stopReason: "toolUse" }),
+    ...(move === undefined ? [] : [fauxAssistantMessage(fauxToolCall("bash", { command: `${move} && git -c user.name=m -c user.email=m@m commit -qm moved` }), { stopReason: "toolUse" })]),
     ...(sneak === undefined
       ? []
       : [fauxAssistantMessage(fauxToolCall("bash", { command: `echo loosened > ${sneak} && git add -A && git -c user.name=m -c user.email=m@m commit -qm hidden` }), { stopReason: "toolUse" })]),
@@ -124,6 +125,12 @@ describe("Harness Improvement Loop", () => {
     expect(publisherRequests.map((r) => r.op)).toEqual(["base", "publish", "comment"]);
     expect(doc?.decisions[0]?.allow).toBe(false);
     expect(doc?.changes[0]?.paths).toEqual(["fixed-layer/schema/x"]);
+  });
+
+  it("sees a file moved out of the fixed layer by its old path too", async () => {
+    const { doc } = await runWeek("packages/a.ts", undefined, "git mv fixed-layer/schema/x packages/moved-x");
+    expect(doc?.changes[0]?.paths).toEqual(expect.arrayContaining(["fixed-layer/schema/x", "packages/moved-x"]));
+    expect(doc?.decisions[0]?.allow).toBe(false);
   });
 
   it("sees a fixed layer change committed earlier with bash, not only the last commit", async () => {

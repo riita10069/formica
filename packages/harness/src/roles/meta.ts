@@ -91,11 +91,12 @@ export function metaRole(deps: MetaDeps): RoleRuntime {
           if (env === undefined) return { output: text("No sandbox"), isError: true };
           const committed = await sh(env, `git add -A && git -c user.name=formica -c user.email=formica@users.noreply.invalid commit -qm ${JSON.stringify(args.title)}`, ctx);
           if (committed.exitCode !== 0) return { output: text(`Nothing to commit: ${committed.output}`), isError: true };
-          // 変更した path は、モデルの申告ではなく、土台の commit からの git の差分から取る。PR には土台からのすべての commit が
+          // 変更した path は、モデルの申告ではなく、土台の commit からの git の差分から取る。rename は消した path と足した path の
+          // 両方として数え、守られた場所から外へ移しても見落とさない。PR には土台からのすべての commit が
           // 入るので、最後の commit だけを見ると、先に bash で commit した固定層の変更を見落とす。
           const base = ((await api.snapshot(RequestDoc, api.conversationId, ctx))?.data.base as { sha?: string } | undefined)?.sha;
           if (base === undefined || !/^[0-9a-f]{40}$/.test(base)) return { output: text("The base of formica is unknown; nothing was proposed."), isError: true };
-          const diff = await sh(env, `git diff --name-only ${base} HEAD`, ctx);
+          const diff = await sh(env, `git diff --no-renames --name-only ${base} HEAD`, ctx);
           if (diff.exitCode !== 0) return { output: text(`Could not diff against the base: ${diff.output}`), isError: true };
           const changed = diff.output.split("\n").filter((p) => p !== "");
           const snapshot = await snapshotWorktree(env, deps.objects, { workdir: env.cwd, prefix: `bundles/${session.sessionId}` }, ctx);
