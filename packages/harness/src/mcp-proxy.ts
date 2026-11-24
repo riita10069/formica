@@ -45,7 +45,8 @@ export interface ProxiedServer {
   readonly callers: readonly string[];
 }
 
-const DROPPED = new Set(["authorization", "host", "cookie", "connection", "content-length", "transfer-encoding", "keep-alive", "upgrade"]);
+// content-encoding も落とす。fetch は圧縮された応答を展開して渡すので、そのまま写すと受け手が平文を解こうとして壊れる。
+const DROPPED = new Set(["authorization", "host", "cookie", "connection", "content-length", "content-encoding", "transfer-encoding", "keep-alive", "upgrade"]);
 
 async function readBody(request: IncomingMessage): Promise<Buffer> {
   const chunks: Buffer[] = [];
