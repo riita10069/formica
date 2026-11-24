@@ -147,9 +147,10 @@ export function applyBacklogEntry(items: BacklogItem[], entry: { readonly kind: 
     }
   } else if (entry.kind === "formica.candidate") {
     // 直して終わった項目と同じ障害の候補がまた来たら、再発として開き直す。モデルの判断には任せない。
-    const key = (entry.data as { key?: string } | undefined)?.key;
-    const item = items.find((i) => i.key === key);
-    if (item?.status === "done") {
+    // 開き直すのは障害から作った候補だけ。終わった Issue への新しいコメントのような候補では、終わった仕事をやり直さない。
+    const data = entry.data as { key?: string; incident?: string } | undefined;
+    const item = items.find((i) => i.key === data?.key);
+    if (item?.status === "done" && data?.incident !== undefined && data.incident === data.key) {
       item.status = "new";
       delete item.specKey;
       item.note = "It happened again after it was done.";

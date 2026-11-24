@@ -18,6 +18,8 @@ export interface TaskCandidate {
   readonly repo?: string;
   readonly issue?: number;
   readonly thread?: { readonly channel: string; readonly ts: string };
+  /** Sentry の issue や alarm の障害から作った候補なら、その障害。終わった項目を再発として開き直すのは、これがあるときだけ。 */
+  readonly incident?: string;
 }
 
 export const isCandidateKind = (value: string): value is CandidateKind =>

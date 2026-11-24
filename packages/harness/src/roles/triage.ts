@@ -35,8 +35,11 @@ export function buildCandidate(
   allowed: readonly FormicaEvent[],
   args: { readonly kind: TaskCandidate["kind"]; readonly title: string; readonly summary: string; readonly key?: string | undefined },
 ): TaskCandidate {
-  const repo = allowed.find((e) => e.refs.repo !== undefined)?.refs.repo;
-  const issue = allowed.find((e) => e.refs.issue !== undefined)?.refs.issue;
+  // repo と issue は同じイベントから取る。別々のイベントから取ると、別のリポジトリの番号と組み合わさる。
+  const withIssue = allowed.find((e) => e.refs.repo !== undefined && e.refs.issue !== undefined);
+  const repo = withIssue?.refs.repo ?? allowed.find((e) => e.refs.repo !== undefined)?.refs.repo;
+  const issue = withIssue?.refs.issue;
+  const incident = allowed.find((e) => e.refs.incident !== undefined)?.refs.incident;
   const thread = allowed.find((e) => e.source === "slack" && e.refs.channel !== undefined && e.refs.thread !== undefined);
   return {
     key: candidateKey(allowed, args.key),
@@ -47,6 +50,7 @@ export function buildCandidate(
     ...(repo === undefined ? {} : { repo }),
     ...(issue === undefined ? {} : { issue }),
     ...(thread === undefined ? {} : { thread: { channel: thread.refs.channel!, ts: thread.refs.thread! } }),
+    ...(incident === undefined ? {} : { incident }),
   };
 }
 
