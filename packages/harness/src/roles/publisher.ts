@@ -6,7 +6,8 @@ import { promisify } from "node:util";
 import type { Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import { defineTask, Harness, createRegistry, defineExtension } from "@earendil-works/pi-durable";
-import { ciKey, prKey } from "../inbox.ts";
+import type { CorrelationStore } from "@formica/core";
+import { ciKey, originKey, prKey } from "../inbox.ts";
 import { replyToRemote, type RemoteReply, type RemoteReplyInput } from "../remote.ts";
 import { CiFinished } from "../signals.ts";
 import type { RoleRuntime } from "../worker.ts";
@@ -14,6 +15,14 @@ import type { RoleDeps } from "./common.ts";
 
 const run = promisify(execFile);
 const HOUR = 60 * 60 * 1000;
+
+/** コメントの先が、publisher が作った PR か、その PR が閉じようとした元の Issue かを、PR を作ったときの記録から決める。 */
+export async function commentTargets(events: CorrelationStore, repo: string, issue: number): Promise<{ ownPullRequest: boolean; originIssue: boolean }> {
+  return {
+    ownPullRequest: (await events.find(prKey(repo, issue))) !== undefined,
+    originIssue: (await events.find(originKey(repo, issue))) !== undefined,
+  };
+}
 
 export type PublishRequest =
   | { readonly op: "base"; readonly repo: string; readonly branch: string }
@@ -30,7 +39,7 @@ export type PublishRequest =
       readonly merge?: boolean;
     }
   | { readonly op: "merge"; readonly repo: string; readonly pr: number; readonly sha: string }
-  | { readonly op: "comment"; readonly repo: string; readonly issue: number; readonly body: string; readonly ownPullRequest: boolean }
+  | { readonly op: "comment"; readonly repo: string; readonly issue: number; readonly body: string }
   | { readonly op: "issue"; readonly repo: string; readonly title: string; readonly body: string };
 
 type State =
@@ -96,7 +105,9 @@ export function publisherRole(deps: RoleDeps): RoleRuntime {
                 await rm(dir, { recursive: true, force: true });
               }
             } else if (request.op === "comment") {
-              allow(policy.authorizeOutput({ role: "publisher", action: "github_comment", repo: request.repo, ownPullRequest: request.ownPullRequest, originIssue: !request.ownPullRequest }), "the comment");
+              // 自分の PR か元の Issue かは、依頼の申告ではなく、publisher が PR を作ったときの記録から決める。
+              const targets = await commentTargets(events, request.repo, request.issue);
+              allow(policy.authorizeOutput({ role: "publisher", action: "github_comment", repo: request.repo, ...targets }), "the comment");
               await github.createIssueComment(request.repo, request.issue, request.body);
               next = { phase: "done", reply: { status: "done" } };
             } else if (request.op === "merge") {
@@ -144,6 +155,9 @@ export function publisherRole(deps: RoleDeps): RoleRuntime {
               }));
             // 閉じられたときに知らせる先は、この PR を頼んだ task。
             await events.expect(prKey(request.repo, pr.number), { sessionId: task.input.replyTo.sessionId, taskId: task.input.replyTo.taskId, signalKey: "closed" });
+            if (request.issue !== undefined) {
+              await events.expect(originKey(request.repo, request.issue), { sessionId: task.input.replyTo.sessionId, taskId: task.input.replyTo.taskId, signalKey: "origin" });
+            }
             const signalKey = `ci-${request.sha.slice(0, 12)}`;
             await runtime.commit(
               () => ({ status: "sleeping", signals: [CiFinished.key(signalKey)], until: runtime.now() + 2 * HOUR, checkpoint: { phase: "merge", pr: pr.number, signalKey } }),

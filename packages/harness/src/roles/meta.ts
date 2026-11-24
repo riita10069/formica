@@ -210,7 +210,7 @@ export function metaRole(deps: MetaDeps): RoleRuntime {
                 requestId: `meta-comment:${at}`,
                 key: `comment-${at}`,
                 content: "Comment the decision",
-                data: { op: "comment", repo: deps.formicaRepo, issue: pr, ownPullRequest: true, body: `Not merged automatically:\n${decision.reasons.map((r) => `- ${r}`).join("\n")}` },
+                data: { op: "comment", repo: deps.formicaRepo, issue: pr, body: `Not merged automatically:\n${decision.reasons.map((r) => `- ${r}`).join("\n")}` },
               });
             }
             await runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), ctx);

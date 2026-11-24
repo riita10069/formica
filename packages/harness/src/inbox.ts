@@ -20,6 +20,8 @@ export const isReaction = (event: FormicaEvent): boolean => REACTIONS.some((patt
 /** CI の結果を待つ鍵は commit の SHA で作る。PR の番号は作るまで分からず、作る前に登録しないと結果を取りこぼす。 */
 export const ciKey = (repo: string, sha: string): string => `ci:${repo}@${sha}`;
 export const prKey = (repo: string, pullRequest: number): string => `pr:${repo}#${pullRequest}`;
+/** formica の PR が閉じようとした Issue。publisher が PR を作るときに記録し、コメントしてよい元の Issue かを確かめるのに使う。 */
+export const originKey = (repo: string, issue: number): string => `origin:${repo}#${issue}`;
 
 export interface InboxOptions {
   readonly bus: Bus;

@@ -24,7 +24,7 @@ import { TOOL_CATALOG } from "../src/catalog.ts";
 import { sh } from "../src/checks.ts";
 import { Inbox } from "../src/inbox.ts";
 import { createRemoteReplyTask, type RemoteReply, type RemoteReplyInput } from "../src/remote.ts";
-import { publisherRole } from "../src/roles/publisher.ts";
+import { commentTargets, publisherRole } from "../src/roles/publisher.ts";
 import { CiFinished } from "../src/signals.ts";
 import type { OpenedSession } from "../src/worker.ts";
 
@@ -122,6 +122,11 @@ describe("publisher", () => {
       expect(replies[0]).toMatchObject({ status: "done", result: { pr: 1, ci: "success", merged: true } });
       expect(github.fileOnBranch("acme/shop", "main", "search.txt")).toBe("search");
       expect(github.recorded.map((r) => r.action)).toEqual(["pull_request.create", "pull_request.merge"]);
+      // コメントしてよいのは、自分が作った PR と、その PR が閉じようとした元の Issue だけ。
+      expect(await commentTargets(stores, "acme/shop", 1)).toEqual({ ownPullRequest: true, originIssue: true });
+      const elsewhere = await commentTargets(stores, "acme/shop", 99);
+      expect(elsewhere).toEqual({ ownPullRequest: false, originIssue: false });
+      expect(policy.authorizeOutput({ role: "publisher", action: "github_comment", repo: "acme/shop", ...elsewhere }).allowed).toBe(false);
     } finally {
       await opened?.harness.close(context);
       await router.close(context);
