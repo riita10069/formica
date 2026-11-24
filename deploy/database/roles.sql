@@ -15,7 +15,8 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = name) THEN
       EXECUTE format('CREATE ROLE %I LOGIN', name);
     END IF;
-    EXECUTE format('ALTER ROLE %I NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS LOGIN PASSWORD %L', name,
+    -- SUPERUSER と BYPASSRLS は既定で無く、Aurora の管理者は superuser ではないのでこの二つを書けない。書けるものだけを決める。
+    EXECUTE format('ALTER ROLE %I NOCREATEDB NOCREATEROLE LOGIN PASSWORD %L', name,
       current_setting(CASE name WHEN 'formica_app' THEN 'formica.app_password' WHEN 'formica_outer' THEN 'formica.outer_password' WHEN 'formica_builder' THEN 'formica.builder_password' WHEN 'formica_evaluation' THEN 'formica.evaluation_password' ELSE 'formica.candidate_password' END));
     -- schema を作れるのは、評価の一回ごとに schema を作る formica_evaluation だけ。本番の schema と設定の版の schema は、
     -- 下でそれぞれの持ち主に作っておく。どの Pod が先に起きても、持ち主が変わらないようにする。
@@ -28,8 +29,29 @@ BEGIN
   END LOOP;
   -- public の schema には誰も書けないようにし、利用者どうしが schema の外で混ざらないようにする。
   EXECUTE 'REVOKE CREATE ON SCHEMA public FROM PUBLIC';
-  -- 本番の schema は formica_app が、設定の版の schema は formica_outer が持つ。
+  -- 本番の schema は formica_app が、設定の版の schema と表は formica_outer が持つ。持ち主を決めて作るには、その利用者に
+  -- SET ROLE できなければならない。Aurora の管理者は superuser ではないので、作る間だけ二人の利用者に SET ROLE できるようにし、
+  -- 作り終えたら外す。
+  EXECUTE format('GRANT formica_app, formica_outer TO %I WITH SET TRUE, INHERIT FALSE', current_user);
   EXECUTE 'CREATE SCHEMA IF NOT EXISTS formica AUTHORIZATION formica_app';
   EXECUTE 'CREATE SCHEMA IF NOT EXISTS formica_configs AUTHORIZATION formica_outer';
+  -- 設定の版の表も、Outer の Pod が起きる前に作っておく。Outer は使わない間 0 まで縮むので、Outer が起きるまで表が無いと、
+  -- planner と builder が設定を読めない。
+  EXECUTE 'SET ROLE formica_outer';
+  EXECUTE $t$CREATE TABLE IF NOT EXISTS formica_configs.config_versions (
+    role text NOT NULL CHECK (role IN ('planner', 'builder')),
+    version integer NOT NULL,
+    data text NOT NULL,
+    author text NOT NULL,
+    reason text NOT NULL,
+    active boolean NOT NULL DEFAULT false,
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (role, version)
+  )$t$;
+  EXECUTE 'CREATE UNIQUE INDEX IF NOT EXISTS config_versions_one_active ON formica_configs.config_versions (role) WHERE active';
+  EXECUTE 'GRANT USAGE ON SCHEMA formica_configs TO formica_app, formica_builder';
+  EXECUTE 'GRANT SELECT ON formica_configs.config_versions TO formica_app, formica_builder';
+  EXECUTE 'RESET ROLE';
+  EXECUTE format('REVOKE formica_app, formica_outer FROM %I', current_user);
 END
 $$;

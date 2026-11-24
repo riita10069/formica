@@ -7,23 +7,41 @@ import { createPool, createSchemaExclusively, dropEvaluationSchema, confineRole,
 const admin = createPool({ connectionString: inject("pgUrl") });
 afterAll(() => admin.end());
 
+/**
+ * roles.sql を、Aurora の管理者と同じく superuser ではない利用者で流す。Aurora の管理者は CREATEROLE と CREATEDB を持ち、
+ * database の持ち主だが、superuser の属性は書けず、作った role に SET ROLE もできない。
+ */
+async function runRolesSql(passwords: { app: string; evaluation: string }): Promise<void> {
+  const setup = await admin.connect();
+  try {
+    const known = await setup.query("SELECT 1 FROM pg_roles WHERE rolname = 'formica_rds_admin'");
+    if ((known.rowCount ?? 0) === 0) {
+      await setup.query("CREATE ROLE formica_rds_admin LOGIN CREATEROLE CREATEDB PASSWORD 'r'");
+      await setup.query("ALTER DATABASE postgres OWNER TO formica_rds_admin");
+    }
+  } finally {
+    setup.release();
+  }
+  const rds = as("formica_rds_admin", "r");
+  await rds.connect();
+  try {
+    await rds.query(`SET formica.app_password = '${passwords.app}'; SET formica.outer_password = 'o'; SET formica.builder_password = 'b'; SET formica.evaluation_password = '${passwords.evaluation}'; SET formica.candidate_password = 'c'`);
+    await rds.query(readFileSync(new URL("../../../deploy/database/roles.sql", import.meta.url), "utf8"));
+  } finally {
+    await rds.end();
+  }
+}
+
 // テストの PostgreSQL は Unix socket の URL なので、利用者の名前だけを差し替える。
 const as = (user: string, password: string) => new pg.Client({ connectionString: inject("pgUrl").replace(/^postgresql:\/\/[^@]*@/, `postgresql://${user}:${password}@`) });
 
 describe("the database roles", () => {
   it("keep the evaluation jobs out of the production schema while they keep their own", async () => {
-    const sql = readFileSync(new URL("../../../deploy/database/roles.sql", import.meta.url), "utf8");
     const app = randomUUID();
     const evaluation = randomUUID();
-    const client = await admin.connect();
-    try {
-      await client.query(`SET formica.app_password = '${app}'; SET formica.outer_password = 'o'; SET formica.builder_password = 'b'; SET formica.evaluation_password = '${evaluation}'; SET formica.candidate_password = 'c'`);
-      await client.query(sql);
-      // 二度流しても同じになる。
-      await client.query(sql);
-    } finally {
-      client.release();
-    }
+    await runRolesSql({ app, evaluation });
+    // 二度流しても同じになる。
+    await runRolesSql({ app, evaluation });
     const production = `formica_roles_${Date.now()}`;
     // 本番の schema と設定の版の schema は、roles.sql と同じく管理者が持ち主を決めて作る。役割の利用者は schema を作れない。
     const setup = await admin.connect();
@@ -142,13 +160,7 @@ describe("the Meta candidate's database user", () => {
   it("works only in the one schema the scorer granted, and cannot create or reach any other", async () => {
     const ours = `formica_eval_${randomUUID().replace(/-/g, "_")}`;
     const others = `formica_eval_${randomUUID().replace(/-/g, "_")}`;
-    const client = await admin.connect();
-    try {
-      await client.query(`SET formica.app_password = 'a'; SET formica.outer_password = 'o'; SET formica.builder_password = 'b'; SET formica.evaluation_password = 'e'; SET formica.candidate_password = 'c'`);
-      await client.query(readFileSync(new URL("../../../deploy/database/roles.sql", import.meta.url), "utf8"));
-    } finally {
-      client.release();
-    }
+    await runRolesSql({ app: "a", evaluation: "e" });
     const evaluator = as("formica_evaluation", "e");
     await evaluator.connect();
     try {
