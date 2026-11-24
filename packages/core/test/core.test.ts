@@ -1,0 +1,63 @@
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { FileSecretSource, isStopped, MemoryBus, MemoryObjectStore, parseFixedLayerRules } from "../src/index.ts";
+import { exampleRules } from "./rules.ts";
+
+describe("MemoryObjectStore", () => {
+  it("putIfAbsent never overwrites, so holdout can only grow", async () => {
+    const store = new MemoryObjectStore();
+    expect(await store.putIfAbsent("holdout/a.feature", "first")).toBe(true);
+    expect(await store.putIfAbsent("holdout/a.feature", "second")).toBe(false);
+    expect(new TextDecoder().decode(await store.get("holdout/a.feature"))).toBe("first");
+    expect(await store.list("holdout/")).toEqual(["holdout/a.feature"]);
+  });
+});
+
+describe("MemoryBus", () => {
+  it("redelivers what was not acked and keeps everything in the archive", async () => {
+    const bus = new MemoryBus();
+    const event = {
+      id: "github:1",
+      source: "github" as const,
+      type: "github.issues.opened",
+      occurredAt: "2026-11-24T00:00:00Z",
+      actor: { kind: "person" as const, github: "alice" },
+      refs: {},
+    };
+    await bus.publish(event);
+    const [first] = await bus.receive(10, 10);
+    await first!.retry();
+    const [again] = await bus.receive(10, 10);
+    expect(again!.event.id).toBe("github:1");
+    await again!.ack();
+    expect(await bus.receive(10, 10)).toEqual([]);
+    const replayed = [];
+    for await (const e of bus.replay({ from: "2026-01-01", to: "2027-01-01" })) replayed.push(e.id);
+    expect(replayed).toEqual(["github:1"]);
+  });
+});
+
+describe("fixed layer rules", () => {
+  it("rejects a judge threshold outside (0, 1]", () => {
+    expect(() => parseFixedLayerRules(JSON.stringify({ ...exampleRules, judge: { threshold: 0 } }))).toThrow();
+  });
+
+  it("stops a loop when either its own switch or the global switch is on", () => {
+    const rules = parseFixedLayerRules(JSON.stringify(exampleRules));
+    expect(isStopped(rules, "inner")).toBe(false);
+    expect(isStopped({ ...rules, stop: { ...rules.stop, all: true } }, "inner")).toBe(true);
+    expect(isStopped({ ...rules, stop: { ...rules.stop, outer: true } }, "outer")).toBe(true);
+  });
+});
+
+describe("FileSecretSource", () => {
+  it("reads only plain names inside its directory", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "formica-secrets-"));
+    writeFileSync(join(dir, "github-token"), "t0ken\n");
+    const secrets = new FileSecretSource(dir);
+    expect(await secrets.get("github-token")).toBe("t0ken");
+    await expect(secrets.get("../etc/passwd")).rejects.toThrow();
+  });
+});
