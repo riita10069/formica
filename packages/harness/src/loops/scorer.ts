@@ -1,9 +1,16 @@
+import { execFile } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { promisify } from "node:util";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Models } from "@earendil-works/pi-ai";
 import type { ModelRef } from "@earendil-works/pi-durable";
 import { CANDIDATE_KINDS, parseRigManifest, textOf, type FixedLayerRules, type FormicaEvent, type ObjectStore } from "@formica/core";
 import { parseTaskPrefix, taskPrefix } from "../holdout.ts";
 import { candidateKey } from "../roles/triage.ts";
+import type { Adoption, AdoptionDecision } from "./adoption.ts";
+
+const run = promisify(execFile);
 import type { TrustPolicy } from "@formica/policy";
 import { LocalDaemonProvider, restoreWorktree, SandboxRouter, type SandboxProvider } from "@formica/sandbox";
 import type { Pool } from "pg";
@@ -192,4 +199,63 @@ async function checkRegressions(options: ScoreOptions, cases: readonly Benchmark
     await router.close(BACKGROUND_CONTEXT);
   }
   return { passed, total: scenarios.length * cases.length };
+}
+
+/** Meta の候補の採否を決めるための入力。どれも採点する Job の引数で受け取り、評価される側が書ける置き場からは読まない。 */
+export interface MetaChange {
+  /** 比べる今の版の再生の id。 */
+  readonly against: string;
+  readonly bundleKey: string;
+  readonly sha: string;
+  /** 候補の土台の commit。変更した path は、ここからの差分で数える。 */
+  readonly base: string;
+}
+
+/** 候補の bundle から、土台からの変更した path を git で数える。rename は両方の path として数える。 */
+export async function changedPaths(objects: ObjectStore, change: MetaChange, workDir: string): Promise<string[]> {
+  for (const sha of [change.sha, change.base]) if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error(`Not a commit SHA: ${sha}`);
+  const bundle = await objects.get(change.bundleKey);
+  if (bundle === undefined) throw new Error(`The bundle ${change.bundleKey} is missing`);
+  const dir = await mkdtemp(join(workDir, "formica-change-"));
+  try {
+    await writeFile(join(dir, "c.bundle"), bundle);
+    await run("git", ["clone", "--quiet", "--bare", join(dir, "c.bundle"), join(dir, "repo")]);
+    const { stdout } = await run("git", ["-C", join(dir, "repo"), "diff", "--no-renames", "--name-only", change.base, change.sha]);
+    return stdout.split("\n").filter((p) => p !== "");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Meta の候補を採るかを、固定層の Rego で決める。採点する Job が、今の版と候補の点と、自分で数えた変更の path から決め、
+ * 決定を点の置き場に書く。loops.md のとおり、Harness Improvement Loop の採用条件は自分の外に置く。publisher はこの決定が
+ * 採るとなっている commit しか merge しない。
+ */
+export async function decideMeta(options: {
+  readonly objects: ObjectStore;
+  readonly adoption: Adoption;
+  readonly run: string;
+  readonly change: MetaChange;
+  readonly workDir: string;
+}): Promise<AdoptionDecision> {
+  const read = async <T>(key: string): Promise<T | undefined> => {
+    const text = textOf(await options.objects.get(key));
+    return text === undefined ? undefined : (JSON.parse(text) as T);
+  };
+  const side = async (id: string) => {
+    const score = await read<Score>(`evaluations/scores/${id}/score.json`);
+    const report = await read<RunnerReport>(`evaluations/runs/${id}/report.json`);
+    return score === undefined || report === undefined
+      ? { satisfaction: 0, cost: Number.MAX_SAFE_INTEGER, budget: 0, events: 0 }
+      : { satisfaction: score.satisfaction, cost: report.cost, budget: report.budget ?? 0, events: report.events ?? 0 };
+  };
+  const paths = await changedPaths(options.objects, options.change, options.workDir);
+  const decision = await options.adoption.decide("meta", {
+    old: await side(options.change.against),
+    new: await side(options.run),
+    change: { sha: options.change.sha, paths },
+  });
+  await options.objects.put(`evaluations/scores/${options.run}/decision.json`, JSON.stringify({ sha: options.change.sha, ...decision }));
+  return decision;
 }
