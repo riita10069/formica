@@ -1,0 +1,368 @@
+# 役割ごとの Agent。operator がこれを読んで、役割ごとの Deployment と ServiceAccount を作る。
+# Pod Identity の関連付けは Terraform が ServiceAccount の名前で作り、役割ごとに IAM role を分ける。
+apiVersion: formica.dev/v1alpha1
+kind: Agent
+metadata:
+  name: triage
+  namespace: formica
+spec:
+  role: triage
+  image: formica/harness:dev
+  model:
+    provider: amazon-bedrock
+    modelId: global.anthropic.claude-haiku-4-5-20251001-v1:0
+  extensions:
+    - context
+  replicas:
+    min: 1
+    max: 2
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      memory: 1Gi
+  env:
+    - name: FORMICA_OBJECTS
+      value: s3://formica-objects
+    - name: FORMICA_FIXED
+      value: s3://formica-fixed
+    - name: FORMICA_SLACK_URL
+      value: http://mock-slack.formica-mocks.svc:8080/api
+    - name: FORMICA_BUS
+      value: eventbridge
+    - name: FORMICA_EVENT_BUS
+      value: formica
+    - name: FORMICA_INBOX_QUEUE_URL
+      value: https://sqs.ap-northeast-1.amazonaws.com/000000000000/formica-inbox
+  secretNames:
+    - formica-database
+    - formica-slack
+---
+apiVersion: formica.dev/v1alpha1
+kind: Agent
+metadata:
+  name: pm
+  namespace: formica
+spec:
+  role: pm
+  image: formica/harness:dev
+  model:
+    provider: amazon-bedrock
+    modelId: global.anthropic.claude-sonnet-4-5-20250929-v1:0
+  smallModel:
+    provider: amazon-bedrock
+    modelId: global.anthropic.claude-haiku-4-5-20251001-v1:0
+  extensions:
+    - context
+  replicas:
+    min: 1
+    max: 2
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      memory: 1Gi
+  env:
+    - name: FORMICA_OBJECTS
+      value: s3://formica-objects
+    - name: FORMICA_FIXED
+      value: s3://formica-fixed
+    - name: FORMICA_SLACK_URL
+      value: http://mock-slack.formica-mocks.svc:8080/api
+  secretNames:
+    - formica-database
+    - formica-slack
+---
+apiVersion: formica.dev/v1alpha1
+kind: Agent
+metadata:
+  name: qa
+  namespace: formica
+spec:
+  role: qa
+  image: formica/harness:dev
+  model:
+    provider: amazon-bedrock
+    modelId: global.anthropic.claude-sonnet-4-5-20250929-v1:0
+  smallModel:
+    provider: amazon-bedrock
+    modelId: global.anthropic.claude-haiku-4-5-20251001-v1:0
+  replicas:
+    min: 0
+    max: 4
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      memory: 1Gi
+  env:
+    - name: FORMICA_OBJECTS
+      value: s3://formica-objects
+    - name: FORMICA_FIXED
+      value: s3://formica-fixed
+    - name: FORMICA_HOLDOUT
+      value: s3://formica-holdout
+  secretNames:
+    - formica-database
+---
+apiVersion: formica.dev/v1alpha1
+kind: Agent
+metadata:
+  name: planner
+  namespace: formica
+spec:
+  role: planner
+  image: formica/harness:dev
+  model:
+    provider: amazon-bedrock
+    modelId: global.anthropic.claude-sonnet-4-5-20250929-v1:0
+  smallModel:
+    provider: amazon-bedrock
+    modelId: global.anthropic.claude-haiku-4-5-20251001-v1:0
+  extensions:
+    - context
+  replicas:
+    min: 0
+    max: 8
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      memory: 1Gi
+  env:
+    - name: FORMICA_OBJECTS
+      value: s3://formica-objects
+    - name: FORMICA_FIXED
+      value: s3://formica-fixed
+  secretNames:
+    - formica-database
+---
+apiVersion: formica.dev/v1alpha1
+kind: Agent
+metadata:
+  name: builder
+  namespace: formica
+spec:
+  role: builder
+  image: formica/harness:dev
+  model:
+    provider: amazon-bedrock
+    modelId: global.anthropic.claude-sonnet-4-5-20250929-v1:0
+  smallModel:
+    provider: amazon-bedrock
+    modelId: global.anthropic.claude-haiku-4-5-20251001-v1:0
+  extensions:
+    - coding
+    - lsp
+    - subagent
+    - memory
+    - context
+    - review
+    - ralph
+    - provision
+  sandbox:
+    pool: node
+    idleSeconds: 600
+  lsp:
+    - language: typescript
+      command:
+        - typescript-language-server
+        - --stdio
+      fileExtensions:
+        - .ts
+        - .tsx
+        - .js
+  replicas:
+    min: 0
+    max: 16
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      memory: 1Gi
+  env:
+    - name: FORMICA_OBJECTS
+      value: s3://formica-objects
+    - name: FORMICA_FIXED
+      value: s3://formica-fixed
+    - name: FORMICA_SANDBOX
+      value: agent-sandbox
+    - name: FORMICA_SANDBOX_NAMESPACE
+      value: formica-sandbox
+  secretNames:
+    - formica-database
+---
+apiVersion: formica.dev/v1alpha1
+kind: Agent
+metadata:
+  name: judge
+  namespace: formica
+spec:
+  role: judge
+  image: formica/harness:dev
+  model:
+    provider: amazon-bedrock
+    modelId: global.anthropic.claude-sonnet-4-5-20250929-v1:0
+  smallModel:
+    provider: amazon-bedrock
+    modelId: global.anthropic.claude-haiku-4-5-20251001-v1:0
+  sandbox:
+    pool: node
+    idleSeconds: 600
+  replicas:
+    min: 0
+    max: 8
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      memory: 1Gi
+  env:
+    - name: FORMICA_OBJECTS
+      value: s3://formica-objects
+    - name: FORMICA_FIXED
+      value: s3://formica-fixed
+    - name: FORMICA_HOLDOUT
+      value: s3://formica-holdout
+    - name: FORMICA_SANDBOX
+      value: agent-sandbox
+    - name: FORMICA_SANDBOX_NAMESPACE
+      value: formica-sandbox
+  secretNames:
+    - formica-database
+---
+apiVersion: formica.dev/v1alpha1
+kind: Agent
+metadata:
+  name: publisher
+  namespace: formica
+spec:
+  role: publisher
+  image: formica/harness:dev
+  model:
+    provider: amazon-bedrock
+    modelId: global.anthropic.claude-sonnet-4-5-20250929-v1:0
+  smallModel:
+    provider: amazon-bedrock
+    modelId: global.anthropic.claude-haiku-4-5-20251001-v1:0
+  replicas:
+    min: 0
+    max: 4
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      memory: 1Gi
+  env:
+    - name: FORMICA_OBJECTS
+      value: s3://formica-objects
+    - name: FORMICA_FIXED
+      value: s3://formica-fixed
+    - name: FORMICA_GITHUB_URL
+      value: http://mock-github.formica-mocks.svc:8080
+    - name: FORMICA_GIT_URL
+      value: http://mock-github.formica-mocks.svc:8080
+  secretNames:
+    - formica-database
+    - formica-github
+---
+apiVersion: formica.dev/v1alpha1
+kind: Agent
+metadata:
+  name: outer
+  namespace: formica
+spec:
+  role: outer
+  image: formica/harness:dev
+  model:
+    provider: amazon-bedrock
+    modelId: global.anthropic.claude-sonnet-4-5-20250929-v1:0
+  smallModel:
+    provider: amazon-bedrock
+    modelId: global.anthropic.claude-haiku-4-5-20251001-v1:0
+  extensions:
+    - context
+  replicas:
+    min: 0
+    max: 1
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      memory: 1Gi
+  env:
+    - name: FORMICA_OBJECTS
+      value: s3://formica-objects
+    - name: FORMICA_FIXED
+      value: s3://formica-fixed
+    - name: FORMICA_REPO
+      value: acme/formica
+    - name: FORMICA_JOB_IMAGE
+      value: formica/harness:dev
+    - name: FORMICA_JOB_NAMESPACE
+      value: formica
+    - name: FORMICA_JOB_SERVICE_ACCOUNT
+      value: formica-evaluation
+    - name: FORMICA_HOLDOUT
+      value: s3://formica-holdout
+  secretNames:
+    - formica-database
+---
+apiVersion: formica.dev/v1alpha1
+kind: Agent
+metadata:
+  name: meta
+  namespace: formica
+spec:
+  role: meta
+  image: formica/harness:dev
+  model:
+    provider: amazon-bedrock
+    modelId: global.anthropic.claude-sonnet-4-5-20250929-v1:0
+  smallModel:
+    provider: amazon-bedrock
+    modelId: global.anthropic.claude-haiku-4-5-20251001-v1:0
+  extensions:
+    - coding
+    - review
+    - context
+    - provision
+  sandbox:
+    pool: node
+    idleSeconds: 600
+  replicas:
+    min: 0
+    max: 1
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      memory: 1Gi
+  env:
+    - name: FORMICA_OBJECTS
+      value: s3://formica-objects
+    - name: FORMICA_FIXED
+      value: s3://formica-fixed
+    - name: FORMICA_REPO
+      value: acme/formica
+    - name: FORMICA_JOB_IMAGE
+      value: formica/harness:dev
+    - name: FORMICA_JOB_NAMESPACE
+      value: formica
+    - name: FORMICA_JOB_SERVICE_ACCOUNT
+      value: formica-evaluation
+    - name: FORMICA_SANDBOX
+      value: agent-sandbox
+    - name: FORMICA_SANDBOX_NAMESPACE
+      value: formica-sandbox
+  secretNames:
+    - formica-database
