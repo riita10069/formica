@@ -255,7 +255,8 @@ export class Worker {
     // 閉じる前の wake を残す。動いている仕事があれば active のままにして、別の Pod がすぐに拾えるようにする。
     const wake = entry.failed ? entry.wake : entry.opened.harness.wake();
     try {
-      await entry.opened.close?.(context);
+      // lease を失ったときは、別の Pod がすでにこの session を開いて sandbox を使っている。外の資源には触らず、手元だけを閉じる。
+      if (clean) await entry.opened.close?.(context);
       await entry.opened.harness.close(context);
     } catch (error) {
       this.#log("close failed", { sessionId: entry.sessionId, error: String(error) });

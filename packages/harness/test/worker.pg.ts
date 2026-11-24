@@ -144,7 +144,16 @@ describe("Worker", () => {
 
   it("lets another pod resume a session whose pod died without releasing its lease", async () => {
     const sessionId = `planner-${randomUUID()}`;
-    const first = new Worker({ pool, schema, role: plannerRole, holder: "dying-pod", leaseTtlMs: 300, idleGraceMs: 60_000 });
+    // close は sandbox のような外の資源を消す。lease を失った Pod がそれを呼ぶと、引き継いだ Pod の資源を消してしまう。
+    const closed: string[] = [];
+    const watched: RoleRuntime = {
+      role: "planner",
+      async open(session, ctx) {
+        const opened = await plannerRole.open(session, ctx);
+        return { ...opened, close: () => (closed.push(session.sessionId), Promise.resolve()) };
+      },
+    };
+    const first = new Worker({ pool, schema, role: watched, holder: "dying-pod", leaseTtlMs: 300, idleGraceMs: 60_000 });
     await first.directory.create({ sessionId, role: "planner" });
     await first.tick(context);
     expect(first.openSessions).toContain(sessionId);
@@ -160,6 +169,7 @@ describe("Worker", () => {
     await first.directory.send(`m-${sessionId}`, sessionId, { kind: "submit", requestId: "late", content: "hi" });
     await first.tick(context);
     expect(first.openSessions).not.toContain(sessionId);
+    expect(closed).toEqual([]);
     await second.stop();
     await first.stop();
   });
