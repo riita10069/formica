@@ -16,9 +16,10 @@ export function candidateKey(events: readonly FormicaEvent[], proposed: string |
   // Issue の参照があれば、モデルの決めた鍵より先に使う。同じ Issue の仕事は、だれが数えても同じ鍵になる。
   const withIssue = events.find((e) => e.refs.repo !== undefined && e.refs.issue !== undefined);
   if (withIssue !== undefined) return `${withIssue.refs.repo}#${withIssue.refs.issue}`;
-  if (proposed !== undefined && proposed !== "") return proposed;
-  const thread = events.find((e) => e.refs.channel !== undefined && e.refs.thread !== undefined);
+  // スレッドもイベントから決まるので、モデルの決めた鍵より先に使う。モデルが鍵を選べると、別の項目の鍵を名乗れる。
+  const thread = events.find((e) => e.source === "slack" && e.refs.channel !== undefined && e.refs.thread !== undefined);
   if (thread !== undefined) return `slack:${thread.refs.channel}:${thread.refs.thread}`;
+  if (proposed !== undefined && proposed !== "") return `proposed:${proposed}`;
   return events[0]!.id;
 }
 

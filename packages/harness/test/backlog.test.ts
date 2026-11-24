@@ -60,6 +60,10 @@ describe("candidate keys", () => {
     expect(candidateKey([{ ...base, id: "3", refs: { repo: "acme/shop", issue: 4 } }], undefined)).toBe("acme/shop#4");
     // Issue の参照があれば、モデルの決めた鍵は使わない。採点する側も同じ鍵で数える。
     expect(candidateKey([{ ...base, id: "4", refs: { repo: "acme/shop", issue: 4 } }], "search-feature")).toBe("acme/shop#4");
+    // スレッドもモデルの鍵より先に使い、モデルの鍵は別の名前の空間に置いて、Issue や障害の鍵を名乗らせない。
+    const slack = { ...base, source: "slack" as const, type: "slack.app_mention" };
+    expect(candidateKey([{ ...slack, id: "5", refs: { channel: "C", thread: "1.0" } }], "acme/shop#4")).toBe("slack:C:1.0");
+    expect(candidateKey([{ ...base, id: "6", refs: {} }], "sentry:9")).toBe("proposed:sentry:9");
   });
 });
 
