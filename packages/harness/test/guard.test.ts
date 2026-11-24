@@ -8,6 +8,9 @@ import { exampleRules } from "../../core/test/rules.ts";
 import { TOOL_CATALOG } from "../src/catalog.ts";
 import { CodingExtension } from "../src/extensions/coding.ts";
 import { createGuardExtension } from "../src/extensions/guard.ts";
+import { fileURLToPath } from "node:url";
+import { StdioTransport } from "@earendil-works/pi-mcp";
+import { createMcpExtension } from "../src/extensions/mcp.ts";
 import { harnessWith } from "./helpers.ts";
 
 const readScenarios = defineTool({
@@ -55,6 +58,33 @@ describe("guard extension", () => {
       ]);
     } finally {
       await h.close();
+    }
+  });
+
+  it("checks MCP tools against the same policy, by the group the server was given", async () => {
+    const files = await loadPolicyFiles();
+    const rules: FixedLayerRules = parseFixedLayerRules(JSON.stringify(exampleRules));
+    const fake = fileURLToPath(new URL("./fixtures/fake-mcp.mjs", import.meta.url));
+    const mcp = await createMcpExtension({
+      servers: [{ name: "issues", location: "harness", url: "http://mcp-proxy/servers/issues/mcp", group: "pm" }],
+      connectHarness: () => new StdioTransport({ command: process.execPath, args: [fake] }),
+    });
+    const policy = TrustPolicy.load({ policies: files.examplePolicies, schema: files.schema, rules, tools: [...TOOL_CATALOG, ...mcp.descriptors] });
+    const call = async (role: "builder" | "pm") => {
+      const guard = createGuardExtension({ role, loop: "inner", policy: () => policy, rules: () => rules });
+      const h = await harnessWith({ extensions: [mcp.extension, guard] });
+      try {
+        return (await h.call([{ name: "mcp__issues__echo", args: { text: "hi" } }])).results[0]!;
+      } finally {
+        await h.close();
+      }
+    };
+    try {
+      // pm の道具として渡したサーバーの道具は、builder には使わせない。
+      expect(await call("builder")).toMatchObject({ isError: true });
+      expect(await call("pm")).toEqual({ text: "echo: hi", isError: false });
+    } finally {
+      await mcp.close();
     }
   });
 });
