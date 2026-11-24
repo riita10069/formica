@@ -1,0 +1,222 @@
+package controller
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	policyv1 "k8s.io/api/policy/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
+	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/utils/ptr"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	ctrlconfig "sigs.k8s.io/controller-runtime/pkg/config"
+	"sigs.k8s.io/controller-runtime/pkg/envtest"
+	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
+
+	formicav1alpha1 "github.com/riita10069/formica/operator/api/v1alpha1"
+)
+
+// startEnv は本物の kube-apiserver と etcd を立て、operator を動かす。withKEDA なら KEDA の CRD も入れる。
+func startEnv(t *testing.T, withKEDA bool) (client.Client, func()) {
+	t.Helper()
+	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
+		t.Fatal("KUBEBUILDER_ASSETS must point at a directory with kube-apiserver and etcd")
+	}
+	crds := []string{filepath.Join("..", "..", "config", "crd")}
+	if withKEDA {
+		crds = append(crds, filepath.Join("..", "..", "test", "crds"))
+	}
+	env := &envtest.Environment{CRDDirectoryPaths: crds, ErrorIfCRDPathMissing: true}
+	config, err := env.Start()
+	if err != nil {
+		t.Fatalf("start envtest: %v", err)
+	}
+	scheme := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(scheme)
+	_ = formicav1alpha1.AddToScheme(scheme)
+	// テストごとに envtest と manager を立て直すので、同じ名前の controller を作ってよいことにする。
+	mgr, err := ctrl.NewManager(config, ctrl.Options{
+		Scheme:                 scheme,
+		Metrics:                metricsserver.Options{BindAddress: "0"},
+		HealthProbeBindAddress: "0",
+		Controller:             ctrlconfig.Controller{SkipNameValidation: ptr.To(true)},
+	})
+	if err != nil {
+		t.Fatalf("manager: %v", err)
+	}
+	if err := (&AgentReconciler{Client: mgr.GetClient(), Scheme: mgr.GetScheme()}).SetupWithManager(mgr); err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() { _ = mgr.Start(ctx) }()
+	direct, err := client.New(config, client.Options{Scheme: scheme})
+	if err != nil {
+		t.Fatalf("client: %v", err)
+	}
+	return direct, func() {
+		cancel()
+		_ = env.Stop()
+	}
+}
+
+func eventually(t *testing.T, what string, check func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for time.Now().Before(deadline) {
+		if check() {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %s", what)
+}
+
+func agent(name, role string) *formicav1alpha1.Agent {
+	return &formicav1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default"},
+		Spec: formicav1alpha1.AgentSpec{
+			Role:        role,
+			Model:       formicav1alpha1.ModelRef{Provider: "amazon-bedrock", ModelID: "anthropic.claude"},
+			Image:       "formica:1",
+			Extensions:  []string{"coding", "ralph"},
+			Replicas:    formicav1alpha1.ReplicaSpec{Min: 0, Max: 4},
+			SecretNames: []string{"formica-database"},
+			Env:         []corev1.EnvVar{{Name: "FORMICA_OBJECTS", Value: "s3://objects"}},
+			Sandbox:     &formicav1alpha1.SandboxSpec{Pool: "node"},
+		},
+	}
+}
+
+func TestAgentBecomesAHarnessDeployment(t *testing.T) {
+	k8s, stop := startEnv(t, false)
+	defer stop()
+	ctx := context.Background()
+	if err := k8s.Create(ctx, agent("builder", "builder")); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	var deployment appsv1.Deployment
+	eventually(t, "the deployment", func() bool {
+		return k8s.Get(ctx, types.NamespacedName{Namespace: "default", Name: "formica-builder"}, &deployment) == nil
+	})
+	pod := deployment.Spec.Template.Spec
+	container := pod.Containers[0]
+	if pod.ServiceAccountName != "formica-builder" || container.Image != "formica:1" || container.Args[0] != "worker" {
+		t.Fatalf("unexpected pod: %+v", pod)
+	}
+	if *container.SecurityContext.ReadOnlyRootFilesystem != true || *pod.SecurityContext.RunAsNonRoot != true || *container.SecurityContext.AllowPrivilegeEscalation {
+		t.Fatalf("the harness must not run as root or write its root filesystem")
+	}
+	// KEDA が無ければ、min が 0 でも一つは動かす。
+	if *deployment.Spec.Replicas != 1 {
+		t.Fatalf("replicas = %d", *deployment.Spec.Replicas)
+	}
+	if deployment.Spec.Strategy.RollingUpdate.MaxUnavailable.IntValue() != 0 {
+		t.Fatalf("rolling updates must not take a Pod away before its replacement is up")
+	}
+
+	var config corev1.ConfigMap
+	eventually(t, "the config map", func() bool {
+		return k8s.Get(ctx, types.NamespacedName{Namespace: "default", Name: "formica-agent-builder"}, &config) == nil
+	})
+	var parsed map[string]any
+	if err := json.Unmarshal([]byte(config.Data["agent.json"]), &parsed); err != nil || parsed["role"] != "builder" {
+		t.Fatalf("agent.json = %s", config.Data["agent.json"])
+	}
+
+	var account corev1.ServiceAccount
+	eventually(t, "the service account", func() bool {
+		return k8s.Get(ctx, types.NamespacedName{Namespace: "default", Name: "formica-builder"}, &account) == nil
+	})
+	if !*account.AutomountServiceAccountToken {
+		t.Fatalf("the builder claims sandboxes and needs its token")
+	}
+	var budget policyv1.PodDisruptionBudget
+	eventually(t, "the pod disruption budget", func() bool {
+		return k8s.Get(ctx, types.NamespacedName{Namespace: "default", Name: "formica-builder"}, &budget) == nil
+	})
+
+	// image を変えると、同じ Deployment が rolling update される。
+	var current formicav1alpha1.Agent
+	if err := k8s.Get(ctx, types.NamespacedName{Namespace: "default", Name: "builder"}, &current); err != nil {
+		t.Fatal(err)
+	}
+	current.Spec.Image = "formica:2"
+	if err := k8s.Update(ctx, &current); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the new image", func() bool {
+		return k8s.Get(ctx, types.NamespacedName{Namespace: "default", Name: "formica-builder"}, &deployment) == nil && deployment.Spec.Template.Spec.Containers[0].Image == "formica:2"
+	})
+	eventually(t, "the status", func() bool {
+		return k8s.Get(ctx, types.NamespacedName{Namespace: "default", Name: "builder"}, &current) == nil && current.Status.ObservedGeneration == current.Generation
+	})
+}
+
+func TestRolesWithoutKubernetesGetNoToken(t *testing.T) {
+	k8s, stop := startEnv(t, false)
+	defer stop()
+	ctx := context.Background()
+	if err := k8s.Create(ctx, agent("pm", "pm")); err != nil {
+		t.Fatal(err)
+	}
+	var account corev1.ServiceAccount
+	eventually(t, "the service account", func() bool {
+		return k8s.Get(ctx, types.NamespacedName{Namespace: "default", Name: "formica-pm"}, &account) == nil
+	})
+	if *account.AutomountServiceAccountToken {
+		t.Fatalf("the PM does not use the Kubernetes API and must not get a token")
+	}
+}
+
+func TestTheAPIServerRejectsInvalidAgents(t *testing.T) {
+	k8s, stop := startEnv(t, false)
+	defer stop()
+	ctx := context.Background()
+	bad := agent("root", "root")
+	if err := k8s.Create(ctx, bad); err == nil {
+		t.Fatal("an unknown role was accepted")
+	}
+	inverted := agent("inverted", "planner")
+	inverted.Spec.Replicas = formicav1alpha1.ReplicaSpec{Min: 5, Max: 1}
+	if err := k8s.Create(ctx, inverted); err == nil {
+		t.Fatal("min above max was accepted")
+	}
+	mcp := agent("mcp", "builder")
+	mcp.Spec.MCP = []formicav1alpha1.MCPServer{{Name: "docs", Location: "sandbox", URL: "http://proxy/", Group: "coding"}}
+	if err := k8s.Create(ctx, mcp); err == nil {
+		t.Fatal("a sandbox MCP server without a command was accepted")
+	}
+}
+
+func TestKEDAScalesIdleRolesToZero(t *testing.T) {
+	k8s, stop := startEnv(t, true)
+	defer stop()
+	ctx := context.Background()
+	if err := k8s.Create(ctx, agent("judge", "judge")); err != nil {
+		t.Fatal(err)
+	}
+	scaled := &unstructured.Unstructured{}
+	scaled.SetGroupVersionKind(scaledObjectGVK)
+	eventually(t, "the scaled object", func() bool {
+		return k8s.Get(ctx, types.NamespacedName{Namespace: "default", Name: "formica-judge"}, scaled) == nil
+	})
+	minimum, _, _ := unstructured.NestedInt64(scaled.Object, "spec", "minReplicaCount")
+	maximum, _, _ := unstructured.NestedInt64(scaled.Object, "spec", "maxReplicaCount")
+	if minimum != 0 || maximum != 4 {
+		t.Fatalf("min=%d max=%d", minimum, maximum)
+	}
+	triggers, _, _ := unstructured.NestedSlice(scaled.Object, "spec", "triggers")
+	if len(triggers) != 1 || triggers[0].(map[string]any)["type"] != "postgresql" {
+		t.Fatalf("triggers = %v", triggers)
+	}
+}
