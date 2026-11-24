@@ -453,4 +453,95 @@ describe("Outer Loop", () => {
       await router.close(context);
     }
   });
+
+  it("benchmarks nothing when QA wrote no regression scenarios, since the Rego would refuse every version", async () => {
+    const files = await loadPolicyFiles();
+    const policy = TrustPolicy.load({ policies: files.examplePolicies, schema: files.schema, rules: exampleRules, tools: TOOL_CATALOG });
+    const clock = new FakeClock(Date.UTC(2026, 10, 24, 12, 0, 0));
+    const objects = new MemoryObjectStore();
+    const events = {
+      put: () => Promise.resolve(),
+      get: () => Promise.resolve(undefined),
+      record: () => Promise.resolve(),
+      since: () => Promise.resolve([]),
+      expect: () => Promise.resolve(),
+      find: () => Promise.resolve(undefined),
+    };
+    const sent: MailboxMessage[] = [];
+    const relay: { deliver?: (message: MailboxMessage) => Promise<void> } = {};
+    const directory = {
+      create: () => Promise.resolve(),
+      send: (_id: string, _s: string, m: MailboxMessage) => {
+        sent.push(m);
+        const replyTo = m.kind === "submit" ? m.replyTo : undefined;
+        if (replyTo !== undefined) {
+          setTimeout(() => void relay.deliver?.({ kind: "signal", taskId: replyTo.taskId, signal: RemoteSettled.name, key: replyTo.key, value: { status: "done", result: { scenarios: 0 } } }), 5);
+        }
+        return Promise.resolve();
+      },
+    } as unknown as SessionDirectory;
+    const started: string[] = [];
+    const evaluations: Evaluations = {
+      startBenchmark: (id) => (started.push(id), Promise.resolve()),
+      benchmarkResult: (id) => Promise.resolve(id.endsWith("-baseline") ? "failed" : { satisfaction: 0.8, cost: 10, regression: { passed: 1, total: 1 } }),
+      startReplay: () => Promise.resolve(),
+      replayResult: () => Promise.resolve(undefined),
+      metaDecision: () => Promise.resolve(undefined),
+      // 採点する Job は、どちらの版も今の設定と比べて通ったと決める。
+      outerDecision: (id) => Promise.resolve({ allow: true, reasons: [], role: id.includes("planner") ? "planner" : "builder", version: 1 }),
+    };
+    const configs = new MemoryConfigs();
+    const rules = exampleRules;
+    const faux = fauxProvider({ provider: "faux-outer-noregress" });
+    faux.setResponses([
+      fauxAssistantMessage(fauxToolCall("propose_config", { role: "builder", instructions: "Always run the rig checks.", reason: "tests were skipped" }), { stopReason: "toolUse" }),
+      fauxAssistantMessage(fauxToolCall("propose_config", { role: "planner", instructions: "Split work smaller.", reason: "items were too big" }), { stopReason: "toolUse" }),
+      fauxAssistantMessage("Proposed."),
+    ]);
+    const models = createModels();
+    models.setProvider(faux.provider);
+    const services = { sessionId: "outer", directory };
+    const router = new SandboxRouter({ provider: new LocalDaemonProvider(), pool: "x", idleMs: 1000 });
+    const role = outerRole({
+      models,
+      model: { provider: "faux-outer-noregress", modelId: faux.getModel().id },
+      rules: () => rules,
+      policy: () => policy,
+      objects,
+      router,
+      configs,
+      events,
+      sessions: { pm: "pm", triage: "triage", publisher: "publisher" },
+      evaluations,
+      innerResults: () => Promise.resolve([]),
+      now: clock.now,
+      setTimer: clock.setTimer,
+    });
+    const opened = await role.open({ sessionId: "outer", storage: new MemoryStorage() as never, services, replyTask: createRemoteReplyTask(services), onWake: () => undefined }, context);
+    relay.deliver = async (message) => {
+      if (message.kind === "signal") await opened.harness.signal(message.taskId as never, RemoteSettled, message.key, message.value as never, context);
+    };
+    opened.harness.resume();
+    try {
+      const settle = async () => {
+        for (let i = 0; i < 50; i++) {
+          const wake = opened.harness.wake();
+          if (wake.active || (wake.at !== undefined && wake.at <= clock.now())) opened.harness.resume();
+          await new Promise((r) => setTimeout(r, 10));
+        }
+      };
+      await settle();
+      clock.advance(6 * 60 * 60 * 1000);
+      await settle();
+      for (let i = 0; i < 5; i++) {
+        clock.advance(60_000);
+        await settle();
+      }
+      expect(started).toEqual([]);
+      expect(configs.versions.filter((v) => v.active)).toEqual([]);
+    } finally {
+      await opened.harness.close(context);
+      await router.close(context);
+    }
+  });
 });
