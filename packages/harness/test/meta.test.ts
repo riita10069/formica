@@ -27,7 +27,8 @@ const policies = async () => {
   return out;
 };
 
-async function runWeek(path: string, sneak?: string, move?: string) {
+async function runWeek(path: string, sneak?: string, move?: string, stopOnPublish = false) {
+  let stopped = false;
   const files = await loadPolicyFiles();
   const policy = TrustPolicy.load({ policies: files.examplePolicies, schema: files.schema, rules: exampleRules, tools: TOOL_CATALOG });
   // 日曜 12 時。meta は土曜の 18 時に動く。
@@ -45,6 +46,8 @@ async function runWeek(path: string, sneak?: string, move?: string) {
       if (message.kind === "submit" && message.replyTo !== undefined) {
         const data = message.entry?.data as Record<string, unknown>;
         publisherRequests.push(data);
+        // 人間が PR を作られたあとで停止スイッチを入れたことにする。
+        if (stopOnPublish && data.op === "publish") stopped = true;
         const result: Record<string, string | number | boolean> = data.op === "base" ? { sha: base.sha, bundleKey: base.bundleKey } : data.op === "publish" ? { pr: 7, ci: "success", merged: false } : { merged: true };
         const replyTo = message.replyTo;
         setTimeout(() => void relay.deliver?.({ kind: "signal", taskId: replyTo.taskId, signal: RemoteSettled.name, key: replyTo.key, value: { status: "done", result } }), 5);
@@ -94,7 +97,7 @@ async function runWeek(path: string, sneak?: string, move?: string) {
   const role = metaRole({
     models,
     model: { provider: "faux-meta", modelId: faux.getModel().id },
-    rules: () => exampleRules,
+    rules: () => (stopped ? { ...exampleRules, stop: { ...exampleRules.stop, meta: true } } : exampleRules),
     policy: () => policy,
     objects,
     router,
@@ -147,6 +150,12 @@ describe("Harness Improvement Loop", () => {
     expect(publisherRequests.map((r) => r.op)).toEqual(["base", "publish", "comment"]);
     expect(doc?.decisions[0]?.allow).toBe(false);
     expect(doc?.changes[0]?.paths).toEqual(["fixed-layer/schema/x"]);
+  });
+
+  it("starts no evaluation and asks for no merge once the stop switch is flipped mid-week", async () => {
+    const { publisherRequests, order } = await runWeek("packages/a.ts", undefined, undefined, true);
+    expect(publisherRequests.map((r) => r.op)).toEqual(["base", "publish"]);
+    expect(order).toEqual([]);
   });
 
   it("sees a file moved out of the fixed layer by its old path too", async () => {
