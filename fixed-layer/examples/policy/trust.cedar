@@ -98,6 +98,15 @@ permit (
   resource in Formica::ToolGroup::"meta"
 );
 
+// 改善のループは、Inner Loop の結果と設定の履歴を読める。
+@id("improvement-loops-read-history")
+permit (
+  principal,
+  action == Formica::Action::"call_tool",
+  resource in Formica::ToolGroup::"improvement"
+)
+when { [Formica::Role::"outer", Formica::Role::"meta"].contains(principal) };
+
 // holdout を読めるのは judge だけ。builder が scenario を読めば、採点を当てにいく実装ができてしまう。
 @id("only-judge-reads-holdout")
 forbid (
