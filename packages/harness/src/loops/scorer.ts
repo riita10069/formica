@@ -76,10 +76,11 @@ export async function runScorer(options: ScoreOptions): Promise<Score> {
   const cases = JSON.parse(textOf(await options.fixed.get("benchmark/cases.json")) ?? "[]") as BenchmarkCase[];
   if (options.kind === "benchmark") {
     // 固定の scenario を、case の task の holdout の置き場に置く。QA が足すものとは別に、毎回同じ基準で採点する。
+    // holdout は上書きできないので、無いときだけ書く。
     const keys = caseKeys(cases);
     for (const [index, c] of cases.entries()) {
       for (const key of await options.fixed.list(`${c.scenarios}/`)) {
-        await options.holdout.put(`${taskPrefix(c.repo, keys[index]!)}fixed-${key.slice(c.scenarios.length + 1)}`, (await options.fixed.get(key)) ?? "");
+        await options.holdout.putIfAbsent(`${taskPrefix(c.repo, keys[index]!)}fixed-${key.slice(c.scenarios.length + 1)}`, (await options.fixed.get(key)) ?? "");
       }
     }
   }

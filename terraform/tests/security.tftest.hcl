@@ -226,6 +226,13 @@ run "the_holdout_only_grows_and_only_the_judge_reads_it" {
     condition     = aws_eks_pod_identity_association.pod["evaluation_runner"].namespace == "formica-evaluation" && aws_eks_pod_identity_association.pod["evaluation_scorer"].namespace == "formica-evaluation"
     error_message = "the evaluation roles belong to the evaluation namespace"
   }
+  assert {
+    condition = alltrue([
+      for st in jsondecode(aws_iam_role_policy.pod["evaluation_runner"].policy).Statement :
+      !contains(flatten([st.Action]), "s3:PutObject") || alltrue([for r in flatten([st.Resource]) : endswith(r, "/evaluations/runs/*")])
+    ])
+    error_message = "the evaluated formica may write only its own evaluation runs, never the live objects"
+  }
 }
 
 run "the_sandbox_gets_no_aws_identity" {

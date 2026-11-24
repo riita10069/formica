@@ -33,6 +33,19 @@ locals {
   }
   list_holdout = { Effect = "Allow", Action = ["s3:ListBucket"], Resource = local.bucket_arn["holdout"] }
 
+  # 評価の流す Job は、評価の置き場だけに書き、イベントの本文と提案した commit の bundle を読む。本番の置き場には書けない。
+  evaluation_runner_objects = [
+    { Effect = "Allow", Action = ["s3:GetObject", "s3:PutObject"], Resource = "${local.bucket_arn["objects"]}/evaluations/runs/*" },
+    { Effect = "Allow", Action = "s3:GetObject", Resource = ["${local.bucket_arn["objects"]}/events/*", "${local.bucket_arn["objects"]}/bundles/*"] },
+    { Effect = "Allow", Action = "s3:ListBucket", Resource = local.bucket_arn["objects"], Condition = { StringLike = { "s3:prefix" = ["evaluations/runs/*"] } } },
+  ]
+  # 採点する Job は、評価の置き場とイベントの本文を読み、点の置き場にだけ書く。
+  evaluation_scorer_objects = [
+    { Effect = "Allow", Action = "s3:GetObject", Resource = ["${local.bucket_arn["objects"]}/evaluations/runs/*", "${local.bucket_arn["objects"]}/evaluations/scores/*"] },
+    { Effect = "Allow", Action = "s3:PutObject", Resource = "${local.bucket_arn["objects"]}/evaluations/scores/*" },
+    { Effect = "Allow", Action = "s3:ListBucket", Resource = local.bucket_arn["objects"], Condition = { StringLike = { "s3:prefix" = ["evaluations/runs/*", "evaluations/scores/*"] } } },
+  ]
+
   # archive の再生。同時に走るほかの再生のイベントは、消さずに見えるように返すので ChangeMessageVisibility も要る。
   replay_archive = [
     { Effect = "Allow", Action = "events:StartReplay", Resource = aws_cloudwatch_event_archive.formica.arn },
@@ -65,14 +78,14 @@ locals {
     evaluation_runner = {
       service_account = "formica-evaluation-runner"
       namespace       = "formica-evaluation"
-      statements      = concat([local.bedrock, local.kms_use, local.read_fixed, local.objects_rw], local.replay_archive)
+      statements      = concat([local.bedrock, local.kms_use, local.read_fixed], local.evaluation_runner_objects, local.replay_archive)
     }
     # 評価の採点の Job。固定層のイメージで judge と QA を動かし、holdout を読んで足し、採点の置き場に書く。
     evaluation_scorer = {
       service_account = "formica-evaluation-scorer"
       namespace       = "formica-evaluation"
       # 再生では、採点する側も同じ範囲を自分で archive から読み、仕事の数を決める。
-      statements = concat([local.bedrock, local.kms_use, local.read_fixed, local.objects_rw, local.read_holdout, local.append_holdout], local.replay_archive)
+      statements = concat([local.bedrock, local.kms_use, local.read_fixed, local.read_holdout, local.append_holdout], local.evaluation_scorer_objects, local.replay_archive)
     }
   }
 }
