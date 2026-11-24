@@ -12,6 +12,8 @@
       "inbox_queue": "https://sqs.ap-northeast-1.amazonaws.com/000000000000/formica-inbox",
       "bus_arn": "arn:aws:events:ap-northeast-1:000000000000:event-bus/formica",
       "replay_rule": "arn:aws:events:ap-northeast-1:000000000000:rule/formica/formica-replay",
+      "scorer_rule": "arn:aws:events:ap-northeast-1:000000000000:rule/formica/formica-replay-scorer",
+      "scorer_queue": "https://sqs.ap-northeast-1.amazonaws.com/000000000000/formica-replay-scorer",
       "replay_queue": "https://sqs.ap-northeast-1.amazonaws.com/000000000000/formica-replay",
       "alarm_queue": "https://sqs.ap-northeast-1.amazonaws.com/000000000000/formica-alarms"
     }

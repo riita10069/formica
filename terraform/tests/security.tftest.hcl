@@ -108,6 +108,11 @@ override_resource {
 }
 
 override_resource {
+  target = aws_sqs_queue.replay_scorer
+  values = { arn = "arn:aws:sqs:ap-northeast-1:000000000000:formica-replay-scorer", url = "https://sqs.ap-northeast-1.amazonaws.com/000000000000/formica-replay-scorer" }
+}
+
+override_resource {
   target = aws_iam_role.fixed_layer_apply
   values = { arn = "arn:aws:iam::000000000000:role/formica-fixed-layer-apply" }
 }
@@ -232,6 +237,13 @@ run "the_holdout_only_grows_and_only_the_judge_reads_it" {
       !contains(flatten([st.Action]), "s3:PutObject") || alltrue([for r in flatten([st.Resource]) : endswith(r, "/evaluations/runs/*")])
     ])
     error_message = "the evaluated formica may write only its own evaluation runs, never the live objects"
+  }
+  assert {
+    condition = alltrue([
+      for st in jsondecode(aws_iam_role_policy.pod["evaluation_runner"].policy).Statement :
+      !contains(flatten([st.Resource]), aws_sqs_queue.replay_scorer.arn)
+    ])
+    error_message = "the evaluated formica must not read or delete the scorer's replay"
   }
 }
 

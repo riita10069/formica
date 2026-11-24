@@ -51,8 +51,12 @@ locals {
   replay_archive = [
     { Effect = "Allow", Action = "events:StartReplay", Resource = aws_cloudwatch_event_archive.formica.arn },
     { Effect = "Allow", Action = "events:DescribeReplay", Resource = "arn:${data.aws_partition.current.partition}:events:${var.region}:${data.aws_caller_identity.current.account_id}:replay/formica-*" },
-    { Effect = "Allow", Action = ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:ChangeMessageVisibility"], Resource = aws_sqs_queue.replay.arn },
   ]
+  # 再生を読む queue は、流す側と採点する側で分ける。片方がもう片方の再生のイベントを消せないようにする。
+  replay_queue = {
+    runner = { Effect = "Allow", Action = ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:ChangeMessageVisibility"], Resource = aws_sqs_queue.replay.arn }
+    scorer = { Effect = "Allow", Action = ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:ChangeMessageVisibility"], Resource = aws_sqs_queue.replay_scorer.arn }
+  }
 
   # 役割の ServiceAccount と、その役割に許す操作。
   pod_roles = {
@@ -79,14 +83,14 @@ locals {
     evaluation_runner = {
       service_account = "formica-evaluation-runner"
       namespace       = "formica-evaluation"
-      statements      = concat([local.bedrock, local.kms_use, local.read_fixed], local.evaluation_runner_objects, local.replay_archive)
+      statements      = concat([local.bedrock, local.kms_use, local.read_fixed], local.evaluation_runner_objects, local.replay_archive, [local.replay_queue["runner"]])
     }
     # 評価の採点の Job。固定層のイメージで judge と QA を動かし、holdout を読んで足し、採点の置き場に書く。
     evaluation_scorer = {
       service_account = "formica-evaluation-scorer"
       namespace       = "formica-evaluation"
       # 再生では、採点する側も同じ範囲を自分で archive から読み、仕事の数を決める。
-      statements = concat([local.bedrock, local.kms_use, local.read_fixed, local.read_holdout, local.append_holdout], local.evaluation_scorer_objects, local.replay_archive)
+      statements = concat([local.bedrock, local.kms_use, local.read_fixed, local.read_holdout, local.append_holdout], local.evaluation_scorer_objects, local.replay_archive, [local.replay_queue["scorer"]])
     }
   }
 }

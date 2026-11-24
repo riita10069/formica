@@ -238,7 +238,12 @@ async function main(): Promise<void> {
         ...(regression === undefined ? {} : { regression: { holdout, prefix: regression } }),
         // 再生では、採点する側も同じ範囲を自分で archive から読み、そこから仕事の数を決める。
         replayed: async () => {
-          const target = await bus(config);
+          const rule = process.env.FORMICA_SCORER_REPLAY_RULE_ARN;
+          const queue = process.env.FORMICA_SCORER_REPLAY_QUEUE_URL;
+          if (config.bus.kind !== "eventbridge" || config.bus.replay === undefined || rule === undefined || queue === undefined) {
+            throw new Error("the scorer needs its own replay rule and queue");
+          }
+          const target = await bus({ ...config, bus: { ...config.bus, replay: { ...config.bus.replay, ruleArn: rule, queueUrl: queue } } });
           if (target === undefined) throw new Error("the scorer needs FORMICA_BUS with an archive to count the replayed work");
           const events: FormicaEvent[] = [];
           for await (const event of target.replay({ from: flag(argv, "from") ?? "", to: flag(argv, "to") ?? "" })) events.push(event);

@@ -104,3 +104,36 @@ resource "aws_sqs_queue_policy" "alarms" {
     }]
   })
 }
+
+# 採点する Job が自分で再生を読むための rule と queue。流す Job はこの queue を読めず、採点する側の再生のイベントを消せない。
+resource "aws_sqs_queue" "replay_scorer" {
+  name                      = "${var.name}-replay-scorer"
+  kms_master_key_id         = aws_kms_key.this.id
+  message_retention_seconds = 86400
+}
+
+resource "aws_cloudwatch_event_rule" "replay_scorer" {
+  name           = "${var.name}-replay-scorer"
+  event_bus_name = aws_cloudwatch_event_bus.formica.name
+  event_pattern  = jsonencode({ source = [{ prefix = "formica." }], "replay-name" = [{ exists = true }] })
+}
+
+resource "aws_cloudwatch_event_target" "replay_scorer" {
+  rule           = aws_cloudwatch_event_rule.replay_scorer.name
+  event_bus_name = aws_cloudwatch_event_bus.formica.name
+  arn            = aws_sqs_queue.replay_scorer.arn
+}
+
+resource "aws_sqs_queue_policy" "replay_scorer" {
+  queue_url = aws_sqs_queue.replay_scorer.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Principal = { Service = "events.amazonaws.com" }
+      Action    = "sqs:SendMessage"
+      Resource  = aws_sqs_queue.replay_scorer.arn
+      Condition = { ArnEquals = { "aws:SourceArn" = aws_cloudwatch_event_rule.replay_scorer.arn } }
+    }]
+  })
+}

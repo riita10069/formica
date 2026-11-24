@@ -29,6 +29,8 @@ export function values(outputs, instance) {
     REPLAY_ARCHIVE_ARN: out("event_bus").archive,
     REPLAY_BUS_ARN: out("event_bus").bus_arn,
     REPLAY_RULE_ARN: out("event_bus").replay_rule,
+    SCORER_REPLAY_RULE_ARN: out("event_bus").scorer_rule,
+    SCORER_REPLAY_QUEUE_URL: out("event_bus").scorer_queue,
     REPLAY_QUEUE_URL: out("event_bus").replay_queue,
     AWS_REGION: out("region"),
     VPC_CIDR: out("vpc_cidr"),
