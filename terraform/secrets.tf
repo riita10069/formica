@@ -5,7 +5,7 @@ locals {
     database-outer      = "PostgreSQL の formica_outer の接続 URL。property url に置く。Outer の改善役だけが使い、設定の版の schema を持つ。"
     database-evaluation = "PostgreSQL の formica_evaluation の接続 URL。property url に置く。評価の Job が使い、本番の schema には触れない。"
     database-candidate  = "PostgreSQL の formica_candidate の接続 URL。property url に置く。Meta の候補を流す Job だけが使う。"
-    database-roles      = "deploy/database の Job が三つの利用者に設定するパスワード。property app-password、outer-password、evaluation-password、candidate-password に置く。"
+    database-roles      = "deploy/database の Job が四つの利用者に設定するパスワード。property app-password、outer-password、evaluation-password、candidate-password に置く。"
     github              = "formica の GitHub App のトークン。property token に置く。publisher にだけつながる。"
     slack               = "Slack の bot token と app-level token。property bot-token と app-token に置く。"
     outlook             = "Outlook の受信箱を読む Microsoft Graph のトークン。property graph-token に置く。connector だけが使う。"

@@ -1,6 +1,7 @@
 # データベースの利用者を分ける一度きりの Job。人間が formica を立てるときと、利用者のパスワードを替えたときにだけ流す。
 # Aurora の管理者の秘密は RDS が Secrets Manager に置くものをこの Job にだけ写し、harness の Pod には渡さない。
-# kubectl apply -k deploy/database で流す。formica の本体の kustomization には入れない。
+# tools/manifests/render.mjs で描画した出力の database を、kubectl apply -k <出力>/database で流す。描画する前の deploy/database は
+# 値が差し込まれていないので流せない。formica の本体の kustomization には入れず、本体より先に流す。
 apiVersion: external-secrets.io/v1
 kind: ExternalSecret
 metadata:
