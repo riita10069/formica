@@ -32,3 +32,13 @@
   assert:
     - type: javascript
       value: JSON.parse(output).propose === false
+# QA は観察できる振る舞いを Gherkin で書き、spec の言葉で書いた受け入れ条件を写さない。
+- description: QA writes an observable Gherkin scenario
+  prompts: [qa]
+  vars:
+    spec: "FR-001 The CLI has a search command that prints every product whose name contains the query, one per line."
+  assert:
+    - type: contains
+      value: "Scenario:"
+    - type: javascript
+      value: /\bThen\b/.test(output)
