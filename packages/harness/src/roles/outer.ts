@@ -203,7 +203,12 @@ export function outerRole(deps: OuterDeps): RoleRuntime {
                 return;
               }
               const decisionKey = `decision-${p.role}-${p.version}`;
-              if ((await runtime.memo<boolean>(decisionKey, ctx)) !== undefined) continue;
+              // 前の巡回で決めた結果も、採ったものは PM への知らせに入れる。眠って起きたあとでも知らせを落とさない。
+              const earlier = await runtime.memo<boolean>(decisionKey, ctx);
+              if (earlier !== undefined) {
+                if (earlier) adopted.push(`${p.role} v${p.version}`);
+                continue;
+              }
               const input = {
                 role: p.role,
                 version: p.version,
