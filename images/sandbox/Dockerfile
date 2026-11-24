@@ -14,7 +14,7 @@ RUN apt-get update \
   && apt-get install -y --no-install-recommends git ca-certificates curl python3 build-essential \
   && rm -rf /var/lib/apt/lists/* \
   && corepack enable
-COPY --from=daemon /pkg/node_modules/@earendil-works/pi-env/bin /tmp/pi-env-bin
+COPY --from=daemon /pkg/packages/sandbox/node_modules/@earendil-works/pi-env/bin /tmp/pi-env-bin
 RUN if [ "${TARGETARCH}" = "arm64" ]; then arch=arm64; else arch=x64; fi \
   && install -m 0755 "/tmp/pi-env-bin/pi-env-linux-${arch}" /usr/local/bin/sandboxd \
   && rm -rf /tmp/pi-env-bin \
