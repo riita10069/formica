@@ -1,0 +1,170 @@
+import type { Actor, FormicaEvent } from "@formica/core";
+
+/**
+ * GitHub の REST API のうち formica が使う範囲。base URL を変えれば mock-github にも本物にもつながり、
+ * connector と publisher のコードは変わらない。トークンは publisher の Pod にだけつながる Secret から読む。
+ */
+export class GitHubClient {
+  readonly #baseUrl: string;
+  readonly #token: () => Promise<string>;
+
+  constructor(options: { readonly baseUrl: string; readonly token: () => Promise<string> }) {
+    this.#baseUrl = options.baseUrl.replace(/\/$/, "");
+    this.#token = options.token;
+  }
+
+  async #request<T>(method: string, path: string, body?: unknown): Promise<T> {
+    const response = await fetch(`${this.#baseUrl}${path}`, {
+      method,
+      headers: {
+        authorization: `Bearer ${await this.#token()}`,
+        accept: "application/vnd.github+json",
+        "content-type": "application/json",
+        "x-github-api-version": "2022-11-28",
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    const text = await response.text();
+    if (!response.ok) throw new GitHubError(response.status, `${method} ${path}: ${response.status} ${text.slice(0, 300)}`);
+    return (text === "" ? undefined : JSON.parse(text)) as T;
+  }
+
+  createPullRequest(repo: string, pr: { title: string; head: string; base: string; body: string }) {
+    return this.#request<{ number: number; html_url: string; head: { sha: string } }>("POST", `/repos/${repo}/pulls`, pr);
+  }
+
+  getPullRequest(repo: string, number: number) {
+    return this.#request<{ number: number; state: string; merged: boolean; head: { sha: string; ref: string } }>(
+      "GET",
+      `/repos/${repo}/pulls/${number}`,
+    );
+  }
+
+  listPullRequests(repo: string, head: string) {
+    return this.#request<{ number: number; html_url: string; head: { sha: string } }[]>(
+      "GET",
+      `/repos/${repo}/pulls?state=open&head=${encodeURIComponent(head)}`,
+    );
+  }
+
+  mergePullRequest(repo: string, number: number, sha: string) {
+    return this.#request<{ merged: boolean; sha: string }>("PUT", `/repos/${repo}/pulls/${number}/merge`, {
+      sha,
+      merge_method: "squash",
+    });
+  }
+
+  createIssueComment(repo: string, issue: number, body: string) {
+    return this.#request<{ id: number }>("POST", `/repos/${repo}/issues/${issue}/comments`, { body });
+  }
+
+  createIssue(repo: string, issue: { title: string; body: string }) {
+    return this.#request<{ number: number; html_url: string }>("POST", `/repos/${repo}/issues`, issue);
+  }
+
+  getRef(repo: string, branch: string) {
+    return this.#request<{ object: { sha: string } }>("GET", `/repos/${repo}/git/ref/heads/${branch}`);
+  }
+}
+
+export class GitHubError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "GitHubError";
+    this.status = status;
+  }
+}
+
+type User = { login: string; type?: string };
+const actorOf = (user: User | undefined): Actor =>
+  user === undefined ? { kind: "system", name: "github" } : user.type === "Bot" ? { kind: "system", name: "github" } : { kind: "person", github: user.login };
+
+/**
+ * GitHub の webhook をイベントにそろえる。id は delivery の ID から作るので、同じ配送の再送は同じイベントになる。
+ * formica が使わない種類は undefined を返し、バスに入れない。
+ */
+export function normalizeGitHub(name: string, delivery: string, payload: Record<string, unknown>, now: string): FormicaEvent | undefined {
+  const repo = (payload.repository as { full_name?: string } | undefined)?.full_name;
+  const action = payload.action as string | undefined;
+  const sender = payload.sender as User | undefined;
+  const base = { id: `github:${delivery}`, source: "github" as const, occurredAt: now };
+  const issue = payload.issue as { number: number; labels?: { name: string }[]; user?: User; pull_request?: unknown } | undefined;
+  const pr = payload.pull_request as { number: number; merged?: boolean; user?: User; head?: { sha: string } } | undefined;
+  switch (name) {
+    case "issues": {
+      if (issue === undefined || !["opened", "labeled", "reopened", "edited", "closed"].includes(action ?? "")) return undefined;
+      const labelName = (payload.label as { name?: string } | undefined)?.name;
+      return {
+        ...base,
+        type: `github.issues.${action}`,
+        // ラベルは付けた人の名で信頼を判断するので、付けた人を一緒に残す。
+        actor: actorOf(action === "labeled" ? issue.user : (sender ?? issue.user)),
+        refs: { ...(repo === undefined ? {} : { repo }), issue: issue.number },
+        ...(action === "labeled" && labelName !== undefined ? { labels: [{ name: labelName, by: actorOf(sender) }] } : {}),
+      };
+    }
+    case "issue_comment": {
+      if (issue === undefined || action !== "created") return undefined;
+      return {
+        ...base,
+        type: issue.pull_request === undefined ? "github.issue_comment.created" : "github.pr_comment.created",
+        actor: actorOf(sender),
+        refs: {
+          ...(repo === undefined ? {} : { repo }),
+          ...(issue.pull_request === undefined ? { issue: issue.number } : { pullRequest: issue.number }),
+        },
+      };
+    }
+    case "pull_request": {
+      if (pr === undefined || !["closed", "reopened", "opened", "synchronize"].includes(action ?? "")) return undefined;
+      const title = (pr as { title?: string }).title ?? "";
+      const body = (pr as { body?: string | null }).body ?? "";
+      // revert の PR は、元の PR を指す反応として扱う。GitHub の Revert ボタンは本文に "Reverts owner/repo#N" と書く。
+      const reverted = /^Revert "/.test(title) ? /Reverts [\w.-]+\/[\w.-]+#(\d+)/.exec(body)?.[1] : undefined;
+      if (action === "closed" && pr.merged === true && reverted !== undefined) {
+        return {
+          ...base,
+          type: "github.pull_request.reverted",
+          actor: actorOf(sender),
+          refs: { ...(repo === undefined ? {} : { repo }), pullRequest: Number(reverted) },
+        };
+      }
+      const kind = action === "closed" ? (pr.merged === true ? "merged" : "closed") : action;
+      return {
+        ...base,
+        type: `github.pull_request.${kind}`,
+        actor: actorOf(sender),
+        refs: { ...(repo === undefined ? {} : { repo }), pullRequest: pr.number, ...(pr.head?.sha === undefined ? {} : { commit: pr.head.sha }) },
+      };
+    }
+    case "pull_request_review": {
+      const review = payload.review as { state?: string } | undefined;
+      if (pr === undefined || action !== "submitted") return undefined;
+      return {
+        ...base,
+        type: `github.pull_request_review.${review?.state ?? "commented"}`,
+        actor: actorOf(sender),
+        refs: { ...(repo === undefined ? {} : { repo }), pullRequest: pr.number },
+      };
+    }
+    case "check_suite": {
+      const suite = payload.check_suite as { conclusion?: string; head_sha?: string; pull_requests?: { number: number }[] } | undefined;
+      if (suite === undefined || action !== "completed") return undefined;
+      const number = suite.pull_requests?.[0]?.number;
+      return {
+        ...base,
+        type: `github.check_suite.${suite.conclusion ?? "neutral"}`,
+        actor: { kind: "system", name: "github" },
+        refs: {
+          ...(repo === undefined ? {} : { repo }),
+          ...(number === undefined ? {} : { pullRequest: number }),
+          ...(suite.head_sha === undefined ? {} : { commit: suite.head_sha }),
+        },
+      };
+    }
+    default:
+      return undefined;
+  }
+}
