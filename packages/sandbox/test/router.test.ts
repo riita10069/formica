@@ -9,6 +9,7 @@ import {
   SandboxRouter,
   snapshotWorktree,
   trackUse,
+  commitSha,
   type SandboxHandle,
   type SandboxProvider,
 } from "../src/index.ts";
@@ -271,3 +272,10 @@ registerEnvConformance(
   },
   { shell: ["sh", "-c"] },
 );
+
+describe("commitSha", () => {
+  it("passes only the shape of a commit SHA, so sandbox output cannot become a key, a path or a git option", () => {
+    expect(commitSha(`${"a".repeat(40)}\n`)).toBe("a".repeat(40));
+    for (const bad of ["../../events/e1", "--upload-pack=x", "HEAD", "a".repeat(39)]) expect(() => commitSha(bad), bad).toThrow(/Not a commit SHA/);
+  });
+});

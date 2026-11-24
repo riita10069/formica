@@ -11,4 +11,4 @@ export { LocalDaemonProvider } from "./local-provider.ts";
 export type { ClaimOptions, SandboxHandle, SandboxProvider } from "./provider.ts";
 export { ScopedSandboxProvider } from "./scoped-provider.ts";
 export { SandboxRouter, trackUse, type RouterOptions, type SandboxMode } from "./router.ts";
-export { restoreWorktree, snapshotWorktree, type WorktreeSnapshot } from "./worktree.ts";
+export { commitSha, restoreWorktree, snapshotWorktree, type WorktreeSnapshot } from "./worktree.ts";

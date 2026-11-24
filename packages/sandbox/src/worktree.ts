@@ -20,6 +20,16 @@ async function run(env: ExecutionEnv, argv: readonly string[], cwd: string, cont
 }
 
 /**
+ * commit の SHA の形だけを通す。sandbox の中の git の出力は builder のコードが変えられるので、そのまま置き場の key や
+ * path や publisher の git の引数に使うと、別の置き場を書き換えたり、git に option を渡したりできる。
+ */
+export function commitSha(value: string): string {
+  const sha = value.trim();
+  if (!/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(sha)) throw new Error(`Not a commit SHA: ${sha.slice(0, 80)}`);
+  return sha;
+}
+
+/**
  * sandbox の作業ツリーを git bundle にしてオブジェクトストアに置く。bundle は sandbox の中で作り、
  * harness は env 越しにバイト列を読むだけなので、sandbox に認証情報を渡さずに済む。
  */
@@ -29,7 +39,7 @@ export async function snapshotWorktree(
   options: { readonly workdir: string; readonly prefix: string; readonly tag?: string },
   context: Context,
 ): Promise<WorktreeSnapshot> {
-  const sha = await run(env, ["git", "rev-parse", "HEAD"], options.workdir, context);
+  const sha = commitSha(await run(env, ["git", "rev-parse", "HEAD"], options.workdir, context));
   // 同じ commit を二つの sandbox が同時に包んでも、/tmp を共有する手元の daemon で互いの bundle を消さないよう、名前に乱数を入れる。
   const path = `/tmp/formica-${sha}-${randomUUID()}.bundle`;
   await run(env, ["git", "bundle", "create", path, "--all"], options.workdir, context);
@@ -49,6 +59,7 @@ export async function restoreWorktree(
   workdir: string,
   context: Context,
 ): Promise<"restored" | "present"> {
+  commitSha(snapshot.sha);
   const head = await env.exec(["git", "-C", workdir, "rev-parse", "HEAD"], undefined, context);
   if (head.ok && head.value.exitCode === 0) {
     let current = "";
