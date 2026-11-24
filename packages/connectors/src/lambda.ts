@@ -1,0 +1,75 @@
+import { EventBridgeClient, PutEventsCommand } from "@aws-sdk/client-eventbridge";
+import { GetSecretValueCommand, SecretsManagerClient } from "@aws-sdk/client-secrets-manager";
+import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import type { Bus, FormicaEvent, ObjectStore, SecretSource } from "@formica/core";
+import { Connector } from "./connector.ts";
+import { handleWebhook } from "./webhook.ts";
+
+/**
+ * 公開の webhook の Lambda。Terraform の enable_public_webhooks を true にしたときだけ API Gateway の後ろに作られる。
+ * クラスタの中の受け口と同じ handleWebhook で署名を確かめ、通ったものだけを EventBridge の formica バスに入れる。
+ * 署名の無い要求はバスに入る前に捨てる。
+ */
+interface HttpEvent {
+  readonly rawPath: string;
+  readonly headers: Record<string, string | undefined>;
+  readonly body?: string;
+  readonly isBase64Encoded?: boolean;
+}
+
+const env = (name: string): string => {
+  const value = process.env[name];
+  if (value === undefined || value === "") throw new Error(`${name} is required`);
+  return value;
+};
+
+let connector: Connector | undefined;
+let secrets: SecretSource | undefined;
+
+function setup(): { connector: Connector; secrets: SecretSource } {
+  if (connector !== undefined && secrets !== undefined) return { connector, secrets };
+  const eventBridge = new EventBridgeClient({});
+  const s3 = new S3Client({});
+  const manager = new SecretsManagerClient({});
+  const bus: Bus = {
+    publish: async (event: FormicaEvent) => {
+      await eventBridge.send(
+        new PutEventsCommand({ Entries: [{ EventBusName: env("FORMICA_EVENT_BUS"), Source: "formica.webhook", DetailType: event.type, Detail: JSON.stringify(event) }] }),
+      );
+    },
+    receive: () => Promise.reject(new Error("the webhook only publishes")),
+    replay: () => {
+      throw new Error("the webhook only publishes");
+    },
+    close: () => Promise.resolve(),
+  };
+  const objects: ObjectStore = {
+    put: async (key, body) => {
+      await s3.send(new PutObjectCommand({ Bucket: env("FORMICA_OBJECTS_BUCKET"), Key: key, Body: body }));
+    },
+    get: () => Promise.reject(new Error("the webhook only writes event bodies")),
+    putIfAbsent: () => Promise.reject(new Error("the webhook only writes event bodies")),
+    list: () => Promise.reject(new Error("the webhook only writes event bodies")),
+  };
+  const cache = new Map<string, string>();
+  secrets = {
+    get: async (name) => {
+      const known = cache.get(name);
+      if (known !== undefined) return known;
+      const value = (await manager.send(new GetSecretValueCommand({ SecretId: `${env("FORMICA_SECRET_PREFIX")}${name}` }))).SecretString ?? "";
+      cache.set(name, value);
+      return value;
+    },
+  };
+  connector = new Connector({ bus, objects, rules: { selfGitHub: (process.env.FORMICA_SELF_GITHUB ?? "").split(",").filter(Boolean), selfSlack: [], dropTypes: [] } });
+  return { connector, secrets };
+}
+
+export async function handler(event: HttpEvent): Promise<{ statusCode: number; body: string }> {
+  const deps = setup();
+  const headers: Record<string, string | undefined> = {};
+  for (const [key, value] of Object.entries(event.headers)) headers[key.toLowerCase()] = value;
+  const body = event.body === undefined ? "" : event.isBase64Encoded === true ? Buffer.from(event.body, "base64").toString("utf8") : event.body;
+  const result = await handleWebhook({ path: event.rawPath, headers, body }, deps);
+  return { statusCode: result.status, body: result.body };
+}

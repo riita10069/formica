@@ -8,6 +8,9 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
+    "@aws-sdk/client-eventbridge": "3.1176.0",
+    "@aws-sdk/client-s3": "3.1176.0",
+    "@aws-sdk/client-secrets-manager": "3.1176.0",
     "@formica/core": "workspace:*",
     "ws": "8.23.0"
   },
