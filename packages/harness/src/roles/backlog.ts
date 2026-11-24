@@ -79,8 +79,17 @@ export function leaksScenarios(spec: Spec): string | undefined {
   return undefined;
 }
 
+/** 触る範囲の path を、比べられる形にそろえる。先頭の ./ と末尾の / を落とし、リポジトリ全体は空の文字列にする。 */
+const normalize = (path: string): string => path.trim().replace(/^(\.\/)+/, "").replace(/\/+$/, "").replace(/^\.$/, "");
+
 const overlaps = (a: readonly string[], b: readonly string[]): boolean =>
-  a.some((x) => b.some((y) => x === y || x.startsWith(`${y}/`) || y.startsWith(`${x}/`)));
+  a.some((rawX) =>
+    b.some((rawY) => {
+      const x = normalize(rawX);
+      const y = normalize(rawY);
+      return x === "" || y === "" || x === y || x.startsWith(`${y}/`) || y.startsWith(`${x}/`);
+    }),
+  );
 
 /**
  * dispatch してよいかを決める。WIP の上限、触る範囲の重なり、依存の merge を見る。どれもモデルの判断に任せない。
@@ -95,6 +104,8 @@ export function dispatchRefusal(items: readonly BacklogItem[], key: string, limi
   if (item.status === "running") return "It is already running.";
   if (item.status === "done" || item.status === "dropped") return `It is ${item.status}.`;
   if (item.status === "waiting-harness") return "It waits until the harness has improved.";
+  // PM に戻された項目は、そのままでは流し直さない。捨てるか、backlog_add で分け直す。
+  if (item.status === "failed") return "It failed and came back; drop it or add new items to re-split it.";
   const running = items.filter((i) => i.status === "running");
   if (running.length >= limits.wip) return `The WIP limit of ${limits.wip} is reached.`;
   const clash = running.find((i) => overlaps(i.touches, item.touches));

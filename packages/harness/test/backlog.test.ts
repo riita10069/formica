@@ -106,3 +106,18 @@ describe("buildCandidate", () => {
     expect(candidate.issue).toBeUndefined();
   });
 });
+
+describe("dispatchRefusal, again", () => {
+  const item = (key: string, touches: string[], status: BacklogItem["status"] = "spec"): BacklogItem => ({ key, kind: "feature", title: key, summary: "", status, touches, dependsOn: [], attempts: 0, specKey: `specs/${key}.md` });
+
+  it("treats differently written paths that name the same place as overlapping", () => {
+    expect(dispatchRefusal([item("a", ["src/"], "running"), item("b", ["src/a.ts"])], "b", { wip: 5, stopped: false })).toContain("same files");
+    expect(dispatchRefusal([item("a", ["./src"], "running"), item("b", ["src"])], "b", { wip: 5, stopped: false })).toContain("same files");
+    expect(dispatchRefusal([item("a", ["."], "running"), item("b", ["docs/x.md"])], "b", { wip: 5, stopped: false })).toContain("same files");
+    expect(dispatchRefusal([item("a", ["src"], "running"), item("b", ["srcs/x"])], "b", { wip: 5, stopped: false })).toBeUndefined();
+  });
+
+  it("does not dispatch an item that failed and came back unchanged", () => {
+    expect(dispatchRefusal([item("a", [], "failed")], "a", { wip: 5, stopped: false })).toContain("failed");
+  });
+});
