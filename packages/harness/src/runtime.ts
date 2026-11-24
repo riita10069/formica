@@ -2,7 +2,7 @@ import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context"
 import type { Models } from "@earendil-works/pi-ai";
 import type { ModelRef } from "@earendil-works/pi-durable";
 import type { GitHubClient, SlackClient } from "@formica/connectors";
-import type { Bus, FixedLayerRules, ObjectStore, Role } from "@formica/core";
+import type { Bus, ConfigRegistry, FixedLayerRules, ObjectStore, Role } from "@formica/core";
 import type { TrustPolicy } from "@formica/policy";
 import { SandboxRouter, type SandboxProvider } from "@formica/sandbox";
 import {
@@ -57,6 +57,8 @@ export interface FormicaOptions {
   readonly idleGraceMs?: number;
   readonly leaseTtlMs?: number;
   readonly log?: (message: string, fields?: Record<string, unknown>) => void;
+  /** 設定の版の置き場。ベンチマークでは、比べる版に固定したものを渡す。 */
+  readonly configs?: ConfigRegistry;
 }
 
 export interface Formica {
@@ -118,7 +120,7 @@ export async function startFormica(options: FormicaOptions): Promise<Formica> {
     policy: options.policy,
     objects: options.objects,
     router,
-    configs: new PostgresConfigRegistry(options.pool, options.schema),
+    configs: options.configs ?? new PostgresConfigRegistry(options.pool, options.schema),
     memory: new PostgresMemoryStore(options.pool, options.schema),
     events,
     sessions: WELL_KNOWN_SESSIONS,
