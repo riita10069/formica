@@ -120,13 +120,13 @@ spec:
           command:
             - ./cluster-autoscaler
             - --cloud-provider=aws
-            - --node-group-auto-discovery=asg:tag=k8s.io/cluster-autoscaler/enabled,k8s.io/cluster-autoscaler/formica
+            - --node-group-auto-discovery=asg:tag=k8s.io/cluster-autoscaler/enabled,k8s.io/cluster-autoscaler/${CLUSTER_NAME}
             - --balance-similar-node-groups
             - --expander=least-waste
             - --scale-down-unneeded-time=10m
             - --skip-nodes-with-local-storage=false
           env:
-            - { name: AWS_REGION, value: ap-northeast-1 }
+            - { name: AWS_REGION, value: "${AWS_REGION}" }
           resources:
             requests: { cpu: 100m, memory: 300Mi }
             limits: { memory: 600Mi }

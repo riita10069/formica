@@ -26,7 +26,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: mock
-          image: formica/harness:dev
+          image: ${IMAGE_HARNESS}
           args: ["mock", "github"]
           env:
             # Pod の network にだけ bind する。届くのは ClusterIP の Service と NetworkPolicy で許した Pod だけ。
@@ -95,7 +95,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: mock
-          image: formica/harness:dev
+          image: ${IMAGE_HARNESS}
           args: ["mock", "slack"]
           env:
             # Pod の network にだけ bind する。届くのは ClusterIP の Service と NetworkPolicy で許した Pod だけ。
@@ -163,7 +163,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: mock
-          image: formica/harness:dev
+          image: ${IMAGE_HARNESS}
           args: ["mock", "sentry"]
           env:
             # Pod の network にだけ bind する。届くのは ClusterIP の Service と NetworkPolicy で許した Pod だけ。
@@ -232,7 +232,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: mock
-          image: formica/harness:dev
+          image: ${IMAGE_HARNESS}
           args: ["mock", "outlook"]
           env:
             # Pod の network にだけ bind する。届くのは ClusterIP の Service と NetworkPolicy で許した Pod だけ。

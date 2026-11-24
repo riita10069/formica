@@ -43,19 +43,19 @@ spec:
           type: RuntimeDefault
       containers:
         - name: connector
-          image: formica/harness:dev
+          image: ${IMAGE_HARNESS}
           args: ["connector"]
           env:
             - { name: FORMICA_BIND_HOST, value: "0.0.0.0" }
             - { name: FORMICA_PORT, value: "8080" }
-            - { name: FORMICA_OBJECTS, value: "s3://formica-objects" }
-            - { name: FORMICA_FIXED, value: "s3://formica-fixed" }
+            - { name: FORMICA_OBJECTS, value: "s3://${OBJECTS_BUCKET}" }
+            - { name: FORMICA_FIXED, value: "s3://${FIXED_BUCKET}" }
             - { name: FORMICA_BUS, value: eventbridge }
-            - { name: FORMICA_EVENT_BUS, value: formica }
-            - { name: FORMICA_INBOX_QUEUE_URL, value: "https://sqs.ap-northeast-1.amazonaws.com/000000000000/formica-inbox" }
+            - { name: FORMICA_EVENT_BUS, value: "${EVENT_BUS}" }
+            - { name: FORMICA_INBOX_QUEUE_URL, value: "${INBOX_QUEUE_URL}" }
             - { name: FORMICA_SLACK_URL, value: "http://mock-slack.formica-mocks.svc:8080/api" }
             - { name: FORMICA_OUTLOOK_URL, value: "http://mock-outlook.formica-mocks.svc:8080" }
-            - { name: FORMICA_ALARM_QUEUE_URL, value: "https://sqs.ap-northeast-1.amazonaws.com/000000000000/formica-alarms" }
+            - { name: FORMICA_ALARM_QUEUE_URL, value: "${ALARM_QUEUE_URL}" }
             - { name: FORMICA_SECRETS_DIR, value: /var/run/formica/secrets }
             - { name: FORMICA_CONNECTOR_RULES_FILE, value: /etc/formica/connector.json }
             - { name: DATABASE_URL_FILE, value: /var/run/formica/secrets/database-url }

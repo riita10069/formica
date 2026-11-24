@@ -38,7 +38,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: sandbox
-          image: formica/sandbox:dev
+          image: ${IMAGE_SANDBOX}
           command: ["sleep", "infinity"]
           workingDir: /workspace
           env:
