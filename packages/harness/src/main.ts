@@ -136,7 +136,13 @@ function sandboxProvider(config: ProcessConfig): Promise<SandboxProvider> {
           workdir: "/workspace",
           container: "sandbox",
         })
-      : new LocalDaemonProvider(),
+      : config.sandbox.kind === "local"
+        ? new LocalDaemonProvider()
+        : {
+            claim: () => Promise.reject(new Error("This role has no heavy sandbox; set FORMICA_SANDBOX to use one")),
+            pause: () => Promise.resolve(),
+            release: () => Promise.resolve(),
+          },
   );
 }
 

@@ -49,7 +49,12 @@ export interface ProcessConfig {
   readonly fixed: StoreLocation;
   readonly holdout?: StoreLocation;
   readonly secretsDir: string;
-  readonly sandbox: { readonly kind: "agent-sandbox"; readonly namespace: string } | { readonly kind: "local" };
+  /**
+   * 重い sandbox の取り方。local は harness の process の中で daemon を動かし、隔離しないので、明示したときだけ使う。
+   * 何も書かなければ none で、重い sandbox を取ろうとすると拒む。設定を書き忘れた役割が、harness の Pod の中でモデルの
+   * コマンドを動かさないようにする。
+   */
+  readonly sandbox: { readonly kind: "agent-sandbox"; readonly namespace: string } | { readonly kind: "local" } | { readonly kind: "none" };
   readonly github?: { readonly apiUrl: string; readonly gitUrl: string };
   readonly slackUrl?: string;
   readonly outlookUrl?: string;
@@ -80,6 +85,14 @@ const secretOrFile = (env: Env, name: string): string => {
  * process の設定を環境変数から読む。待ち受けの既定は loopback で、Pod の中では FORMICA_BIND_HOST で広げる。
  * どの口も ClusterIP の Service の外には出さない。
  */
+function sandboxFrom(env: Readonly<Record<string, string | undefined>>): ProcessConfig["sandbox"] {
+  const kind = env.FORMICA_SANDBOX;
+  if (kind === "agent-sandbox") return { kind: "agent-sandbox", namespace: required(env, "FORMICA_SANDBOX_NAMESPACE") };
+  if (kind === "local") return { kind: "local" };
+  if (kind === undefined || kind === "" || kind === "none") return { kind: "none" };
+  throw new Error(`Unknown FORMICA_SANDBOX ${kind}; use agent-sandbox, local or none`);
+}
+
 export function parseProcessConfig(argv: readonly string[], env: Env): ProcessConfig {
   const command = (argv[0] ?? "worker") as ProcessConfig["command"];
   if (!["worker", "connector", "benchmark", "replay", "score", "watch", "mcp-proxy", "mock"].includes(command)) throw new Error(`Unknown command ${command}`);
@@ -113,7 +126,7 @@ export function parseProcessConfig(argv: readonly string[], env: Env): ProcessCo
     fixed: parseStoreLocation(required(env, "FORMICA_FIXED")),
     ...(env.FORMICA_HOLDOUT === undefined ? {} : { holdout: parseStoreLocation(env.FORMICA_HOLDOUT) }),
     secretsDir: env.FORMICA_SECRETS_DIR ?? "/var/run/formica/secrets",
-    sandbox: env.FORMICA_SANDBOX === "agent-sandbox" ? { kind: "agent-sandbox", namespace: required(env, "FORMICA_SANDBOX_NAMESPACE") } : { kind: "local" },
+    sandbox: sandboxFrom(env),
     ...(env.FORMICA_GITHUB_URL === undefined ? {} : { github: { apiUrl: env.FORMICA_GITHUB_URL, gitUrl: env.FORMICA_GIT_URL ?? env.FORMICA_GITHUB_URL } }),
     ...(env.FORMICA_SLACK_URL === undefined ? {} : { slackUrl: env.FORMICA_SLACK_URL }),
     ...(env.FORMICA_OUTLOOK_URL === undefined ? {} : { outlookUrl: env.FORMICA_OUTLOOK_URL }),

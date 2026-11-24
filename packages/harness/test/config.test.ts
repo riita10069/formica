@@ -14,7 +14,8 @@ describe("process config", () => {
     expect(config.databaseUrl).toBe("postgresql://formica@aurora/formica");
     expect(config.bindHost).toBe("127.0.0.1");
     expect(config.objects).toEqual({ kind: "s3", bucket: "formica-objects", prefix: "prod" });
-    expect(config.sandbox).toEqual({ kind: "local" });
+    // 書かなければ重い sandbox を取らない。harness の process の中で動かす local は明示したときだけ。
+    expect(config.sandbox).toEqual({ kind: "none" });
     expect(config.bus).toEqual({ kind: "none" });
   });
 
@@ -36,6 +37,8 @@ describe("process config", () => {
     expect(() => parseProcessConfig(["worker"], { FORMICA_OBJECTS: "s3://x", FORMICA_FIXED: "s3://y" })).toThrow(/DATABASE_URL/);
     expect(() => parseProcessConfig(["serve-everything"], base)).toThrow(/Unknown command/);
     expect(() => parseStoreLocation("http://bucket")).toThrow(/s3:\/\/ or file:\/\//);
+    expect(parseProcessConfig(["worker"], { ...base, FORMICA_SANDBOX: "local" }).sandbox).toEqual({ kind: "local" });
+    expect(() => parseProcessConfig(["worker"], { ...base, FORMICA_SANDBOX: "agentsandbox" })).toThrow(/Unknown FORMICA_SANDBOX/);
   });
 
   it("starts mocks and the MCP proxy without any database or store settings, on loopback by default", () => {
