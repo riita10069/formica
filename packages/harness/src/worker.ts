@@ -248,7 +248,7 @@ export class Worker {
       });
     };
     const opened = await this.#options.role.open(
-      { sessionId, storage, services, replyTask: createRemoteReplyTask(services), onWake },
+      { sessionId, storage, services, replyTask: createRemoteReplyTask(services, { withholdAnswer: this.#options.role.role === "judge" }), onWake },
       context,
     );
     const now = this.#now();
@@ -284,7 +284,7 @@ export class Worker {
     const result = await deliverMailbox(
       harness,
       { sessionId: entry.sessionId, directory: this.#directory },
-      createRemoteReplyTask({ sessionId: entry.sessionId, directory: this.#directory }),
+      createRemoteReplyTask({ sessionId: entry.sessionId, directory: this.#directory }, { withholdAnswer: this.#options.role.role === "judge" }),
       {
         conversationFor: (ctx) => entry.opened.conversationFor(ctx),
         abort: async (reason, ctx) => {

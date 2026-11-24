@@ -68,7 +68,11 @@ export async function replyToRemote(
   await services.directory.send(`reply:${services.sessionId}:${taskId}`, replyTo.sessionId, message);
 }
 
-export function createRemoteReplyTask(services: SessionServices) {
+/**
+ * 依頼への返事を送る task。withholdAnswer を true にすると、モデルの答えの文章を返さず、結果の document だけを返す。judge は
+ * holdout の scenario を読むので、答えの文章には scrub を通らない scenario の文面が入りうる。
+ */
+export function createRemoteReplyTask(services: SessionServices, options: { readonly withholdAnswer?: boolean } = {}) {
   const reply = (input: RemoteReplyInput, taskId: number, value: RemoteReply) =>
     replyToRemote(services, input.replyTo, taskId, value);
   return withRetries(defineTask<RemoteReplyInput, ReplyState, null>({
@@ -104,7 +108,7 @@ export function createRemoteReplyTask(services: SessionServices) {
         await (await runtime.conversation(conversationId, context))?.waitForIdle(context);
         const result = (await runtime.snapshot(ResultDoc, conversationId, context))?.value ?? {};
         if (settled?.status === "done" && "answer" in settled && settled.answer !== undefined) {
-          const answer = answerText(await runtime.entry(settled.answer, context));
+          const answer = options.withholdAnswer === true ? undefined : answerText(await runtime.entry(settled.answer, context));
           await reply(task.input, task.id, { status: "done", ...(answer === undefined ? {} : { answer }), result });
         } else {
           const reason = settled !== undefined && "reason" in settled ? String(settled.reason) : "no answer";
