@@ -1,7 +1,7 @@
 import type { Context } from "@earendil-works/chord/context";
 import { defineExtension, defineTool, type DocumentReader, type EnvTarget } from "@earendil-works/pi-durable";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
-import { obj, opt, str } from "@earendil-works/pi-schema";
+import { obj } from "@earendil-works/pi-schema";
 import { parseRigManifest, type ObjectStore } from "@formica/core";
 import { restoreWorktree, type SandboxRouter } from "@formica/sandbox";
 import { execFile } from "node:child_process";
@@ -120,12 +120,11 @@ export const ProvisionExtension = defineExtension({
       name: "provision",
       description:
         "Switch this conversation's tools to a heavy sandbox with the product's real toolchain. Use it before building or running tests.",
-      parameters: obj({ pool: opt(str()) }),
-      execute: async (args, api, context) => {
+      // どの pool から取るかは Agent の YAML の sandbox.pool で決まる。モデルには選ばせない。
+      parameters: obj({}),
+      execute: async (_args, api, context) => {
         await api.commit(async (tx) => {
-          const doc = await tx.doc(SandboxDoc, api.conversationId);
-          doc.mode = "heavy";
-          if (args.pool !== undefined) doc.pool = args.pool;
+          (await tx.doc(SandboxDoc, api.conversationId)).mode = "heavy";
         }, context);
         return { output: [{ type: "text", text: "Tools now run in a heavy sandbox from the next call." }] };
       },

@@ -13,13 +13,13 @@ export const MailboxDoc = defineDoc<{ processed: Record<string, number> }>({
 });
 
 /** 会話のツールを軽い sandbox と重い sandbox のどちらで動かすか。provision のツールが heavy に切り替える。 */
-export const SandboxDoc = defineDoc<{ mode: "light" | "heavy"; pool: string }>({
+export const SandboxDoc = defineDoc<{ mode: "light" | "heavy" }>({
   kind: "formica.sandbox",
   version: 1,
   scope: "conversation",
   history: "latest",
   fork: "initial",
-  initial: () => ({ mode: "light", pool: "default" }),
+  initial: () => ({ mode: "light" }),
   checkpointWhen: never,
 });
 
