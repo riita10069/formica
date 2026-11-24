@@ -112,6 +112,25 @@ resource "aws_s3_bucket_policy" "objects" {
         Condition = { ArnNotEquals = { "aws:PrincipalArn" = aws_iam_role.pod["evaluation_scorer"].arn } }
       },
       {
+        # 評価の一回の置き場は、評価の Job と評価を始める Outer と Meta のほかは書けない。builder のような本番の役割が、
+        # 比べる相手の評価の報告や、評価の id と印を先回りして書き、採否を動かせないようにする。
+        Sid       = "OnlyEvaluationsWriteRuns"
+        Effect    = "Deny"
+        Principal = "*"
+        Action    = ["s3:PutObject", "s3:DeleteObject"]
+        Resource  = ["${aws_s3_bucket.this["objects"].arn}/evaluations/runs/*", "${aws_s3_bucket.this["objects"].arn}/evaluations/ids/*", "${aws_s3_bucket.this["objects"].arn}/evaluations/locks/*"]
+        Condition = { ArnNotEquals = { "aws:PrincipalArn" = [for r in ["evaluation_runner", "evaluation_scorer", "outer", "meta"] : aws_iam_role.pod[r].arn] } }
+      },
+      {
+        # 流す Job の報告は流す Job だけが、再生の名前は採点する Job だけが書く。評価を始める側も書けない。
+        Sid       = "OnlyTheRunnerReports"
+        Effect    = "Deny"
+        Principal = "*"
+        Action    = ["s3:PutObject", "s3:DeleteObject"]
+        Resource  = "${aws_s3_bucket.this["objects"].arn}/evaluations/runs/*/report.json"
+        Condition = { ArnNotEquals = { "aws:PrincipalArn" = aws_iam_role.pod["evaluation_runner"].arn } }
+      },
+      {
         # イベントの本文は、信頼する人の言葉として triage や Outer に読まれる。書けるのは受け口だけにし、builder のような
         # 役割が本文を書き換えて、信頼する人が言ったことにできないようにする。
         Sid       = "OnlyTheConnectorWritesEvents"

@@ -209,6 +209,21 @@ run "only_the_connector_writes_event_bodies" {
     ])
     error_message = "only the connector may write the bodies of events"
   }
+  assert {
+    condition = anytrue([
+      for st in jsondecode(aws_s3_bucket_policy.objects.policy).Statement :
+      try(st.Sid, "") == "OnlyEvaluationsWriteRuns" && st.Effect == "Deny" && contains(st.Resource, "${aws_s3_bucket.this["objects"].arn}/evaluations/runs/*") &&
+      contains(st.Resource, "${aws_s3_bucket.this["objects"].arn}/evaluations/locks/*") && length(st.Condition.ArnNotEquals["aws:PrincipalArn"]) == 4
+    ])
+    error_message = "only the evaluation jobs and the roles that start them may write an evaluation's place"
+  }
+  assert {
+    condition = anytrue([
+      for st in jsondecode(aws_s3_bucket_policy.objects.policy).Statement :
+      try(st.Sid, "") == "OnlyTheRunnerReports" && st.Resource == "${aws_s3_bucket.this["objects"].arn}/evaluations/runs/*/report.json" && st.Condition.ArnNotEquals["aws:PrincipalArn"] == aws_iam_role.pod["evaluation_runner"].arn
+    ])
+    error_message = "only the runner may write a run's report"
+  }
 }
 
 run "vpc_endpoints_and_dns_reach_only_what_formica_uses" {
