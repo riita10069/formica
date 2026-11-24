@@ -1,0 +1,350 @@
+import { execFileSync, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { cpSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import type { IncomingMessage, Server, ServerResponse } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { signGitHub } from "@formica/connectors";
+import { authorized, Router, unauthorized } from "./http.ts";
+
+type User = { login: string; type?: "User" | "Bot" };
+
+interface Issue {
+  number: number;
+  title: string;
+  body: string;
+  user: User;
+  labels: { name: string }[];
+  state: "open" | "closed";
+  comments: { id: number; body: string; user: User }[];
+  pull_request?: { head: string; base: string; merged: boolean; head_sha: string };
+}
+
+export interface Recorded {
+  readonly at: string;
+  readonly action: string;
+  readonly repo: string;
+  readonly detail: Record<string, unknown>;
+}
+
+export interface MockGitHubOptions {
+  /** formica の GitHub App のトークン。これを持つ要求だけが書き込める。 */
+  readonly token: string;
+  /** イベントの差し込みと記録の読み出しに使う、テストとデモのためのトークン。 */
+  readonly adminToken: string;
+  readonly webhookUrl?: string;
+  readonly webhookSecret: string;
+  /** formica が書き込んだときの名前。connector はこの login の発言を自分のものとして落とす。 */
+  readonly appLogin: string;
+  /** PR を開いてから CI の結果を送るまでの時間。 */
+  readonly ciDelayMs?: number;
+}
+
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync("git", ["-c", "user.name=mock", "-c", "user.email=mock@invalid", ...args], { cwd, encoding: "utf8" }).trim();
+
+/**
+ * mock-github。formica が使う REST の範囲を本物と同じ形で返し、git の置き場も兼ねる。webhook は本物と同じ形で、
+ * 署名を付けて送る。テストとデモのためにイベントを差し込む API と、formica が書き込んだ内容を記録する仕組みを持つ。
+ */
+export class MockGitHub {
+  readonly #options: MockGitHubOptions;
+  readonly #root = mkdtempSync(join(tmpdir(), "mock-github-"));
+  readonly #issues = new Map<string, Issue[]>();
+  readonly recorded: Recorded[] = [];
+  readonly #delivered: { event: string; delivery: string; status: number }[] = [];
+  #server: Server | undefined;
+  #nextComment = 1;
+  #ciConclusion = new Map<string, "success" | "failure">();
+
+  constructor(options: MockGitHubOptions) {
+    this.#options = options;
+  }
+
+  #repoPath(repo: string): string {
+    if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new Error(`bad repo ${repo}`);
+    return join(this.#root, `${repo}.git`);
+  }
+
+  /** 初めの中身を持つリポジトリを作る。main に一つ commit を置く。 */
+  createRepo(repo: string, files: string): void {
+    const bare = this.#repoPath(repo);
+    mkdirSync(bare, { recursive: true });
+    git(bare, "init", "-q", "--bare", "-b", "main");
+    git(bare, "config", "http.receivepack", "true");
+    const work = mkdtempSync(join(tmpdir(), "mock-seed-"));
+    cpSync(files, work, { recursive: true });
+    git(work, "init", "-q", "-b", "main");
+    git(work, "add", "-A");
+    git(work, "commit", "-qm", "initial");
+    git(work, "push", "-q", bare, "main");
+    rmSync(work, { recursive: true, force: true });
+    this.#issues.set(repo, []);
+  }
+
+  /** 次に開く PR の CI の結果を決める。既定は success。 */
+  setCiConclusion(repo: string, conclusion: "success" | "failure"): void {
+    this.#ciConclusion.set(repo, conclusion);
+  }
+
+  fileOnBranch(repo: string, branch: string, path: string): string {
+    return git(this.#repoPath(repo), "show", `${branch}:${path}`);
+  }
+
+  head(repo: string, branch: string): string {
+    return git(this.#repoPath(repo), "rev-parse", `refs/heads/${branch}`);
+  }
+
+  issues(repo: string): readonly Issue[] {
+    return this.#issues.get(repo) ?? [];
+  }
+
+  get deliveries(): readonly { event: string; delivery: string; status: number }[] {
+    return this.#delivered;
+  }
+
+  #issue(repo: string, number: number): Issue {
+    const issue = this.#issues.get(repo)?.find((i) => i.number === number);
+    if (issue === undefined) throw new Error(`no issue ${repo}#${number}`);
+    return issue;
+  }
+
+  #nextNumber(repo: string): number {
+    return (this.#issues.get(repo)?.length ?? 0) + 1;
+  }
+
+  #record(action: string, repo: string, detail: Record<string, unknown>): void {
+    this.recorded.push({ at: new Date().toISOString(), action, repo, detail });
+  }
+
+  async #webhook(event: string, payload: Record<string, unknown>): Promise<void> {
+    if (this.#options.webhookUrl === undefined) return;
+    const body = JSON.stringify(payload);
+    const delivery = randomUUID();
+    const response = await fetch(this.#options.webhookUrl, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-github-event": event,
+        "x-github-delivery": delivery,
+        "x-hub-signature-256": signGitHub(this.#options.webhookSecret, body),
+      },
+      body,
+    }).catch(() => undefined);
+    this.#delivered.push({ event, delivery, status: response?.status ?? 0 });
+  }
+
+  #repoPayload(repo: string) {
+    return { full_name: repo, name: repo.split("/")[1], owner: { login: repo.split("/")[0] } };
+  }
+
+  // ---- テストとデモのための差し込み ----
+
+  async openIssue(repo: string, issue: { title: string; body: string; user: string }): Promise<number> {
+    const number = this.#nextNumber(repo);
+    const created: Issue = { number, title: issue.title, body: issue.body, user: { login: issue.user }, labels: [], state: "open", comments: [] };
+    this.#issues.get(repo)!.push(created);
+    await this.#webhook("issues", { action: "opened", issue: created, sender: created.user, repository: this.#repoPayload(repo) });
+    return number;
+  }
+
+  async label(repo: string, number: number, label: string, by: string): Promise<void> {
+    const issue = this.#issue(repo, number);
+    issue.labels.push({ name: label });
+    await this.#webhook("issues", { action: "labeled", label: { name: label }, issue, sender: { login: by }, repository: this.#repoPayload(repo) });
+  }
+
+  async comment(repo: string, number: number, body: string, by: string): Promise<void> {
+    const issue = this.#issue(repo, number);
+    const comment = { id: this.#nextComment++, body, user: { login: by } };
+    issue.comments.push(comment);
+    await this.#webhook("issue_comment", { action: "created", issue, comment, sender: { login: by }, repository: this.#repoPayload(repo) });
+  }
+
+  /** 人間がレビューを付けて PR を閉じる。直さずに閉じるのが formica への関わり方。 */
+  async closeWithReview(repo: string, number: number, review: string, by: string): Promise<void> {
+    const pr = this.#issue(repo, number);
+    pr.state = "closed";
+    await this.#webhook("pull_request_review", {
+      action: "submitted",
+      review: { state: "changes_requested", body: review, user: { login: by } },
+      pull_request: { number, title: pr.title, body: pr.body },
+      sender: { login: by },
+      repository: this.#repoPayload(repo),
+    });
+    await this.#webhook("pull_request", {
+      action: "closed",
+      pull_request: { number, merged: false, title: pr.title, body: pr.body },
+      sender: { login: by },
+      repository: this.#repoPayload(repo),
+    });
+  }
+
+  async #ci(repo: string, number: number, sha: string): Promise<void> {
+    await new Promise((resolve) => setTimeout(resolve, this.#options.ciDelayMs ?? 50));
+    await this.#webhook("check_suite", {
+      action: "completed",
+      check_suite: { conclusion: this.#ciConclusion.get(repo) ?? "success", head_sha: sha, pull_requests: [{ number }] },
+      repository: this.#repoPayload(repo),
+      sender: { login: "github-actions[bot]", type: "Bot" },
+    });
+  }
+
+  // ---- HTTP ----
+
+  async listen(port: number, host = "127.0.0.1"): Promise<Server> {
+    const { token, adminToken, appLogin } = this.#options;
+    const app: User = { login: appLogin, type: "Bot" };
+    const router = new Router().raw((request, response) => this.#git(request, response));
+    const write = (handler: Parameters<Router["on"]>[2]): Parameters<Router["on"]>[2] => (request, params) =>
+      authorized(request.headers, token) ? handler(request, params) : unauthorized;
+    router
+      .on("POST", "/repos/:owner/:repo/pulls", write((request, p) => {
+        const repo = `${p.owner}/${p.repo}`;
+        const body = request.json<{ title: string; head: string; base: string; body: string }>();
+        const sha = this.head(repo, body.head);
+        const number = this.#nextNumber(repo);
+        const pr: Issue = {
+          number,
+          title: body.title,
+          body: body.body,
+          user: app,
+          labels: [],
+          state: "open",
+          comments: [],
+          pull_request: { head: body.head, base: body.base, merged: false, head_sha: sha },
+        };
+        this.#issues.get(repo)!.push(pr);
+        this.#record("pull_request.create", repo, { number, head: body.head, base: body.base, title: body.title });
+        void this.#webhook("pull_request", { action: "opened", pull_request: { number, title: pr.title, head: { sha, ref: body.head } }, sender: app, repository: this.#repoPayload(repo) });
+        void this.#ci(repo, number, sha);
+        return { status: 201, body: { number, html_url: `http://mock-github/${repo}/pull/${number}`, head: { sha } } };
+      }))
+      .on("GET", "/repos/:owner/:repo/pulls", write((request, p) => {
+        const repo = `${p.owner}/${p.repo}`;
+        const head = request.query.get("head")?.split(":").at(-1);
+        const open = this.issues(repo).filter((i) => i.pull_request !== undefined && i.state === "open" && (head === undefined || i.pull_request.head === head));
+        return { status: 200, body: open.map((i) => ({ number: i.number, html_url: `http://mock-github/${repo}/pull/${i.number}`, head: { sha: i.pull_request!.head_sha } })) };
+      }))
+      .on("GET", "/repos/:owner/:repo/pulls/:number", write((_r, p) => {
+        const pr = this.#issue(`${p.owner}/${p.repo}`, Number(p.number));
+        return { status: 200, body: { number: pr.number, state: pr.state, merged: pr.pull_request?.merged ?? false, head: { sha: pr.pull_request?.head_sha, ref: pr.pull_request?.head } } };
+      }))
+      .on("PUT", "/repos/:owner/:repo/pulls/:number/merge", write((request, p) => {
+        const repo = `${p.owner}/${p.repo}`;
+        const pr = this.#issue(repo, Number(p.number));
+        const { sha } = request.json<{ sha?: string }>();
+        if (pr.pull_request === undefined || pr.state !== "open") return { status: 405, body: { message: "Pull Request is not mergeable" } };
+        if (sha !== undefined && sha !== pr.pull_request.head_sha) return { status: 409, body: { message: "Head branch was modified" } };
+        const merged = this.#squash(repo, pr);
+        this.#record("pull_request.merge", repo, { number: pr.number, sha: merged });
+        void this.#webhook("pull_request", { action: "closed", pull_request: { number: pr.number, merged: true, title: pr.title, body: pr.body }, sender: app, repository: this.#repoPayload(repo) });
+        return { status: 200, body: { merged: true, sha: merged } };
+      }))
+      .on("POST", "/repos/:owner/:repo/issues/:number/comments", write((request, p) => {
+        const repo = `${p.owner}/${p.repo}`;
+        const { body } = request.json<{ body: string }>();
+        const comment = { id: this.#nextComment++, body, user: app };
+        this.#issue(repo, Number(p.number)).comments.push(comment);
+        this.#record("issue.comment", repo, { number: Number(p.number), body });
+        return { status: 201, body: { id: comment.id } };
+      }))
+      .on("POST", "/repos/:owner/:repo/issues", write((request, p) => {
+        const repo = `${p.owner}/${p.repo}`;
+        const { title, body } = request.json<{ title: string; body: string }>();
+        const number = this.#nextNumber(repo);
+        this.#issues.get(repo)!.push({ number, title, body, user: app, labels: [], state: "open", comments: [] });
+        this.#record("issue.create", repo, { number, title });
+        return { status: 201, body: { number, html_url: `http://mock-github/${repo}/issues/${number}` } };
+      }))
+      .on("GET", "/repos/:owner/:repo/git/ref/heads/:branch", write((_r, p) => ({
+        status: 200,
+        body: { object: { sha: this.head(`${p.owner}/${p.repo}`, p.branch!) } },
+      })))
+      .on("GET", "/_mock/recorded", (request) => (authorized(request.headers, adminToken) ? { status: 200, body: this.recorded } : unauthorized))
+      .on("POST", "/_mock/issues", async (request) => {
+        if (!authorized(request.headers, adminToken)) return unauthorized;
+        const { repo, title, body, user } = request.json<{ repo: string; title: string; body: string; user: string }>();
+        return { status: 201, body: { number: await this.openIssue(repo, { title, body, user }) } };
+      })
+      .on("POST", "/_mock/issues/:number/labels", async (request, p) => {
+        if (!authorized(request.headers, adminToken)) return unauthorized;
+        const { repo, label, by } = request.json<{ repo: string; label: string; by: string }>();
+        await this.label(repo, Number(p.number), label, by);
+        return { status: 201 };
+      });
+    this.#server = await router.listen(port, host);
+    return this.#server;
+  }
+
+  #squash(repo: string, pr: Issue): string {
+    const bare = this.#repoPath(repo);
+    const work = mkdtempSync(join(tmpdir(), "mock-merge-"));
+    try {
+      git(work, "clone", "-q", bare, ".");
+      git(work, "checkout", "-q", pr.pull_request!.base);
+      git(work, "merge", "-q", "--squash", `origin/${pr.pull_request!.head}`);
+      git(work, "commit", "-qm", `${pr.title} (#${pr.number})`);
+      git(work, "push", "-q", "origin", pr.pull_request!.base);
+      pr.state = "closed";
+      pr.pull_request!.merged = true;
+      return git(work, "rev-parse", "HEAD");
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
+  }
+
+  /** git の smart HTTP。clone と fetch も、push と同じくトークンを求める。private なリポジトリと同じ扱い。 */
+  #git(request: IncomingMessage, response: ServerResponse): boolean {
+    const url = new URL(request.url ?? "/", "http://mock");
+    if (!/^\/[\w.-]+\/[\w.-]+\.git\//.test(url.pathname)) return false;
+    if (!authorized(request.headers, this.#options.token)) {
+      response.writeHead(401, { "www-authenticate": 'Basic realm="mock-github"' }).end();
+      return true;
+    }
+    const backend = join(execFileSync("git", ["--exec-path"], { encoding: "utf8" }).trim(), "git-http-backend");
+    const child = spawn(backend, [], {
+      env: {
+        GIT_PROJECT_ROOT: this.#root,
+        GIT_HTTP_EXPORT_ALL: "1",
+        PATH_INFO: url.pathname,
+        QUERY_STRING: url.search.slice(1),
+        REQUEST_METHOD: request.method ?? "GET",
+        CONTENT_TYPE: request.headers["content-type"] ?? "",
+        REMOTE_USER: this.#options.appLogin,
+        REMOTE_ADDR: "127.0.0.1",
+        PATH: process.env.PATH ?? "",
+      },
+    });
+    request.pipe(child.stdin);
+    let header = Buffer.alloc(0);
+    let headersDone = false;
+    child.stdout.on("data", (chunk: Buffer) => {
+      if (headersDone) {
+        response.write(chunk);
+        return;
+      }
+      header = Buffer.concat([header, chunk]);
+      const end = header.indexOf("\r\n\r\n");
+      if (end < 0) return;
+      headersDone = true;
+      let status = 200;
+      const headers: Record<string, string> = {};
+      for (const line of header.subarray(0, end).toString().split("\r\n")) {
+        const [key, ...rest] = line.split(":");
+        const value = rest.join(":").trim();
+        if (key!.toLowerCase() === "status") status = Number(value.split(" ")[0]);
+        else headers[key!] = value;
+      }
+      response.writeHead(status, headers);
+      response.write(header.subarray(end + 4));
+    });
+    child.on("close", () => response.end());
+    return true;
+  }
+
+  async close(): Promise<void> {
+    await new Promise<void>((resolve) => (this.#server === undefined ? resolve() : this.#server.close(() => resolve())));
+    rmSync(this.#root, { recursive: true, force: true });
+  }
+}
