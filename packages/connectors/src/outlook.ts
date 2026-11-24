@@ -28,7 +28,11 @@ export class OutlookDeltaPoller {
     return this.#next;
   }
 
-  async poll(): Promise<{ event: FormicaEvent; body: string | undefined }[]> {
+  /**
+   * 差分を読み、handle が受け取り終えてから deltaLink を進める。handle が失敗したら deltaLink は前のままで、次の poll で同じ
+   * 差分をもう一度読む。先に進めると、取り込めなかったメールを二度と読まない。
+   */
+  async poll(handle: (mail: { event: FormicaEvent; body: string | undefined }[]) => Promise<void> = () => Promise.resolve()): Promise<{ event: FormicaEvent; body: string | undefined }[]> {
     const out: { event: FormicaEvent; body: string | undefined }[] = [];
     let url = this.#next ?? `${this.#baseUrl}/v1.0/me/mailFolders/inbox/messages/delta`;
     while (true) {
@@ -54,6 +58,7 @@ export class OutlookDeltaPoller {
         url = page["@odata.nextLink"];
         continue;
       }
+      await handle(out);
       this.#next = page["@odata.deltaLink"] ?? this.#next;
       return out;
     }

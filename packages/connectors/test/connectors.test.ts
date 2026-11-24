@@ -165,4 +165,18 @@ describe("OutlookDeltaPoller", () => {
     expect(calls.at(-1)).toBe("http://graph/delta?token=1");
     expect(poller.deltaLink).toBe("http://graph/delta?token=2");
   });
+
+  it("keeps the delta link when the mail could not be taken in, and reads the same delta again", async () => {
+    const pages: Record<string, unknown> = {
+      "http://graph/v1.0/me/mailFolders/inbox/messages/delta": { value: [{ id: "m1", subject: "hi" }], "@odata.deltaLink": "http://graph/delta?token=1" },
+    };
+    vi.spyOn(globalThis, "fetch").mockImplementation((input) => Promise.resolve(new Response(JSON.stringify(pages[input instanceof Request ? input.url : String(input)]))));
+    const poller = new OutlookDeltaPoller({ baseUrl: "http://graph", token: () => Promise.resolve("t") });
+    await expect(poller.poll(() => Promise.reject(new Error("the store is down")))).rejects.toThrow(/store is down/);
+    expect(poller.deltaLink).toBeUndefined();
+    const taken: string[] = [];
+    await poller.poll((mail) => (taken.push(...mail.map((m) => m.event.id)), Promise.resolve()));
+    expect(taken).toEqual(["outlook:m1"]);
+    expect(poller.deltaLink).toBe("http://graph/delta?token=1");
+  });
 });

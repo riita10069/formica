@@ -198,14 +198,17 @@ async function main(): Promise<void> {
     }
     if (config.outlookUrl !== undefined) {
       const poller = new OutlookDeltaPoller({ baseUrl: config.outlookUrl, token: () => secrets.get("graph-token") });
-      setInterval(() => {
-        void poller
-          .poll()
-          .then(async (mail) => {
-            for (const { event, body } of mail) await connector.ingest(event, body);
-          })
-          .catch((error: unknown) => log("outlook poll failed", { error: String(error) }));
-      }, 60_000);
+      // 前の poll が終わってから次を始める。重ねると、同じ deltaLink の差分を二つの poll が取り込む。
+      void (async () => {
+        while (!stop.signal.aborted) {
+          await poller
+            .poll(async (mail) => {
+              for (const { event, body } of mail) await connector.ingest(event, body);
+            })
+            .catch((error: unknown) => log("outlook poll failed", { error: String(error) }));
+          await new Promise((resolve) => setTimeout(resolve, 60_000));
+        }
+      })();
     }
     stop.signal.addEventListener("abort", () => server.close());
     return;
