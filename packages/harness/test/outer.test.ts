@@ -185,4 +185,88 @@ describe("Outer Loop", () => {
       await router.close(context);
     }
   });
+
+  it("stops before asking QA, benchmarking or activating anything once the stop switch is on", async () => {
+    const files = await loadPolicyFiles();
+    const policy = TrustPolicy.load({ policies: files.examplePolicies, schema: files.schema, rules: exampleRules, tools: TOOL_CATALOG });
+    const clock = new FakeClock(Date.UTC(2026, 10, 24, 12, 0, 0));
+    const objects = new MemoryObjectStore();
+    const events = {
+      put: () => Promise.resolve(),
+      get: () => Promise.resolve(undefined),
+      record: () => Promise.resolve(),
+      since: () => Promise.resolve([]),
+      expect: () => Promise.resolve(),
+      find: () => Promise.resolve(undefined),
+    };
+    const sent: MailboxMessage[] = [];
+    const directory = { create: () => Promise.resolve(), send: (_id: string, _s: string, m: MailboxMessage) => (sent.push(m), Promise.resolve()) } as unknown as SessionDirectory;
+    const started: string[] = [];
+    const evaluations: Evaluations = {
+      startBenchmark: (id) => (started.push(id), Promise.resolve()),
+      benchmarkResult: () => Promise.resolve(undefined),
+      startReplay: () => Promise.resolve(),
+      replayResult: () => Promise.resolve(undefined),
+      metaDecision: () => Promise.resolve(undefined),
+      outerDecision: () => Promise.resolve({ allow: true, reasons: [], role: "builder", version: 1 }),
+    };
+    const configs = new MemoryConfigs();
+    // 人間が停止スイッチを入れるのは、モデルが版を提案し終えたあと。次の phase からは何も始めない。
+    let rules = exampleRules;
+    const faux = fauxProvider({ provider: "faux-outer-stop" });
+    faux.setResponses([
+      fauxAssistantMessage(fauxToolCall("propose_config", { role: "builder", instructions: "Always run the rig checks.", reason: "tests were skipped" }), { stopReason: "toolUse" }),
+      () => {
+        rules = { ...exampleRules, stop: { ...exampleRules.stop, outer: true } };
+        return fauxAssistantMessage("Proposed.");
+      },
+    ]);
+    const models = createModels();
+    models.setProvider(faux.provider);
+    const services = { sessionId: "outer", directory };
+    const router = new SandboxRouter({ provider: new LocalDaemonProvider(), pool: "x", idleMs: 1000 });
+    const role = outerRole({
+      models,
+      model: { provider: "faux-outer-stop", modelId: faux.getModel().id },
+      rules: () => rules,
+      policy: () => policy,
+      objects,
+      router,
+      configs,
+      events,
+      sessions: { pm: "pm", triage: "triage", publisher: "publisher" },
+      evaluations,
+      innerResults: () => Promise.resolve([]),
+      now: clock.now,
+      setTimer: clock.setTimer,
+    });
+    const opened = await role.open({ sessionId: "outer", storage: new MemoryStorage() as never, services, replyTask: createRemoteReplyTask(services), onWake: () => undefined }, context);
+    opened.harness.resume();
+    try {
+      const settle = async () => {
+        for (let i = 0; i < 50; i++) {
+          const wake = opened.harness.wake();
+          if (wake.active || (wake.at !== undefined && wake.at <= clock.now())) opened.harness.resume();
+          await new Promise((r) => setTimeout(r, 10));
+        }
+      };
+      await settle();
+      clock.advance(6 * 60 * 60 * 1000);
+      await settle();
+      for (let i = 0; i < 5; i++) {
+        clock.advance(60_000);
+        await settle();
+      }
+      expect(configs.versions.map((v) => [v.role, v.version, v.active])).toEqual([["builder", 1, false]]);
+      expect(sent).toEqual([]);
+      expect(started).toEqual([]);
+      // 次の日も、停止スイッチが入っている間はモデルに頼まない。
+      clock.advance(24 * 60 * 60 * 1000);
+      await settle();
+      expect(faux.state.callCount).toBe(2);
+    } finally {
+      await opened.harness.close(context);
+      await router.close(context);
+    }
+  });
 });
