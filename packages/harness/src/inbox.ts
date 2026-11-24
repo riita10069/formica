@@ -91,7 +91,14 @@ export class Inbox {
     }
     await this.#options.events.put(event);
     if (isReaction(event)) await this.#options.reactions.record(event);
-    if ((event.type === "github.pull_request.closed" || event.type === "github.pull_request.reverted") && repo !== undefined && pullRequest !== undefined) {
+    // PR を閉じたことを改善の入力にするのは、信頼する人が閉じたときだけ。書き込めるだけの協力者や stale bot が閉じても、走って
+    // いる task を戻して実装をやり直させない。
+    if (
+      (event.type === "github.pull_request.closed" || event.type === "github.pull_request.reverted") &&
+      repo !== undefined &&
+      pullRequest !== undefined &&
+      this.#options.policy().isTrusted(event.actor)
+    ) {
       const owner = await correlations.find(prKey(repo, pullRequest));
       if (owner !== undefined) {
         // 人間は失敗した PR を直さずに閉じる。PM はその Issue を、改善された harness でもう一度実装する。

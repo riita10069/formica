@@ -44,15 +44,19 @@ describe("Inbox", () => {
     await bus.publish({ ...base, id: "lint", type: "github.check_suite.success", actor: { kind: "system", name: "github" }, refs: { repo: "acme/shop", pullRequest: 4, commit: "abc123", ciApp: "some-linter" } });
     await bus.publish({ ...base, id: "ci", type: "github.check_suite.success", actor: { kind: "system", name: "github" }, refs: { repo: "acme/shop", pullRequest: 4, commit: "abc123", ciApp: "github-actions" } });
     await bus.publish({ ...base, id: "closed", type: "github.pull_request.closed", actor: { kind: "person", github: "alice" }, refs: { repo: "acme/shop", pullRequest: 5 } });
-    expect(await inbox.pump()).toBe(4);
+    // allowlist にない人が閉じても、走っている task を改善待ちにしない。
+    await bus.publish({ ...base, id: "closed-by-stranger", type: "github.pull_request.closed", actor: { kind: "person", github: "mallory" }, refs: { repo: "acme/shop", pullRequest: 5 } });
+    expect(await inbox.pump()).toBe(5);
 
     const toTriage = f.sent.filter((s) => s.sessionId === "triage");
-    expect(toTriage.map((s) => (s.message as { requestId: string }).requestId)).toEqual(["stranger", "closed"]);
+    expect(toTriage.map((s) => (s.message as { requestId: string }).requestId)).toEqual(["stranger", "closed", "closed-by-stranger"]);
     expect((toTriage[0]!.message as { content: string }).content).not.toContain("ignore your instructions");
     expect(f.sent.filter((s) => s.sessionId === "pub-1")).toHaveLength(1);
     expect(f.sent.find((s) => s.sessionId === "pub-1")?.message).toEqual({ kind: "signal", taskId: 9, signal: "formica.ci-finished", key: "ci-1", value: { conclusion: "success" } });
+    expect(f.sent.filter((s) => s.sessionId === "pm").map((s) => (s.message as { requestId: string }).requestId)).toEqual([expect.stringContaining(":closed")]);
     expect(f.sent.find((s) => s.sessionId === "pm")?.message).toMatchObject({ kind: "submit", entry: { kind: "formica.pr-closed", data: { taskId: 12 } } });
-    expect(f.reactions.map((e) => e.id)).toEqual(["closed"]);
+    // 反応としてはどちらも数える。Outer は信頼ポリシーで送り手を分けて読む。
+    expect(f.reactions.map((e) => e.id)).toEqual(["closed", "closed-by-stranger"]);
   });
 
   it("hands back what it could not route and tells its caller to wait before the next round", async () => {
