@@ -27,7 +27,7 @@ const policies = async () => {
   return out;
 };
 
-async function runWeek(path: string, sneak?: string, move?: string, stopOnPublish = false, oldFails = false) {
+async function runWeek(path: string, sneak?: string, move?: string, stopOnPublish = false, oldFails = false, ci = "success") {
   let stopped = false;
   const files = await loadPolicyFiles();
   const policy = TrustPolicy.load({ policies: files.examplePolicies, schema: files.schema, rules: exampleRules, tools: TOOL_CATALOG });
@@ -50,7 +50,7 @@ async function runWeek(path: string, sneak?: string, move?: string, stopOnPublis
         publisherRequests.push(data);
         // 人間が PR を作られたあとで停止スイッチを入れたことにする。
         if (stopOnPublish && data.op === "publish") stopped = true;
-        const result: Record<string, string | number | boolean> = data.op === "base" ? { sha: base.sha, bundleKey: base.bundleKey } : data.op === "publish" ? { pr: 7, ci: "success", merged: false } : { merged: true };
+        const result: Record<string, string | number | boolean> = data.op === "base" ? { sha: base.sha, bundleKey: base.bundleKey } : data.op === "publish" ? { pr: 7, ci, merged: false } : { merged: true };
         const replyTo = message.replyTo;
         setTimeout(() => void relay.deliver?.({ kind: "signal", taskId: replyTo.taskId, signal: RemoteSettled.name, key: replyTo.key, value: { status: "done", result } }), 5);
       }
@@ -162,6 +162,13 @@ describe("Harness Improvement Loop", () => {
     const { publisherRequests, order } = await runWeek("packages/a.ts", undefined, undefined, true);
     expect(publisherRequests.map((r) => r.op)).toEqual(["base", "publish"]);
     expect(order).toEqual([]);
+  });
+
+  it("replays nothing when the pull request's CI failed, and says why on the pull request", async () => {
+    const { publisherRequests, order, doc } = await runWeek("packages/a.ts", undefined, undefined, false, false, "failure");
+    expect(order.filter((o) => o.startsWith("start"))).toEqual([]);
+    expect(publisherRequests.map((r) => r.op)).toEqual(["base", "publish", "comment"]);
+    expect(doc?.decisions[0]).toMatchObject({ allow: false, reasons: [expect.stringContaining("CI did not pass")] });
   });
 
   it("does not replay the candidate when the replay of the current formica failed", async () => {

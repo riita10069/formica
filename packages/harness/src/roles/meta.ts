@@ -190,6 +190,31 @@ export function metaRole(deps: MetaDeps): RoleRuntime {
             // 停止スイッチが入ったら、PR、評価、merge のどれも始めず、次の週を待つ。
             if (isStopped(deps.rules(), "meta")) return void (await runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), ctx));
             const at = task.state.checkpoint.at;
+            // CI が通らなかった候補は、採点する Job が採ると決めても publisher が merge しない。一週間分の再生を二回払う前に
+            // 止め、理由を残して次の週を待つ。CI の結果が来なかったときも同じにする。
+            const published = await readRemote(runtime, `publish-${at}`, ctx);
+            if (published?.status !== "done" || published.result?.ci !== "success") {
+              const proposed = ((await runtime.snapshot(MetaDoc, ctx))?.changes ?? []).filter((c) => c.at >= at).at(-1);
+              const reason =
+                published?.status === "done"
+                  ? `CI did not pass (${JSON.stringify(published.result?.ci ?? "unknown")}), so the change was not replayed`
+                  : `the pull request did not get a CI result (${published?.reason ?? "no reply"}), so the change was not replayed`;
+              const pr = published?.result?.pr;
+              if (typeof pr === "number") {
+                await sendRemote(session.services, task.id, {
+                  role: "publisher",
+                  sessionId: `publisher-${session.sessionId}-${at}`,
+                  requestId: `meta-comment:${at}`,
+                  key: `comment-${at}`,
+                  content: "Comment the decision",
+                  data: { op: "comment", repo: deps.formicaRepo, issue: pr, body: `Not merged automatically:\n- ${reason}` },
+                });
+              }
+              return void (await runtime.commit(async (tx) => {
+                (await tx.doc(MetaDoc)).decisions.push({ at, sha: proposed?.sha ?? "", allow: false, reasons: [reason] });
+                return { status: "running", checkpoint: { phase: "wait" } };
+              }, ctx));
+            }
             const budget = deps.rules().budgets.benchmark.maxCostUsd;
             const range = { from: new Date(at - 7 * DAY).toISOString(), to: new Date(at).toISOString() };
             // 同じ一週間のイベントを、同じ予算で新旧の formica に流し直す。今の版を先に流し終えてから候補を流すので、
