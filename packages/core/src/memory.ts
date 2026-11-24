@@ -24,6 +24,11 @@ export class MemoryObjectStore implements ObjectStore {
   list(prefix: string): Promise<readonly string[]> {
     return Promise.resolve([...this.#objects.keys()].filter((key) => key.startsWith(prefix)).sort());
   }
+
+  remove(key: string): Promise<void> {
+    this.#objects.delete(key);
+    return Promise.resolve();
+  }
 }
 
 /** テストのための bus。ack されなかったものは retry で列に戻り、archive にはすべてが残る。 */

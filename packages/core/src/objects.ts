@@ -11,6 +11,8 @@ export interface ObjectStore {
    */
   putIfAbsent(key: string, body: Uint8Array | string): Promise<boolean>;
   list(prefix: string): Promise<readonly string[]>;
+  /** キーを消す。消すのは評価の一回が終わったあとの後片付けだけで、holdout の置き場はこれを持たない。 */
+  remove?(key: string): Promise<void>;
 }
 
 export const textOf = (body: Uint8Array | undefined): string | undefined =>
@@ -45,6 +47,11 @@ export class PrefixedObjectStore implements ObjectStore {
 
   putIfAbsent(key: string, body: Uint8Array | string): Promise<boolean> {
     return this.#inner.putIfAbsent(this.#key(key), body);
+  }
+
+  async remove(key: string): Promise<void> {
+    if (this.#inner.remove === undefined) throw new Error("The store cannot remove keys");
+    await this.#inner.remove(this.#key(key));
   }
 
   async list(prefix: string): Promise<readonly string[]> {
