@@ -1,0 +1,167 @@
+import type { Context } from "@earendil-works/chord/context";
+import {
+  defineDoc,
+  defineExtension,
+  defineTask,
+  GenerationTask,
+  hook,
+  hookTask,
+  ToolResultEntry,
+  type TaskRuntime,
+  type YieldDecision,
+} from "@earendil-works/pi-durable";
+import { parseRigManifest, type ObjectStore } from "@formica/core";
+import { snapshotWorktree } from "@formica/sandbox";
+import { runChecks, sh, tail } from "../checks.ts";
+import { RequestDoc, ResultDoc, WorktreeDoc } from "../docs.ts";
+import { conversationCost } from "../usage.ts";
+
+/** Ralph の数え。continues は今の run で onYield が戻した回数、tags はこれまでに打った tag の数。 */
+export const RalphDoc = defineDoc<{ continues: number; tags: number }>({
+  kind: "formica.ralph",
+  version: 1,
+  scope: "conversation",
+  history: "latest",
+  fork: "initial",
+  initial: () => ({ continues: 0, tags: 0 }),
+  checkpointWhen: () => false,
+});
+
+export interface RalphOptions {
+  readonly objects: ObjectStore;
+  readonly sessionId: string;
+  /** 一つの run で onYield が戻す上限。止める条件をモデルに決めさせないが、無限にも回さない。 */
+  readonly maxContinues: number;
+}
+
+const GIT = ["git", "-c", "user.name=formica", "-c", "user.email=formica@users.noreply.invalid"].join(" ");
+
+type AnyRuntime = TaskRuntime<unknown, unknown, unknown, object>;
+
+async function rigOf(runtime: AnyRuntime, context: Context) {
+  const data = (await runtime.snapshot(RequestDoc, runtime.conversationId, context))?.data ?? {};
+  return data.rig === undefined ? undefined : parseRigManifest(data.rig);
+}
+
+/** 今の context の中で、最後の review より後に edit か write があったか。 */
+async function editedSinceReview(runtime: AnyRuntime, context: Context): Promise<boolean> {
+  const { items } = await runtime.entries({ order: "descending" }, 500, undefined, context);
+  for (const entry of items) {
+    if (entry.kind === "pi.reset") return false;
+    if (!ToolResultEntry.is(entry)) continue;
+    const name = (entry.model?.[0] as { toolName?: string } | undefined)?.toolName;
+    if (name === "review") return false;
+    if (name === "edit" || name === "write") return true;
+  }
+  return false;
+}
+
+/**
+ * ralph の extension。止めるかどうかをモデルに決めさせない。builder が終わったと答えても、onYield の task が rig の
+ * 確かめと review を見て、残っていれば continue で run に戻す。afterRun の task は確かめが通れば commit して tag を打ち、
+ * 作業ツリーを git bundle にして残す。通らなければ最後に通った tag に戻し、次の run を壊れたビルドから始めさせない。
+ * Geoffrey Huntley の Ralph の考え方を、Pi Durable の hook と task で作った。
+ */
+export function createRalphExtension(options: RalphOptions) {
+  const Check = defineTask<null, { phase: "check" }, YieldDecision>({
+    name: "formica.ralph-check",
+    version: 1,
+    initial: () => ({ phase: "check" }),
+    phases: {
+      check: async (_task, runtime, context) => {
+        const counts = (await runtime.snapshot(RalphDoc, runtime.conversationId, context)) ?? { continues: 0, tags: 0 };
+        const reasons: string[] = [];
+        if (counts.continues < options.maxContinues) {
+          const env = await runtime.env(context);
+          const rig = await rigOf(runtime, context);
+          if (env !== undefined && rig !== undefined) {
+            for (const failure of await runChecks(env, rig.checks, context)) {
+              reasons.push(`The ${failure.name} check failed (${failure.result.command}):\n${tail(failure.result.output, 3000)}`);
+            }
+          }
+          if (await editedSinceReview(runtime, context)) {
+            reasons.push("You changed files after the last review. Call review and fix every blocking finding.");
+          }
+        }
+        await runtime.commit(async (tx) => {
+          const doc = await tx.doc(RalphDoc, runtime.conversationId);
+          if (reasons.length > 0) doc.continues++;
+          const decision: YieldDecision =
+            reasons.length > 0 ? { continue: `You are not done yet.\n\n${reasons.join("\n\n")}\n\nFix these, then finish.` } : {};
+          return { status: "terminal", outcome: { status: "completed", result: decision } };
+        }, context);
+      },
+    },
+    abort: (_task, runtime, context) => runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), context),
+  });
+
+  const Commit = defineTask<null, { phase: "commit" }, null>({
+    name: "formica.ralph-commit",
+    version: 1,
+    initial: () => ({ phase: "commit" }),
+    phases: {
+      commit: async (_task, runtime, context) => {
+        const env = await runtime.env(context);
+        const rig = await rigOf(runtime, context);
+        const request = (await runtime.snapshot(RequestDoc, runtime.conversationId, context))?.data ?? {};
+        const worktree = await runtime.snapshot(WorktreeDoc, runtime.conversationId, context);
+        const counts = (await runtime.snapshot(RalphDoc, runtime.conversationId, context)) ?? { continues: 0, tags: 0 };
+        const cost = await conversationCost(runtime, runtime.conversationId, context);
+        if (env === undefined || rig === undefined) {
+          await runtime.commit(async (tx) => {
+            (await tx.doc(ResultDoc, runtime.conversationId)).value = { status: "failed", reason: "no sandbox or rig", cost };
+            return { status: "terminal", outcome: { status: "completed", result: null } };
+          }, context);
+          return;
+        }
+        const failures = await runChecks(env, rig.checks, context);
+        if (failures.length > 0) {
+          // 最後に通った tag か、土台の commit に戻す。次の run は通るビルドから始まる。
+          const base = (request.base as { sha?: string } | undefined)?.sha;
+          const target = worktree?.tag !== undefined && worktree.tag !== "" ? worktree.tag : base;
+          if (target !== undefined) await sh(env, `git reset -q --hard ${target} && git clean -qfd`, context);
+          await runtime.commit(async (tx) => {
+            (await tx.doc(ResultDoc, runtime.conversationId)).value = {
+              status: "failed",
+              reason: failures.map((f) => `${f.name}: ${tail(f.result.output, 1500)}`).join("\n"),
+              resetTo: target ?? "",
+              cost,
+            };
+            (await tx.doc(RalphDoc, runtime.conversationId)).continues = 0;
+            return { status: "terminal", outcome: { status: "completed", result: null } };
+          }, context);
+          return;
+        }
+        const title = String((request.item as { title?: string } | undefined)?.title ?? "work item").replace(/'/g, "");
+        await sh(env, `git add -A && (git diff --cached --quiet || ${GIT} commit -qm 'ralph: ${title}')`, context);
+        const tag = `ralph-${counts.tags + 1}`;
+        await sh(env, `git tag -f ${tag}`, context);
+        const snapshot = await snapshotWorktree(env, options.objects, { workdir: env.cwd, prefix: `bundles/${options.sessionId}`, tag }, context);
+        await runtime.commit(async (tx) => {
+          const doc = await tx.doc(WorktreeDoc, runtime.conversationId);
+          doc.sha = snapshot.sha;
+          doc.bundleKey = snapshot.bundleKey;
+          doc.tag = tag;
+          doc.workdir = env.cwd;
+          (await tx.doc(ResultDoc, runtime.conversationId)).value = { status: "done", sha: snapshot.sha, tag, bundleKey: snapshot.bundleKey, cost };
+          const ralph = await tx.doc(RalphDoc, runtime.conversationId);
+          ralph.tags = counts.tags + 1;
+          ralph.continues = 0;
+          return { status: "terminal", outcome: { status: "completed", result: null } };
+        }, context);
+      },
+    },
+    abort: (_task, runtime, context) => runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), context),
+  });
+
+  return defineExtension({
+    name: "formica.ralph",
+    tasks: [Check, Commit],
+    hooks: [
+      hook(GenerationTask, {
+        onYield: () => ({ tasks: [hookTask(Check, null)] }),
+        afterRun: () => ({ tasks: [hookTask(Commit, null)] }),
+      }),
+    ],
+  });
+}
