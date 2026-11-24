@@ -1,0 +1,129 @@
+package v1alpha1
+
+import (
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+)
+
+// ModelRef は pi-ai の provider とモデルの ID。
+type ModelRef struct {
+	// +kubebuilder:validation:MinLength=1
+	Provider string `json:"provider"`
+	// +kubebuilder:validation:MinLength=1
+	ModelID string `json:"modelId"`
+}
+
+// LSPServer は sandbox の中で動かす LSP サーバー。
+type LSPServer struct {
+	// +kubebuilder:validation:MinLength=1
+	Language string `json:"language"`
+	// +kubebuilder:validation:MinItems=1
+	Command []string `json:"command"`
+	// +kubebuilder:validation:MinItems=1
+	FileExtensions []string `json:"fileExtensions"`
+}
+
+// MCPServer は MCP サーバー。認証情報が要らないものは sandbox の中で、要るものは harness 側の proxy の後ろで動かす。
+// +kubebuilder:validation:XValidation:rule="self.location == 'sandbox' ? has(self.command) && !has(self.url) : has(self.url) && !has(self.command)",message="sandbox servers need command, harness servers need url"
+type MCPServer struct {
+	// +kubebuilder:validation:Pattern=`^[a-z][a-z0-9-]*$`
+	Name string `json:"name"`
+	// +kubebuilder:validation:Enum=sandbox;harness
+	Location string `json:"location"`
+	// +optional
+	Command []string `json:"command,omitempty"`
+	// proxy の URL。proxy はクラスタの中の ClusterIP の Service で、harness はトークンを持たずにつなぐ。
+	// +optional
+	// +kubebuilder:validation:Pattern=`^http://[a-z0-9.-]+(:[0-9]+)?/`
+	URL string `json:"url,omitempty"`
+	// Cedar のポリシーでこのサーバーの道具を許す束の名前。
+	// +kubebuilder:validation:MinLength=1
+	Group string `json:"group"`
+}
+
+// SandboxSpec は重い sandbox の取り方。
+type SandboxSpec struct {
+	// SandboxWarmPool の名前。
+	// +kubebuilder:validation:Pattern=`^[a-z0-9-]+$`
+	Pool string `json:"pool"`
+	// これより長く使われていない重い sandbox は pause する。
+	// +optional
+	// +kubebuilder:validation:Minimum=60
+	IdleSeconds *int32 `json:"idleSeconds,omitempty"`
+}
+
+// ReplicaSpec は harness の Pod の数。仕事が無ければ min まで縮める。
+// +kubebuilder:validation:XValidation:rule="self.min <= self.max",message="min must not exceed max"
+type ReplicaSpec struct {
+	// +kubebuilder:validation:Minimum=0
+	Min int32 `json:"min"`
+	// +kubebuilder:validation:Minimum=1
+	Max int32 `json:"max"`
+}
+
+// AgentSpec は一つの役割のエージェント。operator はこれを読んで、Pi Durable の harness の Deployment を作る。
+type AgentSpec struct {
+	// +kubebuilder:validation:Enum=triage;pm;qa;planner;builder;judge;publisher;outer;meta
+	Role  string   `json:"role"`
+	Model ModelRef `json:"model"`
+	// +optional
+	SmallModel *ModelRef `json:"smallModel,omitempty"`
+	// +kubebuilder:validation:MinLength=1
+	Image string `json:"image"`
+	// harness.md の表の extension のうち、この役割で使うもの。guard は選ばなくても必ず入る。
+	// +optional
+	// +kubebuilder:validation:items:Enum=coding;lsp;mcp;subagent;memory;context;review;ralph;provision
+	Extensions []string `json:"extensions,omitempty"`
+	// +optional
+	LSP []LSPServer `json:"lsp,omitempty"`
+	// +optional
+	MCP []MCPServer `json:"mcp,omitempty"`
+	// +optional
+	Sandbox *SandboxSpec `json:"sandbox,omitempty"`
+	// +optional
+	// +kubebuilder:validation:Minimum=8192
+	ContextWindow *int32      `json:"contextWindow,omitempty"`
+	Replicas      ReplicaSpec `json:"replicas"`
+	// +optional
+	Resources corev1.ResourceRequirements `json:"resources,omitempty"`
+	// 秘密ではない設定。場所や URL を渡す。
+	// +optional
+	Env []corev1.EnvVar `json:"env,omitempty"`
+	// /var/run/formica/secrets に読み取り専用でつなぐ Secret の名前。External Secrets Operator が Secrets Manager から作る。
+	// +optional
+	SecretNames []string `json:"secretNames,omitempty"`
+}
+
+// AgentStatus は Agent の今の状態。
+type AgentStatus struct {
+	// +optional
+	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
+	// +optional
+	ReadyReplicas int32 `json:"readyReplicas,omitempty"`
+	// +optional
+	// +listType=map
+	// +listMapKey=type
+	Conditions []metav1.Condition `json:"conditions,omitempty"`
+}
+
+// Agent は formica の一つの役割のエージェント。エージェントの定義はすべて Kubernetes の YAML で表す。
+// +kubebuilder:object:root=true
+// +kubebuilder:subresource:status
+// +kubebuilder:printcolumn:name="Role",type=string,JSONPath=`.spec.role`
+// +kubebuilder:printcolumn:name="Ready",type=integer,JSONPath=`.status.readyReplicas`
+// +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
+type Agent struct {
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
+
+	Spec   AgentSpec   `json:"spec,omitempty"`
+	Status AgentStatus `json:"status,omitempty"`
+}
+
+// AgentList は Agent の一覧。
+// +kubebuilder:object:root=true
+type AgentList struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitempty"`
+	Items           []Agent `json:"items"`
+}
