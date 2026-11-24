@@ -1,0 +1,30 @@
+# ベンチマークと再生の Job の ServiceAccount と、Job を作れる役割。Job の Pod は Pod Identity で Bedrock を呼ぶ。
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: formica-evaluation
+  namespace: formica
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: formica-evaluation-launcher
+  namespace: formica
+rules:
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [get, create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: formica-evaluation-launcher
+  namespace: formica
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: formica-evaluation-launcher
+subjects:
+  - { kind: ServiceAccount, name: formica-outer, namespace: formica }
+  - { kind: ServiceAccount, name: formica-meta, namespace: formica }

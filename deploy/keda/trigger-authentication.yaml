@@ -1,0 +1,11 @@
+# KEDA が開くべき session の数を数えるための接続。operator が役割ごとの ScaledObject からこれを指す。
+apiVersion: keda.sh/v1alpha1
+kind: TriggerAuthentication
+metadata:
+  name: formica-database
+  namespace: formica
+spec:
+  secretTargetRef:
+    - parameter: connection
+      name: formica-database
+      key: database-url
