@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { exampleRules } from "../../core/test/rules.ts";
 import { applyBacklogEntry, slackPostFacts, statusChangeRefusal, type BacklogItem } from "../src/roles/backlog.ts";
 import { HARNESS_SETTINGS } from "../src/roles/common.ts";
-import { afterBuild, MAX_CONSECUTIVE_FAILURES, overBudget } from "../src/roles/inner-loop.ts";
+import { afterBuild, MAX_CONSECUTIVE_FAILURES, overBudget, statusAfterTask } from "../src/roles/inner-loop.ts";
 import { tail } from "../src/checks.ts";
 import { critiqueReason, judgePrefix, loadScenarios, rigOf, scrub, stepValues, verdictRefusal } from "../src/roles/judge.ts";
 import { reserveScenarioNames } from "../src/roles/qa.ts";
@@ -23,6 +23,13 @@ describe("the Inner Loop's limits", () => {
     expect(overBudget(exampleRules, { ...fine, cost: budget.maxCostUsd + 0.01 })).toContain("USD");
     expect(overBudget(exampleRules, { ...fine, builds: budget.maxBuilderRuns })).toContain("builder ran");
     expect(overBudget(exampleRules, { ...fine, rounds: budget.maxJudgeRounds + 1 })).toContain("judge was asked");
+  });
+
+  it("puts a task the stop switch returned back where it can run again, instead of failing it", () => {
+    expect(statusAfterTask({ specKey: "specs/1.md" }, "returned", true)).toBe("spec");
+    expect(statusAfterTask({}, "returned", true)).toBe("new");
+    expect(statusAfterTask({ specKey: "specs/1.md" }, "returned", false)).toBe("failed");
+    expect(statusAfterTask({}, "merged", false)).toBe("done");
   });
 
   it("stops when the fixed layer flips the Inner Loop's switch", () => {

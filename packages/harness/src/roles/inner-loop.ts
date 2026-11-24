@@ -45,6 +45,8 @@ type Progress = {
   report?: string;
   outcome?: "merged" | "reported" | "returned";
   reason?: string;
+  /** 固定層の停止スイッチで戻した。失敗ではないので、backlog の項目を流し直せる形に戻す。 */
+  stopped?: boolean;
 };
 
 type State =
@@ -83,6 +85,15 @@ export function overBudget(rules: FixedLayerRules, progress: { readonly cost: nu
   return undefined;
 }
 
+/**
+ * task が終わったあとの backlog の項目の状態。停止スイッチで戻した項目は失敗ではないので、spec があれば spec から、無ければ
+ * 初めから、外したあとで流し直せるようにする。失敗にすると流し直しを拒まれ、分け直すと元の Issue とスレッドを失う。
+ */
+export function statusAfterTask(item: { readonly specKey?: string }, outcome: "merged" | "reported" | "returned", stopped: boolean): "spec" | "new" | "failed" | "done" {
+  if (stopped) return item.specKey !== undefined ? "spec" : "new";
+  return outcome === "returned" ? "failed" : "done";
+}
+
 /** 連続してこれだけ build が通らなければ、plan が古くなったとみなして PM に戻す。 */
 export const MAX_CONSECUTIVE_FAILURES = 3;
 
@@ -119,8 +130,12 @@ export function createInnerLoopTask(deps: RoleDeps, owner: SessionServices) {
     await runtime.commit(() => ({ status: "sleeping", signals: [RemoteSettled.key(request.key)], checkpoint: next }), context);
   };
   const go = (runtime: Runtime, next: State, context: Context) => runtime.commit(() => ({ status: "running", checkpoint: next }), context);
+  // 停止スイッチが入っている間に戻した task は、QA が guard に拒まれて何も書けなかったときのように、理由が停止に見えなくても
+  // 停止で戻したものとして扱う。失敗にすると、外したあとで元の Issue に戻れない。
   const giveBack = (runtime: Runtime, progress: Progress, reason: string, context: Context) =>
-    go(runtime, { ...progress, phase: "report", outcome: "returned", reason }, context);
+    go(runtime, { ...progress, phase: "report", outcome: "returned", reason, ...(isStopped(deps.rules(), "inner") ? { stopped: true } : {}) }, context);
+  // モデルを呼ぶ段の初めに停止を確かめ、止まっていれば何も頼まずに戻す。
+  const stoppedNow = () => (isStopped(deps.rules(), "inner") ? "the Inner Loop was stopped by the fixed layer" : undefined);
 
   const withinBudget = (progress: Progress): string | undefined => overBudget(deps.rules(), progress);
   const taskCost = (taskId: number) => ownedCost(owner, taskId);
@@ -134,6 +149,8 @@ export function createInnerLoopTask(deps: RoleDeps, owner: SessionServices) {
     phases: {
       base: async (task, runtime, context) => {
         const { phase: _phase, ...progress } = task.state.checkpoint;
+        const stop = stoppedNow();
+        if (stop !== undefined) return giveBack(runtime, progress, stop, context);
         await ask(
           runtime,
           task.id,
@@ -151,6 +168,8 @@ export function createInnerLoopTask(deps: RoleDeps, owner: SessionServices) {
       },
       qa: async (task, runtime, context) => {
         const { phase: _phase, ...progress } = task.state.checkpoint;
+        const stop = stoppedNow();
+        if (stop !== undefined) return giveBack(runtime, progress, stop, context);
         const base = (await readRemote(runtime, "base", context))?.result as Snapshot | undefined;
         if (base?.sha === undefined) return giveBack(runtime, progress, "the base of the repository could not be fetched", context);
         const prefix = taskPrefix(task.input.repo, task.input.key);
@@ -173,6 +192,8 @@ export function createInnerLoopTask(deps: RoleDeps, owner: SessionServices) {
       },
       plan: async (task, runtime, context) => {
         const { phase: _phase, ...progress } = task.state.checkpoint;
+        const stop = stoppedNow();
+        if (stop !== undefined) return giveBack(runtime, progress, stop, context);
         const qa = await readRemote(runtime, "qa", context);
         if (Number(qa?.result?.scenarios ?? 0) === 0) return giveBack(runtime, progress, "QA wrote no scenarios", context);
         const constitution = textOf(await deps.fixed?.get("constitution.md")) ?? "";
@@ -239,6 +260,8 @@ export function createInnerLoopTask(deps: RoleDeps, owner: SessionServices) {
       },
       judge: async (task, runtime, context) => {
         const { phase: _phase, ...progress } = task.state.checkpoint;
+        const stop = stoppedNow();
+        if (stop !== undefined) return giveBack(runtime, progress, stop, context);
         const build = progress.last ?? progress.base;
         if (build === undefined) return giveBack(runtime, progress, "nothing was built", context);
         if (task.input.kind === "investigation") return go(runtime, { ...progress, phase: "report", outcome: "reported" }, context);
@@ -358,7 +381,7 @@ export function createInnerLoopTask(deps: RoleDeps, owner: SessionServices) {
           const backlog = await tx.doc(BacklogDoc, task.input.pmConversation as ConversationId);
           const item = backlog.items.find((i) => i.key === task.input.key);
           if (item !== undefined) {
-            item.status = outcome === "returned" ? "failed" : "done";
+            item.status = statusAfterTask(item, outcome, progress.stopped === true);
             item.note = summary;
           }
           return {
