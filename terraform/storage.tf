@@ -146,7 +146,7 @@ resource "aws_s3_bucket_policy" "objects" {
         Sid       = "OnlyTheRunnerReports"
         Effect    = "Deny"
         Principal = "*"
-        Action    = ["s3:PutObject", "s3:DeleteObject"]
+        Action    = "s3:PutObject"
         Resource  = "${aws_s3_bucket.this["objects"].arn}/evaluations/runs/*/report.json"
         Condition = { ArnNotEquals = { "aws:PrincipalArn" = aws_iam_role.pod["evaluation_runner"].arn } }
       },

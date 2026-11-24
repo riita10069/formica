@@ -246,6 +246,13 @@ run "only_the_connector_writes_event_bodies" {
     ])
     error_message = "the names of the scoring scenarios in the evaluation judge's observations must be readable by the scorer only"
   }
+  assert {
+    condition = anytrue([
+      for st in jsondecode(aws_iam_role_policy.pod["evaluation_scorer"].policy).Statement :
+      st.Action == "s3:DeleteObject" && st.Resource == "${aws_s3_bucket.this["objects"].arn}/evaluations/runs/*"
+    ])
+    error_message = "the scorer must be able to clear a run's place once it has scored it"
+  }
 }
 
 run "vpc_endpoints_and_dns_reach_only_what_formica_uses" {

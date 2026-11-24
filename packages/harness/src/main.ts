@@ -336,6 +336,9 @@ async function main(): Promise<void> {
         // 流す Job の報告は、流す Job の役割が書ける置き場にあり、あとで流れる候補が書き換えられる。終わった時点の報告を、
         // 採点する Job だけが書ける置き場に写し、採否はそこから読む。
         await objects.put(`evaluations/scores/${id}/report.json`, JSON.stringify(finished));
+        // 流す Job の置き場は、評価される側が読み書きできる。採点が済んだら作業ツリーの bundle ごと消し、あとで流れる Meta の
+        // 候補が今の版の成果を自分の置き場に写して、自分の点として採点させられないようにする。
+        for (const key of await run.list("")) await run.remove(key);
         await objects.put(`evaluations/scores/${id}/score.json`, JSON.stringify(score));
         if (flag(argv, "adopt") === "outer") {
           // Outer の候補の版の採否も、この固定層のイメージの Job が決める。
@@ -376,8 +379,7 @@ async function main(): Promise<void> {
           const metered = await meter.cost({ from: scoringFrom, to: scoringTo });
           // 数えられなければ採らない。候補の報告より少なく数えたときは報告の方を使う。報告は候補が書けるが、大きい方を取る限り、
           // 候補は自分の費用を下げられない。
-          const reported = JSON.parse(textOf(await run.get("report.json")) ?? "{}") as { cost?: number };
-          const candidateCost = metered === undefined ? Number.POSITIVE_INFINITY : Math.max(metered, Number(reported.cost ?? 0));
+          const candidateCost = metered === undefined ? Number.POSITIVE_INFINITY : Math.max(metered, Number(finished?.cost ?? 0));
           await decideMeta({
             candidateCost,
             objects,

@@ -60,6 +60,8 @@ locals {
     # 提案した commit の bundle も読み、土台からの変更した path を自分で数える。
     { Effect = "Allow", Action = "s3:GetObject", Resource = ["${local.bucket_arn["objects"]}/evaluations/runs/*", "${local.bucket_arn["objects"]}/evaluations/scores/*", "${local.bucket_arn["objects"]}/bundles/*", "${local.bucket_arn["objects"]}/events/*"] },
     { Effect = "Allow", Action = "s3:PutObject", Resource = ["${local.bucket_arn["objects"]}/evaluations/scores/*", "${local.bucket_arn["objects"]}/evaluations/runs/*/replay.json"] },
+    # 採点が済んだら、流す Job の置き場を消す。あとで流れる Meta の候補が今の版の成果を写して、自分の点にできないようにする。
+    { Effect = "Allow", Action = "s3:DeleteObject", Resource = "${local.bucket_arn["objects"]}/evaluations/runs/*" },
     { Effect = "Allow", Action = "s3:ListBucket", Resource = local.bucket_arn["objects"], Condition = { StringLike = { "s3:prefix" = ["evaluations/runs/*", "evaluations/scores/*"] } } },
   ]
 
