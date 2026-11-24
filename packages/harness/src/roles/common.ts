@@ -57,6 +57,8 @@ export interface RoleDeps {
   readonly configs: ConfigRegistry;
   readonly memory?: MemoryStore;
   readonly holdout?: ObjectStore;
+  /** 評価の Job で、judge の判定を残す置き場。採点する process だけが書ける。 */
+  readonly verdicts?: ObjectStore;
   /** 固定層。vision、constitution、rig を読む。どのループの role からも書けない場所に置く。 */
   readonly fixed?: ObjectStore;
   readonly events?: EventStore & CorrelationStore & ReactionStore;

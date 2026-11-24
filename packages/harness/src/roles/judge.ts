@@ -163,18 +163,20 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
         launched.add(env.id);
       };
 
-      const writeVerdicts = async (api: ToolExecutionApi, scenarios: readonly ScenarioText[], update: (v: Record<string, Verdict>) => void, ctx: Context) => {
+      const writeVerdicts = async (api: ToolExecutionApi, prefix: string, scenarios: readonly ScenarioText[], update: (v: Record<string, Verdict>) => void, ctx: Context) => {
+        let satisfaction = 0;
         await api.commit(async (tx) => {
           const result = await tx.doc(ResultDoc, api.conversationId);
           const verdicts = { ...((result.value.verdicts as unknown as Record<string, Verdict> | undefined) ?? {}) };
           update(verdicts);
           const total = scenarios.length;
           const satisfied = scenarios.filter((s) => verdicts[s.name]?.satisfied === true).length;
+          satisfaction = total === 0 ? 0 : satisfied / total;
           result.value = {
             verdicts: verdicts as never,
             total,
             satisfied,
-            satisfaction: total === 0 ? 0 : satisfied / total,
+            satisfaction,
             critique: scrub(
               Object.entries(verdicts)
                 .filter(([, v]) => !v.satisfied)
@@ -184,6 +186,9 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
             ),
           };
         }, ctx);
+        // 評価の Job では、判定をこの process だけが書ける置き場にも残す。評価される formica は同じデータベースに書けるので、
+        // 採点はデータベースの記録ではなく、ここに残した判定から数える。
+        await deps.verdicts?.put(`${session.sessionId}.json`, JSON.stringify({ prefix, satisfaction, at: Date.now() }));
       };
 
       const readScenarios = defineTool({
@@ -205,7 +210,7 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
         parameters: obj({}),
         execute: async (_args, api, ctx) => {
           if (api.env === undefined) return { output: [{ type: "text", text: "No sandbox" }], isError: true };
-          const { rig, scenarios, steps } = await load(api, ctx);
+          const { prefix, rig, scenarios, steps } = await load(api, ctx);
           await ensureLaunched(api.env, rig, ctx);
           const outcomes = await runDefinedSteps(api.env, rig, scenarios, steps, ctx);
           const decided: Record<string, Verdict> = {};
@@ -213,7 +218,7 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
             if (outcome.result === "failed") decided[outcome.scenario] = { satisfied: false, reason: outcome.reason, observed: true };
             else if (outcome.result === "passed") decided[outcome.scenario] = { satisfied: true, reason: "every step was observed", observed: true };
           }
-          await writeVerdicts(api, scenarios, (v) => Object.assign(v, decided), ctx);
+          await writeVerdicts(api, prefix, scenarios, (v) => Object.assign(v, decided), ctx);
           const lines = outcomes.map((o) => `${o.scenario}: ${o.result === "failed" ? `failed (${o.reason})` : o.result === "undecided" ? "needs your judgement for undefined steps" : "passed"}`);
           return { output: [{ type: "text", text: lines.join("\n") || "No scenarios." }] };
         },
@@ -239,10 +244,10 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
         description: "Record whether one scenario that run_scenarios left undecided is satisfied, with a reason about observed behavior that does not quote the scenario.",
         parameters: obj({ scenario: str(), satisfied: bool(), reason: str({ minLength: 1 }) }),
         execute: async (args, api, ctx) => {
-          const { scenarios } = await load(api, ctx);
+          const { prefix, scenarios } = await load(api, ctx);
           if (!scenarios.some((s) => s.name === args.scenario)) return { output: [{ type: "text", text: `No scenario named ${args.scenario}` }], isError: true };
           let refusal: string | undefined;
-          await writeVerdicts(api, scenarios, (v) => {
+          await writeVerdicts(api, prefix, scenarios, (v) => {
             refusal = verdictRefusal(v, args.scenario);
             if (refusal === undefined) v[args.scenario] = { satisfied: args.satisfied, reason: args.reason };
           }, ctx);

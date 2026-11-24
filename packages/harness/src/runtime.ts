@@ -51,6 +51,7 @@ export interface FormicaOptions {
   readonly policy: () => TrustPolicy;
   readonly objects: ObjectStore;
   readonly holdout?: ObjectStore;
+  readonly verdicts?: ObjectStore;
   readonly fixed?: ObjectStore;
   readonly sandboxes: SandboxProvider;
   readonly sandboxPool: string;
@@ -158,6 +159,7 @@ export async function startFormica(options: FormicaOptions): Promise<Formica> {
     events,
     sessions: WELL_KNOWN_SESSIONS,
     ...(options.holdout === undefined ? {} : { holdout: options.holdout }),
+    ...(options.verdicts === undefined ? {} : { verdicts: options.verdicts }),
     ...(options.fixed === undefined ? {} : { fixed: options.fixed }),
     ...(options.github === undefined ? {} : { github: options.github }),
     ...(options.git === undefined ? {} : { git: options.git }),
