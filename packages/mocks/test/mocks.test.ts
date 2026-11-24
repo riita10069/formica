@@ -153,9 +153,13 @@ describe("Socket Mode client", () => {
       // 取り込めなかった envelope は ack せず、Slack に送り直させる。
       expect(slack.acked).toEqual([]);
       failing = false;
+      // 障害の間はつなぎ直しが何度か失敗する。つなぎ直しは一つだけが受け持ち、戻ったあとの接続は一つだけ。
+      slack.refuseConnections(3);
       slack.disconnect();
       await wait(() => slack.connected === 0);
       await wait(() => slack.connected === 1);
+      await new Promise((r) => setTimeout(r, 300));
+      expect(slack.connected).toBe(1);
       slack.inject({ user: "U0ALICE", text: "again", channel: "C0DEV" });
       await wait(() => received.length > 0);
       expect(received).toEqual(["slack.message"]);

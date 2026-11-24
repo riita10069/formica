@@ -27,6 +27,7 @@ export class MockSlack {
   readonly #options: MockSlackOptions;
   readonly posted: Posted[] = [];
   readonly acked: string[] = [];
+  #refuse = 0;
   readonly #sockets = new Set<WebSocket>();
   readonly #tickets = new Set<string>();
   #server: Server | undefined;
@@ -92,8 +93,8 @@ export class MockSlack {
     const wss = new WebSocketServer({ noServer: true });
     this.#server.on("upgrade", (request, socket, head) => {
       const ticket = new URL(request.url ?? "/", "http://mock").searchParams.get("ticket") ?? "";
-      // 一度だけ使える ticket を持たない接続は受けない。
-      if (!this.#tickets.delete(ticket)) {
+      // 一度だけ使える ticket を持たない接続は受けない。障害を真似るときも、決めた回数だけ接続を断る。
+      if (!this.#tickets.delete(ticket) || this.#refuse-- > 0) {
         socket.destroy();
         return;
       }
@@ -105,6 +106,11 @@ export class MockSlack {
       });
     });
     return this.#server;
+  }
+
+  /** 次の n 回の接続を断る。Slack の障害の間に、つなぎ直しが失敗するのを真似る。 */
+  refuseConnections(n: number): void {
+    this.#refuse = n;
   }
 
   /** Slack が接続を切り替えるときのように、つながっている WebSocket をすべて切る。 */

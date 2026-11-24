@@ -46,6 +46,8 @@ export class SlackSocketMode {
   readonly #appToken: () => Promise<string>;
   #socket: WebSocket | undefined;
   #stopped = false;
+  /** つなぎ直しの途中かどうか。つなぎ直しは一つだけが受け持ち、失敗した接続の close から二つ目を始めない。 */
+  #reconnecting = false;
   readonly #onError: (error: unknown) => void;
   readonly #retryMs: number;
 
@@ -77,7 +79,10 @@ export class SlackSocketMode {
     socket.on("error", this.#onError);
     socket.on("close", () => {
       // Slack は接続を定期的に切り替えるので、止めていなければつなぎ直す。
-      if (!this.#stopped) this.#reconnect(onEvent, this.#retryMs);
+      if (!this.#stopped && !this.#reconnecting && this.#socket === socket) {
+        this.#reconnecting = true;
+        this.#reconnect(onEvent, this.#retryMs);
+      }
     });
     await new Promise<void>((resolve, reject) => {
       socket.once("open", () => resolve());
@@ -88,11 +93,19 @@ export class SlackSocketMode {
   /** つながるまで、間を倍にしながら試し続ける。一度失敗しただけで、Slack のイベントを受けなくならないようにする。 */
   #reconnect(onEvent: (event: FormicaEvent, raw: Record<string, unknown>) => Promise<void>, delayMs: number): void {
     setTimeout(() => {
-      if (this.#stopped) return;
-      this.start(onEvent).catch((error: unknown) => {
-        this.#onError(error);
-        this.#reconnect(onEvent, Math.min(delayMs * 2, 60_000));
-      });
+      if (this.#stopped) {
+        this.#reconnecting = false;
+        return;
+      }
+      this.start(onEvent).then(
+        () => {
+          this.#reconnecting = false;
+        },
+        (error: unknown) => {
+          this.#onError(error);
+          this.#reconnect(onEvent, Math.min(delayMs * 2, 60_000));
+        },
+      );
     }, delayMs);
   }
 
