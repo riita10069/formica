@@ -132,7 +132,9 @@ spec:
       message: evaluation jobs run as the runner or the scorer only
     - expression: "variables.pod.containers.size() == 1 && !has(variables.pod.initContainers) && !has(variables.pod.ephemeralContainers)"
       message: evaluation jobs have exactly one container
-    - expression: "variables.scorer ? variables.pod.containers[0].image.startsWith('${IMAGE_EVALUATOR_REPOSITORY}:') : variables.pod.containers[0].image.startsWith('${IMAGE_HARNESS_REPOSITORY}:')"
+    # イメージは instance が決めた tag と完全に一致するものだけ。同じリポジトリの古い tag の evaluator で採点させたり、
+    # 古い harness で今の版を流して比べる相手の点を下げたりできないようにする。
+    - expression: "variables.scorer ? variables.pod.containers[0].image == '${IMAGE_EVALUATOR}' : variables.pod.containers[0].image == '${IMAGE_HARNESS}'"
       message: the scorer runs the fixed evaluator image and the runner runs the harness image
     - expression: "!has(variables.pod.containers[0].env) && has(variables.pod.containers[0].envFrom) && variables.pod.containers[0].envFrom.all(e, has(e.configMapRef) && e.configMapRef.name == 'formica-evaluation')"
       message: evaluation jobs take their settings from the formica-evaluation ConfigMap only

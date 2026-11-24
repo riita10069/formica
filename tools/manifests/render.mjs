@@ -47,8 +47,6 @@ export function values(outputs, instance) {
     IMAGE_SANDBOX: tag("sandbox"),
     IMAGE_OPERATOR: tag("operator"),
     IMAGE_EVALUATOR: tag("evaluator"),
-    IMAGE_HARNESS_REPOSITORY: images.harness,
-    IMAGE_EVALUATOR_REPOSITORY: images.evaluator,
   };
 }
 

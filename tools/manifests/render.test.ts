@@ -20,7 +20,7 @@ describe("render", () => {
     expect(agents).not.toMatch(/\$\{[A-Z]/);
     expect(agents).toContain("s3://formica-objects-000000000000");
     expect(agents).toContain("formica/fixed/evaluator:2026-11-24");
-    expect(readFileSync(join(out, "jobs/evaluation.yaml"), "utf8")).toContain("'000000000000.dkr.ecr.ap-northeast-1.amazonaws.com/formica/fixed/evaluator:'");
+    expect(readFileSync(join(out, "jobs/evaluation.yaml"), "utf8")).toContain("'000000000000.dkr.ecr.ap-northeast-1.amazonaws.com/formica/fixed/evaluator:2026-11-24'");
   });
 
   it("refuses unknown placeholders and moving tags", () => {

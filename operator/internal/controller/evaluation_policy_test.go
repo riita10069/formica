@@ -23,6 +23,10 @@ import (
 const evaluatorRepository = "000000000000.dkr.ecr.ap-northeast-1.amazonaws.com/formica/fixed/evaluator"
 const harnessRepository = "000000000000.dkr.ecr.ap-northeast-1.amazonaws.com/formica/harness"
 
+// instance が決めた tag。admission の policy はこの二つと完全に一致するイメージだけを通す。
+const evaluatorImage = evaluatorRepository + ":2026-11-24"
+const harnessImage = harnessRepository + ":0123456789abcdef0123456789abcdef01234567"
+
 // applyEvaluationPolicy は deploy/jobs/evaluation.yaml の namespace と admission の policy を、本物の kube-apiserver に入れる。
 // ほかの部品の CRD は envtest に無いので、ExternalSecret などは入れない。
 func applyEvaluationPolicy(t *testing.T, c client.Client) {
@@ -31,7 +35,7 @@ func applyEvaluationPolicy(t *testing.T, c client.Client) {
 	if err != nil {
 		t.Fatalf("read manifest: %v", err)
 	}
-	text := strings.NewReplacer("${IMAGE_EVALUATOR_REPOSITORY}", evaluatorRepository, "${IMAGE_HARNESS_REPOSITORY}", harnessRepository).Replace(string(raw))
+	text := strings.NewReplacer("${IMAGE_EVALUATOR}", evaluatorImage, "${IMAGE_HARNESS}", harnessImage).Replace(string(raw))
 	decoder := utilyaml.NewYAMLOrJSONDecoder(bytes.NewBufferString(text), 4096)
 	for {
 		var object unstructured.Unstructured
@@ -134,6 +138,10 @@ func TestEvaluationJobsKeepTheirFixedShape(t *testing.T) {
 		"the scorer runs the fixed evaluator image": func(job *batchv1.Job) {
 			job.Spec.Template.Spec.Containers[0].Image = harnessRepository + ":main"
 		},
+		"the scorer runs the fixed evaluator image and the runner runs the harness image": func(job *batchv1.Job) {
+			// 同じリポジトリでも、instance が決めた tag でない古い evaluator では採点しない。
+			job.Spec.Template.Spec.Containers[0].Image = evaluatorRepository + ":2026-01-01"
+		},
 		"settings from the formica-evaluation ConfigMap only": func(job *batchv1.Job) {
 			job.Spec.Template.Spec.Containers[0].Env = []corev1.EnvVar{{Name: "DATABASE_URL", Value: "postgres://elsewhere"}}
 		},
@@ -148,7 +156,7 @@ func TestEvaluationJobsKeepTheirFixedShape(t *testing.T) {
 		},
 		"the runner only runs one evaluation run": func(job *batchv1.Job) {
 			job.Spec.Template.Spec.ServiceAccountName = "formica-evaluation-runner"
-			job.Spec.Template.Spec.Containers[0].Image = harnessRepository + ":main"
+			job.Spec.Template.Spec.Containers[0].Image = harnessImage
 			job.Spec.Template.Spec.Containers[0].Args = []string{"candidate", "--bundle", "bundles/builder-pm-1/" + strings.Repeat("a", 40) + ".bundle", "--sha", strings.Repeat("a", 40), "--", "replay", "--run", "x", "--from", "a", "--to", "b", "--budget", "1"}
 			for i := range job.Spec.Template.Spec.Volumes {
 				if job.Spec.Template.Spec.Volumes[i].Secret != nil {
@@ -179,13 +187,19 @@ func TestEvaluationJobsKeepTheirFixedShape(t *testing.T) {
 
 	runner := evaluationJob(t, "runner")
 	runner.Spec.Template.Spec.ServiceAccountName = "formica-evaluation-runner"
-	runner.Spec.Template.Spec.Containers[0].Image = evaluatorRepository + ":2026-11-24"
+	runner.Spec.Template.Spec.Containers[0].Image = evaluatorImage
 	if err := c.Create(ctx, runner); err == nil || !strings.Contains(err.Error(), "the runner runs the harness image") {
 		t.Errorf("the runner must not run the evaluator image: %v", err)
 	}
 	runner = evaluationJob(t, "runner")
 	runner.Spec.Template.Spec.ServiceAccountName = "formica-evaluation-runner"
-	runner.Spec.Template.Spec.Containers[0].Image = harnessRepository + ":0123456789abcdef0123456789abcdef01234567"
+	runner.Spec.Template.Spec.Containers[0].Image = harnessRepository + ":an-older-tag"
+	if err := c.Create(ctx, runner); err == nil || !strings.Contains(err.Error(), "the runner runs the harness image") {
+		t.Errorf("the runner must not run another tag of the harness: %v", err)
+	}
+	runner = evaluationJob(t, "runner")
+	runner.Spec.Template.Spec.ServiceAccountName = "formica-evaluation-runner"
+	runner.Spec.Template.Spec.Containers[0].Image = harnessImage
 	runner.Spec.Template.Spec.Containers[0].Args = []string{"benchmark", "--run", "x"}
 	// 今の版を流す Job も、採点する Job の judge と QA の記録を読めない利用者でつなぐ。
 	if err := c.Create(ctx, runner.DeepCopy()); err == nil || !strings.Contains(err.Error(), "cannot read the scorer's judge and QA") {
@@ -202,7 +216,7 @@ func TestEvaluationJobsKeepTheirFixedShape(t *testing.T) {
 	// Meta の候補は候補だけの利用者でつなぎ、ほかの Job はその利用者を使えない。
 	candidate := evaluationJob(t, "candidate")
 	candidate.Spec.Template.Spec.ServiceAccountName = "formica-evaluation-runner"
-	candidate.Spec.Template.Spec.Containers[0].Image = harnessRepository + ":0123456789abcdef0123456789abcdef01234567"
+	candidate.Spec.Template.Spec.Containers[0].Image = harnessImage
 	candidate.Spec.Template.Spec.Containers[0].Args = []string{"candidate", "--bundle", "bundles/meta/" + strings.Repeat("a", 40) + ".bundle", "--sha", strings.Repeat("a", 40), "--", "replay", "--run", "x", "--from", "2026-11-17T00:00:00.000Z", "--to", "2026-11-24T00:00:00.000Z", "--budget", "30"}
 	if err := c.Create(ctx, candidate.DeepCopy()); err == nil || !strings.Contains(err.Error(), "cannot read the scorer's judge and QA") {
 		t.Errorf("a candidate on the evaluation database user must be refused: %v", err)
