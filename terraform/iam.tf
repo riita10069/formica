@@ -165,25 +165,18 @@ resource "aws_iam_role_policy_attachment" "ebs_csi" {
 
 # 固定層に書き込める唯一の role。人間が固定層を Git に書いて apply する CI の principal だけが assume でき、
 # どのループの role も assume できない。ループの role の policy には sts:AssumeRole を与えていない。
-data "aws_iam_policy_document" "fixed_layer_apply_trust" {
-  statement {
-    effect  = "Allow"
-    actions = ["sts:AssumeRole"]
-    principals {
-      type        = "AWS"
-      identifiers = length(var.fixed_layer_apply_principals) > 0 ? var.fixed_layer_apply_principals : ["arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:root"]
-    }
-    condition {
-      test     = "ArnNotLike"
-      variable = "aws:PrincipalArn"
-      values   = [for role in aws_iam_role.pod : role.arn]
-    }
-  }
-}
-
 resource "aws_iam_role" "fixed_layer_apply" {
-  name               = "${var.name}-fixed-layer-apply"
-  assume_role_policy = data.aws_iam_policy_document.fixed_layer_apply_trust.json
+  name = "${var.name}-fixed-layer-apply"
+  # どのループの role も、この role を assume できない。人間が使う CI の role だけを principal に書く。
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Action    = "sts:AssumeRole"
+      Principal = { AWS = length(var.fixed_layer_apply_principals) > 0 ? var.fixed_layer_apply_principals : ["arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:root"] }
+      Condition = { ArnNotLike = { "aws:PrincipalArn" = concat([for role in aws_iam_role.pod : role.arn], [aws_iam_role.external_secrets.arn, aws_iam_role.cluster_autoscaler.arn]) } }
+    }]
+  })
 }
 
 resource "aws_iam_role_policy" "fixed_layer_apply" {

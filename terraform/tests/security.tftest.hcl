@@ -172,7 +172,14 @@ run "only_the_apply_role_writes_the_fixed_layer" {
   }
   assert {
     condition     = length(setintersection(toset(var.fixed_layer_apply_principals), toset([for r in aws_iam_role.pod : r.arn]))) == 0
-    error_message = "no loop role may be allowed to assume the apply role"
+    error_message = "no loop role may be listed as a principal of the apply role"
+  }
+  assert {
+    condition = alltrue([
+      for r in aws_iam_role.pod :
+      contains(jsondecode(aws_iam_role.fixed_layer_apply.assume_role_policy).Statement[0].Condition.ArnNotLike["aws:PrincipalArn"], r.arn)
+    ])
+    error_message = "the apply role's trust policy must refuse every loop role"
   }
 }
 
