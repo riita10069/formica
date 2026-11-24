@@ -22,13 +22,17 @@ type Hypothesis = { at: number; hypothesis: string; evidence: string[] };
 type Proposal = { at: number; role: "planner" | "builder"; version: number; reason: string };
 
 /** Outer Loop の記録。仮説と、足した版と、最後に読んだ反応の時刻。Harness Improvement Loop が読む。 */
-export const OuterDoc = defineDoc<{ since: string; hypotheses: Hypothesis[]; proposals: Proposal[] }>({
+/** dayStartCost は、その日の改善を始めたときの会話の累計の費用。予算はその日に使った分だけと比べる。 */
+export const OuterDoc = defineDoc<{ since: string; hypotheses: Hypothesis[]; proposals: Proposal[]; dayStartCost?: number }>({
   kind: "formica.outer",
   version: 1,
   scope: "session",
   initial: () => ({ since: "1970-01-01T00:00:00.000Z", hypotheses: [], proposals: [] }),
   checkpointWhen: (_v, _o, info) => info.deltasSinceBase >= 16,
 });
+
+/** その日の改善に使ったお金。累計から、その日を始めた時点の累計を引く。 */
+export const spentToday = (total: number, dayStart: number): number => Math.max(0, total - dayStart);
 
 export interface InnerResult {
   readonly key: string;
@@ -138,7 +142,9 @@ export function outerRole(deps: OuterDeps): RoleRuntime {
             const at = task.state.checkpoint.at;
             if (isStopped(deps.rules(), "outer")) return void (await runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), ctx));
             const root = await runtime.conversation(runtime.conversationId, ctx);
+            const startCost = await conversationCost(runtime, runtime.conversationId, ctx);
             await runtime.commit(async (tx) => {
+              (await tx.doc(OuterDoc)).dayStartCost = startCost;
               await root?.submit(tx, {
                 type: "input",
                 content: "Daily improvement: read the reactions and the Inner Loop results, record hypotheses, and propose configuration changes that would have prevented the problems.",
@@ -249,8 +255,12 @@ export function outerRole(deps: OuterDeps): RoleRuntime {
         },
         context,
       );
-      // Outer Loop の予算は固定層にある。会話が予算を超えたら、その日の改善を止める。
-      const overBudget = async (ctx: Context) => (await conversationCost(opened.harness, opened.root.id, ctx)) > deps.rules().budgets.outer.maxCostUsd;
+      // Outer Loop の予算は固定層にあり、一日の改善ごとの上限になる。会話は何年も続くので、累計ではなく、
+      // その日に始めた時点からの差分と比べる。超えたら、その日の改善だけを止める。
+      const overBudget = async (ctx: Context) => {
+        const start = (await opened.harness.snapshot(OuterDoc, ctx))?.dayStartCost ?? 0;
+        return spentToday(await conversationCost(opened.harness, opened.root.id, ctx), start) > deps.rules().budgets.outer.maxCostUsd;
+      };
       await opened.harness.commit(async (tx) => {
         const { items } = await tx.scanTasks({ kind: Daily.definition.name }, 1);
         if (items.length === 0) await tx.createTask(Daily, null, { ownership: { kind: "conversation" }, conversationId: opened.root.id, background: true });

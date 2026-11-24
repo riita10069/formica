@@ -5,6 +5,7 @@ import { HARNESS_SETTINGS } from "../src/roles/common.ts";
 import { afterBuild, MAX_CONSECUTIVE_FAILURES, overBudget } from "../src/roles/inner-loop.ts";
 import { tail } from "../src/checks.ts";
 import { scrub } from "../src/roles/judge.ts";
+import { spentToday } from "../src/roles/outer.ts";
 
 describe("the Inner Loop's limits", () => {
   const budget = exampleRules.budgets.task;
@@ -97,5 +98,13 @@ describe("the Ralph loop over the plan", () => {
     const cut = tail(noisy, 100);
     expect(cut.length).toBeLessThanOrEqual(103);
     expect(cut.endsWith("the last line")).toBe(true);
+  });
+});
+
+describe("the Outer Loop's daily budget", () => {
+  it("counts only what today's improvement spent, so a long-lived conversation keeps running", () => {
+    expect(spentToday(120, 110)).toBe(10);
+    expect(spentToday(5, 0)).toBe(5);
+    expect(spentToday(3, 7)).toBe(0);
   });
 });
