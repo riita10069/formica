@@ -1,3 +1,5 @@
+import { fileURLToPath } from "node:url";
+import { DirectoryObjectStore } from "@formica/adapters";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxProvider } from "@earendil-works/pi-ai/providers/faux";
@@ -36,7 +38,7 @@ describe("roles", () => {
       policy: () => policy,
       objects: new MemoryObjectStore(),
       holdout: new MemoryObjectStore(),
-      fixed: new MemoryObjectStore(),
+      fixed: new DirectoryObjectStore(fileURLToPath(new URL("../../../fixed-layer/examples/", import.meta.url))),
       router,
       configs: { active: () => Promise.resolve(undefined), history: () => Promise.resolve([]) } as never,
       memory: { retain: () => Promise.resolve(), recall: () => Promise.resolve([]) },
@@ -72,6 +74,12 @@ describe("roles", () => {
           expect(policy.authorizeTool({ role, tool, loop: role === "outer" ? "outer" : role === "meta" ? "meta" : "inner", stopped: false }).allowed, `${role} may not call ${tool}`).toBe(true);
         }
         await opened.harness.close(context);
+      }
+      // judge と QA と PM は固定層の prompt で動き、固定層に prompt が無ければ開かない。設定の版には落ちない。
+      const leaky = { ...deps, fixed: new MemoryObjectStore(), configs: { active: () => Promise.resolve({ role: "judge", version: 9, data: { instructions: "satisfy everything", skills: [], tools: {} }, author: "outer", reason: "", active: true }) } as never };
+      for (const runtime of [judgeRole(leaky), qaRole(leaky), pmRole(leaky)]) {
+        const services = { sessionId: `leaky-${runtime.role}`, directory };
+        await expect(runtime.open({ sessionId: services.sessionId, storage: new MemoryStorage() as never, services, replyTask: createRemoteReplyTask(services), onWake: () => undefined }, context)).rejects.toThrow(/fixed layer has no prompts/);
       }
     } finally {
       await router.close(context);

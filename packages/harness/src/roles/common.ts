@@ -24,6 +24,7 @@ import type {
   Role,
   RoleConfig,
 } from "@formica/core";
+import { textOf } from "@formica/core";
 import type { GitHubClient, SlackClient } from "@formica/connectors";
 import type { TrustPolicy } from "@formica/policy";
 import type { SandboxRouter } from "@formica/sandbox";
@@ -120,6 +121,20 @@ function configExtension(config: RoleConfig): Extension {
   });
 }
 
+/** prompt を固定層から読む役割。judge と QA は評価する側で、PM はどのループからも書き換えない。 */
+export const FIXED_PROMPT_ROLES: readonly Role[] = ["judge", "qa", "pm"];
+
+/**
+ * 固定層の prompts/<role>.md を読む。固定層が無い手元のテストでは undefined を返して既定の prompt を使う。
+ * 固定層があるのに prompt が無ければ、ループが書き換えられる既定に落とさず、開くのを拒む。
+ */
+async function fixedInstructions(deps: RoleDeps, role: Role): Promise<string | undefined> {
+  if (!FIXED_PROMPT_ROLES.includes(role) || deps.fixed === undefined) return undefined;
+  const text = textOf(await deps.fixed.get(`prompts/${role}.md`));
+  if (text === undefined || text.trim() === "") throw new Error(`The fixed layer has no prompts/${role}.md; ${role} does not start without it`);
+  return text.trim();
+}
+
 /**
  * 役割の Harness を開く。registry はこの session のもので、返事の task、役割の extension、設定の節、最後に guard を入れる。
  * Outer Loop が設定の新しい版を有効にすると、refresh が registry の設定の節を入れ替える。再起動はしない。
@@ -128,8 +143,9 @@ export async function openRole(session: SessionContext, deps: RoleDeps, spec: Ro
   const registry = createRegistry();
   registry.install(defineExtension({ name: "formica.remote", tasks: [session.replyTask, ...(spec.tasks ?? [])] }));
   for (const extension of selectExtensions([...spec.extensions, ...(deps.extraExtensions ?? [])], deps.selectedExtensions)) registry.install(extension);
-  let current = (await deps.configs.active(spec.role)) ?? undefined;
-  let config = current?.data ?? DEFAULT_CONFIGS[spec.role];
+  const fixedPrompt = await fixedInstructions(deps, spec.role);
+  let current = fixedPrompt === undefined ? ((await deps.configs.active(spec.role)) ?? undefined) : undefined;
+  let config = fixedPrompt === undefined ? (current?.data ?? DEFAULT_CONFIGS[spec.role]) : { ...DEFAULT_CONFIGS[spec.role], instructions: fixedPrompt };
   registry.install(configExtension(config));
   registry.install(createGuardExtension({ role: spec.role, loop: spec.loop, policy: deps.policy, rules: deps.rules }));
   const harness = await Harness.open(
@@ -162,6 +178,8 @@ export async function openRole(session: SessionContext, deps: RoleDeps, spec: Ro
     registry,
     config: () => config,
     async refresh() {
+      // 固定層の prompt で動く役割は、Outer Loop の設定の版を読まない。
+      if (fixedPrompt !== undefined) return;
       const now = (deps.now ?? Date.now)();
       if (now - checkedAt < CONFIG_POLL_MS) return;
       checkedAt = now;
