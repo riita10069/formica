@@ -36,6 +36,7 @@
           postgresql_17
           kubernetes
           etcd
+          nats-server
           git
           jq
         ];
