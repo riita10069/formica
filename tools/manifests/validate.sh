@@ -11,12 +11,11 @@ diff -q "$root/operator/config/crd/formica.dev_agents.yaml" "$root/deploy/operat
 diff -q "$root/operator/config/rbac/role.yaml" "$root/deploy/operator/role.yaml"
 # CustomResourceDefinition そのものの schema は kubeconform の schema の置き場に無いので、ここでは見ない。
 # CRD は operator の統合テストで本物の kube-apiserver に入れて確かめている。
+# deploy の下のディレクトリは、置き忘れが出ないよう一覧を書かずに全部を見る。
 kubeconform -strict -summary -kubernetes-version 1.36.0 -skip CustomResourceDefinition \
   -schema-location default \
   -schema-location "$schemas/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json" \
-  "$root/deploy/base" "$root/deploy/operator" "$root/deploy/sandbox" "$root/deploy/registry-proxy" \
-  "$root/deploy/agents" "$root/deploy/mocks" "$root/deploy/connector" "$root/deploy/mcp-proxy" \
-  "$root/deploy/secrets" "$root/deploy/keda" "$root/deploy/jobs" "$root/operator/config"
+  $(find "$root/deploy" -mindepth 1 -maxdepth 1 -type d ! -name crds | sort) "$root/operator/config"
 
 # わざと壊した manifest は拒まれなければならない。schema が緩んで何でも通るようになっていないことを確かめる。
 for bad in "$root/tools/manifests/invalid/"*.yaml; do
