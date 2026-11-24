@@ -140,6 +140,9 @@ func TestEvaluationJobsKeepTheirFixedShape(t *testing.T) {
 		"mount the evaluation ConfigMap, the database Secret and scratch space only": func(job *batchv1.Job) {
 			job.Spec.Template.Spec.Volumes = append(job.Spec.Template.Spec.Volumes, corev1.Volume{Name: "github", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: "formica-github"}}}) //nolint:gosec // Secret の名前で、秘密そのものではない
 		},
+		"run no hooks or probes besides their entrypoint": func(job *batchv1.Job) {
+			job.Spec.Template.Spec.Containers[0].Lifecycle = &corev1.Lifecycle{PostStart: &corev1.LifecycleHandler{Exec: &corev1.ExecAction{Command: []string{"sh", "-c", "write a decision"}}}}
+		},
 		"run the image's own entrypoint": func(job *batchv1.Job) {
 			job.Spec.Template.Spec.Containers[0].Command = []string{"node", "-e", "read the holdout"}
 		},
