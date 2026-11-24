@@ -222,21 +222,23 @@ export async function startFormica(options: FormicaOptions): Promise<Formica> {
     },
     async run(signal) {
       const loops: Promise<void>[] = [...workers.values()].map((worker) => worker.run(signal));
-      if (inbox !== undefined) {
-        loops.push(
-          (async () => {
-            while (!signal.aborted) await inbox.pump(10, 1_000);
-          })(),
-        );
-      }
-      loops.push(
-        (async () => {
-          while (!signal.aborted) {
-            await new Promise((resolve) => setTimeout(resolve, 30_000));
-            await router.sweep();
+      // SQS や Kubernetes の API が一度落ちても process を終わらせない。誤りを記録し、間を空けて続ける。
+      const keepGoing = async (name: string, round: () => Promise<void>, pauseMs: number) => {
+        let backoff = 0;
+        while (!signal.aborted) {
+          try {
+            await round();
+            backoff = 0;
+          } catch (error) {
+            backoff = Math.min(backoff === 0 ? 1_000 : backoff * 2, 30_000);
+            options.log?.(`${name} failed`, { error: String(error), retryInMs: backoff });
           }
-        })(),
-      );
+          const wait = backoff > 0 ? backoff : pauseMs;
+          if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+        }
+      };
+      if (inbox !== undefined) loops.push(keepGoing("inbox pump", () => inbox.pump(10, 1_000).then(() => undefined), 0));
+      loops.push(keepGoing("sandbox sweep", () => router.sweep().then(() => undefined), 30_000));
       await Promise.all(loops);
     },
     async stop() {
