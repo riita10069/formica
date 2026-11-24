@@ -442,7 +442,7 @@ export async function applyGrants(client: PoolClient, schema: string, grants: { 
     const users = [...grants.shareWith, ...grants.confine.map((c) => c.user)];
     const known = await client.query<{ rolname: string }>("SELECT rolname FROM pg_roles WHERE rolname = ANY($1) ORDER BY rolname", [users]);
     const fingerprint = createHash("sha256")
-      .update(JSON.stringify({ code: `${shareSchema}${confineInTransaction}`, migration: MIGRATIONS.at(-1)?.version, grants, known: known.rows.map((r) => r.rolname) }))
+      .update(JSON.stringify({ code: shareSchema.toString() + confineInTransaction.toString(), migration: MIGRATIONS.at(-1)?.version, grants, known: known.rows.map((r) => r.rolname) }))
       .digest("hex");
     const table = await client.query("SELECT 1 FROM information_schema.tables WHERE table_schema = $1 AND table_name = 'grants_applied'", [schema]);
     const recorded = (table.rowCount ?? 0) > 0;
