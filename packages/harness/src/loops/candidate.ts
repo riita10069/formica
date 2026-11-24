@@ -40,6 +40,14 @@ export async function prepareCandidate(options: {
   if (head !== options.sha) throw new Error(`The bundle checked out ${head}, not ${options.sha}`);
   await rm(bundlePath, { force: true });
 
+  // データベースの形を変える commit は、評価の schema の上では流せない。候補の利用者は表を作り替えられないので、
+  // 依存の変更と同じく、人間がイメージを作ってから試す。
+  const migrations = "packages/storage-postgres/src/migrations.ts";
+  const ours = await readFile(join(options.appDir, migrations)).catch(() => undefined);
+  const theirs = await readFile(join(dir, migrations)).catch(() => undefined);
+  if (ours === undefined || theirs === undefined || !ours.equals(theirs)) {
+    throw new Error("The candidate changes the database schema; a human must build an image for it before it can be replayed");
+  }
   const lock = await readFile(join(options.appDir, "pnpm-lock.yaml"));
   const candidateLock = await readFile(join(dir, "pnpm-lock.yaml")).catch(() => undefined);
   if (candidateLock === undefined || !lock.equals(candidateLock)) {
