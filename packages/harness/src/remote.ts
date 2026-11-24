@@ -1,0 +1,153 @@
+import type { Context } from "@earendil-works/chord/context";
+import type { JsonValue } from "@earendil-works/chord/json";
+import {
+  defineTask,
+  SubmissionSettled,
+  type ConversationId,
+  type EntryRecord,
+  type TaskId,
+  type TaskRuntime,
+} from "@earendil-works/pi-durable";
+import type { MailboxMessage, Role, SessionDirectory } from "@formica/core";
+import { ResultDoc } from "./docs.ts";
+import { RemoteSettled } from "./signals.ts";
+
+export interface RemoteReplyInput {
+  readonly conversationId: number;
+  readonly requestId: string;
+  readonly content: string;
+  readonly entry?: { readonly kind: string; readonly data: JsonValue };
+  readonly replyTo: { readonly sessionId: string; readonly taskId: number; readonly key: string };
+}
+
+type ReplyState = { phase: "submit" } | { phase: "reply" };
+
+export interface SessionServices {
+  readonly sessionId: string;
+  readonly directory: SessionDirectory;
+}
+
+/** モデルの答えの entry から文章だけを取り出す。 */
+export function answerText(entry: EntryRecord | undefined): string | undefined {
+  const message = entry?.model?.[0] as { role?: string; content?: unknown } | undefined;
+  if (message?.role !== "assistant" || !Array.isArray(message.content)) return undefined;
+  return (message.content as { type: string; text?: string }[])
+    .filter((block) => block.type === "text")
+    .map((block) => block.text ?? "")
+    .join("");
+}
+
+/**
+ * 別の session から届いた依頼を会話に入れ、答えが出たら依頼した task に signal で返す task。
+ * 依頼は SubmissionSettled の通知を待って眠るので、答えが出るまで何も持たない。Pod が落ちても眠りは storage に残る。
+ */
+export function createRemoteReplyTask(services: SessionServices) {
+  const reply = async (
+    input: RemoteReplyInput,
+    taskId: number,
+    value: { status: "done" | "unanswered" | "aborted"; answer?: string; reason?: string; result?: Record<string, JsonValue> },
+  ) => {
+    const message: MailboxMessage = {
+      kind: "signal",
+      taskId: input.replyTo.taskId,
+      signal: RemoteSettled.name,
+      key: input.replyTo.key,
+      value: value as JsonValue,
+    };
+    await services.directory.send(`reply:${services.sessionId}:${taskId}`, input.replyTo.sessionId, message);
+  };
+  return defineTask<RemoteReplyInput, ReplyState, null>({
+    name: "formica.remote-reply",
+    version: 1,
+    initial: () => ({ phase: "submit" }),
+    phases: {
+      submit: async (task, runtime, context) => {
+        const conversationId = task.input.conversationId as ConversationId;
+        const conversation = await runtime.conversation(conversationId, context);
+        if (conversation === undefined) throw new Error(`Unknown conversation ${conversationId}`);
+        await runtime.commit(async (tx) => {
+          await conversation.submit(tx, {
+            type: "input",
+            content: task.input.content,
+            requestId: task.input.requestId,
+            notify: { taskId: task.id, key: "settled" },
+            ...(task.input.entry === undefined ? {} : { entry: task.input.entry }),
+          });
+          // 前の依頼の結果が混ざらないよう、依頼を入れるのと同じ commit で空にする。
+          (await tx.doc(ResultDoc, conversationId)).value = {};
+          return { status: "sleeping", signals: [SubmissionSettled.key("settled")], checkpoint: { phase: "reply" } };
+        }, context);
+      },
+      reply: async (task, runtime, context) => {
+        const state = await runtime.readSignal(SubmissionSettled, "settled", context);
+        const settled = state !== undefined && "value" in state ? state.value : undefined;
+        const conversationId = task.input.conversationId as ConversationId;
+        const result = (await runtime.snapshot(ResultDoc, conversationId, context))?.value ?? {};
+        if (settled?.status === "done" && "answer" in settled && settled.answer !== undefined) {
+          const answer = answerText(await runtime.entry(settled.answer, context));
+          await reply(task.input, task.id, { status: "done", ...(answer === undefined ? {} : { answer }), result });
+        } else {
+          const reason = settled !== undefined && "reason" in settled ? String(settled.reason) : "no answer";
+          await reply(task.input, task.id, { status: "unanswered", reason, result });
+        }
+        await runtime.commit(() => ({ status: "terminal", outcome: { status: "completed", result: null } }), context);
+      },
+    },
+    abort: async (task, runtime, context) => {
+      await reply(task.input, task.id, { status: "aborted", reason: "aborted" });
+      await runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), context);
+    },
+  });
+}
+
+export interface RemoteRequest {
+  readonly role: Role;
+  /** 依頼先の session。task ごとに決め、同じ task の続きの依頼は同じ session に送る。 */
+  readonly sessionId: string;
+  readonly requestId: string;
+  readonly content: string;
+  /** 返事を待つ signal の key。一つの task の中で依頼ごとに変える。 */
+  readonly key: string;
+  readonly handoff?: string;
+}
+
+/**
+ * task から別の役割の session に依頼を送る。session を作るのも依頼を送るのも id で冪等なので、
+ * phase が途中で落ちてやり直しても、session と依頼は一つずつしかできない。送ったあとは RemoteSettled で眠る。
+ */
+export async function sendRemote(
+  services: SessionServices,
+  taskId: TaskId | number,
+  request: RemoteRequest,
+): Promise<void> {
+  await services.directory.create({
+    sessionId: request.sessionId,
+    role: request.role,
+    owner: { sessionId: services.sessionId, taskId },
+  });
+  await services.directory.send(`request:${request.sessionId}:${request.requestId}`, request.sessionId, {
+    kind: "submit",
+    requestId: request.requestId,
+    content: request.content,
+    replyTo: { sessionId: services.sessionId, taskId, key: request.key },
+    ...(request.handoff === undefined ? {} : { handoff: request.handoff }),
+  });
+}
+
+/** task が持つ session をすべて止める。task を止めれば、配下の会話と sandbox がまとめて止まる。 */
+export async function abortOwnedSessions(services: SessionServices, taskId: number, reason: string): Promise<void> {
+  for (const session of await services.directory.ownedBy({ sessionId: services.sessionId, taskId })) {
+    if (session.status === "closed") continue;
+    await services.directory.send(`abort:${session.sessionId}:${taskId}`, session.sessionId, { kind: "abort", reason });
+  }
+}
+
+/** RemoteSettled の値を読む。眠りが期限で覚めたときは undefined。 */
+export async function readRemote<I, S, R, H extends object>(
+  runtime: TaskRuntime<I, S, R, H>,
+  key: string,
+  context: Context,
+) {
+  const state = await runtime.readSignal(RemoteSettled, key, context);
+  return state !== undefined && "value" in state ? state.value : undefined;
+}
