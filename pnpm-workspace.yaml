@@ -1,2 +1,7 @@
 packages:
   - "packages/*"
+
+# pi-ai が引き込む SDK の postinstall は formica では使わないので、実行しない。
+allowBuilds:
+  "@google/genai": false
+  protobufjs: false
