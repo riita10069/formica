@@ -11,7 +11,8 @@ afterEach(async () => {
 });
 
 // 製品は小さな HTTP の API で、周りの部品の DB の代わりに、起動した回数を数えるだけの process を置く。
-const SERVER = `require("http").createServer((q, r) => { let b = ""; q.on("data", (c) => (b += c)); q.on("end", () => r.end(process.env.GREETING + " " + q.method + " " + b + " " + require("fs").readFileSync("version.txt", "utf8").trim())); }).listen(Number(process.env.PORT));`;
+// 版は起動したときに一度だけ読む。起動し直さなければ、新しい版は答えに出ない。
+const SERVER = `const version = require("fs").readFileSync("version.txt", "utf8").trim(); require("http").createServer((q, r) => { let b = ""; q.on("data", (c) => (b += c)); q.on("end", () => r.end(process.env.GREETING + " " + q.method + " " + b + " " + version)); }).listen(Number(process.env.PORT));`;
 
 function rig(port: number): RigManifest {
   return parseRigManifest({
@@ -46,6 +47,8 @@ describe("rig run", () => {
       expect(await runPlaybook(env, r, context)).toEqual([]);
       await launchProduct(env, r, context);
       expect((await sh(env, "wc -l < db-starts.txt", context)).output.trim()).toBe("1");
+      // 前の製品は process group ごと止まり、動いている node は一つだけ。
+      expect((await sh(env, "pgrep -fc 'node server.js'", context)).output.trim()).toBe("1");
     } finally {
       await sh(env, "for p in /tmp/formica-run/*.pid; do kill -TERM -- -$(cat $p) 2>/dev/null || kill $(cat $p) 2>/dev/null; done; true", context);
     }

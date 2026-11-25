@@ -42,9 +42,10 @@ async function start(env: ExecutionEnv, rig: RigManifest, launch: Launch, name: 
   const alive = (await sh(env, `[ -f ${pid} ] && kill -0 "$(cat ${pid})" 2>/dev/null`, ctx)).exitCode === 0;
   if (alive && !restart) return;
   if (alive) await sh(env, `kill -TERM -- -"$(cat ${pid})" 2>/dev/null || kill -TERM "$(cat ${pid})" 2>/dev/null; for i in $(seq 50); do kill -0 "$(cat ${pid})" 2>/dev/null || break; sleep 0.1; done; kill -KILL -- -"$(cat ${pid})" 2>/dev/null; true`, ctx);
-  // 新しい process group で起動し、止めるときに子の process もまとめて止める。
+  // 新しい process group で起動し、止めるときに子の process もまとめて止める。background の job は group の先頭ではないので、setsid は
+  // fork せずに exec し、$! がそのまま新しい group の番号になる。mkdir は background に回さず、pid を書く前に済ませる。
   const command = withEnv(rig, launch.command);
-  await sh(env, `mkdir -p ${RUN_DIR} && (if command -v setsid >/dev/null; then setsid nohup sh -c ${quote(command)}; else nohup sh -c ${quote(command)}; fi) > ${log} 2>&1 < /dev/null & echo $! > ${pid}`, ctx);
+  await sh(env, `mkdir -p ${RUN_DIR}; if command -v setsid >/dev/null; then setsid sh -c ${quote(command)} > ${log} 2>&1 < /dev/null & else nohup sh -c ${quote(command)} > ${log} 2>&1 < /dev/null & fi; echo $! > ${pid}`, ctx);
   if (launch.ready === undefined) return;
   const deadline = Date.now() + (launch.timeoutSeconds ?? 60) * 1000;
   while ((await sh(env, withEnv(rig, launch.ready), ctx)).exitCode !== 0) {
