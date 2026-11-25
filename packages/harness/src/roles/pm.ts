@@ -191,10 +191,15 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
           const triaged = labels.includes(LABELS.triaged) && (await signaledBy(identity.github, args.repo, args.number, LABELS.triaged, deps.colleagues?.triage));
           if (!triaged && issue.user?.login !== identity.login) return { output: text(`#${args.number} is not triaged by formica's triage.`), isError: true };
           // planner が plan を書いたあとは spec を変えない。plan と scenario が別の spec から作られてしまう。
-          if (labels.includes(LABELS.planned) || labels.includes(LABELS.scenarios)) return { output: text(`#${args.number} is already planned; its spec cannot change now.`), isError: true };
+          // planner が確かな plan を立てられないと戻した Issue は、足りない情報を足した spec に書き直せる。それ以外は、plan が
+          // 立ったあとに spec を変えない。
+          const clarifying = labels.includes(LABELS.lowConfidence);
+          if (!clarifying && (labels.includes(LABELS.planned) || labels.includes(LABELS.scenarios))) return { output: text(`#${args.number} is already planned; its spec cannot change now.`), isError: true };
           const body = [MARKS.spec, renderSpec(args.title, args), ...(args.dependsOn ?? []).map((n) => `Depends on #${n}`)].join("\n");
           const digest = createHash("sha256").update(body).digest("hex").slice(0, 16);
           await commentOnce(identity.github, args.repo, args.number, body, `spec:${digest}`, identity.login);
+          // 新しい spec を書いたら合図を外し、planner に立て直させる。
+          if (clarifying) await identity.github.removeLabel(args.repo, args.number, LABELS.lowConfidence);
           return { output: text(`Wrote the spec of #${args.number}. Mark it ready with mark_ready when the WIP limit allows.`) };
         },
       });

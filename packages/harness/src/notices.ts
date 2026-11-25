@@ -31,7 +31,7 @@ export function noticeRoles(event: FormicaEvent, logins: RoleLogins, ciApps: rea
   const out = new Set<ColleagueRole>();
   if (type === "github.issues.opened" || type === "github.issues.reopened") out.add("triage");
   if (type === "github.issues.labeled") {
-    if (label === LABELS.triaged) out.add("pm");
+    if (label === LABELS.triaged || label === LABELS.lowConfidence) out.add("pm");
     if (label === LABELS.ready) for (const role of ["planner", "qa"] as const) out.add(role);
     if (label === LABELS.planned || label === LABELS.scenarios || label === LABELS.blocked || label === LABELS.gaveUp) out.add("builder");
     // 信頼する人が formica のものではないラベルを付けたら、triage に知らせる。trust.md のとおり、信頼しない人の Issue も、信頼する人が
@@ -40,6 +40,8 @@ export function noticeRoles(event: FormicaEvent, logins: RoleLogins, ciApps: rea
     if (label !== undefined && !label.startsWith("formica:") && labeler !== undefined && trusted(labeler)) out.add("triage");
   }
   // 閉じた Issue は、PM が進み具合に数え、triage が報告をくれたスレッドに返し、builder が手を引く。
+  // PM が spec を直して低い確信度の合図を外したら、planner が立て直す。
+  if (type === "github.issues.unlabeled" && label === LABELS.lowConfidence) out.add("planner");
   if (type === "github.issues.closed") for (const role of ["pm", "triage", "builder"] as const) out.add(role);
   // Issue のコメントは PM が読む。人間が spec に口を出したり、改善の知らせが来たりするのは Issue のコメントだから。
   if (type === "github.issue_comment.created") out.add("pm");

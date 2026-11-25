@@ -162,3 +162,21 @@ describe("the builder's workpad", () => {
     expect(pad.match(/~~~/g)).toHaveLength(2);
   });
 });
+
+describe("the planner's confidence", () => {
+  it("writes the confidence and what is missing into the readable part of the plan, and keeps the JSON readable", async () => {
+    const { parsePlan, renderPlan } = await import("../src/roles/planner.ts");
+    const items = [{ title: "Add search", detail: "" }];
+    const plan = renderPlan(7, items, { level: "low", gaps: ["whether search matches the description too"] });
+    expect(plan).toContain("Confidence: low.\n- Missing: whether search matches the description too");
+    expect(parsePlan(plan)).toEqual(items);
+  });
+
+  it("sends a low-confidence issue to the PM and back to the planner once the label comes off", async () => {
+    const { noticeRoles } = await import("../src/notices.ts");
+    const logins = { pm: "formica-pm[bot]", planner: "formica-planner[bot]" };
+    const event = (type: string, by: string) => ({ id: "e", source: "github" as const, type, occurredAt: "", actor: { kind: "system" as const, name: "github" as const, login: by }, refs: { repo: "acme/shop", issue: 1 }, labels: [{ name: "formica:low-confidence", by: { kind: "system" as const, name: "github" as const, login: by } }] });
+    expect(noticeRoles(event("github.issues.labeled", logins.planner) as never, logins, [])).toEqual(["pm"]);
+    expect(noticeRoles(event("github.issues.unlabeled", logins.pm) as never, logins, [])).toEqual(["planner"]);
+  });
+});

@@ -15,6 +15,8 @@ export const LABELS = {
   scenarios: "formica:scenarios",
   blocked: "formica:blocked",
   gaveUp: "formica:gave-up",
+  // planner が spec から確かな plan を立てられなかった合図。PM が spec を直すと外れる。
+  lowConfidence: "formica:low-confidence",
 } as const;
 
 /** 役割ごとに付け外ししてよいラベル。ほかの役割の合図を勝手に立てたり倒したりさせない。 */
