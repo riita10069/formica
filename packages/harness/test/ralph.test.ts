@@ -1,7 +1,10 @@
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { getOrThrow } from "@earendil-works/pi-durable/env";
 import { MemoryObjectStore } from "@formica/core";
-import { LocalDaemonProvider, SandboxRouter, snapshotWorktree } from "@formica/sandbox";
+import { LocalDaemonProvider, SandboxRouter, snapshotWorktree, type SandboxProvider } from "@formica/sandbox";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { sh } from "../src/checks.ts";
 import { RequestDoc, ResultDoc, SandboxDoc, WorktreeDoc } from "../src/docs.ts";
@@ -25,10 +28,10 @@ const rig = {
 };
 
 /** 土台のリポジトリを作って bundle にし、builder の session に依頼が届いた状態を作る。 */
-async function builder(maxContinues: number, manifest: object = rig) {
+async function builder(maxContinues: number, manifest: object = rig, provider: SandboxProvider = new LocalDaemonProvider()) {
   const objects = new MemoryObjectStore();
   const sessionId = `builder-${Math.random().toString(36).slice(2)}`;
-  const router = new SandboxRouter({ provider: new LocalDaemonProvider(), pool: "node", idleMs: 60_000 });
+  const router = new SandboxRouter({ provider, pool: "node", idleMs: 60_000 });
   routers.push(router);
   const seed = await router.heavy(`seed-${sessionId}`);
   await sh(seed.env, "git init -q . && echo start > app.txt && git add . && git -c user.name=x -c user.email=x@x commit -qm base", context);
@@ -150,6 +153,36 @@ describe("ralph extension", () => {
       expect((await h.harness.snapshot(ResultDoc, h.root.id, context))?.value).toMatchObject({ status: "failed", resetTo: base.sha });
       const { env } = await router.heavy(sessionId);
       expect(getOrThrow(await env.readTextFile("app.txt", context))).toBe("start\n");
+    } finally {
+      await h.close();
+    }
+  });
+
+  it("records a sandbox that stops answering as a fault of the sandbox, not of the code, and does not try to reset it", async () => {
+    // 確かめが印のファイルを置いて sandbox の daemon を止める。その後は daemon を何度起こし直しても exec が断られる。
+    // 本物の環境で exec が 403 になったときと同じ形。
+    const marker = join(mkdtempSync(join(tmpdir(), "ralph-dead-")), "dead");
+    const inner = new LocalDaemonProvider();
+    const failing: SandboxProvider = {
+      async claim(key, options) {
+        const handle = await inner.claim(key, options);
+        const original = await handle.daemonCommand();
+        const guarded = `if [ -f ${marker} ]; then echo 'exec into formica-sandbox/p failed: Unexpected server response: 403' >&2; exit 1; fi; exec "$@"`;
+        return { ...handle, daemonCommand: () => Promise.resolve(["sh", "-c", guarded, "sh", ...original]) };
+      },
+      pause: (key) => inner.pause(key),
+      release: (key) => inner.release(key),
+    };
+    // 確かめは timeout の下で流れるので、timeout の親の daemon を止める。
+    const dies = { ...rig, checks: [{ name: "test", command: `touch ${marker}; kill -9 $(ps -o ppid= -p $PPID)` }] };
+    const { h } = await builder(1, dies, failing);
+    try {
+      h.faux.setResponses([write("changed"), review, fauxAssistantMessage("[]"), fauxAssistantMessage("done"), fauxAssistantMessage("done")]);
+      await (await h.root.submit({ type: "input", content: "change it" }, context)).wait(context);
+      await h.root.waitForIdle(context);
+      const result = (await h.harness.snapshot(ResultDoc, h.root.id, context))?.value as { status?: string; infra?: boolean; reason?: string } | undefined;
+      expect(result, JSON.stringify(result)).toMatchObject({ status: "failed", infra: true });
+      expect(result?.reason).toContain("403");
     } finally {
       await h.close();
     }

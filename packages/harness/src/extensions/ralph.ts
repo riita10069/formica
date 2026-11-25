@@ -57,6 +57,19 @@ export function failureSignature(reasons: readonly string[]): string {
     .slice(0, 240);
 }
 
+/** sandbox が命令を流せるかを確かめ、流せなければその理由を返す。sh は命令を流せなかったとき終了コード -1 を返す。 */
+export async function sandboxFault(env: Parameters<typeof sh>[0], context: Context): Promise<string | undefined> {
+  const probe = await sh(env, "true", context, undefined, 30);
+  return probe.exitCode === -1 ? tail(probe.output, 600) : undefined;
+}
+
+async function failInfra(runtime: AnyRuntime, reason: string, cost: number, context: Context): Promise<void> {
+  await runtime.commit(async (tx) => {
+    (await tx.doc(ResultDoc, runtime.conversationId)).value = { status: "failed", infra: true, reason: `the sandbox could not run commands: ${reason}`, cost };
+    return { status: "terminal", outcome: { status: "completed", result: null } };
+  }, context);
+}
+
 const GIT = ["git", "-c", "user.name=formica", "-c", "user.email=formica@users.noreply.invalid"].join(" ");
 
 type AnyRuntime = TaskRuntime<unknown, unknown, unknown, object>;
@@ -94,8 +107,10 @@ export function createRalphExtension(options: RalphOptions) {
       check: async (_task, runtime, context) => {
         const counts = (await runtime.snapshot(RalphDoc, runtime.conversationId, context)) ?? { continues: 0, tags: 0 };
         const reasons: string[] = [];
-        if (counts.continues < options.maxContinues) {
-          const env = await runtime.env(context);
+        const env = await runtime.env(context).catch(() => undefined);
+        // 命令を流せない sandbox に builder を戻しても直せない。run を終え、afterRun が基盤の故障として残す。
+        const down = env === undefined ? undefined : await sandboxFault(env, context);
+        if (down === undefined && counts.continues < options.maxContinues) {
           const rig = await rigOf(runtime, context);
           if (env !== undefined && rig !== undefined) {
             const verified = await verifyRig(env, rig, context);
@@ -136,12 +151,18 @@ export function createRalphExtension(options: RalphOptions) {
     initial: () => ({ phase: "commit" }),
     phases: {
       commit: async (_task, runtime, context) => {
-        const env = await runtime.env(context);
+        // sandbox を取り直す途中で投げるのも、命令を流せない sandbox と同じく基盤の故障として残す。
+        let lost: string | undefined;
+        const env = await runtime.env(context).catch((error: unknown) => {
+          lost = error instanceof Error ? error.message : String(error);
+          return undefined;
+        });
         const rig = await rigOf(runtime, context);
         const request = (await runtime.snapshot(RequestDoc, runtime.conversationId, context))?.data ?? {};
         const worktree = await runtime.snapshot(WorktreeDoc, runtime.conversationId, context);
         const counts = (await runtime.snapshot(RalphDoc, runtime.conversationId, context)) ?? { continues: 0, tags: 0 };
         const cost = await conversationCost(runtime, runtime.conversationId, context);
+        if (lost !== undefined) return failInfra(runtime, tail(lost, 600), cost, context);
         if (env === undefined || rig === undefined) {
           await runtime.commit(async (tx) => {
             (await tx.doc(ResultDoc, runtime.conversationId)).value = { status: "failed", reason: "no sandbox or rig", cost };
@@ -149,6 +170,9 @@ export function createRalphExtension(options: RalphOptions) {
           }, context);
           return;
         }
+        // sandbox が命令を流せないなら、確かめも作業ツリーの巻き戻しもできない。コードの落ちと取り違えず、基盤の故障として返す。
+        const before = await sandboxFault(env, context);
+        if (before !== undefined) return failInfra(runtime, before, cost, context);
         const verified = await verifyRig(env, rig, context);
         const failures = [
           ...verified.checks,
@@ -163,15 +187,15 @@ export function createRalphExtension(options: RalphOptions) {
             const reset = await sh(env, `git reset -q --hard ${target} && git clean -qfd`, context);
             if (reset.exitCode !== 0) throw new Error(`could not reset the worktree to ${target}: ${tail(reset.output, 500)}`);
           }
-          // どの確かめも命令そのものを流せなかったなら、落ちたのはコードではなく sandbox の基盤。plan を割っても直らない。
-          const infra = failures.every((f) => f.result.exitCode === -1);
+          // 確かめの途中で sandbox が止まったなら、落ちたのはコードではなく基盤。plan を割っても直らない。
+          const during = await sandboxFault(env, context);
+          if (during !== undefined) return failInfra(runtime, during, cost, context);
           await runtime.commit(async (tx) => {
             (await tx.doc(ResultDoc, runtime.conversationId)).value = {
               status: "failed",
               reason: failures.map((f) => `${f.name}: ${tail(f.result.output, 1500)}`).join("\n"),
               resetTo: target ?? "",
               cost,
-              ...(infra ? { infra: true } : {}),
             };
             // 次の run は失敗の数えを初めからにする。前の run の形が残ると、次の run の最初の失敗で戻さなくなる。
             const ralph = await tx.doc(RalphDoc, runtime.conversationId);

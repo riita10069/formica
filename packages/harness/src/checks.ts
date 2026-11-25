@@ -26,7 +26,8 @@ export async function sh(env: ExecutionEnv, command: string, context: Context, c
   let output = "";
   const seconds = Math.max(1, Math.ceil(timeoutSeconds));
   const bounded = `if command -v timeout >/dev/null 2>&1; then exec timeout -k 5 ${seconds} sh -c ${quoteShell(command)}; else exec sh -c ${quoteShell(command)}; fi`;
-  const result = await env.exec(["sh", "-c", bounded], { ...(cwd === undefined ? {} : { cwd }), onOutput: (t) => (output += t) }, context);
+  // 命令を流せなかったときは、誤りの Result で返るときも投げるときも、終了コード -1 にそろえる。
+  const result = await env.exec(["sh", "-c", bounded], { ...(cwd === undefined ? {} : { cwd }), onOutput: (t) => (output += t) }, context).catch((error: unknown) => ({ ok: false as const, error: error instanceof Error ? error : new Error(String(error)) }));
   if (!result.ok) return { command, exitCode: -1, output: result.error.message };
   const exitCode = result.value.exitCode;
   return { command, exitCode, output: exitCode === TIMED_OUT ? `${output}\n[stopped after ${seconds} seconds]` : output };

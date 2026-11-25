@@ -24,3 +24,14 @@ describe("builder progress", () => {
     expect(sandbox.infra).toContain("403");
   });
 });
+
+describe("sandbox fault", () => {
+  it("names a sandbox that cannot run commands, and stays quiet for one that can", async () => {
+    const { BACKGROUND_CONTEXT } = await import("@earendil-works/chord/context");
+    const { sandboxFault } = await import("../src/extensions/ralph.ts");
+    const dead = { exec: () => Promise.resolve({ ok: false as const, error: new Error("exec into formica-sandbox/p failed: Unexpected server response: 403") }) };
+    const alive = { exec: () => Promise.resolve({ ok: true as const, value: { exitCode: 0 } }) };
+    expect(await sandboxFault(dead as never, BACKGROUND_CONTEXT)).toContain("403");
+    expect(await sandboxFault(alive as never, BACKGROUND_CONTEXT)).toBeUndefined();
+  });
+});
