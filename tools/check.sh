@@ -35,6 +35,14 @@ ln -s "$(command -v etcd)" "${assets}/etcd"
   KUBEBUILDER_ASSETS="${assets}" go test ./...
 )
 
+step "Temporal の server の vet と golangci-lint と試験"
+(
+  cd temporal-server
+  go vet ./...
+  golangci-lint run ./...
+  go test ./...
+)
+
 step "CRD と manifest の kubeconform"
 tools/manifests/validate.sh
 

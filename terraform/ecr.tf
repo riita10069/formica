@@ -1,6 +1,6 @@
 # formica のイメージの置き場。tag は書き換えられないようにして、rolling update が同じ名前の別のイメージを掴まないようにする。
 resource "aws_ecr_repository" "this" {
-  for_each             = toset(["harness", "sandbox", "operator"])
+  for_each             = toset(["harness", "sandbox", "operator", "temporal-server"])
   name                 = "${var.name}/${each.value}"
   image_tag_mutability = "IMMUTABLE"
 
