@@ -24,7 +24,7 @@ export const judge = chat(
 
 export const triage = chat(
   "triage",
-  (vars) => `Instead of calling propose_candidate, answer with JSON only: {"propose": true|false, "kind": "...", "reason": "..."}.\n\nEvent:\n${vars.event}`,
+  (vars) => `Instead of calling mark_triaged or any other tool, answer with JSON only: {"triage": true|false, "kind": "...", "reason": "..."}.\n\nNotification:\n${vars.event}`,
 );
 
 export const qa = chat("qa", (vars) => `Instead of calling append_scenario, answer with the Gherkin feature only.\n\nSpec:\n${vars.spec}`);
