@@ -217,6 +217,15 @@ describe("the deploy manifests", () => {
     expect(open.map((d) => d.metadata?.name)).toEqual(["formica-mcp-proxy-egress"]);
   });
 
+  it("let every role that drives a sandbox open the websocket exec, which the API server checks with both get and create", () => {
+    const roles = all.filter((d) => d.kind === "Role" && JSON.stringify(d).includes("pods/exec"));
+    expect(roles.length).toBeGreaterThanOrEqual(5);
+    for (const role of roles) {
+      const rules = (role as unknown as { rules: { resources: string[]; verbs: string[] }[] }).rules.filter((r) => r.resources.includes("pods/exec"));
+      for (const rule of rules) expect([...rule.verbs].sort(), `${role.metadata?.namespace}/${role.metadata?.name}`).toEqual(["create", "get"]);
+    }
+  });
+
   it("keep Auto Mode from evicting a sandbox in the middle of its work", () => {
     const templates = all.filter((d) => d.kind === "SandboxTemplate");
     expect(templates.length).toBeGreaterThanOrEqual(5);

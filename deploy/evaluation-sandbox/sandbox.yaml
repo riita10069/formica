@@ -145,6 +145,8 @@ rules:
     resources:
       - pods/exec
     verbs:
+      # exec は websocket の GET でつなぐので、API サーバーは get と create の両方を確かめる。
+      - get
       - create
 ---
 apiVersion: rbac.authorization.k8s.io/v1
