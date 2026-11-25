@@ -75,6 +75,18 @@ describe("the deploy manifests", () => {
     }
   });
 
+  it("let every Pod that mounts a secret as a non-root user read it through its fsGroup", () => {
+    // 秘密のファイルは root の持ち物で 0400 なので、fsGroup が無いと非 root の利用者は読めず、mock は空のトークンで動いてしまう。
+    for (const doc of all.filter((d) => d.kind === "Deployment" || d.kind === "Job")) {
+      const pod = (doc.spec as { template?: { spec?: { securityContext?: { runAsUser?: number; fsGroup?: number }; volumes?: { secret?: unknown; projected?: unknown }[] } } } | undefined)?.template?.spec;
+      if (pod === undefined) continue;
+      const mountsSecret = (pod.volumes ?? []).some((v) => v.secret !== undefined || v.projected !== undefined);
+      if (mountsSecret && pod.securityContext?.runAsUser !== undefined && pod.securityContext.runAsUser !== 0) {
+        expect(pod.securityContext.fsGroup, `${doc.kind} ${doc.metadata?.name}`).toBe(pod.securityContext.runAsUser);
+      }
+    }
+  });
+
   it("never print the database users' passwords in the setup Job's log", () => {
     const sql = readFileSync(join(deploy, "database/setup.sql"), "utf8");
     const lines = sql.split("\n");

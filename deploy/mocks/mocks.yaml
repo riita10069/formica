@@ -22,6 +22,8 @@ spec:
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
+        # 秘密のファイルは root の持ち物で 0400 なので、group で読めるようにする。
+        fsGroup: 10001
         seccompProfile:
           type: RuntimeDefault
       containers:
@@ -99,6 +101,8 @@ spec:
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
+        # 秘密のファイルは root の持ち物で 0400 なので、group で読めるようにする。
+        fsGroup: 10001
         seccompProfile:
           type: RuntimeDefault
       containers:
@@ -167,6 +171,8 @@ spec:
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
+        # 秘密のファイルは root の持ち物で 0400 なので、group で読めるようにする。
+        fsGroup: 10001
         seccompProfile:
           type: RuntimeDefault
       containers:
@@ -236,6 +242,8 @@ spec:
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
+        # 秘密のファイルは root の持ち物で 0400 なので、group で読めるようにする。
+        fsGroup: 10001
         seccompProfile:
           type: RuntimeDefault
       containers:
