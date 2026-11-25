@@ -89,7 +89,7 @@ func TestEvaluationJobsKeepTheirFixedShape(t *testing.T) {
 
 	// policy は入れてから効くまで少しかかる。わざと壊した Job が拒まれるようになるまで待つ。
 	stolen := evaluationJob(t, "stolen-identity")
-	stolen.Spec.Template.Spec.ServiceAccountName = "formica-publisher"
+	stolen.Spec.Template.Spec.ServiceAccountName = "formica-builder"
 	deadline := time.Now().Add(20 * time.Second)
 	for {
 		err := c.Create(ctx, stolen.DeepCopy())

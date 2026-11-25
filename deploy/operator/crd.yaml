@@ -389,7 +389,6 @@ spec:
                 - planner
                 - builder
                 - judge
-                - publisher
                 - outer
                 - meta
                 type: string
