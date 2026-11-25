@@ -332,6 +332,9 @@ importers:
       '@formica/core':
         specifier: workspace:*
         version: link:../core
+      '@formica/mocks':
+        specifier: workspace:*
+        version: link:../mocks
       '@formica/policy':
         specifier: workspace:*
         version: link:../policy
@@ -351,9 +354,6 @@ importers:
         specifier: ^8.23.1
         version: 8.23.1
     devDependencies:
-      '@formica/mocks':
-        specifier: workspace:*
-        version: link:../mocks
       '@types/pg':
         specifier: ^8.23.1
         version: 8.23.1

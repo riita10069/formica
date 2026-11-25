@@ -17,6 +17,26 @@ describe("the image builds", () => {
     }
   });
 
+  it("install every package the shipped source imports, since the images install only production dependencies", () => {
+    // イメージは pnpm install --prod で作るので、src が読む package が devDependencies にあると、Pod が起動した時に見つからない。
+    const walk = (dir: URL): string[] =>
+      readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(new URL(`${e.name}/`, dir)) : e.name.endsWith(".ts") ? [readFileSync(new URL(e.name, dir), "utf8")] : []));
+    for (const name of readdirSync(new URL("packages/", root))) {
+      const pkgFile = new URL(`packages/${name}/package.json`, root);
+      const src = new URL(`packages/${name}/src/`, root);
+      if (!existsSync(pkgFile) || !existsSync(src)) continue;
+      const pkg = JSON.parse(readFileSync(pkgFile, "utf8")) as { name: string; dependencies?: Record<string, string> };
+      const deps = new Set(Object.keys(pkg.dependencies ?? {}));
+      for (const text of walk(src)) {
+        for (const m of text.matchAll(/^import (?!type )[^;]*? from "(@[\w-]+\/[\w.-]+|[\w.-]+)(?:\/[^"]*)?";/gm)) {
+          const dep = m[1]!;
+          if (dep.startsWith("node:") || dep === pkg.name || !/^(@|[a-z])/.test(dep) || ["node"].includes(dep)) continue;
+          expect(deps.has(dep), `${pkg.name} imports ${dep} but does not depend on it for production`).toBe(true);
+        }
+      }
+    }
+  });
+
   it("start the harness without the SIGUSR1 inspector, so a candidate cannot pause the process watching it", () => {
     expect(readFileSync(new URL("images/harness/Dockerfile", root), "utf8")).toMatch(/^ENTRYPOINT \["node", "--disable-sigusr1", /m);
   });

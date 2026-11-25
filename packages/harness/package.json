@@ -22,6 +22,7 @@
     "@formica/adapters": "workspace:*",
     "@formica/connectors": "workspace:*",
     "@formica/core": "workspace:*",
+    "@formica/mocks": "workspace:*",
     "@formica/policy": "workspace:*",
     "@formica/sandbox": "workspace:*",
     "@formica/storage-postgres": "workspace:*",
@@ -30,7 +31,6 @@
     "pg": "^8.23.1"
   },
   "devDependencies": {
-    "@formica/mocks": "workspace:*",
     "@types/pg": "^8.23.1"
   }
 }
