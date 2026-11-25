@@ -19,6 +19,7 @@ import { ownedCost } from "../remote.ts";
 import { ProvisionExtension } from "../sandbox-env.ts";
 import type { RoleRuntime } from "../worker.ts";
 import { BuilderDoc } from "./builder-doc.ts";
+import { attemptOf } from "./pm.ts";
 import { asSession, assertOutput, githubExtension, issueKey, openRole, outputRefusal, rigFor, type RoleDeps } from "./common.ts";
 import { issueOfBranch } from "./judge.ts";
 import { deskSession, parsePlan, type PlanItem } from "./planner.ts";
@@ -183,14 +184,21 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
     return undefined;
   };
 
-  /** Issue の作業を一つ始める。同じ時に受け持つ Issue は一つだけで、回数とお金は Issue ごとに足していく。 */
+  /**
+   * Issue の作業を一つ始める。同じ時に受け持つ Issue は一つだけで、回数とお金は同じ試みの作業を足していく。PM が改善を待たせた
+   * 回数を試みの番号にし、改善された harness でやり直すときは数え直す。tenets.md のとおり、閉じた PR の Issue は改善された
+   * harness が最初から実装し直すので、前の試みで使い切った予算で止めない。
+   */
   const begin = async (api: ToolExecutionApi, ctx: Context, input: Omit<WorkInput, "spentBefore" | "buildsBefore">) => {
     const doc = (await api.snapshot(BuilderDoc, ctx)) ?? { issues: {} };
     const key = issueKey(input.repo, input.number);
     if (doc.current !== undefined && (await working(api, doc.current.task, ctx))) return `You are still working on ${doc.current.key}; finish it first.`;
-    const record = doc.issues[key] ?? { builds: 0, tasks: [] };
+    const attempt = attemptOf(await identity.github.issueComments(input.repo, input.number), deps.colleagues?.pm);
+    const previous = doc.issues[key] ?? { builds: 0, tasks: [] };
+    const fresh = (previous.attempt ?? 0) !== attempt;
+    const record = fresh ? { builds: 0, tasks: previous.tasks, attempt, since: previous.tasks.length } : previous;
     let spent = 0;
-    for (const task of record.tasks) spent += await ownedCost(session.services, task);
+    for (const task of record.tasks.slice(record.since ?? 0)) spent += await ownedCost(session.services, task);
     const refusal = overBudget(deps.rules(), { cost: spent, builds: record.builds });
     if (refusal !== undefined) return `${key} is over its budget: ${refusal}.`;
     await api.commit(async (tx) => {
@@ -198,7 +206,10 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       const task = await tx.createTask(Work, { ...input, spentBefore: spent, buildsBefore: record.builds }, { ownership: { kind: "conversation" }, conversationId: api.conversationId, background: true });
       current.current = { key, task };
       // 回数は始めるたびに plan の件数だけ見込んで足す。作業が途中で終わっても、同じ Issue に使える回数は増えない。
-      current.issues[key] = { builds: record.builds + input.items.length, tasks: [...record.tasks, task].slice(-20) };
+      const tasks = [...record.tasks, task];
+      // 記録は新しい方から二十件だけ残す。数え始めの位置も、落とした分だけずらす。
+      const dropped = Math.max(0, tasks.length - 20);
+      current.issues[key] = { builds: record.builds + input.items.length, tasks: tasks.slice(dropped), attempt, since: Math.max(0, (record.since ?? 0) - dropped) };
     }, ctx);
     return undefined;
   };
