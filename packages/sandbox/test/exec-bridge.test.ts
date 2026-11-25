@@ -16,14 +16,31 @@ describe("exec bridge", () => {
     expect(codes).toEqual([0]);
   });
 
-  it("ends the tool call with an error when the socket drops without a status, as when the pod vanishes", async () => {
+  it("ends the tool call with an error when the socket drops without a status, as when the pod vanishes, and says so", async () => {
     const socket = new EventEmitter();
     const exec: ExecLike = { exec: () => Promise.resolve(socket) };
     const codes: number[] = [];
-    await bridge(exec, target, io(), (c) => codes.push(c));
+    const streams = io();
+    let said = "";
+    streams.stderr.on("data", (chunk: Buffer) => (said += chunk.toString()));
+    await bridge(exec, target, streams, (c) => codes.push(c));
     socket.emit("close");
     socket.emit("error", new Error("gone"));
     expect(codes).toEqual([1]);
+    expect(said).toContain("closed before the daemon finished");
+  });
+
+  it("says why when the daemon's exec ends with a failure status", async () => {
+    let report: ((s: { status: string; message?: string }) => void) | undefined;
+    const exec: ExecLike = { exec: (...args) => ((report = args[8] as never), Promise.resolve(new EventEmitter())) };
+    const codes: number[] = [];
+    const streams = io();
+    let said = "";
+    streams.stderr.on("data", (chunk: Buffer) => (said += chunk.toString()));
+    await bridge(exec, target, streams, (c) => codes.push(c));
+    report!({ status: "Failure", message: "command terminated with non-zero exit code: error executing command [sandboxd]" });
+    expect(codes).toEqual([1]);
+    expect(said).toContain("command terminated with non-zero exit code");
   });
 
   it("ends with an error when exec itself fails, and says why on stderr so a refused exec shows in the logs", async () => {

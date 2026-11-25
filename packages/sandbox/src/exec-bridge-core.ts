@@ -37,10 +37,15 @@ export async function bridge(
   const stdin = new PassThrough();
   io.stdin.pipe(stdin);
   try {
-    const socket = await exec.exec(target.namespace, target.pod, target.container, [...target.command], io.stdout, io.stderr, stdin, false, (status) =>
-      finish(status.status === "Success" ? 0 : 1),
-    );
-    socket.on("close", () => finish(1));
+    const socket = await exec.exec(target.namespace, target.pod, target.container, [...target.command], io.stdout, io.stderr, stdin, false, (status) => {
+      if (status.status !== "Success") say(`exec into ${target.namespace}/${target.pod} ended: ${status.message ?? status.reason ?? status.status ?? "unknown"}`);
+      finish(status.status === "Success" ? 0 : 1);
+    });
+    // status の前に閉じたなら、Pod や node が消えたか、API サーバーが接続を切った。
+    socket.on("close", () => {
+      if (!done) say(`exec into ${target.namespace}/${target.pod} closed before the daemon finished`);
+      finish(1);
+    });
     socket.on("error", (error: unknown) => {
       say(`exec into ${target.namespace}/${target.pod} dropped: ${messageOf(error)}`);
       finish(1);
