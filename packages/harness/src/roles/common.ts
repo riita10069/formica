@@ -28,6 +28,7 @@ import { textOf } from "@formica/core";
 import type { GitHubClient, SlackClient } from "@formica/connectors";
 import type { TrustPolicy } from "@formica/policy";
 import type { SandboxRouter } from "@formica/sandbox";
+import { createGitHubExtension, type GitHubExtensionOptions } from "../extensions/github.ts";
 import { createGuardExtension } from "../extensions/guard.ts";
 import { createEnvFactory } from "../sandbox-env.ts";
 import type { OpenedSession, SessionContext } from "../worker.ts";
@@ -70,6 +71,13 @@ export interface RoleDeps {
   readonly events?: EventStore & CorrelationStore & ReactionStore;
   readonly github?: GitHubClient;
   readonly git?: { readonly baseUrl: string; readonly token: () => Promise<string> };
+  /**
+   * この役割の GitHub App。役割は自分の App の名で GitHub を読み書きする。どの役割が書いたかは login で分かる。
+   * git は harness 側で clone と push をするための接続で、トークンは sandbox に入れない。
+   */
+  readonly identity?: { readonly login: string; readonly github: GitHubClient; readonly git: { readonly baseUrl: string; readonly token: () => Promise<string> } };
+  /** 同僚の役割の App の login。書いた文章を引用として渡し、judge にレビューを頼むときに名指す。 */
+  readonly colleagues?: Readonly<Partial<Record<Role, string>>>;
   readonly slack?: SlackClient;
   /** よく使う session。PM と triage は常駐するので、ID を決めておく。 */
   readonly sessions: { readonly pm: string; readonly triage: string; readonly publisher: string };
@@ -227,3 +235,10 @@ export function asSession(opened: OpenedRole, extra: Partial<OpenedSession> = {}
 }
 
 export { BACKGROUND_CONTEXT };
+
+/** 役割の GitHub の extension。自分の App の名で読み書きし、同僚の役割の文章は引用として渡す。 */
+export function githubExtension(deps: RoleDeps, role: Role, writes: GitHubExtensionOptions["writes"] = []) {
+  if (deps.identity === undefined) throw new Error(`${role} needs its GitHub App`);
+  const formicaLogins = Object.values(deps.colleagues ?? {}).filter((login): login is string => typeof login === "string");
+  return createGitHubExtension({ role, github: deps.identity.github, policy: deps.policy, formicaLogins, self: deps.identity.login, writes });
+}
