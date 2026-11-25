@@ -182,6 +182,15 @@ locals {
         Action    = "s3:GetObject"
         Resource  = "arn:${data.aws_partition.current.partition}:s3:::prod-${var.region}-starport-layer-bucket/*"
       },
+      # registry.k8s.io はイメージの層を AWS の S3 の bucket から渡す。Agent Sandbox の controller のような cluster の部品を引くため、
+      # その bucket の読み取りだけを通す。
+      {
+        Sid       = "KubernetesRegistryLayers"
+        Effect    = "Allow"
+        Principal = "*"
+        Action    = "s3:GetObject"
+        Resource  = "arn:${data.aws_partition.current.partition}:s3:::prod-registry-k8s-io-${var.region}/*"
+      },
     ]
   })
 }
