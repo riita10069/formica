@@ -180,13 +180,13 @@ export function judgePrefix(asked: unknown): string {
 }
 
 /**
- * 観察した失敗の理由から、製品の出力を外す。出力は builder の作った製品が書くので、probe に渡した scenario の値を
- * base64 や逆順に変えて載せれば、scrub の照らし合わせをすり抜けて holdout の値を builder に運べる。probe の名前と
- * exit と status は rig と製品の振る舞いから決まり、scenario の値を運ばない。
+ * 観察した失敗の理由を、builder に返す講評の形にする。残すのは probe の名前だけ。製品の出力も exit code も HTTP の status も
+ * builder の作った製品が決めるので、probe に渡した scenario の値を文字の符号や数に変えて載せれば、scrub の照らし合わせを
+ * すり抜けて holdout の値を builder に運べる。probe の名前は固定層の rig から来るので、scenario の値を運ばない。
  */
 export function critiqueReason(reason: string): string {
-  const cut = reason.indexOf(", output: ");
-  return cut < 0 ? reason : reason.slice(0, cut);
+  const probe = /^the (\S+) probe /.exec(reason)?.[1];
+  return probe === undefined ? "a step did not observe what the scenario expects" : `the ${probe} probe did not observe what the scenario expects`;
 }
 
 /**

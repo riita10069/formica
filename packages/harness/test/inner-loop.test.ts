@@ -66,8 +66,10 @@ describe("the judge's critique", () => {
 
   it("leaves the product's output out, since the product can encode the scenario's values in it", () => {
     const reason = "the search probe observed exit 1, status 404, output: L2NhcnQvZGlzY291bnQ=";
-    expect(critiqueReason(reason)).toBe("the search probe observed exit 1, status 404");
-    expect(critiqueReason("exit 1")).toBe("exit 1");
+    // exit code と status も製品が決めるので、値を数に変えて運べる。probe の名前だけを残す。
+    expect(critiqueReason(reason)).toBe("the search probe did not observe what the scenario expects");
+    expect(critiqueReason("the search probe observed exit 65")).not.toContain("65");
+    expect(critiqueReason("exit 1")).toBe("a step did not observe what the scenario expects");
   });
 
   it("never carries the scenario's own words back to the builder", () => {
