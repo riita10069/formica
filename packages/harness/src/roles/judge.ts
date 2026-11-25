@@ -20,7 +20,8 @@ import { fetchBranch } from "../git-remote.ts";
 import type { RoleRuntime } from "../worker.ts";
 import { incidentKeys, pushedByBuilder } from "../extensions/github.ts";
 import { productTenetsKey, TENETS_FILE } from "../extensions/tenets.ts";
-import { asSession, assertOutput, githubExtension, issueKey, openRole, outputRefusal, rigFor, type RoleDeps } from "./common.ts";
+import { asSession, assertOutput, githubExtension, issueKey, loadRig, openRole, outputRefusal, rigFor, type RoleDeps } from "./common.ts";
+import { createBrowserExtension, describeCharter } from "../extensions/browser.ts";
 import { deskSession } from "./planner.ts";
 import { WAITING_MARK } from "./pm.ts";
 import type { StepDefinition } from "./qa.ts";
@@ -112,9 +113,7 @@ export async function rigOf(fixed: ObjectStore | undefined, prefix: string, requ
   if (fixed === undefined) return parseRigManifest(requested);
   const repo = parseTaskPrefix(prefix)?.repo;
   if (repo === undefined) throw new Error(`The scenarios at ${prefix} name no repository`);
-  const raw = textOf(await fixed.get(`rigs/${repo.replace("/", "__")}.json`));
-  if (raw === undefined) throw new Error(`No rig for ${repo} in the fixed layer`);
-  return parseRigManifest(JSON.parse(raw));
+  return loadRig(fixed, repo);
 }
 
 export interface StepOutcome {
@@ -339,7 +338,7 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
           const failures = [...checks, ...playbook];
           await api.commit(async (tx) => {
             const result = await tx.doc(ResultDoc, api.conversationId);
-            result.value = { ...result.value, checksPassed: failures.length === 0, checksFailed: failures };
+            result.value = { ...result.value, checksPassed: failures.length === 0, checksFailed: failures, charters: (rig.explore ?? []).map((c) => c.name) };
           }, ctx);
           return { output: [{ type: "text", text: failures.length === 0 ? "Every check and playbook step passed." : failures.join("\n") }] };
         },
@@ -430,7 +429,24 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
           role: "judge",
           loop: "inner",
           defaultMode: "heavy",
-          extensions: [defineExtension({ name: "formica.judge", tools: [readScenarios, runScenarios, probeTool, recordVerdict, finalChecks, recordReview, readTool, grepTool, findTool] })],
+          extensions: [
+            defineExtension({ name: "formica.judge", tools: [readScenarios, runScenarios, probeTool, recordVerdict, finalChecks, recordReview, readTool, grepTool, findTool] }),
+            // judge も自分の新しい sandbox のブラウザで製品を歩き回り、rig の charter を確かめて記録する。記録は承認の材料になる。
+            createBrowserExtension({
+              rig: async (api, ctx) => (await load(api, ctx)).rig,
+              onRecord: async (api, record, ctx) => {
+                // 見たことは builder への講評に載るので、record_review と同じく scenario の文面と値を取り除いてから残す。
+                const loaded = await load(api, ctx);
+                const expected = [...loaded.steps.flatMap((s) => (s.expect?.contains === undefined ? [] : [s.expect.contains])), ...stepValues(loaded.scenarios, loaded.steps)];
+                const observed = scrub(record.observed, loaded.scenarios, expected).slice(0, 600);
+                await api.commit(async (tx) => {
+                  const result = await tx.doc(ResultDoc, api.conversationId);
+                  const explored = (result.value?.explored ?? {}) as Record<string, JsonValue>;
+                  result.value = { ...result.value, explored: { ...explored, [record.charter]: { verdict: record.verdict, observed, screenshots: [...record.screenshots] } } };
+                }, ctx);
+              },
+            }),
+          ],
           maxTurns: 80,
         },
         context,
@@ -465,15 +481,21 @@ export function finalVerdict(result: Readonly<Record<string, JsonValue | undefin
   const scenarios = Number(result.total ?? 0);
   const checks = result.checksPassed === true;
   const tenets = result.tenets === "upheld";
-  const passed = scenarios > 0 && satisfaction >= threshold && checks && tenets;
+  // rig の charter は、judge が自分で歩き回って通ったと記録したものだけを済とする。記録の無い charter も通らない側に倒れる。
+  const charters = Array.isArray(result.charters) ? result.charters.filter((c): c is string => typeof c === "string") : [];
+  const explored = (result.explored ?? {}) as Record<string, { verdict?: string; observed?: string } | undefined>;
+  const unexplored = charters.filter((c) => explored[c]?.verdict !== "passed");
+  const passed = scenarios > 0 && satisfaction >= threshold && checks && tenets && unexplored.length === 0;
   const summary = [
     `Satisfaction ${satisfaction.toFixed(2)} on ${scenarios} acceptance scenario(s); the threshold is ${threshold}.`,
     `Checks and playbook: ${checks ? "passed" : "not passed"}.`,
     `Tenets and constitution: ${tenets ? "upheld" : result.tenets === "broken" ? "broken" : "not reviewed"}.`,
+    ...(charters.length === 0 ? [] : [`Exploration: ${charters.length - unexplored.length} of ${charters.length} charter(s) passed.`]),
   ].join(" ");
   const lines: string[] = [];
   if (scenarios === 0 || satisfaction < threshold) lines.push(typeof result.critique === "string" && result.critique !== "" ? result.critique : "The build did not satisfy the acceptance scenarios.");
   if (!checks) lines.push(...(Array.isArray(result.checksFailed) ? result.checksFailed.map((f) => `- ${typeof f === "string" ? f : "a check failed"}`) : ["- the checks and the playbook were not run"]));
+  for (const c of unexplored) lines.push(explored[c]?.verdict === "failed" ? `- exploring ${c}: ${explored[c]?.observed ?? "failed"}` : `- the charter ${c} was not explored`);
   if (!tenets) lines.push(...(Array.isArray(result.tenetsReasons) && result.tenetsReasons.length > 0 ? result.tenetsReasons.map((r) => `- ${typeof r === "string" ? r : "a tenet was broken"}`) : ["- the change was not reviewed against the tenets"]));
   return { passed, summary, critique: lines.join("\n") };
 }
@@ -552,8 +574,19 @@ async function reviewRequest(deps: RoleDeps, identity: NonNullable<RoleDeps["ide
   const product = textOf(await deps.fixed?.get(productTenetsKey(repo))) ?? "";
   const constitution = textOf(await deps.fixed?.get("constitution.md")) ?? "";
   const files = await identity.github.pullRequestFiles(repo, number);
+  const rig = await loadRig(deps.fixed, repo).catch(() => undefined);
+  const charters = rig?.explore ?? [];
   return [
     "Evaluate this build against the scenarios, then make the final check.",
+    ...(charters.length === 0
+      ? []
+      : [
+          "",
+          "# Exploration charters",
+          "Walk through each charter yourself in the browser (open the product with the browser tool) or with probe, look at the screenshots you take, and record each with record_exploration. A charter you record as failed, or do not record, blocks approval. Write what you observed; never quote scenario text.",
+          "",
+          ...charters.map((c) => describeCharter(c, rig ?? {})),
+        ]),
     `Run run_final_checks to see that nothing is broken. Read the changed files and record with record_review whether the change upholds the tenets of ${repo}, formica's tenets and the constitution below. The product's tenets come first: a change that breaks one is broken, however well it scores.`,
     "",
     `# Changed files\n${files.map((f) => `- ${f}`).join("\n") || "- none"}`,

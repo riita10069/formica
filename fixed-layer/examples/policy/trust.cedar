@@ -46,6 +46,15 @@ permit (
   resource in Formica::ToolGroup::"coding"
 );
 
+// 起動した製品を sandbox のブラウザで歩き回り、スクショを撮って確かめるのは、作る builder と確かめる judge。
+@id("builder-and-judge-verify-in-the-browser")
+permit (
+  principal,
+  action == Formica::Action::"call_tool",
+  resource in Formica::ToolGroup::"verifying"
+)
+when { [Formica::Role::"builder", Formica::Role::"judge"].contains(principal) };
+
 // builder の役割の会話は、Issue を取って作業の session に頼み、PR を直し、手を引く。
 @id("builder-takes-work")
 permit (

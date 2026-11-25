@@ -20,6 +20,7 @@ import { createSubagentExtension } from "../extensions/subagent.ts";
 import { fetchBranch, pushBundle } from "../git-remote.ts";
 import { ownedCost } from "../remote.ts";
 import { ProvisionExtension } from "../sandbox-env.ts";
+import { createBrowserExtension } from "../extensions/browser.ts";
 import type { RoleRuntime } from "../worker.ts";
 import { attemptRecord, budgetedTasks, BuilderDoc, withTask } from "./builder-doc.ts";
 import { attemptOf } from "./pm.ts";
@@ -153,6 +154,7 @@ export function builderRole(deps: RoleDeps & { readonly lsp?: readonly LspServer
             CodingExtension,
             TodoExtension,
             ProvisionExtension,
+            createBrowserExtension(),
             createLspExtension({ servers: deps.lsp ?? [] }),
             createReviewExtension(smallModel),
             createSubagentExtension(smallModel),

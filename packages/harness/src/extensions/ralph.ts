@@ -16,6 +16,7 @@ import { obj, oneOf, opt } from "@earendil-works/pi-schema";
 import { snapshotWorktree } from "@formica/sandbox";
 import { sh, tail } from "../checks.ts";
 import { runPlaybook, runRigChecks, verifyRig } from "../rig-run.ts";
+import { chartersLeft, describeCharter } from "./browser.ts";
 import { RequestDoc, ResultDoc, WorktreeDoc } from "../docs.ts";
 import { conversationCost } from "../usage.ts";
 
@@ -120,6 +121,11 @@ export function createRalphExtension(options: RalphOptions) {
             // 動くところまで仕上げるのが builder の責務。固定層の動作確認の手順を、起動した製品で通るまで続けさせる。
             for (const failure of verified.playbook) reasons.push(`The playbook step ${failure}`);
           }
+          // 探索の charter は、最後に書き換えたあとにブラウザや probe で歩き回り、通ったと記録したものだけを済とする。
+          if (rig !== undefined) {
+            const left = await chartersLeft(runtime, rig, context);
+            if (left.length > 0) reasons.push(`Explore the product for these charters with the browser tool (or probe), look at your screenshots, and record each with record_exploration:\n\n${left.map((c) => describeCharter(c, rig)).join("\n\n")}`);
+          }
           if (await editedSinceReview(runtime, context)) {
             reasons.push("You changed files after the last review. Call review and fix every blocking finding.");
           }
@@ -174,10 +180,13 @@ export function createRalphExtension(options: RalphOptions) {
         const before = await sandboxFault(env, context);
         if (before !== undefined) return failInfra(runtime, before, cost, context);
         const verified = await verifyRig(env, rig, context);
+        const unexplored = await chartersLeft(runtime, rig, context);
         const failures = [
           ...verified.checks,
           // 動作確認の手順が通らない作業ツリーは、通ったものとして残さない。
           ...verified.playbook.map((reason) => ({ name: "playbook", result: { command: "playbook", exitCode: 1, output: reason } })),
+          // 歩き回って確かめていない charter が残る作業ツリーも、通ったものとして残さない。
+          ...unexplored.map((c) => ({ name: "explore", result: { command: `charter ${c.name}`, exitCode: 1, output: `the charter ${c.name} was not explored and recorded as passed after the last change` } })),
         ];
         if (failures.length > 0) {
           // 最後に通った tag か、土台の commit に戻す。次の run は通るビルドから始まる。

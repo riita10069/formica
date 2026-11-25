@@ -44,6 +44,9 @@ export const TOOL_CATALOG: readonly ToolDescriptor[] = [
   // planner の道具。読むだけの coding の道具も使えるよう、軽い sandbox の read と grep を planning にも置く。
   { name: "write_plan", group: "planning", location: "harness", readsHoldout: false },
   { name: "make_plan", group: "planning", location: "harness", readsHoldout: false },
+  // 起動した製品をブラウザで歩き回って確かめる道具。builder と judge が自分の sandbox で使う。
+  { name: "browser", group: "verifying", location: "sandbox", readsHoldout: false },
+  { name: "record_exploration", group: "verifying", location: "harness", readsHoldout: false },
   // judge の道具。holdout を読めるのは judge だけ。
   { name: "read_scenarios", group: "judging", location: "harness", readsHoldout: true },
   { name: "run_scenarios", group: "judging", location: "sandbox", readsHoldout: true },

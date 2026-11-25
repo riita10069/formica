@@ -11,6 +11,10 @@ import { RequestDoc, ResultDoc, SandboxDoc, WorktreeDoc } from "../src/docs.ts";
 import { CodingExtension } from "../src/extensions/coding.ts";
 import { createRalphExtension, failureSignature, SAME_FAILURE_LIMIT } from "../src/extensions/ralph.ts";
 import { createReviewExtension } from "../src/extensions/review.ts";
+import { createBrowserExtension } from "../src/extensions/browser.ts";
+import { browse, browserTarget } from "../src/browser-run.ts";
+import { runDir } from "../src/rig-run.ts";
+import { execFileSync } from "node:child_process";
 import { createEnvFactory } from "../src/sandbox-env.ts";
 import { fauxAssistantMessage, fauxToolCall, harnessWith } from "./helpers.ts";
 
@@ -37,7 +41,7 @@ async function builder(maxContinues: number, manifest: object = rig, provider: S
   await sh(seed.env, "git init -q . && echo start > app.txt && git add . && git -c user.name=x -c user.email=x@x commit -qm base", context);
   const base = await snapshotWorktree(seed.env, objects, { workdir: seed.env.cwd, prefix: "base" }, context);
   const h = await harnessWith({
-    extensions: [CodingExtension, createReviewExtension(), createRalphExtension({ objects, sessionId, maxContinues })],
+    extensions: [CodingExtension, createReviewExtension(), createBrowserExtension(), createRalphExtension({ objects, sessionId, maxContinues })],
     extra: { env: createEnvFactory({ router, objects, sessionId, defaultMode: "heavy" }) },
   });
   await h.root.commit(async (tx) => {
@@ -187,4 +191,44 @@ describe("ralph extension", () => {
       await h.close();
     }
   });
+
+  it("keeps the builder working until it has walked the rig's charters in the browser and recorded them after its last change", async () => {
+    process.env.FORMICA_CHROMIUM ??= execFileSync("sh", ["-c", "command -v chromium"], { encoding: "utf8" }).trim();
+    const port = 20000 + Math.floor(Math.random() * 20000);
+    const web = {
+      ...rig,
+      env: { PORT: String(port) },
+      launch: { command: `node -e 'require("http").createServer((q, r) => r.end("<title>Shop</title><h1>" + require("fs").readFileSync("app.txt", "utf8") + "</h1>")).listen(${port}, "127.0.0.1")'`, ready: `curl -s -m 2 http://127.0.0.1:${port}/ | grep -q Shop`, timeoutSeconds: 20 },
+      probes: [{ name: "web", kind: "browser", baseUrl: `http://127.0.0.1:${port}` }],
+      explore: [{ name: "home-page", goal: "The home page shows what app.txt says" }],
+    };
+    const { h, router, sessionId } = await builder(5, web);
+    try {
+      h.faux.setResponses([
+        write("right"),
+        review,
+        fauxAssistantMessage("[]"),
+        // charter を歩かずに終わろうとする。Ralph は charter を示して戻す。
+        fauxAssistantMessage("done"),
+        fauxAssistantMessage(fauxToolCall("browser", { action: "open", url: "/" }), { stopReason: "toolUse" }),
+        fauxAssistantMessage(fauxToolCall("browser", { action: "screenshot", name: "home" }), { stopReason: "toolUse" }),
+        fauxAssistantMessage(fauxToolCall("record_exploration", { charter: "home-page", verdict: "passed", observed: "The heading reads right, as app.txt says.", screenshots: ["home"] }), { stopReason: "toolUse" }),
+        fauxAssistantMessage("done"),
+      ]);
+      await (await h.root.submit({ type: "input", content: "make app.txt say right" }, context)).wait(context);
+      await h.root.waitForIdle(context);
+      const { items } = await h.root.entries({ order: "ascending" }, 1000, undefined, context);
+      const text = JSON.stringify(items);
+      expect(text).toContain("Charter home-page: The home page shows what app.txt says");
+      // スクショはモデルに画像として返る。
+      expect(text).toContain('"type":"image"');
+      expect((await h.harness.snapshot(ResultDoc, h.root.id, context))?.value).toMatchObject({ status: "done" });
+    } finally {
+      // 起動した製品とブラウザを止める。
+      const { env } = await router.heavy(sessionId);
+      await browse(env, { action: "close" }, browserTarget(web as never), context);
+      await sh(env, `kill -TERM -- -$(cat ${runDir(env)}/product.pid) 2>/dev/null; true`, context);
+      await h.close();
+    }
+  }, 120_000);
 });
