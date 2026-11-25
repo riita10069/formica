@@ -284,7 +284,18 @@ describe("mock-github's collaboration between role apps", () => {
   });
 
   it("merges formica's own repository only once the scorer's status joins CI on the head", async () => {
-    const github = new MockGitHub({ token: "ghs_app", adminToken: "admin", webhookSecret: "whsec", appLogin: "formica[bot]", ciDelayMs: 5, apps: { ghs_meta: "formica-meta[bot]", ghs_scorer: "formica-scorer[bot]" }, requiredStatuses: { "acme/formica": ["formica/scorer"] } });
+    // 配る mock と同じく、製品のリポジトリには judge の approve を、formica のリポジトリには採点する Job の status を求める。
+    const github = new MockGitHub({
+      token: "ghs_app",
+      adminToken: "admin",
+      webhookSecret: "whsec",
+      appLogin: "formica[bot]",
+      ciDelayMs: 5,
+      apps: { ghs_meta: "formica-meta[bot]", ghs_scorer: "formica-scorer[bot]" },
+      requiredApprovers: { "*": ["formica-judge[bot]"], "acme/formica": [] },
+      requiredStatuses: { "acme/formica": ["formica/scorer"] },
+      statusWriters: { "formica/scorer": "formica-scorer[bot]" },
+    });
     const seed = mkdtempSync(join(tmpdir(), "seed-"));
     writeFileSync(join(seed, "README.md"), "formica\n");
     github.createRepo("acme/formica", seed);
@@ -303,6 +314,8 @@ describe("mock-github's collaboration between role apps", () => {
       await as("ghs_meta").enableAutoMerge(pr.node_id!);
       await until(() => github.issues("acme/formica").find((i) => i.number === pr.number)?.pull_request?.ciPassed === pr.head.sha);
       expect((await as("ghs_meta").getPullRequest("acme/formica", pr.number)).merged).toBe(false);
+      // 採点する Job の App のほかは、formica/scorer を付けられない。
+      await expect(as("ghs_meta").createStatus("acme/formica", pr.head.sha, { state: "success", context: "formica/scorer", description: "self-approved" })).rejects.toThrow(/403/);
       await as("ghs_scorer").createStatus("acme/formica", pr.head.sha, { state: "failure", context: "formica/scorer", description: "not adopted" });
       expect((await as("ghs_meta").getPullRequest("acme/formica", pr.number)).merged).toBe(false);
       await as("ghs_scorer").createStatus("acme/formica", pr.head.sha, { state: "success", context: "formica/scorer", description: "adopted" });

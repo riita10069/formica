@@ -60,9 +60,14 @@ export interface MockGitHubOptions {
    * branch の ruleset。auto-merge を付けた PR は、head の commit の CI が通り、ここに挙げた login の approve がその commit に
    * そろったときに GitHub が merge する。どの App も直接は merge しない。
    */
-  readonly requiredApprovers?: readonly string[];
+  readonly requiredApprovers?: readonly string[] | Readonly<Record<string, readonly string[]>>;
   /** ruleset が merge の条件にする commit status の context。リポジトリごとに決める。formica のリポジトリでは採点する Job の決定。 */
   readonly requiredStatuses?: Readonly<Record<string, readonly string[]>>;
+  /**
+   * status の context ごとに、付けてよい App の login。本物の ruleset が integration_id で status の出どころを縛るのと同じく、
+   * ほかの App が同じ context を付けても受けない。
+   */
+  readonly statusWriters?: Readonly<Record<string, string>>;
 }
 
 const git = (cwd: string, ...args: string[]) =>
@@ -288,6 +293,18 @@ export class MockGitHub {
     }
   }
 
+  /**
+   * リポジトリごとの、approve が要る login。配列ならすべてのリポジトリに、表ならそのリポジトリの行に、無ければ * の行に従う。
+   * formica のリポジトリは judge ではなく採点する Job の status を待つので、表で空にできる。
+   */
+  #approvers(repo: string): readonly string[] {
+    const approvers = this.#options.requiredApprovers;
+    if (approvers === undefined) return [];
+    if (Array.isArray(approvers)) return approvers as readonly string[];
+    const table = approvers as Readonly<Record<string, readonly string[]>>;
+    return table[repo] ?? table["*"] ?? [];
+  }
+
   /** 要求のトークンが、どの App のものか。どれでもなければ undefined。 */
   #caller(headers: IncomingMessage["headers"]): User | undefined {
     if (authorized(headers, this.#options.token)) return { login: this.#options.appLogin, type: "Bot" };
@@ -303,7 +320,7 @@ export class MockGitHub {
     for (const context of this.#options.requiredStatuses?.[repo] ?? []) {
       if (this.#statuses.get(`${repo}@${pull.head_sha}`)?.[context] !== "success") return;
     }
-    for (const login of this.#options.requiredApprovers ?? []) {
+    for (const login of this.#approvers(repo)) {
       const latest = (pull.reviews ?? []).filter((r) => r.user.login === login && r.state !== "COMMENTED").at(-1);
       if (latest?.state !== "APPROVED" || latest.commit_id !== pull.head_sha) return;
     }
@@ -410,7 +427,7 @@ export class MockGitHub {
         if (pr.pull_request === undefined || pr.state !== "open") return { status: 405, body: { message: "Pull Request is not mergeable" } };
         if (sha !== undefined && sha !== pr.pull_request.head_sha) return { status: 409, body: { message: "Head branch was modified" } };
         // ruleset があれば、条件がそろうまで merge を拒む。本物の GitHub と同じく、App が直接 merge して条件を飛ばせない。
-        if ((this.#options.requiredApprovers ?? []).length > 0) return { status: 405, body: { message: "Repository rule violations found: required reviews and status checks" } };
+        if (this.#approvers(repo).length > 0 || (this.#options.requiredStatuses?.[repo] ?? []).length > 0) return { status: 405, body: { message: "Repository rule violations found: required reviews and status checks" } };
         const merged = this.#squash(repo, pr);
         this.#record("pull_request.merge", repo, { number: pr.number, sha: merged });
         void this.#webhook("pull_request", { action: "closed", pull_request: { number: pr.number, merged: true, title: pr.title, body: pr.body, user: pr.user }, sender: app, repository: this.#repoPayload(repo) }).then(() => this.#closeLinked(repo, pr, app));
@@ -522,6 +539,8 @@ export class MockGitHub {
       .on("POST", "/repos/:owner/:repo/statuses/:sha", write(async (request, p, app) => {
         const repo = `${p.owner}/${p.repo}`;
         const { state, context } = request.json<{ state: string; context: string }>();
+        const writer = this.#options.statusWriters?.[context];
+        if (writer !== undefined && writer !== app.login) return { status: 403, body: { message: `${app.login} may not set ${context}` } };
         const key = `${repo}@${p.sha}`;
         this.#statuses.set(key, { ...(this.#statuses.get(key) ?? {}), [context]: state });
         this.#record("status", repo, { sha: p.sha, context, state, by: app.login });
