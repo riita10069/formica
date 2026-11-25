@@ -23,7 +23,7 @@ MCP は Managed Agents の vault と proxy の形に合わせます。認証情�
 Ralph は Geoffrey Huntley が 2025-07-14 に書いた手法で、いちばん素朴な形は while :; do cat PROMPT.md | claude-code ; done という bash のループです。毎回新しい context で同じ prompt を読ませ、状態は fix_plan.md や AGENT.md や git に置き、一回のループでは一番大事な一件だけを片付けます。formica ではこのループを、builder が自分の会話の中で動かす Pi Durable の durable task として作ります。ほかの役割から呼ばれて始まるのではなく、builder が GitHub で Issue を引き受けたときに自分で始めます。
 
 ```
-┌─ builder の Ralph の task  Pi Durable の durable task ───────────────────────────────┐
+┌─ builder の Ralph の task  Pi Durable の durable task ──────────────────────────────┐
 │                                                                                     │
 │ plan の document から次の一件を取る ◀─────────────────────────────────────┐         │
 │      │                                                                    │         │
@@ -31,20 +31,20 @@ Ralph は Geoffrey Huntley が 2025-07-14 に書いた手法で、いちばん�
 │ builder の run  新しい context と、前の run の handoff の覚え書きで始める │         │
 │      │ 終わったと答えようとする                                           │         │
 │      ▼                                                                    │         │
-│ onYield の hook  テスト、型検査、plan の残りを確かめる                    │         │
+│ onYield の hook  テスト、型検査、動作確認の手順を確かめる                 │         │
 │      │ 残っていれば continue で builder の run に戻す                     │         │
 │      ▼                                                                    │         │
-│ afterRun の hook  テストが通れば commit して tag を打ち、plan を更新 ─────┘         │
+│ afterRun の hook  手順まで通れば commit して tag を打ち、plan を更新 ─────┘         │
 │      │ plan が空になった                                                            │
 │      ▼                                                                              │
-│ PR を出して judge にレビューを頼む。changes requested なら講評を plan に足して戻る │
+│ PR を出して judge にレビューを頼む。changes requested なら講評を plan に足して戻る  │
 │                                                                                     │
-└──────────────────────────────────────────────────────────────────────────────────────┘
+└─────────────────────────────────────────────────────────────────────────────────────┘
   止める条件は task の予算と回数の上限だけ。超えたら Issue の担当を外し、理由を Issue に書く
   何回続けても plan が進まなければ、Issue にそう書いて planner と PM が見直せるようにする
 ```
 
-止めるかどうかはモデルに決めさせません。builder が終わったと答えても、onYield の hook がテスト、型検査、plan の残りを確かめ、残っていれば continue で run に戻します。afterRun の hook は編集のあとにテストを流し、通ったら commit して tag を打ちます。最後に止めるのは judge のレビューで、judge が PR に changes requested を付けると、builder はその講評を plan に足してループを続けます。
+止めるかどうかはモデルに決めさせません。builder が終わったと答えても、onYield の hook がテストと型検査に加えて、起動した製品で固定層の rig の動作確認の手順を流し、残っていれば continue で run に戻します。afterRun の hook は編集のあとに同じ確かめを流し、動作確認の手順まで通ったら commit して tag を打ちます。builder の責務は、テストが通るところではなく、実際に動くものを仕上げるところまでです。最後に止めるのは judge の最終確認で、judge が PR に changes requested を付けると、builder はその講評を plan に足してループを続けます。
 
 Huntley が挙げた失敗には、次のように手を打ちます。
 
