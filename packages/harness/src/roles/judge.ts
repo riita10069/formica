@@ -16,6 +16,7 @@ import { fetchBranch } from "../git-remote.ts";
 import type { RoleRuntime } from "../worker.ts";
 import { asSession, assertOutput, githubExtension, issueKey, openRole, outputRefusal, rigFor, type RoleDeps } from "./common.ts";
 import { deskSession } from "./planner.ts";
+import { WAITING_MARK } from "./pm.ts";
 import type { StepDefinition } from "./qa.ts";
 
 export interface ScenarioText {
@@ -443,6 +444,24 @@ export function issueOfBranch(branch: string): number | undefined {
 /** judge の判定を残す commit status の context。製品のリポジトリの ruleset は、judge の App の success を merge の条件にする。 */
 export const JUDGE_STATUS = "formica/judge";
 
+/**
+ * 今の試みで judge が同じ Issue に changes requested を付けた回数。同じ branch の builder の PR を閉じたものも含めて数え、PM が改善を
+ * 待たせると書いたコメントが指す PR より後の PR だけを今の試みとする。
+ */
+export async function judgeRounds(identity: NonNullable<RoleDeps["identity"]>, colleagues: RoleDeps["colleagues"], repo: string, issue: number, branch: string): Promise<number> {
+  const owner = repo.split("/")[0]!;
+  const waited = (await identity.github.issueComments(repo, issue))
+    .filter((c) => c.login === colleagues?.pm && c.body.includes(WAITING_MARK))
+    .map((c) => Number(/#(\d+) was/.exec(c.body)?.[1] ?? 0));
+  const since = Math.max(0, ...waited);
+  let rounds = 0;
+  for (const pr of await identity.github.listPullRequests(repo, `${owner}:${branch}`, "all")) {
+    if (pr.user?.login !== colleagues?.builder || pr.number <= since) continue;
+    rounds += (await identity.github.listReviews(repo, pr.number)).filter((r) => r.user?.login === identity.login && r.state === "CHANGES_REQUESTED").length;
+  }
+  return rounds;
+}
+
 /** 講評の回数の上限で諦めたことを書いたレビューの印。 */
 const LIMIT_MARK = "<!-- formica:judge-limit -->";
 
@@ -528,8 +547,9 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       const asked = (pr.requested_reviewers ?? []).some((r) => r.login === identity.login);
       if (!asked && reviews.some((r) => r.commit_id === pr.head.sha)) return { output: text(`You already reviewed the head of #${args.number}; wait for new commits.`), isError: true };
       if (!asked && reviews.length === 0) return { output: text(`Nobody asked you to review #${args.number}.`), isError: true };
-      // 講評の回数の上限は固定層で決める。越えたら、もう採点せずに諦めたことを書き、PM に分け直しを任せる。
-      const rounds = reviews.filter((r) => r.state === "CHANGES_REQUESTED").length;
+      // 講評の回数の上限は固定層で決める。builder が PR を閉じて出し直しても数えが戻らないよう、同じ Issue の branch の builder の
+      // PR をすべて数える。PM が改善を待たせたあとの PR だけが今の試みのもの。越えたら、もう採点せずに諦めたことを書く。
+      const rounds = await judgeRounds(identity, deps.colleagues, args.repo, issue, pr.head.ref);
       if (rounds >= rules.budgets.task.maxJudgeRounds) {
         // judge が書けるのはレビューだけなので、諦めたことも変更を求めないレビューの講評として一度だけ書く。
         const all = await identity.github.listReviews(args.repo, args.number);
