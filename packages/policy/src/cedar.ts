@@ -90,7 +90,7 @@ export class TrustPolicy {
     request:
       | {
           readonly role: Role;
-          readonly action: "github_push" | "github_create_pr" | "github_merge_pr" | "github_create_issue";
+          readonly action: "github_push" | "github_create_pr" | "github_merge_pr" | "github_create_issue" | "github_label" | "github_assign" | "github_review";
           readonly repo: string;
         }
       | {

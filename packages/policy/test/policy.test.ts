@@ -78,11 +78,18 @@ describe("task candidates", () => {
 });
 
 describe("outputs", () => {
-  it("lets only the publisher push and merge, and only to allowlisted repos", () => {
+  it("lets each role write only what its part needs, only to allowlisted repos, and lets no role merge", () => {
+    // 役割ごとに書けることを絞る。merge はどの役割にも許さない。
+    const may = (role: "triage" | "pm" | "planner" | "qa" | "builder" | "judge", action: "github_push" | "github_create_pr" | "github_merge_pr" | "github_create_issue" | "github_label" | "github_assign" | "github_review") =>
+      policy.authorizeOutput({ role, action, repo: "acme/shop" }).allowed;
+    expect([may("builder", "github_push"), may("builder", "github_create_pr"), may("builder", "github_assign")]).toEqual([true, true, true]);
+    expect([may("judge", "github_review"), may("builder", "github_review"), may("pm", "github_review")]).toEqual([true, false, false]);
+    expect([may("pm", "github_label"), may("qa", "github_label"), may("builder", "github_label"), may("judge", "github_label")]).toEqual([true, true, false, false]);
+    for (const role of ["triage", "pm", "planner", "qa", "builder", "judge"] as const) expect(may(role, "github_merge_pr"), role).toBe(false);
+    expect(policy.authorizeOutput({ role: "builder", action: "github_push", repo: "acme/other" }).allowed).toBe(false);
     expect(policy.authorizeOutput({ role: "publisher", action: "github_push", repo: "acme/shop" }).allowed).toBe(true);
     expect(policy.authorizeOutput({ role: "publisher", action: "github_merge_pr", repo: "acme/shop" }).allowed).toBe(true);
     expect(policy.authorizeOutput({ role: "publisher", action: "github_push", repo: "acme/other" }).allowed).toBe(false);
-    expect(policy.authorizeOutput({ role: "builder", action: "github_push", repo: "acme/shop" }).allowed).toBe(false);
   });
 
   it("lets the publisher open issues like a human colleague would", () => {

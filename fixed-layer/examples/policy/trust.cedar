@@ -161,6 +161,59 @@ permit (
 )
 when { resource.allowlisted && (context.ownPullRequest || context.originIssue) };
 
+// 役割は人間の同僚と同じく、GitHub の上で自分の仕事を名乗って進める。書けることは役割ごとに絞り、merge はどの役割にも
+// 許さない。merge は branch の ruleset が求める CI と judge の approve がそろったときに GitHub が行う。
+@id("builder-pushes-and-opens-pull-requests")
+permit (
+  principal,
+  action in [Formica::Action::"github_push", Formica::Action::"github_create_pr"],
+  resource
+)
+when { [Formica::Role::"builder", Formica::Role::"meta"].contains(principal) && resource.allowlisted };
+
+@id("triage-and-pm-open-issues")
+permit (
+  principal,
+  action == Formica::Action::"github_create_issue",
+  resource
+)
+when { [Formica::Role::"triage", Formica::Role::"pm"].contains(principal) && resource.allowlisted };
+
+@id("roles-label-issues")
+permit (
+  principal,
+  action == Formica::Action::"github_label",
+  resource
+)
+when { [Formica::Role::"triage", Formica::Role::"pm", Formica::Role::"planner", Formica::Role::"qa"].contains(principal) && resource.allowlisted };
+
+@id("builder-and-pm-assign")
+permit (
+  principal,
+  action == Formica::Action::"github_assign",
+  resource
+)
+when { [Formica::Role::"builder", Formica::Role::"pm"].contains(principal) && resource.allowlisted };
+
+@id("judge-reviews")
+permit (
+  principal == Formica::Role::"judge",
+  action == Formica::Action::"github_review",
+  resource
+)
+when { resource.allowlisted };
+
+@id("roles-comment-on-issues-and-pull-requests")
+permit (
+  principal,
+  action == Formica::Action::"github_comment",
+  resource
+)
+when {
+  [Formica::Role::"triage", Formica::Role::"pm", Formica::Role::"planner", Formica::Role::"qa", Formica::Role::"builder", Formica::Role::"meta"].contains(principal) &&
+  resource.allowlisted
+};
+
 // Slack では allowlist のチャンネルで、formica が関わったスレッドへの返信、週に一度の進捗、相談のスレッドだけを書く。
 @id("slack-posts")
 permit (
