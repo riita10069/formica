@@ -158,8 +158,12 @@ export class MockGitHub {
   /** 初めの中身を持つリポジトリを作る。main に一つ commit を置く。 */
   createRepo(repo: string, files: string): void {
     const bare = this.#repoPath(repo);
-    // 状態の置き場から読み戻したリポジトリは作り直さない。
-    if (this.#options.stateDir !== undefined && existsSync(join(bare, "HEAD")) && this.#issues.has(repo)) return;
+    // 状態の置き場にもうあるリポジトリは作り直さない。Issue を開く前に Pod が入れ替わり、state.json がまだ無いときも同じ。
+    if (this.#options.stateDir !== undefined && existsSync(join(bare, "HEAD"))) {
+      if (!this.#issues.has(repo)) this.#issues.set(repo, []);
+      this.#persist();
+      return;
+    }
     mkdirSync(bare, { recursive: true });
     git(bare, "init", "-q", "--bare", "-b", "main");
     git(bare, "config", "http.receivepack", "true");
@@ -178,6 +182,7 @@ export class MockGitHub {
     git(work, "push", "-q", bare, "main");
     rmSync(work, { recursive: true, force: true });
     this.#issues.set(repo, []);
+    this.#persist();
   }
 
   /** 次に開く PR の CI の結果を決める。既定は success。 */
@@ -303,6 +308,7 @@ export class MockGitHub {
     if (review === undefined) throw new Error(`no review ${id}`);
     review.body = body;
     review.editedBy = by;
+    this.#persist();
   }
 
   /** 書き込める人が PR のレビューを取り下げる。本文は残り、state だけが DISMISSED になる。 */
@@ -310,6 +316,7 @@ export class MockGitHub {
     const review = this.#issue(repo, number).pull_request?.reviews?.find((r) => r.id === id);
     if (review === undefined) throw new Error(`no review ${id}`);
     review.state = "DISMISSED";
+    this.#persist();
   }
 
   /** 書き込める人がコメントを書き換える。REST には書き換えた人が載らず、updated_at だけが進む。 */
@@ -318,12 +325,14 @@ export class MockGitHub {
     if (comment === undefined) throw new Error(`no comment ${id}`);
     comment.body = body;
     comment.edited = true;
+    this.#persist();
   }
 
   /** 人間がレビューを付けて PR を閉じる。直さずに閉じるのが formica への関わり方。 */
   async closeWithReview(repo: string, number: number, review: string, by: string): Promise<void> {
     const pr = this.#issue(repo, number);
     pr.state = "closed";
+    this.#persist();
     await this.#webhook("pull_request_review", {
       action: "submitted",
       review: { state: "changes_requested", body: review, user: { login: by } },
@@ -360,6 +369,7 @@ export class MockGitHub {
     const pr = this.#issue(repo, number);
     if (suites.every((x) => x.conclusion === "success") && pr.pull_request !== undefined && pr.pull_request.head_sha === sha) {
       pr.pull_request.ciPassed = sha;
+      this.#persist();
       await this.#maybeMerge(repo, pr);
     }
   }
@@ -416,6 +426,7 @@ export class MockGitHub {
       const issue = this.#issues.get(repo)?.find((i) => i.number === Number(match[1]) && i.pull_request === undefined);
       if (issue === undefined || issue.state !== "open") continue;
       issue.state = "closed";
+      this.#persist();
       await this.#webhook("issues", { action: "closed", issue: this.#issuePayload(repo, issue), sender: by, repository: this.#repoPayload(repo) });
     }
   }
@@ -440,9 +451,13 @@ export class MockGitHub {
     const { adminToken } = this.#options;
     const router = new Router().raw((request, response) => this.#git(request, response));
     type Authed = (request: Parameters<Parameters<Router["on"]>[2]>[0], params: Record<string, string>, app: User) => ReturnType<Parameters<Router["on"]>[2]>;
+    // 書き込みの要求は、答えたあとに状態を書く。要求の中のどの書き換えも、記録の有る無しにかかわらず残る。
     const write = (handler: Authed): Parameters<Router["on"]>[2] => (request, params) => {
       const app = this.#caller(request.headers);
-      return app === undefined ? unauthorized : handler(request, params, app);
+      if (app === undefined) return unauthorized;
+      const answer = handler(request, params, app);
+      void Promise.resolve(answer).finally(() => this.#persist());
+      return answer;
     };
     router
       .on("POST", "/repos/:owner/:repo/pulls", write((request, p, app) => {

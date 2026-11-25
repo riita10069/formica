@@ -106,6 +106,8 @@ async function runMock(name: string, secrets: FileSecretSource, host: string, po
       if (repo !== undefined && dir !== undefined) github.createRepo(repo, dir);
     }
     await github.listen(port, host);
+    // Pod が止められるときは、まだ書いていない状態を書いてから終わる。
+    process.once("SIGTERM", () => void github.close().finally(() => process.exit(0)));
   } else if (name === "slack") {
     await new MockSlack({ botToken: await secret("slack-bot-token"), appToken: await secret("slack-app-token"), adminToken: await secret("mock-admin-token"), botUserId: process.env.FORMICA_SLACK_BOT_USER ?? "UFORMICA" }).listen(port, host);
   } else if (name === "sentry") {

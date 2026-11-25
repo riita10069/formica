@@ -1,7 +1,7 @@
 import { request } from "node:http";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import type { Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -49,7 +49,18 @@ describe("mock-github", () => {
     await first.comment("acme/shop", number, "on it", "alice");
     const head = (await run("git", ["--git-dir", join(state, "git", "acme/shop.git"), "rev-parse", "main"])).stdout.trim();
     await first.close();
+    // Issue を開く前に入れ替わった Pod も、残った git の置き場を seed で作り直さずに起動する。
+    const early = mkdtempSync(join(tmpdir(), "mock-state-"));
+    const before = new MockGitHub({ ...options, stateDir: early });
+    before.createRepo("acme/shop", seed);
+    const restarted = new MockGitHub({ ...options, stateDir: early });
+    expect(() => restarted.createRepo("acme/shop", seed)).not.toThrow();
+    expect(restarted.issues("acme/shop")).toEqual([]);
 
+    // close を呼ばずに止まっても、書き込みは少し遅れて書かれている。
+    await new Promise((r) => setTimeout(r, 300));
+    const saved = JSON.parse(readFileSync(join(state, "state.json"), "utf8")) as { issues: [string, { comments: { body: string }[] }[]][] };
+    expect(saved.issues[0]![1][0]!.comments.map((c) => c.body)).toEqual(["on it"]);
     // 起動し直しても、同じリポジトリを seed から作り直さず、Issue の番号もコメントも残る。
     const second = new MockGitHub(options);
     second.createRepo("acme/shop", seed);
