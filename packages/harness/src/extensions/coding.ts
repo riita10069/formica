@@ -133,13 +133,26 @@ async function runListing(
  * ファイルとプロセスに触るので、軽い sandbox と重い sandbox のどちらで動いても同じに見える。
  * bash は Pi Durable のものを使い、出力の末尾だけを残して context を埋めないようにする。
  */
+/**
+ * コードを書く会話の決まり。Oh My Pi の system prompt の道具の使い方と Verify の節、Claude Code の道具の指示に倣う。読み直さない、
+ * 一つのファイルへの編集はまとめる、最後の編集のあとに一度だけ確かめる、ほかの呼び出し元も直す、を書く。
+ */
+export const CODING_PRACTICE = [
+  "Read the files the task names in your first turn, with independent reads together. Do not re-read content you already have, and do not re-read a file to confirm an edit: edit returns the changed lines. Put every known edit to one file into one edit call.",
+  "For symbols, prefer lsp_definition and lsp_references over grep. A search with no hits means widen the query before concluding something is absent. Check current APIs and versions with web_search instead of guessing when you have it.",
+  "Edit first, then verify once after your last edit with the narrowest check that covers it: the typecheck or lint for behavior-preserving changes, otherwise the tests that exercise the changed behavior, and the callers' tests when a function's output changed. When a check fails, fix the root cause and rerun that check. Never delete, skip or weaken a test to make it pass.",
+  "Before finishing, grep for other call sites or copies that need the same change. Mention unrelated failures that were already there; do not fix them.",
+  "For work of three or more steps, keep a todo list with the todo tool.",
+].join("\n");
+
 export const CodingExtension = defineExtension({
   name: "formica.coding",
   tools: [readTool, editTool, createWriteTool(), grepTool, findTool, createBashTool()],
-  sections: [section("project-notes", projectNotes)],
+  sections: [section("coding-practice", () => CODING_PRACTICE), section("project-notes", projectNotes)],
   wraps: [
     wrapTool(createBashTool(), (bash) => ({
       ...bash,
+      description: `${bash.description} Commands without a timeout stop after ${DEFAULT_BASH_TIMEOUT_SECONDS} seconds; pass a longer timeout for long builds.`,
       execute: (args, api, context) => bash.execute({ ...args, timeout: args.timeout ?? DEFAULT_BASH_TIMEOUT_SECONDS }, api, context),
     })),
   ],
