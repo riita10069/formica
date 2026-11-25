@@ -30,6 +30,7 @@ import type { TrustPolicy } from "@formica/policy";
 import type { SandboxRouter } from "@formica/sandbox";
 import { createGitHubExtension, type GitHubExtensionOptions } from "../extensions/github.ts";
 import { createGuardExtension } from "../extensions/guard.ts";
+import { SteadyExtension } from "../extensions/steady.ts";
 import { createEnvFactory } from "../sandbox-env.ts";
 import type { OpenedSession, SessionContext } from "../worker.ts";
 import { DEFAULT_CONFIGS } from "./prompts.ts";
@@ -193,6 +194,8 @@ export async function openRole(session: SessionContext, deps: RoleDeps, spec: Ro
   let current = fixedPrompt === undefined ? ((await deps.configs.active(spec.role)) ?? undefined) : undefined;
   let config = fixedPrompt === undefined ? (current?.data ?? DEFAULT_CONFIGS[spec.role]) : { ...DEFAULT_CONFIGS[spec.role], instructions: fixedPrompt, skills: [] };
   registry.install(configExtension(config));
+  // 結果の上限と繰り返しへの割り込みは、どの役割の会話にも入れる。選ばなくても入るのは guard と同じ。
+  registry.install(SteadyExtension);
   registry.install(createGuardExtension({ role: spec.role, loop: spec.loop, policy: deps.policy, rules: deps.rules }));
   const rootRef: { id?: Conversation["id"] } = {};
   const harness = await Harness.open(
