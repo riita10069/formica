@@ -347,7 +347,7 @@ async function checkRegressions(options: ScoreOptions, cases: readonly Benchmark
       const main = report.mains.find((m) => m.repo === c.repo);
       if (main === undefined) continue;
       const rig = parseRigManifest(JSON.parse(textOf(await options.fixed.get(`rigs/${c.repo.replace("/", "__")}.json`)) ?? "{}"));
-      const { env } = await router.heavy(`regression-${c.repo}`);
+      const { env } = await router.heavy(`regression-${c.repo}`, {}, undefined, rig.pool);
       await restoreWorktree(env, options.objects, { sha: main.sha, bundleKey: main.bundleKey }, env.cwd, BACKGROUND_CONTEXT);
       for (const command of rig.setup) await sh(env, command, BACKGROUND_CONTEXT);
       // judge と同じく、製品を起動してから probe を流す。

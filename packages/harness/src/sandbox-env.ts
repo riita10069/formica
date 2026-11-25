@@ -66,7 +66,10 @@ export function createEnvFactory(options: EnvFactoryOptions) {
       }
       return env;
     }
-    const { env } = await options.router.heavy(options.sessionId, options.labels, (fresh) => prepare(fresh, target.read, target.conversationId, options, context));
+    // 製品の toolchain と周りの部品は、固定層の rig が選んだ pool の雛形が持つ。rig が無ければ役割の既定の pool から取る。
+    const request = (await readOwnOrRoot<{ data: Record<string, unknown> }>(target.read, RequestDoc, target.conversationId, options, context))?.data ?? {};
+    const pool = (request.rig as { pool?: unknown } | undefined)?.pool;
+    const { env } = await options.router.heavy(options.sessionId, options.labels, (fresh) => prepare(fresh, target.read, target.conversationId, options, context), typeof pool === "string" ? pool : undefined);
     return env;
   };
 }

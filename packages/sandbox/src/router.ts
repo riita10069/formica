@@ -69,7 +69,11 @@ export class SandboxRouter {
    * 重い sandbox。初めての key か、前の sandbox が壊れたときは provider から取り直す。prepare は取り直したときに一度だけ、
    * ほかの呼び出しに渡す前に流す。作業ツリーを戻している途中の空の sandbox で、ほかの呼び出しが動かないようにする。
    */
-  async heavy(key: string, labels: Readonly<Record<string, string>> = {}, prepare?: (env: ExecutionEnv) => Promise<void>): Promise<{ env: ExecutionEnv; fresh: boolean }> {
+  /**
+   * 重い sandbox を取る。pool を渡せばその pool の雛形から取り、渡さなければ router の既定の pool から取る。製品ごとの toolchain と
+   * 周りの部品を持つ雛形を、固定層の rig が選べるようにするため。
+   */
+  async heavy(key: string, labels: Readonly<Record<string, string>> = {}, prepare?: (env: ExecutionEnv) => Promise<void>, pool?: string): Promise<{ env: ExecutionEnv; fresh: boolean }> {
     const existing = this.#heavy.get(key);
     if (existing !== undefined && !existing.broken) {
       existing.lastUsed = this.#now();
@@ -88,7 +92,7 @@ export class SandboxRouter {
         // 眠らせている途中の sandbox は、眠り終えてから取る。先に取ると、まだ動いていると見てつないだあとで眠らされる。
         await this.#pausing.get(key)?.catch(() => undefined);
         if (broken !== undefined) await this.#options.provider.release(key);
-        return this.#claim(key, labels, prepare);
+        return this.#claim(key, labels, prepare, pool);
       })().finally(() => this.#claiming.delete(key));
       this.#claiming.set(key, claiming);
     }
@@ -96,8 +100,9 @@ export class SandboxRouter {
     return { env: this.#guard(key, entry), fresh: true };
   }
 
-  async #claim(key: string, labels: Readonly<Record<string, string>>, prepare?: (env: ExecutionEnv) => Promise<void>): Promise<HeavyEntry> {
-    const handle = await this.#options.provider.claim(key, { pool: this.#options.pool, labels });
+  async #claim(key: string, labels: Readonly<Record<string, string>>, prepare?: (env: ExecutionEnv) => Promise<void>, pool?: string): Promise<HeavyEntry> {
+    if (pool !== undefined && !/^[a-z0-9-]{1,63}$/.test(pool)) throw new Error(`Not a sandbox pool: ${pool.slice(0, 80)}`);
+    const handle = await this.#options.provider.claim(key, { pool: pool ?? this.#options.pool, labels });
     const connection = new Connection({
       command: () => handle.daemonCommand(),
       ...(this.#options.onLog === undefined ? {} : { onLog: this.#options.onLog }),
