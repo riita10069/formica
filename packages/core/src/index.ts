@@ -19,3 +19,4 @@ export { OUTER_WRITABLE, type ConfigRegistry, type ConfigVersion, type RoleConfi
 export { parseRigManifest, type PlaybookStep, type Probe, type RigManifest } from "./rig.ts";
 export { PrefixedObjectStore, textOf, type ObjectStore } from "./objects.ts";
 export { FileSecretSource, type SecretSource } from "./secrets.ts";
+export { domainMatches, fetchRefusal, htmlText, type WebFetcher, type WebPage, type WebSearch, type WebSearchResult } from "./web.ts";

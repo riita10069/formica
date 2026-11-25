@@ -72,6 +72,24 @@
             ]
         }
     ],
+    "web": {
+        "fetchDomains": [
+            "nodejs.org",
+            "developer.mozilla.org",
+            "docs.npmjs.com",
+            "www.npmjs.com",
+            "registry.npmjs.org",
+            "docs.aws.amazon.com",
+            "docs.github.com",
+            "github.com",
+            "raw.githubusercontent.com",
+            "pkg.go.dev",
+            "go.dev",
+            "docs.python.org",
+            "*.readthedocs.io",
+            "www.typescriptlang.org"
+        ]
+    },
     "candidateKinds": {
         "trustedPerson": [
             "feature",

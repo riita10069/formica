@@ -58,6 +58,8 @@ package formica
 		repo: string & =~"^[\\w.-]+/[\\w.-]+$"
 		paths: [string & !="", ...string & !=""]
 	}]
+	// エージェントが web_fetch で読んでよいサイトの名前。*.example.com は下の名前すべてに当たる。書かなければ web_fetch は使えない。
+	web?: fetchDomains: [...string & =~"^(\\*\\.)?[a-z0-9-]+(\\.[a-z0-9-]+)+$"]
 	candidateKinds: {
 		trustedPerson: [...#CandidateKind]
 		system: [...#CandidateKind]

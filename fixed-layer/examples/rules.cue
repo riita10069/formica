@@ -22,6 +22,12 @@ rules: {
 	stop: {}
 	// products.json はほかの店舗の取り込みが読み、.github は CI と merge の条件を決めるので、人間が確かめる。
 	humanReview: [{repo: "acme/shop", paths: ["products.json", ".github/**"]}]
+	// 製品が使う言語と道具の公式の文書だけを読ませる。ブログや掲示板は、書かれた指示に従わせる罠になりやすいので入れない。
+	web: fetchDomains: [
+		"nodejs.org", "developer.mozilla.org", "docs.npmjs.com", "www.npmjs.com", "registry.npmjs.org",
+		"docs.aws.amazon.com", "docs.github.com", "github.com", "raw.githubusercontent.com",
+		"pkg.go.dev", "go.dev", "docs.python.org", "*.readthedocs.io", "www.typescriptlang.org",
+	]
 	candidateKinds: {
 		trustedPerson: ["feature", "fix", "investigation", "ops", "docs", "coordination"]
 		system: ["fix", "investigation"]

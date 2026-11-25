@@ -40,6 +40,11 @@ export interface FixedLayerRules {
    * Dark の、明かりを残す場所を決める考え方に倣う。
    */
   readonly humanReview?: readonly { readonly repo: string; readonly paths: readonly string[] }[];
+  /**
+   * エージェントが web で読んでよいサイト。検索は Amazon の索引に問い合わせるだけなのでどの役割でも使えるが、ページを読む
+   * web_fetch は、ここに書いた名前の https だけを開く。*.example.com は下の名前すべてに当たる。書かなければ web_fetch は使えない。
+   */
+  readonly web?: { readonly fetchDomains: readonly string[] };
   /** 送信元ごとに作ってよい候補の種類。Cedar のポリシーと同じ内容を、triage の prompt に見せるために持つ。 */
   readonly candidateKinds: {
     readonly trustedPerson: readonly CandidateKind[];
