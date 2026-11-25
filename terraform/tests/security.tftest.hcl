@@ -572,7 +572,7 @@ run "nodes_come_from_auto_mode_and_the_node_role_cannot_rewire_the_vpc" {
     error_message = "EKS Auto Mode provides every node, the Nitro Sandbox runtime class and block storage"
   }
   assert {
-    condition     = !contains([for a in aws_iam_role_policy_attachment.node : a.policy_arn], "arn:aws:iam::aws:policy/AmazonEKS_CNI_Policy") && contains([for a in aws_iam_role_policy_attachment.node : a.policy_arn], "arn:aws:iam::aws:policy/AmazonEKSWorkerNodeMinimalPolicy")
+    condition     = !contains([for a in aws_iam_role_policy_attachment.auto_node : a.policy_arn], "arn:aws:iam::aws:policy/AmazonEKS_CNI_Policy") && contains([for a in aws_iam_role_policy_attachment.auto_node : a.policy_arn], "arn:aws:iam::aws:policy/AmazonEKSWorkerNodeMinimalPolicy")
     error_message = "the node role, which a sandbox guest may reach through IMDS, must not be able to rewire the VPC"
   }
 }
