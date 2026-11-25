@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { flag, parseAgentConfig, verifiedDatabaseUrl, parseProcessConfig, parseServeConfig, parseStoreLocation } from "../src/config.ts";
+import { flag, parseAgentConfig, parseRequiredStatuses, verifiedDatabaseUrl, parseProcessConfig, parseServeConfig, parseStoreLocation } from "../src/config.ts";
 
 describe("process config", () => {
   const dir = mkdtempSync(join(tmpdir(), "config-"));
@@ -46,6 +46,11 @@ describe("process config", () => {
     expect(config.githubLogins).toEqual({ builder: "formica-builder[bot]", judge: "formica-judge[bot]" });
     expect(parseProcessConfig(["worker"], base).githubLogins).toEqual({});
     expect(() => parseProcessConfig(["worker"], { ...base, FORMICA_GITHUB_LOGINS: "merger=formica[bot]" })).toThrow(/unknown entry/);
+  });
+
+  it("reads which commit statuses the mock GitHub's ruleset waits for", () => {
+    expect(parseRequiredStatuses("acme/formica=formica/scorer, acme/formica=check")).toEqual({ "acme/formica": ["formica/scorer", "check"] });
+    expect(() => parseRequiredStatuses("acme/formica")).toThrow(/bad entry/);
   });
 
   it("refuses missing settings and unknown commands", () => {

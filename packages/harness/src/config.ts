@@ -191,6 +191,17 @@ export function parseLogins(text: string): Readonly<Partial<Record<Role, string>
   return out;
 }
 
+/** repo=context をカンマで並べた、mock の ruleset が merge の条件にする commit status を読む。 */
+export function parseRequiredStatuses(text: string): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const pair of text.split(",").map((p) => p.trim()).filter((p) => p !== "")) {
+    const [repo, context] = pair.split("=");
+    if (repo === undefined || context === undefined || repo === "" || context === "") throw new Error(`FORMICA_MOCK_REQUIRED_STATUSES has a bad entry: ${pair}`);
+    out[repo] = [...(out[repo] ?? []), context];
+  }
+  return out;
+}
+
 /** argv の --name value を読む。 */
 export function flag(argv: readonly string[], name: string): string | undefined {
   const index = argv.indexOf(`--${name}`);

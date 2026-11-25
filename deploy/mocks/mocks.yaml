@@ -35,6 +35,10 @@ spec:
             - { name: FORMICA_SECRETS_DIR, value: /var/run/formica/secrets }
             - { name: HOME, value: /tmp }
             - { name: FORMICA_WEBHOOK_URL, value: "http://formica-connector.formica.svc:8080" }
+            # 本物の ruleset と同じ条件で merge する。製品の PR は judge の App の approve を、formica のリポジトリの PR は
+            # 採点する Job の status を待つ。
+            - { name: FORMICA_MOCK_REQUIRED_APPROVERS, value: "${NAME}-judge[bot]" }
+            - { name: FORMICA_MOCK_REQUIRED_STATUSES, value: "${FORMICA_REPO}=formica/scorer" }
           ports:
             - containerPort: 8080
           resources:

@@ -14,7 +14,7 @@ import { loadPolicyFiles, TrustPolicy, type ToolDescriptor } from "@formica/poli
 import { AgentSandboxProvider, kubeObjects, LocalDaemonProvider, ScopedSandboxProvider, type SandboxProvider } from "@formica/sandbox";
 import { createPool, createSchemaExclusively, dropEvaluationSchema, grantCandidate, PostgresConfigRegistry, waitForSchema } from "@formica/storage-postgres";
 import { TOOL_CATALOG } from "./catalog.ts";
-import { flag, parseAgentConfig, parseProcessConfig, parseServeConfig, parseStoreLocation, type ProcessConfig, type StoreLocation } from "./config.ts";
+import { flag, parseAgentConfig, parseProcessConfig, parseRequiredStatuses, parseServeConfig, parseStoreLocation, type ProcessConfig, type StoreLocation } from "./config.ts";
 import { OpaAdoption } from "./loops/adoption.ts";
 import { BedrockInvocationLogMeter, meteredCost, parsePrices } from "./loops/usage-meter.ts";
 import { checkSchemaVersion, clearRun, markRunFailed, readRunReport, REPORTED, stopReason, watchStopMark } from "./loops/run-marks.ts";
@@ -89,7 +89,9 @@ async function runMock(name: string, secrets: FileSecretSource, host: string, po
       appLogin: process.env.FORMICA_APP_LOGIN ?? "formica[bot]",
       // 役割ごとの App のトークンと login。本物と同じく、どの役割が書いたかを login で返す。
       apps: JSON.parse((await secret("github-apps")) || "{}") as Record<string, string>,
+      // 本物の ruleset と同じく、製品の PR は judge の approve を、formica のリポジトリの PR は採点する Job の status を待つ。
       requiredApprovers: (process.env.FORMICA_MOCK_REQUIRED_APPROVERS ?? "").split(",").filter((s) => s !== ""),
+      requiredStatuses: parseRequiredStatuses(process.env.FORMICA_MOCK_REQUIRED_STATUSES ?? ""),
       ...(process.env.FORMICA_WEBHOOK_URL === undefined ? {} : { webhookUrl: `${process.env.FORMICA_WEBHOOK_URL}/webhooks/github` }),
     });
     for (const seed of (process.env.FORMICA_MOCK_REPOS ?? "").split(",").filter((s) => s !== "")) {
