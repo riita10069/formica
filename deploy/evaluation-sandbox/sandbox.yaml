@@ -164,6 +164,36 @@ subjects:
     name: formica-evaluation-runner
     namespace: formica-evaluation
 ---
+# 採点する Job は、流す Job が finally を通らずに終わって残した claim を、その一回の label で探して消す。作ることも、Pod に
+# 入ることもできない。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: formica-evaluation-sandbox-cleanup
+  namespace: formica-evaluation-sandbox
+rules:
+  - apiGroups:
+      - extensions.agents.x-k8s.io
+    resources:
+      - sandboxclaims
+    verbs:
+      - list
+      - delete
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: formica-evaluation-sandbox-cleanup
+  namespace: formica-evaluation-sandbox
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: formica-evaluation-sandbox-cleanup
+subjects:
+  - kind: ServiceAccount
+    name: formica-evaluation-scorer
+    namespace: formica-evaluation
+---
 # 既定ではどの Pod も外へ出られない。sandbox の label を外した Pod も、ここで止まる。
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

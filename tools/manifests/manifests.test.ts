@@ -153,7 +153,10 @@ describe("the deploy manifests", () => {
     expect(template("formica-meta-sandbox")).toEqual(template("formica-sandbox"));
     // 流す Job と採点する Job は、互いの sandbox の namespace に何もできない。
     const subjects = (ns: string) => all.filter((d) => d.kind === "RoleBinding" && d.metadata?.namespace === ns).flatMap((d) => (d as unknown as { subjects: { name: string }[] }).subjects.map((x) => x.name));
-    expect(subjects("formica-evaluation-sandbox")).toEqual(["formica-evaluation-runner"]);
+    expect(subjects("formica-evaluation-sandbox")).toEqual(["formica-evaluation-runner", "formica-evaluation-scorer"]);
+    // 採点する Job が流す側の namespace でできるのは、残った claim を探して消すことだけ。
+    const cleanup = find("Role", "formica-evaluation-sandbox-cleanup", "formica-evaluation-sandbox") as unknown as { rules: { resources: string[]; verbs: string[] }[] };
+    expect(cleanup.rules).toEqual([{ apiGroups: ["extensions.agents.x-k8s.io"], resources: ["sandboxclaims"], verbs: ["list", "delete"] }]);
     expect(subjects("formica-scorer-sandbox")).toEqual(["formica-evaluation-scorer"]);
     // 本番の judge の sandbox には judge だけが触れ、builder の sandbox には judge も触れない。
     expect(subjects("formica-judge-sandbox")).toEqual(["formica-judge"]);

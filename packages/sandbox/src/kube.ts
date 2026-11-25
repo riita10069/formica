@@ -28,6 +28,10 @@ export function kubeObjects(namespace: string, config: k8s.KubeConfig = loadConf
         k8s.setHeaderOptions("Content-Type", k8s.PatchStrategy.MergePatch),
       );
     },
+    async list(group, plural, labelSelector) {
+      const result = (await api.listNamespacedCustomObject({ group, version: API_VERSION, namespace, plural, labelSelector })) as { items?: KubeObject[] };
+      return result.items ?? [];
+    },
     async delete(group, plural, name) {
       try {
         await api.deleteNamespacedCustomObject({ group, version: API_VERSION, namespace, plural, name });

@@ -479,6 +479,17 @@ async function main(): Promise<void> {
       // この一回で取った sandbox は、成功しても失敗しても残さない。
       await scopedSandboxes?.releaseAll().catch((error: unknown) => log("could not release the evaluation sandboxes", { error: String(error) }));
       if (config.command === "score") {
+        // 流す Job が SIGKILL や期限で finally を通らずに終わると、取った sandbox は Retain のまま動き続ける。候補なら消すかどうかを
+        // 候補のソースが決める。固定層のイメージのこの Job が、この一回の流す側の claim を label で探して消す。
+        const runnerNamespace = process.env.FORMICA_SANDBOX_NAMESPACE;
+        if (config.sandbox.kind === "agent-sandbox" && runnerNamespace !== undefined && runnerNamespace !== "") {
+          const api = kubeObjects(runnerNamespace);
+          const claims = (await api.list?.("extensions.agents.x-k8s.io", "sandboxclaims", `formica.dev/evaluation in (${id}-benchmark,${id}-replay)`).catch((error: unknown) => {
+            log("could not list the runner's sandboxes", { error: String(error) });
+            return [];
+          })) ?? [];
+          for (const claim of claims) await api.delete("extensions.agents.x-k8s.io", "sandboxclaims", claim.metadata.name).catch((error: unknown) => log("could not release a runner's sandbox", { error: String(error) }));
+        }
         // 採点が終われば、この一回の schema は要らない。消せば候補の利用者への許しも消え、表も Aurora に残らない。
         const client = await pool.connect();
         try {

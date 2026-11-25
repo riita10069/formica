@@ -14,6 +14,8 @@ export interface KubeObjects {
   get(group: string, plural: string, name: string): Promise<KubeObject | undefined>;
   mergePatch(group: string, plural: string, name: string, patch: object): Promise<void>;
   delete(group: string, plural: string, name: string): Promise<void>;
+  /** label で選んだ object。後片付けで、ほかの process が取った claim を探すのに使う。 */
+  list?(group: string, plural: string, labelSelector: string): Promise<readonly KubeObject[]>;
 }
 
 export interface KubeObject {
