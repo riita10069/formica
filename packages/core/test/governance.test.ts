@@ -98,6 +98,14 @@ describe("the rules that keep the fixed layer for humans", () => {
       expect(branches.rules.map((x) => x.type).sort(), path).toEqual(["creation", "deletion", "update"]);
       expect(branches.bypass_actors.every((a) => a.actor_type === "RepositoryRole"), path).toBe(true);
     }
+    // GitHub の Revert のボタンが作る revert- の branch は、書き込める人間の role だけが作れる。branches.json はこの branch を
+    // 止めないので、ここで formica の App が作ったり書き換えたりできないようにする。App は repository の role を持たない。
+    for (const path of [".github/rulesets/reverts.json", "fixed-layer/examples/rulesets/reverts.json"]) {
+      const reverts = JSON.parse(read(path)) as { conditions: { ref_name: { include: string[] } }; bypass_actors: { actor_type: string }[]; rules: { type: string }[] };
+      expect(reverts.conditions.ref_name.include, path).toEqual(["refs/heads/revert-*"]);
+      expect(reverts.rules.map((x) => x.type).sort(), path).toEqual(["creation", "deletion", "update"]);
+      expect(reverts.bypass_actors.every((a) => a.actor_type === "RepositoryRole"), path).toBe(true);
+    }
     // formica/ の branch に書けるのは、formica のリポジトリでは Meta の App、製品のリポジトリでは builder の App と、人間の admin
     // だけ。協力者が builder の PR の branch に commit を積んだり、builder が Meta の候補の branch を書き換えたりできない。
     for (const [path, app] of [[".github/rulesets/work-branches.json", "${META_APP_ID}"], ["fixed-layer/examples/rulesets/work-branches.json", "${BUILDER_APP_ID}"]] as const) {
