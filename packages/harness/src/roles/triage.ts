@@ -78,6 +78,26 @@ export function buildCandidate(
   };
 }
 
+/**
+ * triage が Issue を受けてよいかを決める。送り手は Issue を立てた人か、ラベルで受けると決めた信頼する人で、ラベルのイベントは知らせの
+ * もとの記録で確かめる。作者を信頼しない Issue は本文が誰にも見えないので、信頼する人がラベルを付けた時点の文章の要約を求め、
+ * それを PM に渡す。受けてよければ、コメントに残す要約を返す。だめなら理由を返す。
+ */
+export function triageDecision(
+  policy: Pick<TrustPolicy, "authorizeCandidate" | "isTrusted">,
+  issue: { readonly repo: string; readonly number: number; readonly author: string | undefined },
+  kind: TaskCandidate["kind"],
+  labeled: FormicaEvent | undefined,
+  summary: string | undefined,
+): { readonly summary?: string } | string {
+  if (issue.author === undefined) return `#${issue.number} has no author.`;
+  const labelers = labeled?.type === "github.issues.labeled" && labeled.refs.repo === issue.repo && labeled.refs.issue === issue.number ? (labeled.labels ?? []).map((l) => l.by) : [];
+  if (!policy.authorizeCandidate({ kind: "person", github: issue.author }, kind, labelers).allowed) return `Neither the author of #${issue.number} nor a labeler may create a ${kind}.`;
+  if (policy.isTrusted({ kind: "person", github: issue.author })) return {};
+  if (summary === undefined) return "The author is not trusted; read the labeled notification with read_notification and pass a summary.";
+  return { summary };
+}
+
 /** triage が立てた障害の Issue と、報告をくれた Slack のスレッドの Issue。同じ障害で Issue を二つ立てず、閉じたらスレッドに返す。 */
 const TriageDoc = defineDoc<{ incidents: Record<string, string>; threads: Record<string, { channel: string; ts: string; reported?: boolean }> }>({
   kind: "formica.triage",
@@ -126,17 +146,10 @@ export function triageRole(deps: RoleDeps): RoleRuntime {
           if (refusal !== undefined) return { output: text(refusal), isError: true };
           const issue = await identity.github.getIssue(args.repo, args.number);
           if (issue.state !== "open" || issue.pull_request !== undefined) return { output: text(`#${args.number} is not an open issue.`), isError: true };
-          const author = issue.user?.login;
-          // 送り手は Issue を立てた人か、ラベルで受けると決めた信頼する人。ラベルのイベントは知らせのもとの記録で確かめる。
           const labeled = args.eventId === undefined ? undefined : await events.get(args.eventId);
-          const labelers = labeled?.type === "github.issues.labeled" && labeled.refs.repo === args.repo && labeled.refs.issue === args.number ? (labeled.labels ?? []).map((l) => l.by) : [];
-          const decision = deps.policy().authorizeCandidate({ kind: "person", github: author ?? "" }, args.kind, labelers);
-          if (author === undefined || !decision.allowed) return { output: text(`Neither the author of #${args.number} nor a labeler may create a ${args.kind}.`), isError: true };
-          // 作者を信頼しない Issue は、本文が誰にも見えない。信頼する人がラベルを付けた時点の文章を triage が読み、その要約を
-          // コメントに残して PM に渡す。
-          const vouched = !deps.policy().isTrusted({ kind: "person", github: author });
-          if (vouched && args.summary === undefined) return { output: text("The author is not trusted; read the labeled notification with read_notification and pass a summary."), isError: true };
-          await label(args.repo, args.number, args.kind, vouched ? args.summary : undefined);
+          const decision = triageDecision(deps.policy(), { repo: args.repo, number: args.number, author: issue.user?.login ?? undefined }, args.kind, labeled, args.summary);
+          if (typeof decision === "string") return { output: text(decision), isError: true };
+          await label(args.repo, args.number, args.kind, decision.summary);
           return { output: text(`Triaged #${args.number} as ${args.kind}.`) };
         },
       });
