@@ -124,6 +124,8 @@ describe("the signals the roles leave each other on GitHub", () => {
     expect(human.body).not.toContain("- cli.js");
     // ほかのリポジトリの決まりは当てない。通らなければ、どのパスでも changes requested にする。
     expect(reviewDecision(good, rules, "acme/other", ["products.json"], sha).event).toBe("APPROVE");
+    // 製品のリポジトリの中の tenets に触る PR は、固定層の設定に無くても人間に回す。
+    expect(reviewDecision(good, rules, "acme/other", ["docs/TENETS.md"], sha).event).toBe("COMMENT");
     expect(reviewDecision({ ...good, checksPassed: false }, rules, "acme/shop", ["products.json"], sha)).toMatchObject({ event: "REQUEST_CHANGES", status: "failure" });
   });
 });

@@ -19,6 +19,7 @@ import { RequestDoc, ResultDoc } from "../docs.ts";
 import { fetchBranch } from "../git-remote.ts";
 import type { RoleRuntime } from "../worker.ts";
 import { incidentKeys, pushedByBuilder } from "../extensions/github.ts";
+import { productTenetsKey, TENETS_FILE } from "../extensions/tenets.ts";
 import { asSession, assertOutput, githubExtension, issueKey, openRole, outputRefusal, rigFor, type RoleDeps } from "./common.ts";
 import { deskSession } from "./planner.ts";
 import { WAITING_MARK } from "./pm.ts";
@@ -497,7 +498,8 @@ export function reviewDecision(
   sha: string,
 ): { readonly event: "APPROVE" | "REQUEST_CHANGES" | "COMMENT"; readonly body: string; readonly status: "success" | "failure"; readonly summary: string } {
   const verdict = finalVerdict(result, rules.judge.threshold);
-  const human = needsHumanReview(rules, repo, files);
+  // 製品の tenets のファイルに触る変更は、固定層の設定にかかわらず人間が決める。
+  const human = [...new Set([...needsHumanReview(rules, repo, files), ...files.filter((f) => TENETS_FILE.test(f))])];
   const record = [
     `Reviewed ${sha.slice(0, 12)} against the fixed layer ${rules.version}.`,
     "",
@@ -519,15 +521,18 @@ export function reviewDecision(
 /** 作業の session への依頼。固定層の tenets と constitution と、PR が変えたファイルを渡し、最終確認の手順を頼む。 */
 async function reviewRequest(deps: RoleDeps, identity: NonNullable<RoleDeps["identity"]>, repo: string, number: number): Promise<string> {
   const tenets = textOf(await deps.fixed?.get("tenets.md")) ?? "";
+  const product = textOf(await deps.fixed?.get(productTenetsKey(repo))) ?? "";
   const constitution = textOf(await deps.fixed?.get("constitution.md")) ?? "";
   const files = await identity.github.pullRequestFiles(repo, number);
   return [
     "Evaluate this build against the scenarios, then make the final check.",
-    "Run run_final_checks to see that nothing is broken. Read the changed files and record with record_review whether the change upholds the tenets and the constitution below.",
+    `Run run_final_checks to see that nothing is broken. Read the changed files and record with record_review whether the change upholds the tenets of ${repo}, formica's tenets and the constitution below. The product's tenets come first: a change that breaks one is broken, however well it scores.`,
     "",
     `# Changed files\n${files.map((f) => `- ${f}`).join("\n") || "- none"}`,
     "",
-    `# Tenets\n${tenets}`,
+    `# The tenets of ${repo}\n${product || "(none written)"}`,
+    "",
+    `# formica's tenets\n${tenets}`,
     "",
     `# Constitution\n${constitution}`,
   ].join("\n");
