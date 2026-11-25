@@ -1,6 +1,6 @@
 import type { Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
-import { defineTask, type TaskRuntime } from "@earendil-works/pi-durable";
+import { defineTask, type TaskRuntime, type ToolExecutionApi } from "@earendil-works/pi-durable";
 import type { Role } from "@formica/core";
 import { withRetries } from "./phases.ts";
 import { abortOwnedSessions, readRemote, sendRemote, type RemoteReply, type SessionServices } from "./remote.ts";
@@ -103,7 +103,7 @@ export function createDeskTask<I extends JsonValue>(options: {
 }
 
 /** 前に始めた作業の task が、まだ終わっていないか。同じ Issue の作業を二つ走らせない。 */
-export async function working(api: { getTask(id: never, context: Context): Promise<{ readonly state: { readonly status: string } } | undefined> }, taskId: number | undefined, context: Context): Promise<boolean> {
+export async function working(api: Pick<ToolExecutionApi, "getTask">, taskId: number | undefined, context: Context): Promise<boolean> {
   if (taskId === undefined) return false;
   const status = (await api.getTask(taskId as never, context))?.state.status;
   return status !== undefined && status !== "completing" && status !== "terminal";
