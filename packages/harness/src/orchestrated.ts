@@ -2,7 +2,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { Context } from "@temporalio/activity";
 import { ApplicationFailure, CancelledFailure } from "@temporalio/common";
 import type { ControlActivities, DriveInput, DriveResult } from "@formica/orchestration";
-import type { PostgresSessionDirectory } from "@formica/storage-postgres";
+import { MailboxIdTakenError, type PostgresSessionDirectory } from "@formica/storage-postgres";
 import { SessionBusyError, SessionHandedOffError, type Worker } from "./worker.ts";
 
 /**
@@ -41,7 +41,13 @@ export function controlActivities(directory: Pick<PostgresSessionDirectory, "sen
       if (session?.role !== role) {
         throw ApplicationFailure.nonRetryable(`the ${role} control queue may only notify the ${role} role's sessions, not ${input.sessionId}`, "ForeignSession");
       }
-      await directory.send(`control:${input.requestId}`, input.sessionId, { kind: "submit", requestId: input.requestId, content: input.content });
+      try {
+        await directory.send(`control:${input.requestId}`, input.sessionId, { kind: "submit", requestId: input.requestId, content: input.content });
+      } catch (error) {
+        // 同じ id が別の中身で取られていれば、試し直しても変わらない。試し直し続けると、重ならないように動く定期実行が先に進めない。
+        if (error instanceof MailboxIdTakenError) throw ApplicationFailure.nonRetryable(error.message, "MailboxIdTaken");
+        throw error;
+      }
     },
   };
 }
