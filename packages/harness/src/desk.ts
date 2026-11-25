@@ -73,6 +73,11 @@ export function createDeskTask<I extends JsonValue>(options: {
         if (task.state.checkpoint.phase !== "wait") return;
         const { round, memo } = task.state.checkpoint;
         const reply = await readRemote(runtime, `desk-${round}`, context);
+        // 机が止められたら、作業もそこで終える。担当を外されたり Issue が閉じたりして worker が止めた机に頼み直すと、閉じた机は
+        // 二度と返事をせず、期限まで眠ったまま次の仕事を塞ぐ。
+        if (reply?.status === "aborted") {
+          return void (await runtime.commit(() => ({ status: "running", checkpoint: { phase: "note", summary: `The ${options.name} work ${task.id} was stopped: ${reply.reason ?? "aborted"}.` } }), context));
+        }
         // 期限までに返事が無ければ、机を止めてから next に知らせる。机が後から返事をしても、もう待っていない。
         if (reply === undefined) await abortOwnedSessions(options.services(), task.id, "the desk did not answer in time");
         await advance(task, runtime, round + 1, memo, { ...(reply === undefined ? {} : { reply }), timedOut: reply === undefined }, context);
