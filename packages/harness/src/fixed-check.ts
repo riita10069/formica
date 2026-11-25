@@ -1,0 +1,61 @@
+import { parseFixedLayerRules, parseRigManifest, textOf, type ObjectStore } from "@formica/core";
+import { loadPolicyFiles, TrustPolicy } from "@formica/policy";
+import { TOOL_CATALOG } from "./catalog.ts";
+import { FIXED_PROMPT_ROLES } from "./roles/common.ts";
+
+/**
+ * 固定層が harness の読める形かを確かめ、見つけた誤りを返す。instance の CI が、S3 に置く前に .formica に向けて流す。
+ * harness が開くときに拒むもの (規則、信頼ポリシー、固定層の prompt、allowlist のリポジトリの rig) は、ここで先に見つける。
+ */
+export async function checkFixedLayer(fixed: ObjectStore, options: { readonly formicaRepo?: string } = {}): Promise<string[]> {
+  const problems: string[] = [];
+  const text = async (key: string) => textOf(await fixed.get(key));
+  const required = async (key: string) => {
+    const value = await text(key);
+    if (value === undefined || value.trim() === "") problems.push(`${key} is missing or empty`);
+    return value;
+  };
+  let rules;
+  try {
+    rules = parseFixedLayerRules((await text("rules.json")) ?? "");
+  } catch (error) {
+    problems.push(`rules.json: ${(error as Error).message}`);
+  }
+  const policies = await required("policy/trust.cedar");
+  if (rules !== undefined && policies !== undefined) {
+    try {
+      TrustPolicy.load({ policies, schema: (await loadPolicyFiles()).schema, rules, tools: TOOL_CATALOG });
+    } catch (error) {
+      problems.push(`policy/trust.cedar: ${(error as Error).message}`);
+    }
+  }
+  for (const doc of ["vision.md", "constitution.md", "tenets.md", "adoption/outer.rego", "adoption/meta.rego", "prices.json"]) await required(doc);
+  for (const role of FIXED_PROMPT_ROLES) await required(`prompts/${role}.md`);
+  for (const role of ["judge", "qa"]) await required(`prompts/${role}-colleague.md`);
+  for (const repo of rules?.allowlist.repos ?? []) {
+    // formica 自身のリポジトリの rig は、Meta の改善役が読む rigs/formica.json に置く。
+    const key = repo === options.formicaRepo ? "rigs/formica.json" : `rigs/${repo.replace("/", "__")}.json`;
+    const raw = await text(key);
+    if (raw === undefined) {
+      problems.push(`${key} is missing; the roles do not work on ${repo} without a rig`);
+      continue;
+    }
+    try {
+      parseRigManifest(JSON.parse(raw));
+    } catch (error) {
+      problems.push(`${key}: ${(error as Error).message}`);
+    }
+  }
+  const cases = await text("benchmark/cases.json");
+  if (cases !== undefined) {
+    try {
+      for (const c of JSON.parse(cases) as { repo: string; fixture: string; scenarios: string }[]) {
+        if ((await fixed.list(`${c.fixture}/`)).length === 0) problems.push(`benchmark/cases.json: the fixture ${c.fixture} of ${c.repo} is empty`);
+        if ((await fixed.list(`${c.scenarios}/`)).length === 0) problems.push(`benchmark/cases.json: the scenarios ${c.scenarios} of ${c.repo} are empty`);
+      }
+    } catch (error) {
+      problems.push(`benchmark/cases.json: ${(error as Error).message}`);
+    }
+  }
+  return problems;
+}

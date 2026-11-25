@@ -1,0 +1,40 @@
+import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { DirectoryObjectStore } from "@formica/adapters";
+import { describe, expect, it } from "vitest";
+import { checkFixedLayer } from "../src/fixed-check.ts";
+
+const examples = fileURLToPath(new URL("../../../fixed-layer/examples/", import.meta.url));
+
+describe("checkFixedLayer", () => {
+  it("accepts the example fixed layer, the shape of .formica in an instance repository", async () => {
+    expect(await checkFixedLayer(new DirectoryObjectStore(examples), { formicaRepo: "acme/formica" })).toEqual([]);
+  });
+
+  it("finds what the harness would refuse to open with", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "formica-fixed-"));
+    try {
+      cpSync(examples, dir, { recursive: true });
+      rmSync(join(dir, "prompts/judge.md"));
+      rmSync(join(dir, "rigs/acme__shop.json"));
+      writeFileSync(join(dir, "policy/trust.cedar"), 'permit (principal == Formica::Nobody::"x", action, resource);');
+      const problems = await checkFixedLayer(new DirectoryObjectStore(dir), { formicaRepo: "acme/formica" });
+      expect(problems.some((p) => p.startsWith("prompts/judge.md is missing"))).toBe(true);
+      expect(problems.some((p) => p.startsWith("rigs/acme__shop.json is missing"))).toBe(true);
+      expect(problems.some((p) => p.startsWith("policy/trust.cedar:"))).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("the instance repository template", () => {
+  it("lists every part of the example fixed layer under .formica", () => {
+    const readme = readFileSync(fileURLToPath(new URL("../../../fixed-layer/templates/instance/README.md", import.meta.url)), "utf8");
+    // rules.json は CI が rules.cue から書き出すので、雛形には rules.cue を書く。
+    const parts = readdirSync(examples).filter((name) => name !== "rules.json" && !name.startsWith("."));
+    for (const part of parts) expect(readme, part).toMatch(new RegExp(`^  ${part.replace(".", "\\.")}(/|\\s)`, "m"));
+  });
+});

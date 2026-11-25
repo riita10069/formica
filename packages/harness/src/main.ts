@@ -7,6 +7,7 @@ import { amazonBedrockProvider } from "@earendil-works/pi-ai/providers/amazon-be
 import { EventBridgeClient } from "@aws-sdk/client-eventbridge";
 import { S3Client } from "@aws-sdk/client-s3";
 import { SQSClient } from "@aws-sdk/client-sqs";
+import { checkFixedLayer } from "./fixed-check.ts";
 import { AgentCoreBrowserFetcher, AgentCoreWebSearch, DirectoryObjectStore, EventBridgeSqsBus, NatsJetStreamBus, S3ObjectStore, SqsAlarmSource } from "@formica/adapters";
 import { AlarmQueuePoller, Connector, GitHubClient, OutlookDeltaPoller, SlackClient, SlackSocketMode, slackBody, startWebhookServer } from "@formica/connectors";
 import { FileSecretSource, parseFixedLayerRules, PrefixedObjectStore, textOf, type Bus, type FormicaEvent, type FixedLayerRules, type ObjectStore, type Role } from "@formica/core";
@@ -168,6 +169,15 @@ async function main(): Promise<void> {
     const servers = JSON.parse(readFileSync(process.env.FORMICA_MCP_PROXY_FILE ?? "/etc/formica/mcp-proxy.json", "utf8")) as ProxiedServer[];
     await startMcpProxy({ servers, secrets: serveSecrets, verifier: new TokenReviewVerifier(), port: serve.port, host: serve.bindHost, log });
     log("mcp proxy started", { servers: servers.map((s) => s.name) });
+    return;
+  }
+  if (argv[0] === "check-fixed-layer") {
+    // instance の CI が、S3 に置く前の .formica を確かめる。データベースも AWS も使わない。
+    const formicaRepo = flag(argv, "formica-repo");
+    const problems = await checkFixedLayer(new DirectoryObjectStore(argv[1] ?? ".formica"), formicaRepo === undefined ? {} : { formicaRepo });
+    for (const problem of problems) console.error(problem);
+    if (problems.length > 0) process.exit(1);
+    console.log("the fixed layer is ready");
     return;
   }
   if (argv[0] === "candidate") {
