@@ -70,12 +70,16 @@ describe("the rules that keep the fixed layer for humans", () => {
   });
 
   it("lets GitHub merge formica's own pull requests only with CI and the scorer's status, and products' only with CI and an approval", () => {
-    type Ruleset = { rules: { type: string; parameters?: { required_status_checks?: { context: string }[]; required_approving_review_count?: number; dismiss_stale_reviews_on_push?: boolean } }[] };
+    type Ruleset = { rules: { type: string; parameters?: { required_status_checks?: { context: string; integration_id?: string }[]; required_approving_review_count?: number; dismiss_stale_reviews_on_push?: boolean } }[] };
     const checks = (r: Ruleset) => (r.rules.find((x) => x.type === "required_status_checks")?.parameters?.required_status_checks ?? []).map((c) => c.context);
     const own = JSON.parse(read(".github/rulesets/main.json")) as Ruleset;
     expect(checks(own)).toEqual(expect.arrayContaining(["check", "formica/scorer"]));
     const product = JSON.parse(read("fixed-layer/examples/rulesets/product.json")) as Ruleset;
-    expect(checks(product)).toContain("check");
+    expect(checks(product)).toEqual(expect.arrayContaining(["check", "formica/judge"]));
+    // status は、それを付ける App のものだけを数える。ほかの App や協力者が同じ context を付けても merge の条件にならない。
+    const sources = (r: Ruleset) => Object.fromEntries((r.rules.find((x) => x.type === "required_status_checks")?.parameters?.required_status_checks ?? []).map((c) => [c.context, c.integration_id]));
+    expect(sources(own)).toEqual({ check: "${CI_APP_ID}", "formica/scorer": "${SCORER_APP_ID}" });
+    expect(sources(product)).toEqual({ check: "${CI_APP_ID}", "formica/judge": "${JUDGE_APP_ID}" });
     const review = product.rules.find((x) => x.type === "pull_request")?.parameters;
     expect(review?.required_approving_review_count).toBeGreaterThanOrEqual(1);
     expect(review?.dismiss_stale_reviews_on_push).toBe(true);

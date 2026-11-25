@@ -34,10 +34,12 @@
         "strict_required_status_checks_policy": false,
         "required_status_checks": [
           {
-            "context": "check"
+            "context": "check",
+            "integration_id": "${CI_APP_ID}"
           },
           {
-            "context": "formica/scorer"
+            "context": "formica/scorer",
+            "integration_id": "${SCORER_APP_ID}"
           }
         ]
       }
