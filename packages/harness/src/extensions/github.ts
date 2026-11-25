@@ -38,7 +38,8 @@ export const MARKS = {
  */
 export async function latestMarked(github: Pick<GitHubClient, "issueComments">, repo: string, number: number, login: string | undefined, mark: string): Promise<string | undefined> {
   if (login === undefined) return undefined;
-  const found = (await github.issueComments(repo, number)).filter((c) => c.login === login && !c.edited && c.body.includes(mark)).at(-1);
+  // 印は本文の頭にあるものだけを数える。専用の道具は印から書き始めるので、モデルの文章の途中に紛れた印を合図とみなさない。
+  const found = (await github.issueComments(repo, number)).filter((c) => c.login === login && !c.edited && c.body.startsWith(mark)).at(-1);
   return found?.body;
 }
 
@@ -50,10 +51,13 @@ export async function signaledBy(github: Pick<GitHubClient, "labelers">, repo: s
   return login !== undefined && (await github.labelers(repo, number))[label] === login;
 }
 
+/** 文章に formica の印が紛れていないか。役割の道具は、モデルの書いた文章をコメントにするとき、印を含むものを拒む。 */
+export const carriesMark = (...texts: readonly (string | undefined)[]): boolean => texts.some((t) => t !== undefined && t.includes("<!-- formica:"));
+
 /** PR の head が、builder の App が push したと印を残した最後の commit か。書き換えた印は数えない。 */
 export async function pushedByBuilder(github: Pick<GitHubClient, "issueComments">, repo: string, number: number, builder: string | undefined, head: string): Promise<boolean> {
   const pushed = await latestMarked(github, repo, number, builder, MARKS.pushed);
-  return pushed !== undefined && pushed.includes(`Pushed ${head}.`);
+  return pushed !== undefined && pushed.startsWith(`${MARKS.pushed}\nPushed ${head}.`);
 }
 
 /**
@@ -208,7 +212,7 @@ export function createGitHubExtension(options: GitHubExtensionOptions) {
     execute: async (args) => {
       if (!allowed("github_comment", args.repo)) return { output: text(`${options.role} may not comment in ${args.repo}.`), isError: true };
       // 役割の印の付いたコメントは、spec や plan として次の役割が読む。印は確かめてから書く専用の道具だけが書く。
-      if (args.body.includes("<!-- formica:")) return { output: text("Comments may not carry formica's marks; use the tool made for that signal."), isError: true };
+      if (carriesMark(args.body)) return { output: text("Comments may not carry formica's marks; use the tool made for that signal."), isError: true };
       await options.github.createIssueComment(args.repo, args.number, args.body);
       return { output: text("Commented.") };
     },

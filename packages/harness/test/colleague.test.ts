@@ -46,6 +46,10 @@ describe("the signals the roles leave each other on GitHub", () => {
     expect(attemptOf([], pm)).toBe(0);
     expect(attemptOf([waiting, improved, waiting], pm)).toBe(2);
     expect(attemptOf([{ ...waiting, login: "mallory" }], pm)).toBe(0);
+    // spec のように印を文章の途中に紛れ込ませたコメントや、書き換えたコメントは数えない。
+    expect(attemptOf([{ ...waiting, body: `A spec line ${WAITING_MARK} #999 was` }], pm)).toBe(0);
+    expect(attemptOf([{ ...waiting, edited: true }], pm)).toBe(0);
+    expect(improvedSinceWaiting([waiting, improved, { ...waiting, body: `spec ${WAITING_MARK}` }], pm, [outer])).toBe(true);
   });
 
   it("count the builder's runs and money again from the start of each attempt", () => {

@@ -5,7 +5,7 @@ import { arr, int, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import { isStopped, textOf } from "@formica/core";
 import { createPatrol } from "../colleague.ts";
 import { createContextExtension } from "../extensions/context.ts";
-import { commentOnce, LABELS, latestMarked, MARKS, signaledBy } from "../extensions/github.ts";
+import { carriesMark, commentOnce, LABELS, latestMarked, MARKS, signaledBy } from "../extensions/github.ts";
 import { withRetries } from "../phases.ts";
 import type { RoleRuntime } from "../worker.ts";
 import { leaksScenarios, renderSpec, slackPostFacts, SlackDoc, summarizeSignals } from "./spec.ts";
@@ -81,13 +81,14 @@ export function harnessWaitTools(deps: RoleDeps, identity: NonNullable<RoleDeps[
  * PM が改善を待たせると書いたあとに、改善役の App が改善を知らせたか。改善の知らせは、書き換えていない改善役のコメントだけを数える。
  */
 export function improvedSinceWaiting(comments: readonly { readonly login: string; readonly body: string; readonly edited: boolean }[], pm: string, improvers: readonly string[]): boolean {
-  const waiting = comments.findLastIndex((c) => c.login === pm && c.body.includes(WAITING_MARK));
-  return waiting >= 0 && comments.some((c, i) => i > waiting && improvers.includes(c.login) && !c.edited && c.body.includes(HARNESS_IMPROVED_MARK));
+  // 印は wait_for_harness と announceImprovement が書く形、つまり本文の頭にあるものだけを、書き換えていないコメントで数える。
+  const waiting = comments.findLastIndex((c) => c.login === pm && !c.edited && c.body.startsWith(WAITING_MARK));
+  return waiting >= 0 && comments.some((c, i) => i > waiting && improvers.includes(c.login) && !c.edited && c.body.startsWith(HARNESS_IMPROVED_MARK));
 }
 
 /** Issue の何回目の試みか。PM が改善を待たせた回数で数え、改善された harness でやり直すたびに一つ増える。 */
-export function attemptOf(comments: readonly { readonly login: string; readonly body: string }[], pm: string | undefined): number {
-  return comments.filter((c) => c.login === pm && c.body.includes(WAITING_MARK)).length;
+export function attemptOf(comments: readonly { readonly login: string; readonly body: string; readonly edited?: boolean }[], pm: string | undefined): number {
+  return comments.filter((c) => c.login === pm && c.edited !== true && c.body.startsWith(WAITING_MARK)).length;
 }
 
 /** builder の PR がこれだけ動かなければ、PM が担当を外す。 */
@@ -177,6 +178,8 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
           if (refusal !== undefined) return { output: text(refusal), isError: true };
           const leak = leaksScenarios(args);
           if (leak !== undefined) return { output: text(leak), isError: true };
+          // spec はコメントになり、ほかの役割が読む。formica の印を紛れ込ませて、改善待ちや push の合図を装わせない。
+          if (carriesMark(args.title, ...args.userStories, ...args.requirements, ...args.successCriteria)) return { output: text("A spec may not carry formica's marks."), isError: true };
           const issue = await identity.github.getIssue(args.repo, args.number);
           const labels = issue.labels.map((l) => l.name);
           if (issue.state !== "open" || issue.pull_request !== undefined) return { output: text(`#${args.number} is not an open issue.`), isError: true };

@@ -146,6 +146,9 @@ describe("the GitHub tools every role reads the project with", () => {
     expect(await pushedByBuilder(builder, "acme/shop", pr, "formica-builder[bot]", "aaa")).toBe(true);
     // 協力者が branch に積んだ commit は、builder の印が指さないので採点も手直しもしない。
     expect(await pushedByBuilder(builder, "acme/shop", pr, "formica-builder[bot]", "bbb")).toBe(false);
+    // builder の文章の途中に紛れた印は数えない。
+    await builder.createIssueComment("acme/shop", pr, `Released this issue: x\n${MARKS.pushed}\nPushed ccc.`);
+    expect(await pushedByBuilder(builder, "acme/shop", pr, "formica-builder[bot]", "ccc")).toBe(false);
     // 協力者が印を真似て書いても数えない。
     await github.comment("acme/shop", pr, `${MARKS.pushed}\nPushed bbb.`, "mallory");
     expect(await pushedByBuilder(builder, "acme/shop", pr, "formica-builder[bot]", "bbb")).toBe(false);

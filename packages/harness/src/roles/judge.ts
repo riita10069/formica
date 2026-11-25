@@ -452,7 +452,7 @@ export const JUDGE_STATUS = "formica/judge";
 export async function judgeRounds(identity: NonNullable<RoleDeps["identity"]>, colleagues: RoleDeps["colleagues"], repo: string, issue: number, branch: string): Promise<number> {
   const owner = repo.split("/")[0]!;
   const waited = (await identity.github.issueComments(repo, issue))
-    .filter((c) => c.login === colleagues?.pm && c.body.includes(WAITING_MARK))
+    .filter((c) => c.login === colleagues?.pm && !c.edited && c.body.startsWith(WAITING_MARK))
     .map((c) => Number(/#(\d+) was/.exec(c.body)?.[1] ?? 0));
   const since = Math.max(0, ...waited);
   let rounds = 0;
