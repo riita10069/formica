@@ -1,0 +1,81 @@
+import { execFile } from "node:child_process";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import type { ObjectStore } from "@formica/core";
+import { commitSha } from "@formica/sandbox";
+
+const run = promisify(execFile);
+
+/** 役割の GitHub App で git を使う接続。トークンは harness の側だけが持ち、sandbox には入れない。 */
+export interface GitRemote {
+  readonly baseUrl: string;
+  readonly token: () => Promise<string>;
+}
+
+/** git の引数として読まれない branch の名前か。builder の sandbox から来る名前を、option や別の ref として読ませない。 */
+export function branchName(name: string): string {
+  if (!/^[A-Za-z0-9._/-]{1,200}$/.test(name) || name.startsWith("-") || name.includes("..") || name.endsWith("/")) throw new Error(`Not a branch name: ${name.slice(0, 80)}`);
+  return name;
+}
+
+/** git に渡すトークンは環境変数の設定にする。ps に出る引数にも、ディスクの設定にも残さない。 */
+async function gitEnv(git: GitRemote, home: string): Promise<NodeJS.ProcessEnv> {
+  const token = await git.token();
+  return {
+    PATH: process.env.PATH ?? "",
+    HOME: home,
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_CONFIG_COUNT: "2",
+    GIT_CONFIG_KEY_0: "http.extraHeader",
+    GIT_CONFIG_VALUE_0: `Authorization: Basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}`,
+    GIT_CONFIG_KEY_1: "core.hooksPath",
+    GIT_CONFIG_VALUE_1: "/dev/null",
+  };
+}
+
+const remote = (git: GitRemote, repo: string) => {
+  if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new Error(`Not a repository: ${repo.slice(0, 80)}`);
+  return `${git.baseUrl.replace(/\/$/, "")}/${repo}.git`;
+};
+
+/**
+ * branch の先頭を、役割の App で clone して git bundle にし、オブジェクトストアに置く。sandbox はこの bundle から作業ツリーを
+ * 作るので、sandbox が GitHub に出ることもトークンを持つこともない。
+ */
+export async function fetchBranch(git: GitRemote, objects: ObjectStore, repo: string, branch: string): Promise<{ sha: string; bundleKey: string }> {
+  const dir = await mkdtemp(join(tmpdir(), "formica-fetch-"));
+  try {
+    const env = await gitEnv(git, dir);
+    await run("git", ["clone", "-q", "--branch", branchName(branch), remote(git, repo), join(dir, "repo")], { env });
+    const sha = commitSha((await run("git", ["-C", join(dir, "repo"), "rev-parse", "HEAD"], { env })).stdout.trim());
+    await run("git", ["-C", join(dir, "repo"), "bundle", "create", "-q", join(dir, "base.bundle"), "HEAD", branch], { env });
+    const bundleKey = `bases/${repo}/${sha}.bundle`;
+    await objects.put(bundleKey, await readFile(join(dir, "base.bundle")));
+    return { sha, bundleKey };
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * sandbox が残した git bundle の commit を、役割の App で branch に push する。push できる branch は formica/ の下だけ。
+ * 同じ branch の前の push は置き換える。main に push できないことは GitHub の ruleset でも守る。
+ */
+export async function pushBundle(git: GitRemote, objects: ObjectStore, push: { readonly repo: string; readonly bundleKey: string; readonly sha: string; readonly branch: string }): Promise<void> {
+  if (!branchName(push.branch).startsWith("formica/")) throw new Error("formica only pushes branches under formica/");
+  const sha = commitSha(push.sha);
+  const bundle = await objects.get(push.bundleKey);
+  if (bundle === undefined) throw new Error(`bundle ${push.bundleKey} is missing`);
+  const dir = await mkdtemp(join(tmpdir(), "formica-push-"));
+  try {
+    const env = await gitEnv(git, dir);
+    await writeFile(join(dir, "work.bundle"), bundle);
+    await run("git", ["init", "-q", join(dir, "repo")], { env });
+    await run("git", ["-C", join(dir, "repo"), "fetch", "-q", join(dir, "work.bundle"), sha], { env });
+    await run("git", ["-C", join(dir, "repo"), "push", "-q", "--force", remote(git, push.repo), `${sha}:refs/heads/${push.branch}`], { env });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
