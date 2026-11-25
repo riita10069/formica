@@ -386,6 +386,9 @@ async function main(): Promise<void> {
         });
         // 流す Job の報告は、流す Job の役割が書ける置き場にあり、あとで流れる候補が書き換えられる。終わった時点の報告を、
         // 採点する Job だけが書ける置き場に写し、採否はそこから読む。
+        // 報告が来たら、まず流す側を止めさせる。候補は報告を書いたあとも Bedrock を呼び続けられ、このあとの記録の待ちのあいだは
+        // 使いすぎの見張りが止まるので、ここで止めないと上限の無いまま使い続けられる。
+        await run.put("stop.json", JSON.stringify({ at: Date.now(), reason: "the run reported" }));
         await objects.put(`evaluations/scores/${id}/report.json`, JSON.stringify(finished));
         // 流す Job の置き場は、評価される側が読み書きできる。採点が済んだら作業ツリーの bundle ごと消し、あとで流れる Meta の
         // 候補が今の版の成果を自分の置き場に写して、自分の点として採点させられないようにする。
@@ -473,7 +476,12 @@ async function main(): Promise<void> {
         // 流す Job が SIGKILL や期限で finally を通らずに終わると、取った sandbox は Retain のまま動き続ける。採点する Job が終わる
         // ときは、理由によらず止める印を置いて候補を止めさせ、流す側の sandbox を消す。
         await new PrefixedObjectStore(objects, `evaluations/runs/${id}/`).put("stop.json", JSON.stringify({ at: Date.now(), reason: "the scorer finished" })).catch(() => undefined);
-        if (runnerSandboxes !== undefined) await releaseRunnerSandboxes(runnerSandboxes, log);
+        if (runnerSandboxes !== undefined) {
+          // 候補を止める見張りは印を三十秒おきに見る。その前に消すと、候補が sandbox を取り直して残すので、見張りが止め終える
+          // まで待ってから消す。
+          await new Promise((resolve) => setTimeout(resolve, STOP_SETTLE_MS));
+          await releaseRunnerSandboxes(runnerSandboxes, log);
+        }
         // 採点が終われば、この一回の schema は要らない。消せば候補の利用者への許しも消え、表も Aurora に残らない。
         const client = await pool.connect();
         try {
@@ -562,6 +570,9 @@ async function main(): Promise<void> {
   await pool.end();
 }
 
+/** 止める印を置いてから、候補を止める見張りが印に気づいて止め終えるまでの時間。見張りの間隔より長くする。 */
+const STOP_SETTLE_MS = Number(process.env.FORMICA_STOP_SETTLE_MS ?? 45_000);
+
 /**
  * 評価の Job が途中で落ちたときの後始末。流す Job は失敗の印を置き、採点する Job を待たせない。採点する Job は、どの段で落ちても
  * 止める印を置いて候補を止めさせ、流す側の sandbox を消す。始めの段で落ちると、評価の一回の finally には届かないので、ここで行う。
@@ -577,7 +588,10 @@ async function failRun(error: unknown): Promise<void> {
   if (command !== "score") return void (await markRunFailed(run, error));
   await run.put("stop.json", JSON.stringify({ at: Date.now(), reason: `the scorer failed: ${String(error).slice(0, 300)}` })).catch(() => undefined);
   const runnerNamespace = process.env.FORMICA_SANDBOX_NAMESPACE;
-  if (process.env.FORMICA_SANDBOX === "agent-sandbox" && runnerNamespace !== undefined && runnerNamespace !== "") await releaseRunnerSandboxes(kubeObjects(runnerNamespace), log);
+  if (process.env.FORMICA_SANDBOX === "agent-sandbox" && runnerNamespace !== undefined && runnerNamespace !== "") {
+    await new Promise((resolve) => setTimeout(resolve, STOP_SETTLE_MS));
+    await releaseRunnerSandboxes(kubeObjects(runnerNamespace), log);
+  }
 }
 
 main().catch(async (error: unknown) => {
