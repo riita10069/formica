@@ -244,3 +244,45 @@ func TestKEDAScalesIdleRolesToZero(t *testing.T) {
 		t.Fatalf("triggers = %v", triggers)
 	}
 }
+
+// 人間が builder を確実に止めるときは、ScaledObject に paused-replicas の annotation を付けて KEDA ごと 0 にする。operator が
+// reconcile のたびにその annotation を消すと、KEDA が止めたはずの Pod をすぐ起こし直すので、残ることを確かめる。
+func TestReconcileKeepsTheHumansPauseOnTheScaledObject(t *testing.T) {
+	k8s, stop := startEnv(t, true)
+	defer stop()
+	ctx := context.Background()
+	if err := k8s.Create(ctx, agent("builder", "builder")); err != nil {
+		t.Fatal(err)
+	}
+	key := types.NamespacedName{Namespace: "default", Name: "formica-builder"}
+	scaled := &unstructured.Unstructured{}
+	scaled.SetGroupVersionKind(scaledObjectGVK)
+	eventually(t, "the scaled object", func() bool { return k8s.Get(ctx, key, scaled) == nil })
+	annotations := scaled.GetAnnotations()
+	if annotations == nil {
+		annotations = map[string]string{}
+	}
+	annotations["autoscaling.keda.sh/paused-replicas"] = "0"
+	scaled.SetAnnotations(annotations)
+	if err := k8s.Update(ctx, scaled); err != nil {
+		t.Fatal(err)
+	}
+	// Agent を変えて reconcile させる。
+	current := &formicav1alpha1.Agent{}
+	if err := k8s.Get(ctx, types.NamespacedName{Namespace: "default", Name: "builder"}, current); err != nil {
+		t.Fatal(err)
+	}
+	current.Spec.Replicas.Max = 7
+	if err := k8s.Update(ctx, current); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the new maximum with the pause kept", func() bool {
+		got := &unstructured.Unstructured{}
+		got.SetGroupVersionKind(scaledObjectGVK)
+		if k8s.Get(ctx, key, got) != nil {
+			return false
+		}
+		maximum, _, _ := unstructured.NestedInt64(got.Object, "spec", "maxReplicaCount")
+		return maximum == 7 && got.GetAnnotations()["autoscaling.keda.sh/paused-replicas"] == "0"
+	})
+}
