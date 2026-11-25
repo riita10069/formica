@@ -3,12 +3,12 @@ import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { createRegistry, defineExtension, defineTask, Harness } from "@earendil-works/pi-durable";
-import { Dispatcher, namespaceOf, runRoleWorker, SEARCH_ATTRIBUTES, SessionOps, startDevServer, workflowIdOf } from "@formica/orchestration";
+import { controlQueueOf, Dispatcher, namespaceOf, runRoleWorker, SEARCH_ATTRIBUTES, SessionOps, startDevServer, workflowIdOf } from "@formica/orchestration";
 import { ApplicationFailure } from "@temporalio/common";
-import { createPool, migrate } from "@formica/storage-postgres";
+import { createPool, migrate, PostgresSessionDirectory } from "@formica/storage-postgres";
 import { Client, Connection } from "@temporalio/client";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
-import { driveActivities, readRemote, sendRemote, Worker, type RoleRuntime, type SessionServices } from "../src/index.ts";
+import { controlActivities, driveActivities, readRemote, sendRemote, Worker, type RoleRuntime, type SessionServices } from "../src/index.ts";
 import { RemoteSettled } from "../src/signals.ts";
 
 const pool = createPool({ connectionString: inject("pgUrl"), max: 30 });
@@ -37,7 +37,8 @@ beforeAll(async () => {
   server = await startDevServer(["pm", "planner", "qa"]);
   connection = await Connection.connect({ address: server.address });
   // session の workflow は、本番の dispatcher の Pod と同じく、役割の Pod とは別の worker が進める。
-  for (const role of ["pm", "planner", "qa"]) workflowPods.push(runRoleWorker({ address: server.address, namespace: namespaceOf(role), role, workflows: true, signal: stopWorkflows.signal }));
+  const control = controlActivities(new PostgresSessionDirectory(pool, schema));
+  for (const role of ["pm", "planner", "qa"]) workflowPods.push(runRoleWorker({ address: server.address, namespace: namespaceOf(role), role, control, signal: stopWorkflows.signal }));
 }, 120_000);
 afterAll(async () => {
   stopWorkflows.abort();
@@ -302,4 +303,60 @@ describe("sessions on Temporal", () => {
       await pod1.stop();
     }
   }, 120_000);
+
+  it("runs a task graph: starts C only after A and B are done, gathers their results, and cancels the children with the parent", async () => {
+    const directory = new Worker({ pool, schema, role: plannerRole, holder: "directory" }).directory;
+    const [a, b, c, long] = ["a", "b", "c", "long"].map((n) => `planner-graph-${n}-${randomUUID()}`) as [string, string, string, string];
+    // 閉じた session は、動かせば閉じたまま終わる。long は開いたままで、仕事を待ち続ける。
+    for (const id of [a, b, c, long]) await directory.create({ sessionId: id, role: "planner" });
+    for (const id of [a, b, c]) await directory.close(id);
+    const order: string[] = [];
+    const worker = new Worker({ pool, schema, role: plannerRole, holder: "planner-graph", idleGraceMs: 0, pollMs: 50 });
+    const drive = driveActivities(worker);
+    const stop = new AbortController();
+    const running = runRoleWorker({ address: server.address, namespace: namespaceOf("planner"), role: "planner", activities: { drive: (input) => (order.push(input.sessionId), drive.drive(input)) }, capacity: 4, shutdownGraceMs: 5_000, signal: stop.signal, beforeShutdown: () => worker.stop() });
+    try {
+      const graph = await client("planner").workflow.execute("taskGraphWorkflow", {
+        workflowId: `graph-${randomUUID()}`,
+        taskQueue: controlQueueOf("planner"),
+        args: [{ steps: [{ id: "a", sessionId: a, role: "planner" }, { id: "b", sessionId: b, role: "planner" }, { id: "c", sessionId: c, role: "planner", after: ["a", "b"] }], timeouts: { heartbeatSeconds: 5, retrySeconds: 1 } }],
+      });
+      expect(graph).toEqual({ done: { a: "closed", b: "closed", c: "closed" }, failed: {}, skipped: [] });
+      expect(order.indexOf(c)).toBeGreaterThan(order.indexOf(a));
+      expect(order.indexOf(c)).toBeGreaterThan(order.indexOf(b));
+
+      // 親をキャンセルすると、動いている子の session の workflow にも伝わって止まる。
+      const parent = await client("planner").workflow.start("taskGraphWorkflow", { workflowId: `graph-${randomUUID()}`, taskQueue: controlQueueOf("planner"), args: [{ steps: [{ id: "long", sessionId: long, role: "planner" }], timeouts: { heartbeatSeconds: 5, retrySeconds: 1 } }] });
+      const child = client("planner").workflow.getHandle(workflowIdOf(long));
+      const deadline = Date.now() + 30_000;
+      while (Date.now() < deadline && !(await child.describe().then(() => true, () => false))) await new Promise((r) => setTimeout(r, 100));
+      await parent.cancel();
+      await expect(parent.result()).rejects.toThrow();
+      const until2 = Date.now() + 30_000;
+      while (Date.now() < until2 && (await child.describe()).status.name === "RUNNING") await new Promise((r) => setTimeout(r, 200));
+      expect((await child.describe()).status.name).toBe("CANCELLED");
+    } finally {
+      stop.abort();
+      await running;
+    }
+  }, 120_000);
+
+  it("waits for an approval with a deadline, and on expiry tells the role's session in its mailbox instead", async () => {
+    const directory = new Worker({ pool, schema, role: pmRole, holder: "directory" }).directory;
+    const pmSession = `pm-${randomUUID()}`;
+    await directory.create({ sessionId: pmSession, role: "pm" });
+    const expired = await client("pm").workflow.execute("deadlineWorkflow", {
+      workflowId: `deadline-${randomUUID()}`,
+      taskQueue: controlQueueOf("pm"),
+      args: [{ key: "tenets-pr-7", timeoutSeconds: 1, onTimeout: { sessionId: pmSession, content: "Nobody approved the tenets pull request #7 in time; ask a human on Slack." } }],
+    });
+    expect(expired).toBe("expired");
+    const mail = await pool.query<{ message: string }>(`SELECT message FROM ${schema}.mailbox WHERE session_id = $1`, [pmSession]);
+    expect(mail.rows.map((r) => (JSON.parse(r.message) as { content: string }).content)).toEqual(["Nobody approved the tenets pull request #7 in time; ask a human on Slack."]);
+    // 期限の前に承認が来れば、知らせは書かない。
+    const waiting = await client("pm").workflow.start("deadlineWorkflow", { workflowId: `deadline-${randomUUID()}`, taskQueue: controlQueueOf("pm"), args: [{ key: "tenets-pr-8", timeoutSeconds: 60, onTimeout: { sessionId: pmSession, content: "late" } }] });
+    await waiting.signal("settle", "alice approved it");
+    expect(await waiting.result()).toBe("settled");
+    expect((await pool.query(`SELECT 1 FROM ${schema}.mailbox WHERE session_id = $1`, [pmSession])).rowCount).toBe(1);
+  }, 60_000);
 });

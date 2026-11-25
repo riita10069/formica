@@ -1,5 +1,5 @@
 import type { Client } from "@temporalio/client";
-import { dispatchOf, SIGNALS, taskQueueOf, workflowIdOf } from "./names.ts";
+import { controlQueueOf, dispatchOf, SIGNALS, workflowIdOf } from "./names.ts";
 import type { SessionWorkflowInput } from "./workflows.ts";
 
 export interface DispatcherOptions {
@@ -47,7 +47,7 @@ export class Dispatcher {
           const args: [SessionWorkflowInput] = [{ sessionId, role, ...(this.#options.timeouts === undefined ? {} : { timeouts: this.#options.timeouts }) }];
           await this.#options.client(role).workflow.signalWithStart("sessionWorkflow", {
             workflowId: workflowIdOf(sessionId),
-            taskQueue: taskQueueOf(role),
+            taskQueue: controlQueueOf(role),
             args,
             signal: SIGNALS.work,
             signalArgs: [],

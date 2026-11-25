@@ -3,7 +3,11 @@
 // 仕事が無い間は activity を出さないので、役割の worker を一つも占めない。
 import {
   ActivityCancellationType,
+  ApplicationFailure,
   CancellationScope,
+  ChildWorkflowCancellationType,
+  executeChild,
+  ParentClosePolicy,
   condition,
   continueAsNew,
   defineQuery,
@@ -14,7 +18,7 @@ import {
   upsertSearchAttributes,
   workflowInfo,
 } from "@temporalio/workflow";
-import { dispatchOf, QUERIES, SEARCH_ATTRIBUTES, SIGNALS, taskQueueOf, type DriveInput, type DriveResult, type SessionState } from "./names.ts";
+import { controlQueueOf, dispatchOf, QUERIES, SEARCH_ATTRIBUTES, SIGNALS, taskQueueOf, workflowIdOf, type ControlActivities, type DriveInput, type DriveResult, type SessionState } from "./names.ts";
 
 export const workSignal = defineSignal(SIGNALS.work);
 export const pauseSignal = defineSignal<[string?]>(SIGNALS.pause);
@@ -115,4 +119,85 @@ export async function sessionWorkflow(input: SessionWorkflowInput): Promise<stri
   }
   mark("stopped");
   return stopped ?? "closed";
+}
+
+/** task のグラフの一つ。after に書いた ID の session がすべて終わってから始める。 */
+export interface GraphStep {
+  readonly id: string;
+  readonly sessionId: string;
+  readonly role: string;
+  readonly after?: readonly string[];
+}
+
+export interface GraphResult {
+  /** 終わった step と、その session の workflow の結果。 */
+  readonly done: Readonly<Record<string, string>>;
+  /** 落ちた step と理由。落ちた step のあとに続く step は始めない。 */
+  readonly failed: Readonly<Record<string, string>>;
+  readonly skipped: readonly string[];
+}
+
+/**
+ * task のグラフ。依存の無い step の session を子の workflow として並べて始め、終わった step のあとに続く step を始め、結果を
+ * まとめて返す。子の session の workflow は、親が閉じたらキャンセルを受けて session を閉じる。親をキャンセルすれば、動いている
+ * 子と、その session を動かしている activity にもキャンセルが伝わる。子は親と同じ役割の namespace に置く。
+ */
+export async function taskGraphWorkflow(input: { readonly steps: readonly GraphStep[]; readonly timeouts?: SessionWorkflowInput["timeouts"] }): Promise<GraphResult> {
+  const ids = new Set(input.steps.map((s) => s.id));
+  for (const step of input.steps) for (const dep of step.after ?? []) if (!ids.has(dep)) throw ApplicationFailure.nonRetryable(`step ${step.id} waits for an unknown step ${dep}`, "BadGraph");
+  const done: Record<string, string> = {};
+  const failed: Record<string, string> = {};
+  const running = new Map<string, Promise<void>>();
+  const blocked = (step: GraphStep) => (step.after ?? []).some((d) => d in failed);
+  const ready = (step: GraphStep) => !(step.id in done) && !(step.id in failed) && !running.has(step.id) && (step.after ?? []).every((d) => d in done);
+  for (;;) {
+    for (const step of input.steps) {
+      if (!ready(step) || blocked(step)) continue;
+      const child = executeChild(sessionWorkflow, {
+        workflowId: workflowIdOf(step.sessionId),
+        taskQueue: controlQueueOf(step.role),
+        args: [{ sessionId: step.sessionId, role: step.role, ...(input.timeouts === undefined ? {} : { timeouts: input.timeouts }) }],
+        // 親が閉じたら、子は session を閉じてから止まる。
+        parentClosePolicy: ParentClosePolicy.REQUEST_CANCEL,
+        cancellationType: ChildWorkflowCancellationType.WAIT_CANCELLATION_COMPLETED,
+      }).then(
+        (result) => {
+          done[step.id] = result;
+        },
+        (error: unknown) => {
+          if (isCancellation(error)) throw error;
+          failed[step.id] = error instanceof Error ? error.message : String(error);
+        },
+      );
+      running.set(step.id, child.finally(() => running.delete(step.id)));
+    }
+    if (running.size === 0) break;
+    await Promise.race(running.values());
+  }
+  const skipped = input.steps.filter((s) => !(s.id in done) && !(s.id in failed)).map((s) => s.id);
+  return { done, failed, skipped };
+}
+
+export const settleSignal = defineSignal<[string?]>("settle");
+
+/**
+ * 外の承認や webhook を期限付きで待つ。settle の signal が来れば終わり、来ないまま期限が来たら、決めた session の mailbox に
+ * 知らせを書いて別の処理に分ける。tenets の PR の人間の承認、CI の結果、レビューの返事を待つのに使う。
+ */
+export async function deadlineWorkflow(input: { readonly key: string; readonly timeoutSeconds: number; readonly onTimeout: { readonly sessionId: string; readonly content: string } }): Promise<"settled" | "expired"> {
+  let settledBy: string | undefined;
+  setHandler(settleSignal, (by) => {
+    settledBy = by ?? "settled";
+  });
+  const settled = await condition(() => settledBy !== undefined, `${input.timeoutSeconds} seconds`);
+  if (settled) return "settled";
+  const { notify } = proxyActivities<ControlActivities>({ startToCloseTimeout: "1 minute", retry: { maximumInterval: "1 minute" } });
+  await notify({ sessionId: input.onTimeout.sessionId, requestId: `deadline:${input.key}`, content: input.onTimeout.content });
+  return "expired";
+}
+
+/** 定期実行の一回。Agent の schedules の cron で Temporal の Schedule が始め、役割の session の mailbox に依頼を書く。 */
+export async function scheduledWorkflow(input: { readonly schedule: string; readonly sessionId: string; readonly content: string }): Promise<void> {
+  const { notify } = proxyActivities<ControlActivities>({ startToCloseTimeout: "1 minute", retry: { maximumInterval: "1 minute" } });
+  await notify({ sessionId: input.sessionId, requestId: `schedule:${input.schedule}:${workflowInfo().workflowId}`, content: input.content });
 }

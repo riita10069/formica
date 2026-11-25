@@ -6,6 +6,12 @@ export const namespaceOf = (role: string, prefix = "formica"): string => `${pref
 /** 役割の session を動かす activity の task queue。KEDA はこの queue の滞留で役割の Pod を増やす。 */
 export const taskQueueOf = (role: string): string => `formica-${role}`;
 
+/**
+ * workflow と制御の activity の task queue。常に動く dispatcher の Pod が受けるので、役割の Pod が 0 でも workflow は進み、
+ * 期限の知らせや定期実行の知らせも Aurora の mailbox に届く。
+ */
+export const controlQueueOf = (role: string): string => `formica-${role}-control`;
+
 /** session の workflow の ID。session の ID と同じにして、同じ session の workflow を一つに保つ。 */
 export const workflowIdOf = (sessionId: string): string => `session:${sessionId}`;
 
@@ -44,4 +50,9 @@ export interface DriveInput {
 export interface DriveResult {
   /** session に仕事が無くなって手放したか、session が閉じたか。 */
   readonly outcome: "idle" | "closed" | "busy";
+}
+
+/** 制御の activity。dispatcher の Pod が、役割の session の mailbox に知らせを書く。 */
+export interface ControlActivities {
+  notify(input: { readonly sessionId: string; readonly requestId: string; readonly content: string }): Promise<void>;
 }

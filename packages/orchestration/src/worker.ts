@@ -1,16 +1,19 @@
 import { fileURLToPath } from "node:url";
 import { NativeConnection, Worker } from "@temporalio/worker";
-import { taskQueueOf, type DriveInput, type DriveResult } from "./names.ts";
+import { controlQueueOf, taskQueueOf, type ControlActivities, type DriveInput, type DriveResult } from "./names.ts";
 
 export interface RoleWorkerOptions {
   /** Temporal の frontend。cluster の中の ClusterIP の Service。 */
   readonly address: string;
   readonly namespace: string;
   readonly role: string;
-  /** 渡せば activity を受ける。役割の Pod は activity だけを受ける。 */
+  /** 渡せば session を動かす activity を受ける。役割の Pod は、役割の task queue でこれだけを受ける。 */
   readonly activities?: { drive(input: DriveInput): Promise<DriveResult> };
-  /** true なら workflow を進める。常に動く dispatcher の Pod が受け、役割の Pod が 0 でも workflow を進めて activity を積む。 */
-  readonly workflows?: boolean;
+  /**
+   * 渡せば、役割の control の task queue で workflow を進め、制御の activity を受ける。常に動く dispatcher の Pod が受け、役割の
+   * Pod が 0 でも workflow を進めて activity を積み、期限や定期実行の知らせを mailbox に書く。
+   */
+  readonly control?: ControlActivities;
   /** 一つの Pod が同時に動かす session の数。Agent の capacity から決める。 */
   readonly capacity?: number;
   /** 止めるときに、動いている activity が session を閉じ終えるのを待つ時間。 */
@@ -32,12 +35,13 @@ export async function runRoleWorker(options: RoleWorkerOptions): Promise<void> {
     ...(options.token === undefined ? {} : { apiKey: options.token() }),
   });
   try {
+    const control = options.control;
     const worker = await Worker.create({
       connection,
       namespace: options.namespace,
-      taskQueue: taskQueueOf(options.role),
-      ...(options.workflows === true ? { workflowsPath: fileURLToPath(new URL("./workflows.ts", import.meta.url)) } : {}),
-      ...(options.activities === undefined ? {} : { activities: options.activities }),
+      taskQueue: control === undefined ? taskQueueOf(options.role) : controlQueueOf(options.role),
+      ...(control === undefined ? {} : { workflowsPath: fileURLToPath(new URL("./workflows.ts", import.meta.url)) }),
+      ...(control !== undefined ? { activities: control } : options.activities === undefined ? {} : { activities: options.activities }),
       // 空きが無ければ poll しないので、Temporal は空きのある worker にだけ配る。
       ...(options.capacity === undefined ? {} : { maxConcurrentActivityTaskExecutions: options.capacity }),
       shutdownGraceTime: options.shutdownGraceMs ?? 60_000,

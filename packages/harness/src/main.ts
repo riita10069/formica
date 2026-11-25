@@ -710,6 +710,7 @@ async function main(): Promise<void> {
 async function runDispatcher(options: { pool: ReturnType<typeof createPool>; schema: string; roles: readonly string[]; scaling: () => unknown; address: string; namespacePrefix?: string; tokenFile?: string; signal: AbortSignal; log: typeof log }): Promise<void> {
   const { Client, Connection } = await import("@temporalio/client");
   const { Dispatcher, namespaceOf, runRoleWorker } = await import("@formica/orchestration");
+  const { controlActivities } = await import("./orchestrated.ts");
   const { PostgresSessionDirectory, MAILBOX_CHANNEL } = await import("@formica/storage-postgres");
   const token = () => (options.tokenFile === undefined ? undefined : readFileSync(options.tokenFile, "utf8").trim());
   const first = token();
@@ -740,7 +741,7 @@ async function runDispatcher(options: { pool: ReturnType<typeof createPool>; sch
   }, 5 * 60_000);
   // session の workflow は dispatcher の Pod が進める。役割の Pod が 0 でも workflow は進み、activity を役割の task queue に積む。
   const workflowWorkers = options.roles.map((role) =>
-    runRoleWorker({ address: options.address, namespace: namespaceOf(role, options.namespacePrefix), role, workflows: true, signal: options.signal, ...(options.tokenFile === undefined ? {} : { token: () => token()! }) }),
+    runRoleWorker({ address: options.address, namespace: namespaceOf(role, options.namespacePrefix), role, control: controlActivities(directory), signal: options.signal, ...(options.tokenFile === undefined ? {} : { token: () => token()! }) }),
   );
   // 固定層の scaling の上限を Aurora に置く。KEDA が読む desired_replicas はこれで Pod の数を抑える。役割の利用者は書けない。
   const { ScalingStore } = await import("@formica/storage-postgres");
