@@ -8,7 +8,7 @@ import { createPatrol } from "../colleague.ts";
 import { createContextExtension } from "../extensions/context.ts";
 import { commentOnce, LABELS, openIssueOnce } from "../extensions/github.ts";
 import type { RoleRuntime } from "../worker.ts";
-import { asSession, githubExtension, issueKey, openRole, type RoleDeps } from "./common.ts";
+import { asSession, githubExtension, issueKey, openRole, outputRefusal, type RoleDeps } from "./common.ts";
 
 const text = (value: string) => [{ type: "text" as const, text: value }];
 
@@ -99,10 +99,15 @@ export function triageRole(deps: RoleDeps): RoleRuntime {
       const events = deps.events;
       const identity = deps.identity;
       if (events === undefined || identity === undefined) throw new Error("triage needs the event store and its GitHub App");
+      // triage が GitHub に書くのは、Issue とコメントとラベルだけ。どれも信頼ポリシーの出力の決まりでも確かめる。
       const allowed = (repo: string) => {
         const rules = deps.rules();
         if (isStopped(rules, "inner")) return "The Inner Loop is stopped.";
         if (!rules.allowlist.repos.includes(repo)) return `${repo} is not on the allowlist.`;
+        for (const action of ["github_create_issue", "github_comment", "github_label"] as const) {
+          const refusal = outputRefusal(deps, "triage", action, repo);
+          if (refusal !== undefined) return refusal;
+        }
         return undefined;
       };
       const label = async (repo: string, number: number, kind: string) => {

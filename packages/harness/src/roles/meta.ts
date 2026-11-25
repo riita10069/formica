@@ -16,7 +16,7 @@ import { fetchBranch, pushBundle } from "../git-remote.ts";
 import { ProvisionExtension } from "../sandbox-env.ts";
 import { withRetries } from "../phases.ts";
 import type { RoleRuntime } from "../worker.ts";
-import { asSession, githubExtension, openRole, type OpenedRole, type RoleDeps } from "./common.ts";
+import { asSession, assertOutput, githubExtension, openRole, outputRefusal, type OpenedRole, type RoleDeps } from "./common.ts";
 import type { InnerResult } from "./outer.ts";
 import { nextWeekday } from "./schedule.ts";
 
@@ -201,6 +201,8 @@ export function metaRole(deps: MetaDeps): RoleRuntime {
             // 候補は Meta の App で formica/ の branch に push し、PR を出して auto-merge を設定する。merge するのは、CI と採点する
             // Job の決定の commit status がそろったときの GitHub で、Meta ではない。
             const branch = `formica/meta-${at}`;
+            assertOutput(deps, "meta", "github_push", deps.formicaRepo);
+            assertOutput(deps, "meta", "github_create_pr", deps.formicaRepo);
             await pushBundle(identity.git, deps.objects, { repo: deps.formicaRepo, bundleKey: change.bundleKey, sha: change.sha, branch });
             const owner = deps.formicaRepo.split("/")[0]!;
             const open = (await identity.github.listPullRequests(deps.formicaRepo, `${owner}:${branch}`))[0];
@@ -239,7 +241,7 @@ export function metaRole(deps: MetaDeps): RoleRuntime {
               const proposed = ((await runtime.snapshot(MetaDoc, ctx))?.changes ?? []).filter((c) => c.at >= at).at(-1);
               const reason = ci === "pending" || ci === undefined ? "the pull request did not get a CI result in time, so the change was not replayed" : `CI did not pass (${ci}), so the change was not replayed`;
               const pr = (await runtime.snapshot(MetaDoc, ctx))?.pulls?.[String(at)];
-              if (pr !== undefined) await commentOnce(identity.github, deps.formicaRepo, pr, `Not merged automatically:\n- ${reason}`, `meta-ci:${at}`, identity.login);
+              if (pr !== undefined && outputRefusal(deps, "meta", "github_comment", deps.formicaRepo) === undefined) await commentOnce(identity.github, deps.formicaRepo, pr, `Not merged automatically:\n- ${reason}`, `meta-ci:${at}`, identity.login);
               return void (await runtime.commit(async (tx) => {
                 (await tx.doc(MetaDoc)).decisions.push({ at, sha: proposed?.sha ?? "", allow: false, reasons: [reason] });
                 return { status: "running", checkpoint: { phase: "wait" } };
@@ -308,7 +310,7 @@ export function metaRole(deps: MetaDeps): RoleRuntime {
               (await tx.doc(MetaDoc)).decisions.push({ at, sha: change.sha, allow: decision.allow, reasons: [...decision.reasons] });
               return undefined;
             }, ctx);
-            if (!decision.allow && pr !== undefined) {
+            if (!decision.allow && pr !== undefined && outputRefusal(deps, "meta", "github_comment", deps.formicaRepo) === undefined) {
               // 採らなかった理由を PR に残す。固定層の schema に触る変更は、Code Owner の人間のレビューを待つ。
               await commentOnce(identity.github, deps.formicaRepo, pr, `Not merged automatically:\n${decision.reasons.map((r) => `- ${r}`).join("\n")}`, `meta-decision:${at}`, identity.login);
             }

@@ -11,7 +11,7 @@ import { createContextExtension } from "../extensions/context.ts";
 import { commentOnce, LABELS, latestMarked, MARKS } from "../extensions/github.ts";
 import { fetchBranch } from "../git-remote.ts";
 import type { RoleRuntime } from "../worker.ts";
-import { asSession, githubExtension, openRole, type RoleDeps } from "./common.ts";
+import { asSession, assertOutput, githubExtension, openRole, type RoleDeps } from "./common.ts";
 
 export type PlanItem = {
   title: string;
@@ -98,6 +98,8 @@ export function plannerRole(deps: RoleDeps): RoleRuntime {
           const items = typeof planKey === "string" ? (JSON.parse(textOf(await deps.objects.get(planKey)) ?? "[]") as PlanItem[]) : [];
           if (items.length === 0) return { done: `Planning #${input.number} in ${input.repo} produced no plan${reply.timedOut ? " in time" : ""}. Look at it again on the next patrol.` };
           if (isStopped(deps.rules(), "inner")) return { done: `The Inner Loop is stopped; the plan for #${input.number} was not posted.` };
+          assertOutput(deps, "planner", "github_comment", input.repo);
+          assertOutput(deps, "planner", "github_label", input.repo);
           await commentOnce(identity.github, input.repo, input.number, renderPlan(input.number, items), `plan:${taskId}`, identity.login);
           await identity.github.addLabels(input.repo, input.number, [LABELS.planned]);
           return { done: `Posted a ${items.length}-item plan on ${input.repo}#${input.number} and labeled it ${LABELS.planned}.` };

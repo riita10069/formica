@@ -9,7 +9,7 @@ import { commentOnce, LABELS } from "../extensions/github.ts";
 import { conversationCost } from "../usage.ts";
 import { withRetries } from "../phases.ts";
 import type { RoleRuntime } from "../worker.ts";
-import { asSession, githubExtension, openRole, type RoleDeps } from "./common.ts";
+import { asSession, githubExtension, openRole, outputRefusal, type RoleDeps } from "./common.ts";
 import { HARNESS_IMPROVED_MARK } from "./pm.ts";
 import { DEFAULT_CONFIGS } from "./prompts.ts";
 import { nextHour } from "./schedule.ts";
@@ -341,6 +341,7 @@ export async function announceImprovement(deps: RoleDeps, what: string, once: st
   const identity = deps.identity;
   if (identity === undefined) return;
   for (const repo of deps.rules().allowlist.repos) {
+    if (outputRefusal(deps, "outer", "github_comment", repo) !== undefined) continue;
     for (const issue of await identity.github.listIssues(repo, { state: "open", labels: [LABELS.blocked] })) {
       if (issue.pull_request !== undefined) continue;
       await commentOnce(identity.github, repo, issue.number, `${HARNESS_IMPROVED_MARK}\nThe harness improved: ${what}. This issue can be implemented again from scratch.`, once, identity.login);

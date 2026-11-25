@@ -251,3 +251,23 @@ export async function rigFor(deps: Pick<RoleDeps, "fixed">, repo: string): Promi
 
 /** Issue の鍵。holdout の置き場と、作業の重なりを見分けるのに使う。 */
 export const issueKey = (repo: string, number: number): string => `${repo}#${number}`;
+
+export type GitHubOutput = "github_push" | "github_create_pr" | "github_create_issue" | "github_label" | "github_assign" | "github_review" | "github_comment";
+
+/**
+ * 役割が GitHub に書く前に、信頼ポリシーの出力の決まりで確かめる。GitHub App の権限でも絞るが、App の権限は粗いので、役割ごとに
+ * 書けることと allowlist のリポジトリかどうかを、ここでも確かめる。許されなければ理由を返す。
+ */
+export function outputRefusal(deps: Pick<RoleDeps, "policy">, role: Role, action: GitHubOutput, repo: string): string | undefined {
+  const decision =
+    action === "github_comment"
+      ? deps.policy().authorizeOutput({ role, action, repo, ownPullRequest: true, originIssue: true })
+      : deps.policy().authorizeOutput({ role, action, repo });
+  return decision.allowed ? undefined : `The trust policy does not let ${role} use ${action} in ${repo}.`;
+}
+
+/** outputRefusal と同じく確かめ、許されなければ投げる。task の中で GitHub に書く前に使う。 */
+export function assertOutput(deps: Pick<RoleDeps, "policy">, role: Role, action: GitHubOutput, repo: string): void {
+  const refusal = outputRefusal(deps, role, action, repo);
+  if (refusal !== undefined) throw new Error(refusal);
+}

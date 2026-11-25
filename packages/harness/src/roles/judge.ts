@@ -14,7 +14,7 @@ import { createDeskTask, working } from "../desk.ts";
 import { RequestDoc, ResultDoc } from "../docs.ts";
 import { fetchBranch } from "../git-remote.ts";
 import type { RoleRuntime } from "../worker.ts";
-import { asSession, githubExtension, issueKey, openRole, rigFor, type RoleDeps } from "./common.ts";
+import { asSession, assertOutput, githubExtension, issueKey, openRole, outputRefusal, rigFor, type RoleDeps } from "./common.ts";
 import { deskSession } from "./planner.ts";
 import type { StepDefinition } from "./qa.ts";
 
@@ -498,6 +498,7 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       const passed = scenarios > 0 && satisfaction >= deps.rules().judge.threshold;
       const summary = `Satisfaction ${satisfaction.toFixed(2)} on ${scenarios} acceptance scenario(s); the threshold is ${deps.rules().judge.threshold}.`;
       const critique = typeof result.critique === "string" && result.critique !== "" ? result.critique : "The build did not satisfy the acceptance scenarios.";
+      assertOutput(deps, "judge", "github_review", input.repo);
       await identity.github.createReview(input.repo, input.number, { event: passed ? "APPROVE" : "REQUEST_CHANGES", body: passed ? summary : `${summary}\n\n${critique}`, commitId: sha });
       return { done: `${passed ? "Approved" : "Requested changes on"} ${input.repo}#${input.number} at ${sha.slice(0, 12)} (satisfaction ${satisfaction.toFixed(2)}).` };
     },
@@ -525,7 +526,7 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       if (rounds >= rules.budgets.task.maxJudgeRounds) {
         // judge が書けるのはレビューだけなので、諦めたことも変更を求めないレビューの講評として一度だけ書く。
         const all = await identity.github.listReviews(args.repo, args.number);
-        if (!all.some((r) => r.user?.login === identity.login && r.state === "COMMENTED" && (r.body ?? "").includes(LIMIT_MARK))) {
+        if (!all.some((r) => r.user?.login === identity.login && r.state === "COMMENTED" && (r.body ?? "").includes(LIMIT_MARK)) && outputRefusal(deps, "judge", "github_review", args.repo) === undefined) {
           await identity.github.createReview(args.repo, args.number, { event: "COMMENT", body: `${LIMIT_MARK}\nThe judge requested changes ${rounds} times, the limit is ${rules.budgets.task.maxJudgeRounds}. The judge stops reviewing this pull request.`, commitId: pr.head.sha });
         }
         return { output: text(`#${args.number} reached the review limit.`), isError: true };

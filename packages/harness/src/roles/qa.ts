@@ -12,7 +12,7 @@ import { RequestDoc, ResultDoc } from "../docs.ts";
 import { commentOnce, exposureOfAuthor, LABELS, latestMarked, MARKS } from "../extensions/github.ts";
 import { taskPrefix } from "../holdout.ts";
 import type { RoleRuntime } from "../worker.ts";
-import { asSession, githubExtension, issueKey, openRole, rigFor, type RoleDeps } from "./common.ts";
+import { asSession, assertOutput, githubExtension, issueKey, openRole, rigFor, type RoleDeps } from "./common.ts";
 import { deskSession } from "./planner.ts";
 
 /** Gherkin を読み、Feature と Scenario の名前を返す。読めなければ投げる。 */
@@ -208,6 +208,8 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       if (count === 0) return { done: `QA wrote no scenarios for ${input.repo}#${input.number}${reply.timedOut ? " in time" : ""}.` };
       if (isStopped(deps.rules(), "inner")) return { done: `The Inner Loop is stopped; QA did not report the scenarios for #${input.number}.` };
       // 書いたことと数だけを知らせる。scenario の文面を GitHub に書くと、builder と planner に答えが伝わる。
+      assertOutput(deps, "qa", "github_comment", input.repo);
+      if (input.label) assertOutput(deps, "qa", "github_label", input.repo);
       await commentOnce(identity.github, input.repo, input.number, `${MARKS.scenarios}\n${input.comment.replace("{count}", String(count))}`, `scenarios:${taskId}`, identity.login);
       if (input.label) await identity.github.addLabels(input.repo, input.number, [LABELS.scenarios]);
       return { done: `Wrote ${count} scenario(s) for ${input.repo}#${input.number}.` };

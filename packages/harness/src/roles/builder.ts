@@ -19,7 +19,7 @@ import { ownedCost } from "../remote.ts";
 import { ProvisionExtension } from "../sandbox-env.ts";
 import type { RoleRuntime } from "../worker.ts";
 import { BuilderDoc } from "./builder-doc.ts";
-import { asSession, githubExtension, issueKey, openRole, rigFor, type RoleDeps } from "./common.ts";
+import { asSession, assertOutput, githubExtension, issueKey, openRole, outputRefusal, rigFor, type RoleDeps } from "./common.ts";
 import { issueOfBranch } from "./judge.ts";
 import { deskSession, parsePlan, type PlanItem } from "./planner.ts";
 
@@ -161,6 +161,8 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       }
       if (progress.last === undefined) return { done: `Nothing changed while working on ${input.repo}#${input.number}.` };
       if (isStopped(deps.rules(), "inner")) return { done: `The Inner Loop is stopped; the work on #${input.number} was not pushed.` };
+      assertOutput(deps, "builder", "github_push", input.repo);
+      assertOutput(deps, "builder", "github_create_pr", input.repo);
       await pushBundle(identity.git, deps.objects, { repo: input.repo, bundleKey: progress.last.bundleKey, sha: progress.last.sha, branch: input.branch });
       const owner = input.repo.split("/")[0]!;
       const open = (await identity.github.listPullRequests(input.repo, `${owner}:${input.branch}`))[0];
@@ -220,6 +222,8 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
         if ((await identity.github.getIssue(args.repo, dependency)).state !== "closed") return { output: text(`#${args.number} depends on #${dependency}, which is still open.`), isError: true };
       }
       // 名乗ってから読み直し、同じ時にほかの誰かが名乗っていれば手を引く。
+      const assignRefusal = outputRefusal(deps, "builder", "github_assign", args.repo);
+      if (assignRefusal !== undefined) return { output: text(assignRefusal), isError: true };
       if ((issue.assignees ?? []).some((a) => a.login !== identity.login)) return { output: text(`Someone else already took #${args.number}.`), isError: true };
       await identity.github.addAssignees(args.repo, args.number, [identity.login]);
       if (((await identity.github.getIssue(args.repo, args.number)).assignees ?? []).some((a) => a.login !== identity.login)) {
@@ -269,8 +273,10 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       const doc = await api.snapshot(BuilderDoc, ctx);
       const key = issueKey(args.repo, args.number);
       if (doc?.current?.key === key && (await working(api, doc.current.task, ctx))) return { output: text(`The work on ${key} is still running; wait for it to end.`), isError: true };
+      const assignRefusal = outputRefusal(deps, "builder", "github_assign", args.repo);
+      if (assignRefusal !== undefined) return { output: text(assignRefusal), isError: true };
       await identity.github.removeAssignees(args.repo, args.number, [identity.login]);
-      if (deps.policy().authorizeOutput({ role: "builder", action: "github_comment", repo: args.repo, ownPullRequest: true, originIssue: true }).allowed) {
+      if (outputRefusal(deps, "builder", "github_comment", args.repo) === undefined) {
         await identity.github.createIssueComment(args.repo, args.number, `The builder released this issue: ${args.reason}`);
       }
       return { output: text(`Released ${key}.`) };

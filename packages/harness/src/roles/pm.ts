@@ -9,7 +9,7 @@ import { commentOnce, LABELS, latestMarked, MARKS } from "../extensions/github.t
 import { withRetries } from "../phases.ts";
 import type { RoleRuntime } from "../worker.ts";
 import { leaksScenarios, renderSpec, slackPostFacts, SlackDoc, summarizeSignals } from "./backlog.ts";
-import { asSession, githubExtension, openRole, type RoleDeps } from "./common.ts";
+import { asSession, githubExtension, openRole, outputRefusal, type RoleDeps } from "./common.ts";
 import { issueOfBranch } from "./judge.ts";
 import { nextHour, nextWeekday } from "./schedule.ts";
 
@@ -87,10 +87,15 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
         ...(deps.log === undefined ? {} : { log: deps.log }),
       });
 
+      // PM が GitHub に書くのは、コメントとラベルと担当だけ。どれも信頼ポリシーの出力の決まりでも確かめる。
       const allowed = (repo: string) => {
         const rules = deps.rules();
         if (isStopped(rules, "inner")) return "The Inner Loop is stopped.";
         if (!rules.allowlist.repos.includes(repo)) return `${repo} is not on the allowlist.`;
+        for (const action of ["github_comment", "github_label", "github_assign"] as const) {
+          const refusal = outputRefusal(deps, "pm", action, repo);
+          if (refusal !== undefined) return refusal;
+        }
         return undefined;
       };
 
