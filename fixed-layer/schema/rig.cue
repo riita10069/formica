@@ -18,14 +18,22 @@ package formica
 	setup: [...string]
 	// 確かめは一つ以上要る。Ralph が止めるかどうかを決める材料になる。
 	checks: [{name: string, command: string & !=""}, ...{name: string, command: string & !=""}]
-	launch?: {
-		command:         string & !=""
-		ready?:          string
-		timeoutSeconds?: int & >0 & <=600
-	}
+	// 製品と周りの部品に渡す環境変数。秘密は置かない。
+	env?: [=~"^[A-Z_][A-Z0-9_]*$"]: string
+	// 製品より先に起動する周りの部品。DB、queue、外部サービスの twin など。
+	services?: [...#Launch]
+	// 製品を起動する command。builder と judge が動作確認の前に流し、コードが変わっていれば起動し直す。
+	launch?: #Launch
 	probes: [...#Probe]
 	// 動作確認の手順。builder は起動した製品でこれが通るまで仕上げ、judge も最終確認で流す。
 	playbook?: [...#PlaybookStep]
+}
+
+#Launch: {
+	name?:           string & =~"^[a-z][a-z0-9_-]*$"
+	command:         string & !=""
+	ready?:          string
+	timeoutSeconds?: int & >0 & <=600
 }
 
 #PlaybookStep: {

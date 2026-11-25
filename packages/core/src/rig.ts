@@ -11,8 +11,18 @@ export interface RigManifest {
   readonly setup: readonly string[];
   /** Ralph の onYield と afterRun が流す確かめ。テストと型検査など。 */
   readonly checks: readonly { readonly name: string; readonly command: string }[];
-  /** 製品と twin を起動する command。judge が観察する前に流す。 */
-  readonly launch?: { readonly command: string; readonly ready?: string; readonly timeoutSeconds?: number };
+  /**
+   * 製品と、製品が頼る周りの部品に渡す環境変数。秘密は置かない。sandbox には秘密を入れないので、DB のパスワードのような値も、sandbox の
+   * 中でだけ使う使い捨ての値にする。
+   */
+  readonly env?: Readonly<Record<string, string>>;
+  /**
+   * 製品より先に sandbox の中で起動する周りの部品。DB、queue、外部サービスの twin など。製品を本物と同じ形でつないで、端から端まで
+   * 動かすために置く。順に起動し、それぞれの ready が通るまで待つ。
+   */
+  readonly services?: readonly Launch[];
+  /** 製品を起動する command。builder と judge が動作確認の前に流し、コードが変わっていれば起動し直す。 */
+  readonly launch?: Launch;
   /** judge が製品を観察するための道具。 */
   readonly probes: readonly Probe[];
   /**
@@ -22,10 +32,19 @@ export interface RigManifest {
   readonly playbook?: readonly PlaybookStep[];
 }
 
+/** sandbox の中で動かし続ける process。ready は通れば 0 で終わる command。 */
+export interface Launch {
+  readonly name?: string;
+  readonly command: string;
+  readonly ready?: string;
+  readonly timeoutSeconds?: number;
+}
+
 export interface PlaybookStep {
   readonly name: string;
   /** 流す probe の名前。 */
   readonly probe: string;
+  /** exec の probe では {0}、{1} に入る値。http の probe では [path, method, body] で、method の既定は GET。 */
   readonly args?: readonly string[];
   readonly expect: { readonly exitCode?: number; readonly status?: number; readonly contains?: string };
 }
@@ -44,6 +63,13 @@ export function parseRigManifest(value: unknown): RigManifest {
   if (typeof rig.name !== "string" || typeof rig.pool !== "string") throw new Error("rig needs a name and a pool");
   if (!Array.isArray(rig.setup) || !Array.isArray(rig.checks) || !Array.isArray(rig.probes)) {
     throw new Error("rig needs setup, checks and probes");
+  }
+  for (const [i, service] of (rig.services ?? []).entries()) {
+    if (typeof service.command !== "string" || service.command === "") throw new Error(`rig service ${i} needs a command`);
+    if (service.name !== undefined && !/^[a-z][a-z0-9_-]*$/.test(service.name)) throw new Error(`rig service ${i} has a bad name`);
+  }
+  for (const key of Object.keys(rig.env ?? {})) {
+    if (!/^[A-Z_][A-Z0-9_]*$/.test(key)) throw new Error(`rig env ${key} is not an environment variable name`);
   }
   for (const step of rig.playbook ?? []) {
     if (!(rig.probes as readonly Probe[]).some((p) => p.name === step.probe)) throw new Error(`the playbook step ${step.name} names an unknown probe ${step.probe}`);

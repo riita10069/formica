@@ -1,38 +1,76 @@
-import { randomUUID } from "node:crypto";
 import type { Context } from "@earendil-works/chord/context";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
-import type { Probe, RigManifest } from "@formica/core";
-import { sh, tail } from "./checks.ts";
+import type { Launch, Probe, RigManifest } from "@formica/core";
+import { runChecks, sh, tail } from "./checks.ts";
 
 const quote = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`;
 
-/** rig の probe を一回動かす。exec は引数を引用して埋め、http は sandbox の中の curl で取りに行く。 */
-export async function runProbe(env: ExecutionEnv, probe: Probe, args: readonly string[], context: Context) {
+/** rig の env を command の前に付ける。値は shell の引用をして渡す。 */
+export function withEnv(rig: Pick<RigManifest, "env">, command: string): string {
+  const env = Object.entries(rig.env ?? {});
+  if (env.length === 0) return command;
+  return `${env.map(([key, value]) => `export ${key}=${quote(value)}`).join("; ")}; ${command}`;
+}
+
+/** rig の probe を一回動かす。exec は引数を引用して埋め、http は sandbox の中の curl で、args の [path, method, body] を送る。 */
+export async function runProbe(env: ExecutionEnv, probe: Probe, args: readonly string[], context: Context, rig: Pick<RigManifest, "env"> = {}) {
   if (probe.kind === "exec") {
     const command = probe.command.replace(/\{(\d+)\}/g, (_m, i: string) => quote(args[Number(i)] ?? ""));
-    const result = await sh(env, command, context);
+    const result = await sh(env, withEnv(rig, command), context);
     return { exitCode: result.exitCode, status: undefined, output: result.output };
   }
   const url = `${probe.baseUrl.replace(/\/$/, "")}${args[0] ?? "/"}`;
+  const method = (args[1] ?? "GET").toUpperCase();
+  if (!/^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)$/.test(method)) return { exitCode: 2, status: undefined, output: `unknown HTTP method ${method}` };
+  const body = args[2] === undefined ? "" : ` -H 'content-type: application/json' --data-binary ${quote(args[2])}`;
   // 応答の置き場は呼び出しごとに mktemp で作り、並んで走る probe と取り合わない。
-  const result = await sh(env, `out=$(mktemp); curl -s -o "$out" -w '%{http_code}' ${quote(url)}; echo; cat "$out"; rm -f "$out"`, context);
-  const [status, ...body] = result.output.split("\n");
-  return { exitCode: result.exitCode, status: Number(status), output: body.join("\n") };
+  const result = await sh(env, `out=$(mktemp); curl -s -X ${method}${body} -o "$out" -w '%{http_code}' ${quote(url)}; echo; cat "$out"; rm -f "$out"`, context);
+  const [status, ...rest] = result.output.split("\n");
+  return { exitCode: result.exitCode, status: Number(status), output: rest.join("\n") };
+}
+
+/** sandbox の中で動かし続ける process の pid と log の置き場。名前ごとに一つで、同じ名前の前の process を見つけて止められる。 */
+const RUN_DIR = "/tmp/formica-run";
+
+/**
+ * 一つの process を起動して ready まで待つ。restart なら同じ名前の前の process を process group ごと止めてから起動し、
+ * restart でなければ動いているものはそのまま使う。builder がコードを直すたびに製品は起動し直し、DB のような周りの部品は使い続ける。
+ */
+async function start(env: ExecutionEnv, rig: RigManifest, launch: Launch, name: string, restart: boolean, ctx: Context): Promise<void> {
+  const pid = `${RUN_DIR}/${name}.pid`;
+  const log = `${RUN_DIR}/${name}.log`;
+  const alive = (await sh(env, `[ -f ${pid} ] && kill -0 "$(cat ${pid})" 2>/dev/null`, ctx)).exitCode === 0;
+  if (alive && !restart) return;
+  if (alive) await sh(env, `kill -TERM -- -"$(cat ${pid})" 2>/dev/null || kill -TERM "$(cat ${pid})" 2>/dev/null; for i in $(seq 50); do kill -0 "$(cat ${pid})" 2>/dev/null || break; sleep 0.1; done; kill -KILL -- -"$(cat ${pid})" 2>/dev/null; true`, ctx);
+  // 新しい process group で起動し、止めるときに子の process もまとめて止める。
+  const command = withEnv(rig, launch.command);
+  await sh(env, `mkdir -p ${RUN_DIR} && (if command -v setsid >/dev/null; then setsid nohup sh -c ${quote(command)}; else nohup sh -c ${quote(command)}; fi) > ${log} 2>&1 < /dev/null & echo $! > ${pid}`, ctx);
+  if (launch.ready === undefined) return;
+  const deadline = Date.now() + (launch.timeoutSeconds ?? 60) * 1000;
+  while ((await sh(env, withEnv(rig, launch.ready), ctx)).exitCode !== 0) {
+    if (Date.now() > deadline) throw new Error(`${name} did not become ready: ${tail((await sh(env, `cat ${log}`, ctx)).output, 1000)}`);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
 }
 
 /**
- * rig の launch で製品を起動し、ready の検査が通るまで待つ。judge と、Outer の回帰を確かめる採点する Job が同じやり方で起動する。
+ * rig の周りの部品と製品を sandbox の中で起動し、それぞれの ready が通るまで待つ。周りの部品は動いていればそのまま使い、製品は
+ * 起動し直して今のコードで動かす。builder、judge、Outer の回帰を確かめる採点する Job が同じやり方で起動する。
  */
 export async function launchProduct(env: ExecutionEnv, rig: RigManifest, ctx: Context): Promise<void> {
-  if (rig.launch === undefined) return;
-  const log = `/tmp/formica-launch-${randomUUID()}.log`;
-  await sh(env, `nohup sh -c ${quote(rig.launch.command)} > ${log} 2>&1 &`, ctx);
-  if (rig.launch.ready === undefined) return;
-  const deadline = Date.now() + (rig.launch.timeoutSeconds ?? 60) * 1000;
-  while ((await sh(env, rig.launch.ready, ctx)).exitCode !== 0) {
-    if (Date.now() > deadline) throw new Error(`The product did not become ready: ${tail((await sh(env, `cat ${log}`, ctx)).output, 1000)}`);
-    await new Promise((resolve) => setTimeout(resolve, 200));
-  }
+  await startServices(env, rig, ctx);
+  if (rig.launch !== undefined) await start(env, rig, rig.launch, "product", true, ctx);
+}
+
+/** 周りの部品だけを起動する。確かめの command が DB のような部品につなぐ結合テストも、本物と同じ形で流れる。 */
+export async function startServices(env: ExecutionEnv, rig: RigManifest, ctx: Context): Promise<void> {
+  for (const [i, service] of (rig.services ?? []).entries()) await start(env, rig, service, `service-${service.name ?? String(i)}`, false, ctx);
+}
+
+/** rig の確かめを、周りの部品を起動したうえで、rig の env を付けて流す。 */
+export async function runRigChecks(env: ExecutionEnv, rig: RigManifest, ctx: Context) {
+  await startServices(env, rig, ctx);
+  return runChecks(env, rig.checks.map((c) => ({ ...c, command: withEnv(rig, c.command) })), ctx);
 }
 
 /**
@@ -50,7 +88,7 @@ export async function runPlaybook(env: ExecutionEnv, rig: RigManifest, context: 
       failures.push(`${step.name}: the rig has no probe ${step.probe}`);
       continue;
     }
-    const seen = await runProbe(env, probe, step.args ?? [], context);
+    const seen = await runProbe(env, probe, step.args ?? [], context, rig);
     const reasons: string[] = [];
     if (step.expect.exitCode !== undefined && seen.exitCode !== step.expect.exitCode) reasons.push(`exit code ${seen.exitCode}, expected ${step.expect.exitCode}`);
     if (step.expect.status !== undefined && seen.status !== step.expect.status) reasons.push(`status ${String(seen.status)}, expected ${step.expect.status}`);

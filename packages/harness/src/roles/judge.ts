@@ -8,9 +8,9 @@ import { defineDoc, defineExtension, defineTool, type ToolExecutionApi } from "@
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { arr, bool, int, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import { isStopped, needsHumanReview, parseRigManifest, textOf, type FixedLayerRules, type ObjectStore, type RigManifest } from "@formica/core";
-import { runChecks, tail } from "../checks.ts";
+import { tail } from "../checks.ts";
 import { findTool, grepTool, readTool } from "../extensions/coding.ts";
-import { launchProduct, runPlaybook, runProbe } from "../rig-run.ts";
+import { launchProduct, runPlaybook, runProbe, runRigChecks } from "../rig-run.ts";
 
 export { launchProduct, runProbe };
 import { createPatrol } from "../colleague.ts";
@@ -152,7 +152,7 @@ export async function runDefinedSteps(
       const captured = new RegExp(definition.pattern).exec(text)!.slice(1);
       const fill = (value: string) => value.replace(/\$(\d+)/g, (_m, i: string) => captured[Number(i) - 1] ?? "");
       const args = (definition.args ?? captured.map((_, i) => `$${i + 1}`)).map(fill);
-      const observed = await runProbe(env, probe, args, context);
+      const observed = await runProbe(env, probe, args, context, rig);
       const expect = definition.expect ?? {};
       const exitOk = expect.exitCode === undefined ? probe.kind !== "exec" || observed.exitCode === 0 : observed.exitCode === expect.exitCode;
       const statusOk = expect.status === undefined || observed.status === expect.status;
@@ -332,7 +332,7 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
           if (api.env === undefined) return { output: [{ type: "text", text: "No sandbox" }], isError: true };
           const { rig } = await load(api, ctx);
           // 結果は builder が出した報告ではなく、judge が自分の sandbox で流して決める。
-          const checks = (await runChecks(api.env, rig.checks, ctx)).map((f) => `the ${f.name} check failed`);
+          const checks = (await runRigChecks(api.env, rig, ctx)).map((f) => `the ${f.name} check failed`);
           const playbook = (await runPlaybook(api.env, rig, ctx)).map((f) => `the playbook step ${f.split(" ")[0] ?? "?"} failed`);
           const failures = [...checks, ...playbook];
           await api.commit(async (tx) => {
@@ -397,7 +397,7 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
           const probe = rig.probes.find((p) => p.name === args.name);
           if (probe === undefined) return { output: [{ type: "text", text: `No probe ${args.name}; probes: ${rig.probes.map((p) => p.name).join(", ")}` }], isError: true };
           await ensureLaunched(api.env, rig, ctx);
-          const observed = await runProbe(api.env, probe, args.args ?? [], ctx);
+          const observed = await runProbe(api.env, probe, args.args ?? [], ctx, rig);
           return { output: [{ type: "text", text: `exit ${observed.exitCode}${observed.status === undefined ? "" : ` status ${observed.status}`}\n${tail(observed.output, 3000)}` }] };
         },
       });
