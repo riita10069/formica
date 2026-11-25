@@ -5,7 +5,7 @@ import { IdGenerator } from "@cucumber/messages";
 import { defineDoc, defineExtension, defineTool, type ToolExecutionApi } from "@earendil-works/pi-durable";
 import type { JsonValue } from "@earendil-works/chord/json";
 import { arr, int, obj, opt, str } from "@earendil-works/pi-schema";
-import { isStopped, textOf, type ObjectStore } from "@formica/core";
+import { describeProbe, isStopped, stepArgsProblem, textOf, type ObjectStore, type RigManifest } from "@formica/core";
 import { quote } from "@formica/policy";
 import { createPatrol } from "../colleague.ts";
 import { createDeskTask, working } from "../desk.ts";
@@ -26,6 +26,17 @@ export function parseFeature(text: string): { feature: string; scenarios: string
   const scenarios = feature.children.flatMap((child) => (child.scenario === undefined ? [] : [child.scenario.name]));
   if (scenarios.length === 0) throw new Error("The feature has no Scenario");
   return { feature: feature.name, scenarios };
+}
+
+/** step definition が rig に無い probe を指すか、probe に合わない数の引数を渡せば、その理由を返す。 */
+export function stepsProblem(rig: RigManifest, steps: readonly { pattern: string; probe: string; args?: readonly string[] }[]): string | undefined {
+  for (const step of steps) {
+    const probe = rig.probes.find((p) => p.name === step.probe);
+    if (probe === undefined) return `The rig has no probe named ${step.probe}. If no probe can observe this step, call report_missing_probe instead.`;
+    const problem = stepArgsProblem(probe, step.pattern, step.args);
+    if (problem !== undefined) return problem;
+  }
+  return undefined;
 }
 
 export interface StepDefinition {
@@ -147,7 +158,13 @@ export function qaRole(deps: RoleDeps): RoleRuntime {
                   },
                 }),
           }));
-          const prefix = prefixFrom((await api.snapshot(RequestDoc, api.conversationId, ctx))?.data, deps.scoringQa === true);
+          const data = (await api.snapshot(RequestDoc, api.conversationId, ctx))?.data;
+          // 依頼に rig が付いていれば、無い probe と、数の合わない引数を書く前に断る。合わない step は judge で必ず外れ、
+          // 製品が正しくても採点が下がる。
+          const rig = data?.rig as RigManifest | undefined;
+          const problem = rig === undefined ? undefined : stepsProblem(rig, args.steps);
+          if (problem !== undefined) return { output: [{ type: "text", text: problem }], isError: true };
+          const prefix = prefixFrom(data, deps.scoringQa === true);
           if (prefix === undefined) return { output: [{ type: "text", text: "This request names a place QA may not write to." }], isError: true };
           const key = `${prefix}${name(args.name)}.steps.json`;
           if (!(await holdout.putIfAbsent(key, JSON.stringify({ steps })))) {
@@ -156,10 +173,24 @@ export function qaRole(deps: RoleDeps): RoleRuntime {
           return { output: [{ type: "text", text: `Added ${steps.length} step definition(s) as ${key}.` }] };
         },
       });
+      const reportMissingProbe = defineTool({
+        name: "report_missing_probe",
+        description:
+          "Say that no rig probe can observe a behavior the spec asks for, instead of mapping its steps onto a probe that runs something else. Describe the behavior in the spec's words; a person adds the probe to the rig.",
+        parameters: obj({ behavior: str({ minLength: 1, maxLength: 300 }) }),
+        execute: async (args, api, ctx) => {
+          await api.commit(async (tx) => {
+            const result = await tx.doc(ResultDoc, api.conversationId);
+            const missing = Array.isArray(result.value.missingProbes) ? result.value.missingProbes : [];
+            result.value.missingProbes = [...missing, args.behavior];
+          }, ctx);
+          return { output: [{ type: "text", text: "Recorded. Do not write steps for this behavior; the judge cannot observe it until the rig has a probe." }] };
+        },
+      });
       const opened = await openRole(
         session,
         deps,
-        { role: "qa", loop: "inner", defaultMode: "light", extensions: [defineExtension({ name: "formica.qa", tools: [appendScenario, appendSteps] })], maxTurns: 40 },
+        { role: "qa", loop: "inner", defaultMode: "light", extensions: [defineExtension({ name: "formica.qa", tools: [appendScenario, appendSteps, reportMissingProbe] })], maxTurns: 40 },
         context,
       );
       return asSession(opened);
@@ -201,15 +232,30 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
         return {
           ask: {
             sessionId: deskSession("qa", input.repo, input.number, taskId),
-            content: `${input.content}\n\nRig probes: ${rig.probes.map((p) => p.name).join(", ")}`,
+            content: `${input.content}\n\nRig probes. Map a step only onto a probe that observes that very behavior:\n${rig.probes.map((p) => `- ${describeProbe(p)}`).join("\n")}`,
             data: { scenarioPrefix: input.prefix, rig: rig as unknown as JsonValue },
           },
           memo: null,
         };
       }
       const count = Number(reply.reply?.result?.scenarios ?? 0);
-      if (count === 0) return { done: `QA wrote no scenarios for ${input.repo}#${input.number}${reply.timedOut ? " in time" : ""}.` };
+      const missing = (Array.isArray(reply.reply?.result?.missingProbes) ? reply.reply.result.missingProbes : []).filter((m): m is string => typeof m === "string");
       if (isStopped(deps.rules(), "inner")) return { done: `The Inner Loop is stopped; QA did not report the scenarios for #${input.number}.` };
+      if (missing.length > 0) {
+        // probe の足りない振る舞いは、人が固定層の rig に probe を足すまで judge が確かめられない。spec の言葉で書かれた振る舞いだけを
+        // 知らせ、scenario の文面は出さない。
+        assertOutput(deps, "qa", "github_comment", input.repo);
+        const [owner, repo] = input.repo.split("/");
+        await commentOnce(
+          identity.github,
+          input.repo,
+          input.number,
+          `QA found no rig probe that can observe these behaviors, so the judge cannot check them yet:\n\n${missing.map((m) => `- ${m.replace(/\s+/g, " ")}`).join("\n")}\n\nA person needs to add a probe for them to rigs/${owner}__${repo}.json in the fixed layer.`,
+          `missing-probes:${taskId}`,
+          identity.login,
+        );
+      }
+      if (count === 0) return { done: `QA wrote no scenarios for ${input.repo}#${input.number}${reply.timedOut ? " in time" : ""}.` };
       // 書いたことと数だけを知らせる。scenario の文面を GitHub に書くと、builder と planner に答えが伝わる。
       assertOutput(deps, "qa", "github_comment", input.repo);
       if (input.label) assertOutput(deps, "qa", "github_label", input.repo);

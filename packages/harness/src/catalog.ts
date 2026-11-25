@@ -60,6 +60,7 @@ export const TOOL_CATALOG: readonly ToolDescriptor[] = [
   // QA の道具。holdout には足すだけで、読み返すのは自分が書いたものの一覧だけ。
   { name: "append_scenario", group: "qa", location: "harness", readsHoldout: false },
   { name: "append_steps", group: "qa", location: "harness", readsHoldout: false },
+  { name: "report_missing_probe", group: "qa", location: "harness", readsHoldout: false },
   { name: "write_scenarios", group: "qa", location: "harness", readsHoldout: false },
   { name: "write_regression", group: "qa", location: "harness", readsHoldout: false },
   // triage の道具。

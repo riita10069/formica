@@ -130,6 +130,39 @@ export type Probe = ProbeLimit &
     | { readonly name: string; readonly kind: "browser"; readonly baseUrl: string }
   );
 
+/**
+ * probe が受け取る引数の数。exec は command の {0}、{1} の数だけを受け、足りない値は空の引数になって別の command になるので、
+ * 数をちょうど合わせる。http は [path, method, body]、browser は [path] までを受ける。
+ */
+export function probeArity(probe: Probe): { readonly min: number; readonly max: number } {
+  if (probe.kind === "http") return { min: 0, max: 3 };
+  if (probe.kind === "browser") return { min: 0, max: 1 };
+  const indexes = [...probe.command.matchAll(/\{(\d+)\}/g)].map((m) => Number(m[1]));
+  const n = indexes.length === 0 ? 0 : Math.max(...indexes) + 1;
+  return { min: n, max: n };
+}
+
+/**
+ * QA に見せる probe の説明。名前だけでは probe が何を観察するかが分からず、ほかの命令を走らせる probe に step を当ててしまう。
+ * probe は固定層の rig にあり、scenario の値を含まないので、command をそのまま見せてよい。
+ */
+export function describeProbe(probe: Probe): string {
+  if (probe.kind === "http") return `${probe.name} (http): sends a request to the launched product at ${probe.baseUrl}; args are [path, method, body], method defaults to GET`;
+  if (probe.kind === "browser") return `${probe.name} (browser): opens the launched product at ${probe.baseUrl} in a browser; args are [path]`;
+  const { max } = probeArity(probe);
+  return `${probe.name} (exec): runs \`${probe.command}\` in the repository; takes exactly ${max} argument(s), which fill {0}, {1} in order`;
+}
+
+/** step definition が probe に渡す引数の数が probe に合わなければ、その理由を返す。args を書かなければ、正規表現の捕獲が引数になる。 */
+export function stepArgsProblem(probe: Probe, pattern: string, args: readonly string[] | undefined): string | undefined {
+  const count = args?.length ?? new RegExp(`${pattern}|`).exec("")!.length - 1;
+  const { min, max } = probeArity(probe);
+  if (count < min || count > max) {
+    return `The ${probe.name} probe takes ${min === max ? `exactly ${min}` : `${min} to ${max}`} argument(s), but this step passes ${count}.`;
+  }
+  return undefined;
+}
+
 const PLAYBOOK_FILE = /^[A-Za-z0-9_][A-Za-z0-9_./-]{0,200}$/;
 
 export function parseRigManifest(value: unknown): RigManifest {
