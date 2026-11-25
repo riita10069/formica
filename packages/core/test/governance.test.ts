@@ -83,6 +83,10 @@ describe("the rules that keep the fixed layer for humans", () => {
     const review = product.rules.find((x) => x.type === "pull_request")?.parameters;
     expect(review?.required_approving_review_count).toBeGreaterThanOrEqual(1);
     expect(review?.dismiss_stale_reviews_on_push).toBe(true);
+    // ruleset が待つ check は、formica のリポジトリの CI の job の名前と同じ。CI は make check をそのまま流す。
+    const workflow = read(".github/workflows/check.yml");
+    expect(workflow).toMatch(/^jobs:\n  check:\n/m);
+    expect(workflow).toContain("nix develop -c make check");
     // mock の GitHub も、同じ条件で merge する。
     const mocks = read("deploy/mocks/mocks.yaml");
     expect(mocks).toContain('FORMICA_MOCK_REQUIRED_APPROVERS, value: "*=${NAME}-judge[bot],${FORMICA_REPO}="');

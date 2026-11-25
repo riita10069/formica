@@ -1,0 +1,17 @@
+# formica のリポジトリの CI。ruleset が必須にする check の status を出す。中身は make check と同じで、道具は nix の devShell にある。
+# Actions の分の時間を使うので、人間が repository の変数 FORMICA_CI を true にするまでは流さない。
+name: check
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    if: vars.FORMICA_CI == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+      - uses: DeterminateSystems/nix-installer-action@786fff0690178f1234e4e1fe9b536e94f5433196 # v20
+      - run: nix develop -c make check
