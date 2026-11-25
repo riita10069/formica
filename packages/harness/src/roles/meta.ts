@@ -10,12 +10,13 @@ import { CodingExtension } from "../extensions/coding.ts";
 import { createContextExtension } from "../extensions/context.ts";
 import { createReviewExtension } from "../extensions/review.ts";
 import { EvaluationBusy, type Evaluations } from "../loops/evaluation.ts";
-import { readRemote, sendRemote } from "../remote.ts";
+import { ciConclusion } from "../ci.ts";
+import { commentOnce } from "../extensions/github.ts";
+import { fetchBranch, pushBundle } from "../git-remote.ts";
 import { ProvisionExtension } from "../sandbox-env.ts";
-import { RemoteSettled } from "../signals.ts";
 import { withRetries } from "../phases.ts";
 import type { RoleRuntime } from "../worker.ts";
-import { asSession, openRole, type OpenedRole, type RoleDeps } from "./common.ts";
+import { asSession, githubExtension, openRole, type OpenedRole, type RoleDeps } from "./common.ts";
 import type { InnerResult } from "./outer.ts";
 import { nextWeekday } from "./schedule.ts";
 
@@ -26,7 +27,7 @@ const DAY = 24 * 60 * 60 * 1000;
 type Change = { at: number; sha: string; base: string; bundleKey: string; title: string; body: string; paths: string[] };
 
 /** Harness Improvement Loop の記録。出した変更と、その採否。 */
-export const MetaDoc = defineDoc<{ changes: Change[]; decisions: { at: number; sha: string; allow: boolean; reasons: string[] }[]; weekStartCost?: number }>({
+export const MetaDoc = defineDoc<{ changes: Change[]; decisions: { at: number; sha: string; allow: boolean; reasons: string[] }[]; weekStartCost?: number; pulls?: Record<string, number> }>({
   kind: "formica.meta",
   version: 1,
   scope: "session",
@@ -47,6 +48,7 @@ type WeeklyState =
   | { phase: "base"; at: number }
   | { phase: "ask"; at: number }
   | { phase: "publish"; at: number }
+  | { phase: "ci"; at: number; deadline: number }
   | { phase: "replay"; at: number }
   | { phase: "decide"; at: number }
   | { phase: "merged"; at: number };
@@ -54,9 +56,12 @@ type WeeklyState =
 /**
  * Harness Improvement Loop の役割。毎週、Outer Loop が入れた変更の履歴とそのあとの Inner Loop の推移を読み、Outer Loop の手順と
  * このループ自身を含む formica のコードを直して PR を出す。採否は、記録したイベントの流れを新旧の formica で同じ予算で再生し、
- * 固定層の Rego が決める。採れば自動で merge し、rolling update で反映する。戻すときは git revert。
+ * 固定層の Rego が決める。採点する Job が採ると決めた commit だけが、ruleset の条件の commit status を得て、GitHub が auto-merge
+ * する。反映は rolling update で、戻すときは git revert。
  */
 export function metaRole(deps: MetaDeps): RoleRuntime {
+  const identity = deps.identity;
+  if (identity === undefined) throw new Error("meta needs its GitHub App");
   return {
     role: "meta",
     async open(session, context: Context) {
@@ -150,22 +155,17 @@ export function metaRole(deps: MetaDeps): RoleRuntime {
             if (task.state.checkpoint.phase !== "base") return;
             const at = task.state.checkpoint.at;
             if (isStopped(deps.rules(), "meta") || isStopped(deps.rules(), "inner")) return void (await runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), ctx));
-            await sendRemote(session.services, task.id, {
-              role: "publisher",
-              sessionId: `publisher-${session.sessionId}-${at}`,
-              requestId: `meta-base:${at}`,
-              key: `base-${at}`,
-              content: "Fetch the base of formica",
-              data: { op: "base", repo: deps.formicaRepo, branch: "main" },
-            });
-            await runtime.commit(() => ({ status: "sleeping", signals: [RemoteSettled.key(`base-${at}`)], checkpoint: { phase: "ask", at } }), ctx);
+            // formica の main を、Meta の App で取る。取れなければ、理由を残して次の週を待つ。
+            const base = await fetchBranch(identity.git, deps.objects, deps.formicaRepo, "main").catch(() => undefined);
+            await runtime.memo(`base-${at}`, base === undefined ? null : base, ctx);
+            await runtime.commit(() => ({ status: "running", checkpoint: { phase: "ask", at } }), ctx);
           },
           ask: async (task, runtime, ctx) => {
             if (task.state.checkpoint.phase !== "ask") return;
             const at = task.state.checkpoint.at;
             // 土台を取るあいだに止められたら、改善の会話を始めない。
             if (isStopped(deps.rules(), "meta") || isStopped(deps.rules(), "inner")) return void (await runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), ctx));
-            const base = (await readRemote(runtime, `base-${at}`, ctx))?.result;
+            const base = (await runtime.memo<{ sha: string; bundleKey: string } | null>(`base-${at}`, ctx)) ?? undefined;
             // 土台が取れなかった週は、会話を回しても propose_change が土台を知らないとして拒まれ、費用がまるごと無駄になる。理由を
             // 残して次の週を待つ。
             if (typeof base?.sha !== "string" || !/^[0-9a-f]{40}$/.test(base.sha)) {
@@ -198,15 +198,29 @@ export function metaRole(deps: MetaDeps): RoleRuntime {
             const at = task.state.checkpoint.at;
             const change = ((await runtime.snapshot(MetaDoc, ctx))?.changes ?? []).filter((c) => c.at >= at).at(-1);
             if (change === undefined) return void (await runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), ctx));
-            await sendRemote(session.services, task.id, {
-              role: "publisher",
-              sessionId: `publisher-${session.sessionId}-${at}`,
-              requestId: `meta-publish:${at}`,
-              key: `publish-${at}`,
-              content: "Open the pull request without merging",
-              data: { op: "publish", repo: deps.formicaRepo, bundleKey: change.bundleKey, sha: change.sha, branch: `formica/meta-${at}`, title: change.title, body: change.body, merge: false },
-            });
-            await runtime.commit(() => ({ status: "sleeping", signals: [RemoteSettled.key(`publish-${at}`)], checkpoint: { phase: "replay", at } }), ctx);
+            // 候補は Meta の App で formica/ の branch に push し、PR を出して auto-merge を設定する。merge するのは、CI と採点する
+            // Job の決定の commit status がそろったときの GitHub で、Meta ではない。
+            const branch = `formica/meta-${at}`;
+            await pushBundle(identity.git, deps.objects, { repo: deps.formicaRepo, bundleKey: change.bundleKey, sha: change.sha, branch });
+            const owner = deps.formicaRepo.split("/")[0]!;
+            const open = (await identity.github.listPullRequests(deps.formicaRepo, `${owner}:${branch}`))[0];
+            const number = open?.number ?? (await identity.github.createPullRequest(deps.formicaRepo, { title: change.title, head: branch, base: "main", body: change.body })).number;
+            const pr = await identity.github.getPullRequest(deps.formicaRepo, number);
+            if (pr.node_id !== undefined && (pr.auto_merge === null || pr.auto_merge === undefined)) await identity.github.enableAutoMerge(pr.node_id);
+            await runtime.commit(async (tx) => {
+              const doc = await tx.doc(MetaDoc);
+              doc.pulls = { ...(doc.pulls ?? {}), [String(at)]: number };
+              return { status: "running", checkpoint: { phase: "ci", at, deadline: runtime.now() + 2 * 60 * 60 * 1000 } };
+            }, ctx);
+          },
+          ci: async (task, runtime, ctx) => {
+            if (task.state.checkpoint.phase !== "ci") return;
+            const { at, deadline } = task.state.checkpoint;
+            const change = ((await runtime.snapshot(MetaDoc, ctx))?.changes ?? []).filter((c) => c.at >= at).at(-1)!;
+            const result = await ciConclusion(identity.github, deps.formicaRepo, change.sha, deps.rules().ci.apps);
+            if (result === "pending" && runtime.now() < deadline) return void (await runtime.sleepUntil(runtime.now() + POLL_MS, { phase: "ci", at, deadline }, ctx));
+            await runtime.memo(`ci-${at}`, result, ctx);
+            await runtime.commit(() => ({ status: "running", checkpoint: { phase: "replay", at } }), ctx);
           },
           replay: async (task, runtime, ctx) => {
             if (task.state.checkpoint.phase !== "replay") return;
@@ -218,26 +232,14 @@ export function metaRole(deps: MetaDeps): RoleRuntime {
               return void (await runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), ctx));
             }
             const at = task.state.checkpoint.at;
-            // CI が通らなかった候補は、採点する Job が採ると決めても publisher が merge しない。一週間分の再生を二回払う前に
+            // CI が通らなかった候補は、採点する Job が採ると決めても ruleset が merge させない。一週間分の再生を二回払う前に
             // 止め、理由を残して次の週を待つ。CI の結果が来なかったときも同じにする。
-            const published = await readRemote(runtime, `publish-${at}`, ctx);
-            if (published?.status !== "done" || published.result?.ci !== "success") {
+            const ci = await runtime.memo<string>(`ci-${at}`, ctx);
+            if (ci !== "success") {
               const proposed = ((await runtime.snapshot(MetaDoc, ctx))?.changes ?? []).filter((c) => c.at >= at).at(-1);
-              const reason =
-                published?.status === "done"
-                  ? `CI did not pass (${JSON.stringify(published.result?.ci ?? "unknown")}), so the change was not replayed`
-                  : `the pull request did not get a CI result (${published?.reason ?? "no reply"}), so the change was not replayed`;
-              const pr = published?.result?.pr;
-              if (typeof pr === "number") {
-                await sendRemote(session.services, task.id, {
-                  role: "publisher",
-                  sessionId: `publisher-${session.sessionId}-${at}`,
-                  requestId: `meta-comment:${at}`,
-                  key: `comment-${at}`,
-                  content: "Comment the decision",
-                  data: { op: "comment", repo: deps.formicaRepo, issue: pr, body: `Not merged automatically:\n- ${reason}` },
-                });
-              }
+              const reason = ci === "pending" || ci === undefined ? "the pull request did not get a CI result in time, so the change was not replayed" : `CI did not pass (${ci}), so the change was not replayed`;
+              const pr = (await runtime.snapshot(MetaDoc, ctx))?.pulls?.[String(at)];
+              if (pr !== undefined) await commentOnce(identity.github, deps.formicaRepo, pr, `Not merged automatically:\n- ${reason}`, `meta-ci:${at}`, identity.login);
               return void (await runtime.commit(async (tx) => {
                 (await tx.doc(MetaDoc)).decisions.push({ at, sha: proposed?.sha ?? "", allow: false, reasons: [reason] });
                 return { status: "running", checkpoint: { phase: "wait" } };
@@ -296,8 +298,8 @@ export function metaRole(deps: MetaDeps): RoleRuntime {
             const judged = await deps.evaluations.metaDecision(`meta-${at}-new`);
             if (judged === undefined) return void (await runtime.sleepUntil(runtime.now() + POLL_MS, { phase: "decide", at }, ctx));
             const change = ((await runtime.snapshot(MetaDoc, ctx))?.changes ?? []).filter((c) => c.at >= at).at(-1)!;
-            const pr = (await readRemote(runtime, `publish-${at}`, ctx))?.result?.pr;
-            // Meta は自分で採否を決めない。採点する Job の決定が、この commit を採るとなっているときだけ merge を頼む。
+            const pr = (await runtime.snapshot(MetaDoc, ctx))?.pulls?.[String(at)];
+            // Meta は自分で採否を決めない。採点する Job が、決定を commit status として PR に残し、ruleset はそれを merge の条件にする。
             const decision =
               judged === "failed" || judged.sha !== change.sha
                 ? { allow: false, reasons: [judged === "failed" ? "the evaluation failed" : "the decision is about another commit"] }
@@ -306,38 +308,17 @@ export function metaRole(deps: MetaDeps): RoleRuntime {
               (await tx.doc(MetaDoc)).decisions.push({ at, sha: change.sha, allow: decision.allow, reasons: [...decision.reasons] });
               return undefined;
             }, ctx);
-            const publisher = `publisher-${session.sessionId}-${at}`;
-            if (decision.allow && typeof pr === "number") {
-              await sendRemote(session.services, task.id, {
-                role: "publisher",
-                sessionId: publisher,
-                requestId: `meta-merge:${at}`,
-                key: `merge-${at}`,
-                content: "Merge the adopted change",
-                data: { op: "merge", repo: deps.formicaRepo, pr, sha: change.sha, decisionKey: judged === "failed" ? "" : judged.key },
-              });
-              await runtime.commit(() => ({ status: "sleeping", signals: [RemoteSettled.key(`merge-${at}`)], checkpoint: { phase: "merged", at } }), ctx);
-              return;
-            }
-            if (typeof pr === "number") {
+            if (!decision.allow && pr !== undefined) {
               // 採らなかった理由を PR に残す。固定層の schema に触る変更は、Code Owner の人間のレビューを待つ。
-              await sendRemote(session.services, task.id, {
-                role: "publisher",
-                sessionId: publisher,
-                requestId: `meta-comment:${at}`,
-                key: `comment-${at}`,
-                content: "Comment the decision",
-                data: { op: "comment", repo: deps.formicaRepo, issue: pr, body: `Not merged automatically:\n${decision.reasons.map((r) => `- ${r}`).join("\n")}` },
-              });
+              await commentOnce(identity.github, deps.formicaRepo, pr, `Not merged automatically:\n${decision.reasons.map((r) => `- ${r}`).join("\n")}`, `meta-decision:${at}`, identity.login);
             }
-            await runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), ctx);
+            await runtime.commit(() => ({ status: "running", checkpoint: { phase: decision.allow ? "merged" : "wait", at } }), ctx);
           },
           merged: async (task, runtime, ctx) => {
             if (task.state.checkpoint.phase !== "merged") return;
-            // merge しても、動いている harness はまだ前のイメージのまま。instance の CD が merge した commit からイメージを作り、
-            // operator が Deployment を入れ替えて初めて改善が効く。ここで改善の知らせを送ると、PM は閉じた PR の Issue を古い
-            // builder で作り直し、改善された harness で作り直す一度きりの機会を失う。知らせは新しいイメージが動いてから送る。
-            // その CD はまだ無いので、いまは送らない。
+            // 採っても、GitHub が merge し、instance の CD が新しいイメージを作り、operator が Deployment を入れ替えて初めて改善が
+            // 効く。ここで改善を知らせると、PM は待たせた Issue を古い builder で作り直し、改善された harness で作り直す一度きりの
+            // 機会を失う。知らせは新しいイメージが動いてから送る。その CD はまだ無いので、いまは送らない。
             await runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), ctx);
           },
         },
@@ -364,6 +345,7 @@ export function metaRole(deps: MetaDeps): RoleRuntime {
             CodingExtension,
             ProvisionExtension,
             createReviewExtension(deps.smallModel === undefined ? {} : { model: deps.smallModel }),
+            githubExtension(deps, "meta", []),
             defineExtension({ name: "formica.meta", tools: [configHistory, innerTrend, reactions, proposeChange] }),
             createContextExtension({ contextWindow: deps.contextWindow ?? 200_000 }),
           ],
