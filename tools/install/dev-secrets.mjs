@@ -1,0 +1,76 @@
+// 外部サービスを mock で代える開発の instance の秘密を、Secrets Manager に入れる。本物の GitHub、Slack、Sentry の
+// トークンは使わない。値は乱数で作り、表示も引数にも出さず、AWS CLI の標準入力で渡す。値がもう入っている秘密は書き換えない。
+// 使い方: node tools/install/dev-secrets.mjs <terraform output -json の結果>
+import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+
+const outputs = JSON.parse(readFileSync(process.argv[2], "utf8"));
+const out = (name) => {
+  const value = outputs[name]?.value;
+  if (value === undefined) throw new Error(`terraform output ${name} is missing`);
+  return value;
+};
+const name = out("name");
+const region = out("region");
+const endpoint = out("database_endpoint");
+const random = (prefix = "") => `${prefix}${randomBytes(24).toString("base64url")}`;
+const aws = (args, input) => execFileSync("aws", ["--region", region, ...args], { input, stdio: ["pipe", "pipe", "pipe"] }).toString();
+
+const hasValue = (id) => {
+  try {
+    aws(["secretsmanager", "get-secret-value", "--secret-id", id, "--query", "VersionId", "--output", "text"]);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+// 既に値のある秘密は読み戻して使う。database の URL は database-roles のパスワードから作るので、同じ値でそろえる。
+const existing = (id) => JSON.parse(aws(["secretsmanager", "get-secret-value", "--secret-id", id, "--query", "SecretString", "--output", "text"]));
+
+const ROLES = ["triage", "pm", "qa", "planner", "builder", "judge", "outer", "meta", "scorer"];
+const users = { app: "formica_app", outer: "formica_outer", builder: "formica_builder", evaluation: "formica_evaluation", candidate: "formica_candidate" };
+
+const passwords = hasValue(`${name}/database-roles`) ? existing(`${name}/database-roles`) : Object.fromEntries(Object.keys(users).map((u) => [`${u}-password`, random()]));
+const url = (user) => `postgresql://${users[user]}:${encodeURIComponent(passwords[`${user}-password`])}@${endpoint}:5432/formica?sslmode=verify-full&sslrootcert=/etc/formica-ca/rds-ca.pem`;
+
+const mocks = hasValue(`${name}/mocks`)
+  ? existing(`${name}/mocks`)
+  : {
+      "github-token": random("ghs_"),
+      "github-webhook-secret": random(),
+      "sentry-client-secret": random(),
+      "slack-bot-token": random("xoxb-"),
+      "slack-app-token": random("xapp-"),
+      "graph-token": random(),
+      "admin-token": random(),
+      tokens: Object.fromEntries(ROLES.map((role) => [role, random(`ghs_${role}_`)])),
+    };
+// mock の GitHub は、役割の App のトークンから login を返す。本物の GitHub App の login と同じ形にする。
+const apps = Object.fromEntries(ROLES.map((role) => [mocks.tokens[role], `${name}-${role}[bot]`]));
+
+const values = {
+  "database-roles": passwords,
+  database: { url: url("app") },
+  "database-outer": { url: url("outer") },
+  "database-builder": { url: url("builder") },
+  "database-evaluation": { url: url("evaluation") },
+  "database-candidate": { url: url("candidate") },
+  ...Object.fromEntries(ROLES.map((role) => [`github-${role}`, { token: mocks.tokens[role] }])),
+  slack: { "bot-token": mocks["slack-bot-token"], "app-token": mocks["slack-app-token"] },
+  outlook: { "graph-token": mocks["graph-token"] },
+  webhooks: { github: mocks["github-webhook-secret"], sentry: mocks["sentry-client-secret"] },
+  mcp: {},
+  mocks: { ...mocks, "github-apps": JSON.stringify(apps) },
+};
+
+for (const [key, value] of Object.entries(values)) {
+  const id = `${name}/${key}`;
+  if (hasValue(id)) {
+    console.log(`${id}: already set, left as it is`);
+    continue;
+  }
+  aws(["secretsmanager", "put-secret-value", "--secret-id", id, "--secret-string", "file:///dev/stdin"], JSON.stringify(value));
+  console.log(`${id}: set`);
+}

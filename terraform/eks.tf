@@ -112,7 +112,9 @@ resource "aws_eks_node_group" "system" {
     max_unavailable = 1
   }
 
-  depends_on = [aws_iam_role_policy_attachment.node, aws_eks_addon.vpc_cni, aws_eks_addon.before_nodes]
+  # node は起動するとすぐ AWS の API と registry に出るので、NAT への経路ができてから作る。先に立つと、外に出られない node が
+  # 参加できずに残る。
+  depends_on = [aws_iam_role_policy_attachment.node, aws_eks_addon.vpc_cni, aws_eks_addon.before_nodes, aws_route_table_association.private]
 }
 
 # 重い sandbox を動かす node。Nitro Sandbox に対応した instance type に限り、sandbox の Pod だけが載るよう taint を付ける。
@@ -154,7 +156,9 @@ resource "aws_eks_node_group" "sandbox" {
     ignore_changes = [scaling_config[0].desired_size]
   }
 
-  depends_on = [aws_iam_role_policy_attachment.node, aws_eks_addon.vpc_cni, aws_eks_addon.before_nodes]
+  # node は起動するとすぐ AWS の API と registry に出るので、NAT への経路ができてから作る。先に立つと、外に出られない node が
+  # 参加できずに残る。
+  depends_on = [aws_iam_role_policy_attachment.node, aws_eks_addon.vpc_cni, aws_eks_addon.before_nodes, aws_route_table_association.private]
 }
 
 # node が無くても動ける addon は node group より先に作る。aws-node は Pod Identity で CNI の権限を得るので、node が
