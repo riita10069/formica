@@ -130,6 +130,22 @@ describe("S3ObjectStore", () => {
   });
 });
 
+describe("S3ObjectStore without an unconditioned ListBucket", () => {
+  it("reads a denied get as absent only when listing shows the key is not there", async () => {
+    const present = new Set(["p/runs/1/report.json"]);
+    const s3 = fakeClient((name, input) => {
+      if (name === "GetObjectCommand") throw Object.assign(new Error("denied"), { name: "AccessDenied" });
+      if (String(input.Prefix).startsWith("p/secret")) throw Object.assign(new Error("denied"), { name: "AccessDenied" });
+      return { Contents: [...present].filter((k) => k.startsWith(String(input.Prefix))).map((Key) => ({ Key })), IsTruncated: false };
+    });
+    const store = new S3ObjectStore({ s3, bucket: "b", prefix: "p/" });
+    expect(await store.get("runs/2/report.json")).toBeUndefined();
+    // 在るのに読めないキーと、一覧も拒まれるキーは、無いことにせず誤りにする。
+    await expect(store.get("runs/1/report.json")).rejects.toThrow(/denied/);
+    await expect(store.get("secret/x")).rejects.toThrow(/denied/);
+  });
+});
+
 describe("DirectoryObjectStore", () => {
   it("never lets a key leave its directory", async () => {
     const store = new DirectoryObjectStore(mkdtempSync(join(tmpdir(), "objects-")));

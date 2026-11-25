@@ -25,7 +25,19 @@ export class S3ObjectStore implements ObjectStore {
       return result.Body === undefined ? new Uint8Array() : await result.Body.transformToByteArray();
     } catch (error) {
       if ((error as { name?: string }).name === "NoSuchKey") return undefined;
+      // ListBucket を prefix の条件付きでしか持たない役割には、S3 は無いキーにも 404 ではなく 403 を返す。GetObject の判定には
+      // prefix が載らないから。そのときは一覧できる範囲でキーを探し、無ければ無いものとして返す。一覧も拒まれれば元の誤りを投げる。
+      if ((error as { name?: string }).name === "AccessDenied" && (await this.#absent(key))) return undefined;
       throw error;
+    }
+  }
+
+  async #absent(key: string): Promise<boolean> {
+    try {
+      const page = await this.#s3.send(new ListObjectsV2Command({ Bucket: this.#bucket, Prefix: this.#prefix + key, MaxKeys: 1 }));
+      return !(page.Contents ?? []).some((item) => item.Key === this.#prefix + key);
+    } catch {
+      return false;
     }
   }
 
