@@ -9,7 +9,7 @@ import { loadPolicyFiles, TrustPolicy } from "@formica/policy";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { exampleRules } from "../../core/test/rules.ts";
 import { TOOL_CATALOG } from "../src/catalog.ts";
-import { createGitHubExtension, exposureOfAuthor, LABELS, signaledBy } from "../src/extensions/github.ts";
+import { claimIssue, createGitHubExtension, exposureOfAuthor, LABELS, signaledBy } from "../src/extensions/github.ts";
 
 const port = (server: Server) => (server.address() as { port: number }).port;
 let github: MockGitHub;
@@ -98,5 +98,27 @@ describe("the GitHub tools every role reads the project with", () => {
     await client.addLabels("acme/shop", issue, [LABELS.ready]);
     expect(await signaledBy(client, "acme/shop", issue, LABELS.ready, "formica-pm[bot]")).toBe(true);
     expect(await signaledBy(client, "acme/shop", issue, LABELS.ready, undefined)).toBe(false);
+  });
+
+  it("lets the builder take an issue only when nobody else holds it, and lets go when someone took it at the same time", async () => {
+    const issue = await github.openIssue("acme/shop", { title: "Coupons", body: "Accept coupons.", user: "alice" });
+    const builder = new GitHubClient({ baseUrl: base, token: () => Promise.resolve("ghs_builder") });
+    const pm = new GitHubClient({ baseUrl: base, token: () => Promise.resolve("ghs_pm") });
+    await pm.addAssignees("acme/shop", issue, ["alice"]);
+    expect(await claimIssue(builder, "acme/shop", issue, "formica-builder[bot]")).toEqual({ took: false, message: `Someone else already took #${issue}.` });
+    await pm.removeAssignees("acme/shop", issue, ["alice"]);
+    // 読んでから名乗るまでの間に、ほかの誰かが名乗った。
+    const racing = {
+      getIssue: (repo: string, n: number) => builder.getIssue(repo, n),
+      addAssignees: async (repo: string, n: number, who: string[]) => {
+        await pm.addAssignees(repo, n, ["alice"]);
+        return builder.addAssignees(repo, n, who);
+      },
+      removeAssignees: (repo: string, n: number, who: string[]) => builder.removeAssignees(repo, n, who),
+    };
+    expect((await claimIssue(racing, "acme/shop", issue, "formica-builder[bot]")).took).toBe(false);
+    expect((await builder.getIssue("acme/shop", issue)).assignees?.map((a) => a.login)).toEqual(["alice"]);
+    await pm.removeAssignees("acme/shop", issue, ["alice"]);
+    expect((await claimIssue(builder, "acme/shop", issue, "formica-builder[bot]")).took).toBe(true);
   });
 });

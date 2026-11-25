@@ -8,7 +8,7 @@ import { createPatrol } from "../colleague.ts";
 import { createDeskTask, working } from "../desk.ts";
 import { CodingExtension } from "../extensions/coding.ts";
 import { createContextExtension } from "../extensions/context.ts";
-import { exposureOfAuthor, LABELS, latestMarked, MARKS, quoteFor, signaledBy } from "../extensions/github.ts";
+import { claimIssue, exposureOfAuthor, LABELS, latestMarked, MARKS, quoteFor, signaledBy } from "../extensions/github.ts";
 import { createLspExtension, type LspServerConfig } from "../extensions/lsp.ts";
 import { createMemoryExtension } from "../extensions/memory.ts";
 import { createRalphExtension } from "../extensions/ralph.ts";
@@ -228,12 +228,8 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       // 名乗ってから読み直し、同じ時にほかの誰かが名乗っていれば手を引く。
       const assignRefusal = outputRefusal(deps, "builder", "github_assign", args.repo);
       if (assignRefusal !== undefined) return { output: text(assignRefusal), isError: true };
-      if ((issue.assignees ?? []).some((a) => a.login !== identity.login)) return { output: text(`Someone else already took #${args.number}.`), isError: true };
-      await identity.github.addAssignees(args.repo, args.number, [identity.login]);
-      if (((await identity.github.getIssue(args.repo, args.number)).assignees ?? []).some((a) => a.login !== identity.login)) {
-        await identity.github.removeAssignees(args.repo, args.number, [identity.login]);
-        return { output: text(`Someone else took #${args.number} at the same time; released it.`), isError: true };
-      }
+      const claim = await claimIssue(identity.github, args.repo, args.number, identity.login);
+      if (!claim.took) return { output: text(claim.message), isError: true };
       const started = await begin(api, ctx, { repo: args.repo, number: args.number, title: `Implement #${args.number}`, branch: `formica/issue-${args.number}`, from: "main", items: plan });
       if (started !== undefined) return { output: text(started), isError: true };
       return { output: text(`Took #${args.number} and started on its ${plan.length}-item plan.`) };

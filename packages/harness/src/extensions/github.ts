@@ -50,6 +50,22 @@ export async function signaledBy(github: Pick<GitHubClient, "labelers">, repo: s
 }
 
 /**
+ * Issue を名乗る。自分に割り当ててから読み直し、同じ時にほかの誰かも名乗っていれば手を引く。名乗りは GitHub に残るので、手を
+ * 引いた方は次の見回りで取り直す。
+ */
+export async function claimIssue(github: Pick<GitHubClient, "getIssue" | "addAssignees" | "removeAssignees">, repo: string, number: number, self: string): Promise<{ readonly took: boolean; readonly message: string }> {
+  const before = (await github.getIssue(repo, number)).assignees ?? [];
+  if (before.some((a) => a.login !== self)) return { took: false, message: `Someone else already took #${number}.` };
+  await github.addAssignees(repo, number, [self]);
+  const after = (await github.getIssue(repo, number)).assignees ?? [];
+  if (after.some((a) => a.login !== self)) {
+    await github.removeAssignees(repo, number, [self]);
+    return { took: false, message: `Someone else took #${number} at the same time; released it.` };
+  }
+  return { took: true, message: `Took #${number}.` };
+}
+
+/**
  * まだ書いていなければコメントする。task がやり直されても同じコメントを二度書かないよう、本文に once の印を入れ、自分の App が
  * もう書いていれば書かない。
  */
@@ -212,16 +228,8 @@ export function createGitHubExtension(options: GitHubExtensionOptions) {
         await options.github.removeAssignees(args.repo, args.number, [options.self]);
         return { output: text("Released.") };
       }
-      const before = (await options.github.getIssue(args.repo, args.number)).assignees ?? [];
-      if (before.some((a) => a.login !== options.self)) return { output: text(`Someone else already took #${args.number}.`), isError: true };
-      await options.github.addAssignees(args.repo, args.number, [options.self]);
-      const after = (await options.github.getIssue(args.repo, args.number)).assignees ?? [];
-      // 同じ時に二人が名乗ったら、どちらも手を引く。名乗りは GitHub に残るので、次の見回りで一人が取り直す。
-      if (after.some((a) => a.login !== options.self)) {
-        await options.github.removeAssignees(args.repo, args.number, [options.self]);
-        return { output: text(`Someone else took #${args.number} at the same time; released it.`), isError: true };
-      }
-      return { output: text(`Took #${args.number}.`) };
+      const claim = await claimIssue(options.github, args.repo, args.number, options.self);
+      return { output: text(claim.message), ...(claim.took ? {} : { isError: true }) };
     },
   });
 
