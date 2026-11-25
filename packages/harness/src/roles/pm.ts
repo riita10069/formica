@@ -31,6 +31,53 @@ type Wakeup = { kind: "morning" | "weekly" };
 type WakeState = { phase: "wait" } | { phase: "fire"; at: number };
 
 /**
+ * 閉じられた PR の Issue に改善を待たせる道具と、改善の知らせを見て待ちを外す道具。PM の会話で使い、試験からも直接呼ぶ。
+ */
+export function harnessWaitTools(deps: RoleDeps, identity: NonNullable<RoleDeps["identity"]>, allowed: (repo: string) => string | undefined) {
+  const waitForHarness = defineTool({
+    name: "wait_for_harness",
+    description: "When a trusted person closed one of the builder's pull requests without merging or reverted it, label its issue formica:blocked until a harness improvement. eventId is the notification's event.",
+    parameters: obj({ repo: str(), pullRequest: int({ minimum: 1 }), eventId: str() }),
+    execute: async (args) => {
+      const refusal = allowed(args.repo);
+      if (refusal !== undefined) return { output: text(refusal), isError: true };
+      const event = await deps.events?.get(args.eventId);
+      const closing = event !== undefined && ["github.pull_request.closed", "github.pull_request.reverted"].includes(event.type);
+      if (!closing || event.refs.repo !== args.repo || event.refs.pullRequest !== args.pullRequest) return { output: text("That event is not the closing of this pull request."), isError: true };
+      // 人間は失敗した PR を直さずに閉じる。信頼する人が閉じたときだけ、改善を待たせる。stale bot や協力者が閉じても待たせない。
+      if (!deps.policy().isTrusted(event.actor)) return { output: text("Only a trusted person's closing makes an issue wait."), isError: true };
+      const pr = await identity.github.getPullRequest(args.repo, args.pullRequest);
+      const issue = pr.user?.login === deps.colleagues?.builder ? issueOfBranch(pr.head.ref) : undefined;
+      if (issue === undefined) return { output: text(`#${args.pullRequest} is not one of the builder's pull requests.`), isError: true };
+      // revert された PR の Issue は、merge で閉じている。開き直さないと、改善の知らせも builder の作り直しも届かない。
+      if ((await identity.github.getIssue(args.repo, issue)).state === "closed") {
+        const reopen = outputRefusal(deps, "pm", "github_reopen_issue", args.repo);
+        if (reopen !== undefined) return { output: text(reopen), isError: true };
+        await identity.github.reopenIssue(args.repo, issue);
+      }
+      await identity.github.addLabels(args.repo, issue, [LABELS.blocked]);
+      await commentOnce(identity.github, args.repo, issue, `${WAITING_MARK}\n#${args.pullRequest} was ${event.type.endsWith("reverted") ? "reverted" : "closed without merging"}. This issue waits for a harness improvement and is then implemented again from scratch.`, `waiting:${args.pullRequest}`, identity.login);
+      return { output: text(`#${issue} waits for a harness improvement.`) };
+    },
+  });
+
+  const resume = defineTool({
+    name: "resume_issue",
+    description: "Take formica:blocked off an issue once the Outer Loop or the Harness Improvement Loop said on it that the harness improved, so the builder implements it again.",
+    parameters: obj({ repo: str(), number: int({ minimum: 1 }) }),
+    execute: async (args) => {
+      const refusal = allowed(args.repo);
+      if (refusal !== undefined) return { output: text(refusal), isError: true };
+      const improvers = [deps.colleagues?.outer, deps.colleagues?.meta].filter((l): l is string => l !== undefined);
+      if (!improvedSinceWaiting(await identity.github.issueComments(args.repo, args.number), identity.login, improvers)) return { output: text(`#${args.number} has no harness improvement since it started waiting.`), isError: true };
+      await identity.github.removeLabel(args.repo, args.number, LABELS.blocked);
+      return { output: text(`#${args.number} is unblocked.`) };
+    },
+  });
+  return { waitForHarness, resume };
+}
+
+/**
  * PM が改善を待たせると書いたあとに、改善役の App が改善を知らせたか。改善の知らせは、書き換えていない改善役のコメントだけを数える。
  */
 export function improvedSinceWaiting(comments: readonly { readonly login: string; readonly body: string; readonly edited: boolean }[], pm: string, improvers: readonly string[]): boolean {
@@ -164,46 +211,7 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
         },
       });
 
-      const waitForHarness = defineTool({
-        name: "wait_for_harness",
-        description: "When a trusted person closed one of the builder's pull requests without merging or reverted it, label its issue formica:blocked until a harness improvement. eventId is the notification's event.",
-        parameters: obj({ repo: str(), pullRequest: int({ minimum: 1 }), eventId: str() }),
-        execute: async (args) => {
-          const refusal = allowed(args.repo);
-          if (refusal !== undefined) return { output: text(refusal), isError: true };
-          const event = await deps.events?.get(args.eventId);
-          const closing = event !== undefined && ["github.pull_request.closed", "github.pull_request.reverted"].includes(event.type);
-          if (!closing || event.refs.repo !== args.repo || event.refs.pullRequest !== args.pullRequest) return { output: text("That event is not the closing of this pull request."), isError: true };
-          // 人間は失敗した PR を直さずに閉じる。信頼する人が閉じたときだけ、改善を待たせる。stale bot や協力者が閉じても待たせない。
-          if (!deps.policy().isTrusted(event.actor)) return { output: text("Only a trusted person's closing makes an issue wait."), isError: true };
-          const pr = await identity.github.getPullRequest(args.repo, args.pullRequest);
-          const issue = pr.user?.login === deps.colleagues?.builder ? issueOfBranch(pr.head.ref) : undefined;
-          if (issue === undefined) return { output: text(`#${args.pullRequest} is not one of the builder's pull requests.`), isError: true };
-          // revert された PR の Issue は、merge で閉じている。開き直さないと、改善の知らせも builder の作り直しも届かない。
-          if ((await identity.github.getIssue(args.repo, issue)).state === "closed") {
-            const reopen = outputRefusal(deps, "pm", "github_reopen_issue", args.repo);
-            if (reopen !== undefined) return { output: text(reopen), isError: true };
-            await identity.github.reopenIssue(args.repo, issue);
-          }
-          await identity.github.addLabels(args.repo, issue, [LABELS.blocked]);
-          await commentOnce(identity.github, args.repo, issue, `${WAITING_MARK}\n#${args.pullRequest} was ${event.type.endsWith("reverted") ? "reverted" : "closed without merging"}. This issue waits for a harness improvement and is then implemented again from scratch.`, `waiting:${args.pullRequest}`, identity.login);
-          return { output: text(`#${issue} waits for a harness improvement.`) };
-        },
-      });
-
-      const resume = defineTool({
-        name: "resume_issue",
-        description: "Take formica:blocked off an issue once the Outer Loop or the Harness Improvement Loop said on it that the harness improved, so the builder implements it again.",
-        parameters: obj({ repo: str(), number: int({ minimum: 1 }) }),
-        execute: async (args) => {
-          const refusal = allowed(args.repo);
-          if (refusal !== undefined) return { output: text(refusal), isError: true };
-          const improvers = [deps.colleagues?.outer, deps.colleagues?.meta].filter((l): l is string => l !== undefined);
-          if (!improvedSinceWaiting(await identity.github.issueComments(args.repo, args.number), identity.login, improvers)) return { output: text(`#${args.number} has no harness improvement since it started waiting.`), isError: true };
-          await identity.github.removeLabel(args.repo, args.number, LABELS.blocked);
-          return { output: text(`#${args.number} is unblocked.`) };
-        },
-      });
+      const { waitForHarness, resume } = harnessWaitTools(deps, identity, allowed);
 
       const checkProgress = defineTool({
         name: "check_progress",
