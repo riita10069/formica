@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { NativeConnection, Worker } from "@temporalio/worker";
 import { controlQueueOf, taskQueueOf, type ControlActivities, type DriveInput, type DriveResult } from "./names.ts";
@@ -41,7 +42,12 @@ export async function runRoleWorker(options: RoleWorkerOptions): Promise<void> {
       connection,
       namespace: options.namespace,
       taskQueue: control === undefined ? taskQueueOf(options.role) : controlQueueOf(options.role),
-      ...(control === undefined ? {} : { workflowsPath: fileURLToPath(new URL("./workflows.ts", import.meta.url)) }),
+      // イメージは build のうちに束ねた workflow を持つ。手元と試験では、その場で束ねる。
+      ...(control === undefined
+        ? {}
+        : process.env.FORMICA_WORKFLOW_BUNDLE !== undefined && existsSync(process.env.FORMICA_WORKFLOW_BUNDLE)
+          ? { workflowBundle: { codePath: process.env.FORMICA_WORKFLOW_BUNDLE } }
+          : { workflowsPath: fileURLToPath(new URL("./workflows.ts", import.meta.url)) }),
       ...(control !== undefined ? { activities: control } : options.activities === undefined ? {} : { activities: options.activities }),
       // 空きが無ければ poll しないので、Temporal は空きのある worker にだけ配る。
       ...(options.capacity === undefined ? {} : { maxConcurrentActivityTaskExecutions: options.capacity }),

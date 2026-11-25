@@ -56,4 +56,10 @@ describe("the image builds", () => {
     expect(dockerfile).toContain("playwright-core/cli.js install --with-deps --only-shell chromium");
     expect(dockerfile).toContain("ENV PLAYWRIGHT_BROWSERS_PATH=/opt/playwright");
   });
+
+  it("bundle the session workflows when the harness image is built, so a pod with a read-only root never runs webpack and swc", () => {
+    const dockerfile = readFileSync(new URL("images/harness/Dockerfile", root), "utf8");
+    expect(dockerfile).toContain("RUN node /app/packages/orchestration/src/bundle.ts /app/workflow-bundle.js");
+    expect(dockerfile).toContain("ENV FORMICA_WORKFLOW_BUNDLE=/app/workflow-bundle.js");
+  });
 });

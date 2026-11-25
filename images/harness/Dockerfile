@@ -47,6 +47,10 @@ COPY e2e/fixtures/shop /app/mock-repos/shop
 # /etc/formica には operator や manifest が設定の ConfigMap をつなぐので、その下に置くと隠れる。
 COPY deploy/database/rds-ca.pem /etc/formica-ca/rds-ca.pem
 WORKDIR /app
+# session の workflow は build のうちに束ねておく。Pod の中で束ねると、webpack と swc が書き込める実行の場所を求め、root の
+# ファイルシステムを読み取り専用にした Pod では動かない。束ねたものは worker がそのまま読む。
+RUN node /app/packages/orchestration/src/bundle.ts /app/workflow-bundle.js
+ENV FORMICA_WORKFLOW_BUNDLE=/app/workflow-bundle.js
 # root では動かさない。書き込めるのは Pod の一時ディレクトリだけにする。
 USER 10001:10001
 # イメージの版。init が書き出す instance のリポジトリは、この版の module とイメージを読む。
