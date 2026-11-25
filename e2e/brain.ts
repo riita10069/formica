@@ -142,8 +142,8 @@ function script(role: string, prompt: string, done: number): Step {
       return done === 0 ? call("review_pull_request", { repo: heard.repo, number: heard.number }) : say("Reviewing.");
     }
     case "judge-desk": {
-      if (done === 0) return call("run_scenarios", {});
-      return say("All scenarios were observed to hold.");
+      const steps = [call("run_scenarios", {}), call("run_final_checks", {}), call("read", { path: "cli.js" }), call("record_review", { tenets: "upheld", reasons: ["The change adds a search command and touches nothing else."] })];
+      return steps[done] ?? say("All scenarios were observed to hold, nothing is broken and the tenets are upheld.");
     }
     default:
       return say("ok");

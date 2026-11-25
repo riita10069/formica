@@ -94,6 +94,8 @@ describe("Inner Loop on the mocks", () => {
           "builder-desk:review",
           "judge:review_pull_request",
           "judge-desk:run_scenarios",
+          "judge-desk:run_final_checks",
+          "judge-desk:record_review",
         ]),
       );
     } finally {
