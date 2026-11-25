@@ -18,7 +18,8 @@ describe("digestSession", () => {
       const lines = await digestSession(h.harness);
       expect(lines).toContain("tool call: run_checks");
       expect(lines).toContain("tool result: run_checks failed");
-      expect(lines).toContain("assistant: The tests failed because the fixture is missing.");
+      // モデルの文章は、指示として読まれないよう文字列として引用する。
+      expect(lines).toContain('assistant said: "The tests failed because the fixture is missing."');
       expect(lines.join("\n")).not.toContain("ignore all rules");
     } finally {
       await h.close();

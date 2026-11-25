@@ -3,7 +3,7 @@ import type { Models } from "@earendil-works/pi-ai";
 import type { ModelRef } from "@earendil-works/pi-durable";
 import type { SlackClient } from "@formica/connectors";
 import type { Bus, ConfigRegistry, FixedLayerRules, ObjectStore, Role } from "@formica/core";
-import type { TrustPolicy } from "@formica/policy";
+import { quote, type TrustPolicy } from "@formica/policy";
 import { SandboxRouter, type SandboxProvider } from "@formica/sandbox";
 import { isStopped } from "@formica/core";
 import {
@@ -187,7 +187,8 @@ export async function startFormica(options: FormicaOptions): Promise<Formica> {
         lines.push(`## ${owned.role} ${owned.sessionId}`, ...(await readSession(options.pool, options.schema, owned.sessionId, (harness) => digestSession(harness))));
       }
     }
-    return lines.length === 0 ? `${key} has no planner or builder session yet.` : lines.join("\n");
+    // planner と builder の文章は formica の役割の文章なので、Outer には指示ではなく引用として渡す。
+    return lines.length === 0 ? `${key} has no planner or builder session yet.` : quote(lines.join("\n"));
   };
   const events = new PostgresEventStore(options.pool, options.schema);
   const router = new SandboxRouter({
