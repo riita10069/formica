@@ -163,12 +163,15 @@ export function createRalphExtension(options: RalphOptions) {
             const reset = await sh(env, `git reset -q --hard ${target} && git clean -qfd`, context);
             if (reset.exitCode !== 0) throw new Error(`could not reset the worktree to ${target}: ${tail(reset.output, 500)}`);
           }
+          // どの確かめも命令そのものを流せなかったなら、落ちたのはコードではなく sandbox の基盤。plan を割っても直らない。
+          const infra = failures.every((f) => f.result.exitCode === -1);
           await runtime.commit(async (tx) => {
             (await tx.doc(ResultDoc, runtime.conversationId)).value = {
               status: "failed",
               reason: failures.map((f) => `${f.name}: ${tail(f.result.output, 1500)}`).join("\n"),
               resetTo: target ?? "",
               cost,
+              ...(infra ? { infra: true } : {}),
             };
             // 次の run は失敗の数えを初めからにする。前の run の形が残ると、次の run の最初の失敗で戻さなくなる。
             const ralph = await tx.doc(RalphDoc, runtime.conversationId);

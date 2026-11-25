@@ -41,13 +41,17 @@ export const MAX_CONSECUTIVE_FAILURES = 3;
 export function afterBuild<P extends { builds: number; cost: number; index: number; failures: number; last?: Snapshot }>(
   progress: P,
   result: Record<string, JsonValue | undefined>,
-): { progress: P; replan?: string } {
+): { progress: P; replan?: string; infra?: string } {
   const next: P = { ...progress, builds: progress.builds + 1, cost: Math.max(progress.cost, Number(result.cost ?? 0)) };
   if (result.status === "done" && typeof result.sha === "string" && typeof result.bundleKey === "string") {
     return { progress: { ...next, index: next.index + 1, failures: 0, last: { sha: result.sha, bundleKey: result.bundleKey } } };
   }
   const failures = next.failures + 1;
-  if (failures >= MAX_CONSECUTIVE_FAILURES) return { progress: next, replan: `the plan stopped making progress at item ${next.index + 1}` };
+  if (failures >= MAX_CONSECUTIVE_FAILURES) {
+    // sandbox が命令を流せずに落ちたなら、plan ではなく基盤の故障として、理由ごと返す。PM が Issue を割っても直らない。
+    if (result.infra === true) return { progress: next, infra: `the sandbox could not run commands at item ${next.index + 1}: ${String(result.reason ?? "").slice(0, 400)}` };
+    return { progress: next, replan: `the plan stopped making progress at item ${next.index + 1}` };
+  }
   return { progress: { ...next, failures } };
 }
 
@@ -200,9 +204,13 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
           if (isStopped(deps.rules(), "inner") || outputRefusal(deps, "builder", "github_comment", input.repo) !== undefined) return;
           await upsertWorkpad(identity.github, identity.login, input.repo, input.number, renderWorkpad({ items: input.items, index: p.index, builds: input.buildsBefore + p.builds, failures: p.failures, ...(p.last === undefined ? {} : { sha: p.last.sha }), ...(failure === undefined ? {} : { lastFailure: failure }), state }));
         };
+        if (step.infra !== undefined) {
+          await pad(`stopped, ${step.infra}`, step.progress);
+          return { done: `Stopped working on ${input.repo}#${input.number}: ${step.infra}. This is a fault in formica's sandbox, not in the plan or the spec. Release the issue and say so on it, quoting the reason, so the operators fix the sandbox before anyone splits the issue.` };
+        }
         if (step.replan !== undefined) {
           await pad(`stopped, ${step.replan}`, step.progress);
-          return { done: `Stopped working on ${input.repo}#${input.number}: ${step.replan}. Release the issue so the PM can split it.` };
+          return { done: `Stopped working on ${input.repo}#${input.number}: ${step.replan}. The last run failed with: ${(failure ?? "").slice(0, 600)}. Release the issue so the PM can split it, and quote that failure.` };
         }
         progress = step.progress;
         await pad(progress.index < input.items.length ? `working on item ${progress.index + 1} of ${input.items.length}` : "all items pass the rig's checks and playbook; opening the pull request", progress);
