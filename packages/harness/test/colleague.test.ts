@@ -3,6 +3,8 @@ import { noticeText } from "../src/notices.ts";
 import { dependenciesOf } from "../src/roles/builder.ts";
 import { issueOfBranch } from "../src/roles/judge.ts";
 import { deskSession, parsePlan, renderPlan } from "../src/roles/planner.ts";
+import { attemptRecord, budgetedTasks, withTask } from "../src/roles/builder-doc.ts";
+import { triageDecision } from "../src/roles/triage.ts";
 import { attemptOf, HARNESS_IMPROVED_MARK, improvedSinceWaiting, WAITING_MARK } from "../src/roles/pm.ts";
 
 describe("the signals the roles leave each other on GitHub", () => {
@@ -44,5 +46,42 @@ describe("the signals the roles leave each other on GitHub", () => {
     expect(attemptOf([], pm)).toBe(0);
     expect(attemptOf([waiting, improved, waiting], pm)).toBe(2);
     expect(attemptOf([{ ...waiting, login: "mallory" }], pm)).toBe(0);
+  });
+
+  it("count the builder's runs and money again from the start of each attempt", () => {
+    // 一つ目の試みで五件の plan と講評二回を使った。
+    let record = withTask(attemptRecord(undefined, 0), 11, 5, 0);
+    record = withTask(record, 12, 2, 0);
+    expect(record.builds).toBe(7);
+    expect(budgetedTasks(record)).toEqual([11, 12]);
+    // 改善のあとの二つ目の試みは、前の試みの回数もお金も数えない。
+    const second = attemptRecord(record, 1);
+    expect(second.builds).toBe(0);
+    expect(budgetedTasks(second)).toEqual([]);
+    expect(budgetedTasks(withTask(second, 13, 5, 1))).toEqual([13]);
+    // 記録を古い方から落としても、数え始めの位置はずれない。
+    let long = attemptRecord(record, 1);
+    for (let task = 100; task < 125; task++) long = withTask(long, task, 1, 1);
+    expect(long.tasks).toHaveLength(20);
+    expect(budgetedTasks(long)).toEqual(long.tasks);
+    expect(attemptRecord(long, 1)).toBe(long);
+  });
+
+  it("let triage accept an untrusted person's issue only when a trusted person labeled it, with a summary of what they saw", async () => {
+    const { loadPolicyFiles, TrustPolicy } = await import("@formica/policy");
+    const { exampleRules } = await import("../../core/test/rules.ts");
+    const { TOOL_CATALOG } = await import("../src/catalog.ts");
+    const files = await loadPolicyFiles();
+    const policy = TrustPolicy.load({ policies: files.examplePolicies, schema: files.schema, rules: exampleRules, tools: TOOL_CATALOG });
+    const issue = { repo: "acme/shop", number: 9, author: "mallory" };
+    const labeled = (by: string) => ({ id: "l", source: "github" as const, type: "github.issues.labeled", occurredAt: "", actor: { kind: "person" as const, github: by }, refs: { repo: "acme/shop", issue: 9 }, labels: [{ name: "bug", by: { kind: "person" as const, github: by } }] });
+    expect(triageDecision(policy, issue, "fix", undefined, undefined)).toMatch(/Neither the author/);
+    expect(triageDecision(policy, issue, "fix", labeled("mallory"), "x")).toMatch(/Neither the author/);
+    expect(triageDecision(policy, issue, "fix", labeled("alice"), undefined)).toMatch(/pass a summary/);
+    expect(triageDecision(policy, issue, "fix", labeled("alice"), "Checkout fails for gift cards.")).toEqual({ summary: "Checkout fails for gift cards." });
+    // 別の Issue のラベルのイベントでは受けない。
+    expect(triageDecision(policy, { ...issue, number: 10 }, "fix", labeled("alice"), "x")).toMatch(/Neither the author/);
+    // 信頼する人が立てた Issue は、要約なしで受ける。
+    expect(triageDecision(policy, { ...issue, author: "alice" }, "feature", undefined, undefined)).toEqual({});
   });
 });
