@@ -87,9 +87,7 @@ describe("outputs", () => {
     expect([may("pm", "github_label"), may("qa", "github_label"), may("builder", "github_label"), may("judge", "github_label")]).toEqual([true, true, false, false]);
     for (const role of ["triage", "pm", "planner", "qa", "builder", "judge"] as const) expect(may(role, "github_merge_pr"), role).toBe(false);
     expect(policy.authorizeOutput({ role: "builder", action: "github_push", repo: "acme/other" }).allowed).toBe(false);
-    // どの役割も merge できない。publisher の役割はもう無く、GitHub への書き込みを一つの役割にまとめない。
-    expect(policy.authorizeOutput({ role: "publisher", action: "github_push", repo: "acme/shop" }).allowed).toBe(false);
-    expect(policy.authorizeOutput({ role: "publisher", action: "github_merge_pr", repo: "acme/shop" }).allowed).toBe(false);
+    for (const role of ["outer", "meta"] as const) expect(policy.authorizeOutput({ role, action: "github_merge_pr", repo: "acme/formica" }).allowed, role).toBe(false);
   });
 
   it("lets the roles that keep the project going comment, and keeps the judge to its reviews", () => {

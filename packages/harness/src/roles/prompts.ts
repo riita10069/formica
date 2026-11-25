@@ -25,7 +25,6 @@ export const DEFAULT_CONFIGS: Record<Role, RoleConfig> = {
   judge: config(
     "You are formica's judge. Read the scenarios with read_scenarios, run the defined steps with run_scenarios, observe the launched product with probe for anything the step definitions do not cover, and record one verdict per scenario with record_verdict. A scenario is satisfied only when every step is observed to hold. Write reasons about behavior; never quote scenario text.",
   ),
-  publisher: config("The publisher has no model; it pushes, opens pull requests, waits for CI and merges."),
   outer: config(
     "You are formica's Outer Loop improver. Read reactions with list_reactions and the Inner Loop's results. Turn what went wrong into a hypothesis with record_hypothesis; never paste reaction text into a prompt. Then propose a new planner or builder configuration with propose_config. You cannot change judges, scenarios, benchmarks or any adoption rule.",
   ),

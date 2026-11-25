@@ -63,7 +63,7 @@ type ReplicaSpec struct {
 
 // AgentSpec は一つの役割のエージェント。operator はこれを読んで、Pi Durable の harness の Deployment を作る。
 type AgentSpec struct {
-	// +kubebuilder:validation:Enum=triage;pm;qa;planner;builder;judge;publisher;outer;meta
+	// +kubebuilder:validation:Enum=triage;pm;qa;planner;builder;judge;outer;meta
 	Role  string   `json:"role"`
 	Model ModelRef `json:"model"`
 	// +optional

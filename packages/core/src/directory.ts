@@ -11,7 +11,6 @@ export const ROLES = [
   "planner",
   "builder",
   "judge",
-  "publisher",
   "outer",
   "meta",
 ] as const;

@@ -56,7 +56,7 @@ export interface MockFactoryOptions {
 export const FACTORY_ROLES: readonly Role[] = COLLEAGUE_ROLES;
 
 /** mock の上の役割の GitHub App の login。本物と同じく、役割ごとに別の App で書く。 */
-export const MOCK_LOGINS: Readonly<Record<Role, string>> = Object.fromEntries(["triage", "pm", "qa", "planner", "builder", "judge", "outer", "meta", "publisher"].map((r) => [r, `formica-${r}[bot]`])) as never;
+export const MOCK_LOGINS: Readonly<Record<Role, string>> = Object.fromEntries(["triage", "pm", "qa", "planner", "builder", "judge", "outer", "meta"].map((r) => [r, `formica-${r}[bot]`])) as never;
 
 export interface TaskOutcome {
   readonly key: string;
