@@ -14,6 +14,9 @@ import { HARNESS_IMPROVED_MARK } from "./pm.ts";
 import { DEFAULT_CONFIGS } from "./prompts.ts";
 import { nextHour } from "./schedule.ts";
 
+/** 覚え書きを退かせるまでの日数。使われ続ける教えは、builder がまた retain するので新しくなる。 */
+export const MEMORY_MAX_AGE_DAYS = 90;
+
 const text = (value: string) => [{ type: "text" as const, text: value }];
 const POLL_MS = 60_000;
 
@@ -166,6 +169,10 @@ export function outerRole(deps: OuterDeps): RoleRuntime {
             if (task.state.checkpoint.phase !== "ask") return;
             const at = task.state.checkpoint.at;
             if (isStopped(deps.rules(), "outer") || isStopped(deps.rules(), "inner")) return void (await runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), ctx));
+            // 毎日、リポジトリの覚え書きを整理する。同じ教えの古い写しと、90 日より古い覚え書きを退かせ、次の run を古い教えで
+            // 迷わせない。Devin の Dreaming に倣う。
+            let retired = 0;
+            for (const repo of deps.rules().allowlist.repos) retired += (await deps.memory?.consolidate?.(repo, { maxAgeDays: MEMORY_MAX_AGE_DAYS }))?.retired ?? 0;
             const root = await runtime.conversation(runtime.conversationId, ctx);
             const startCost = await conversationCost(runtime, runtime.conversationId, ctx);
             await runtime.commit(async (tx) => {
@@ -176,7 +183,7 @@ export function outerRole(deps: OuterDeps): RoleRuntime {
               doc.until = new Date(at).toISOString();
               await root?.submit(tx, {
                 type: "input",
-                content: "Daily improvement: read the reactions and the Inner Loop results, record hypotheses, and propose configuration changes that would have prevented the problems.",
+                content: `Daily improvement: read the reactions and the Inner Loop results, record hypotheses, and propose configuration changes that would have prevented the problems. Today ${retired} stale or duplicate repository lesson(s) were retired.`,
                 requestId: `outer:${at}`,
                 notify: { taskId: task.id, key: `day-${at}` },
               });
