@@ -23,7 +23,8 @@ const aws = (args) => {
     return execFileSync("aws", ["--region", region, ...args], { stdio: ["ignore", "pipe", "pipe"] }).toString();
   } catch (error) {
     // 誤りの文だけを返す。呼び出しの中身は出さない。
-    throw new Error(`aws ${args.slice(0, 2).join(" ")} failed: ${String(error.stderr ?? "").slice(0, 300)}`);
+    // 値は一時ファイルで渡すので、元の誤りにも呼び出しの中身は入らない。
+    throw new Error(`aws ${args.slice(0, 2).join(" ")} failed: ${String(error.stderr ?? "").slice(0, 300)}`, { cause: error });
   }
 };
 const put = (id, value) => {
