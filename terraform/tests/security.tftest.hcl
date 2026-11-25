@@ -315,7 +315,7 @@ run "vpc_endpoints_and_dns_reach_only_what_formica_uses" {
     error_message = "the DNS firewall must answer only the allowed names and block the rest"
   }
   assert {
-    condition     = aws_route53_resolver_firewall_domain_list.everything.domains == toset(["*"]) && aws_route53_resolver_firewall_rule_group_association.this.vpc_id == aws_vpc.this.id
+    condition     = aws_route53_resolver_firewall_domain_list.everything.domains == toset(["*."]) && aws_route53_resolver_firewall_rule_group_association.this.vpc_id == aws_vpc.this.id
     error_message = "the DNS firewall must cover every other name in formica's VPC"
   }
 }
