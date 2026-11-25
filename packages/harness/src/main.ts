@@ -87,6 +87,9 @@ async function runMock(name: string, secrets: FileSecretSource, host: string, po
       adminToken: await secret("mock-admin-token"),
       webhookSecret: await secret("github-webhook-secret"),
       appLogin: process.env.FORMICA_APP_LOGIN ?? "formica[bot]",
+      // 役割ごとの App のトークンと login。本物と同じく、どの役割が書いたかを login で返す。
+      apps: JSON.parse((await secret("github-apps")) || "{}") as Record<string, string>,
+      requiredApprovers: (process.env.FORMICA_MOCK_REQUIRED_APPROVERS ?? "").split(",").filter((s) => s !== ""),
       ...(process.env.FORMICA_WEBHOOK_URL === undefined ? {} : { webhookUrl: `${process.env.FORMICA_WEBHOOK_URL}/webhooks/github` }),
     });
     for (const seed of (process.env.FORMICA_MOCK_REPOS ?? "").split(",").filter((s) => s !== "")) {
@@ -527,7 +530,6 @@ async function main(): Promise<void> {
   const github = config.github;
   const formica = await startFormica({
     ...(config.formicaRepo === undefined ? {} : { formicaRepo: config.formicaRepo }),
-    appLogin: config.appLogin,
     pool,
     schema: config.schema,
     ...(process.env.FORMICA_CONFIGS_SCHEMA === undefined ? {} : { configsSchema: process.env.FORMICA_CONFIGS_SCHEMA }),
@@ -549,12 +551,19 @@ async function main(): Promise<void> {
     sandboxes,
     sandboxPool: agent.sandbox?.pool ?? "default",
     ...(agent.sandbox?.idleSeconds === undefined ? {} : { sandboxIdleMs: agent.sandbox.idleSeconds * 1000 }),
-    ...(github === undefined
+    // 役割は自分の GitHub App の名で読み書きする。トークンはこの役割の Pod にだけつながる Secret にある。
+    ...(github === undefined || config.githubLogin === undefined
       ? {}
       : {
-          github: new GitHubClient({ baseUrl: github.apiUrl, token: () => secrets.get("github-token") }),
-          git: { baseUrl: github.gitUrl, token: () => secrets.get("github-token") },
+          identities: {
+            [agent.role]: {
+              login: config.githubLogin,
+              github: new GitHubClient({ baseUrl: github.apiUrl, token: () => secrets.get("github-token") }),
+              git: { baseUrl: github.gitUrl, token: () => secrets.get("github-token") },
+            },
+          },
         }),
+    logins: config.githubLogins,
     ...(config.slackUrl === undefined ? {} : { slack: new SlackClient({ baseUrl: config.slackUrl, token: () => secrets.get("slack-bot-token") }) }),
     ...(agent.role === "triage" ? { bus: (await bus(config))! } : {}),
     ...(agent.lsp === undefined ? {} : { lsp: agent.lsp }),

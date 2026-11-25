@@ -60,17 +60,13 @@ export interface RoleDeps {
   readonly holdout?: ObjectStore;
   /** formica 自身のリポジトリ。publisher はここへの変更を、採点する Job の決定なしには merge しない。 */
   readonly formicaRepo?: string;
-  /** formica の GitHub App の login。書かなければ formica[bot]。 */
-  readonly appLogin?: string;
-  /** 採点する process が自分で開いた QA だけが true。採点用の置き場に書ける。 */
+    /** 採点する process が自分で開いた QA だけが true。採点用の置き場に書ける。 */
   readonly scoringQa?: boolean;
   /** 評価の Job で、judge の判定を残す置き場。採点する process だけが書ける。 */
   readonly verdicts?: ObjectStore;
   /** 固定層。vision、constitution、rig を読む。どのループの role からも書けない場所に置く。 */
   readonly fixed?: ObjectStore;
   readonly events?: EventStore & CorrelationStore & ReactionStore;
-  readonly github?: GitHubClient;
-  readonly git?: { readonly baseUrl: string; readonly token: () => Promise<string> };
   /**
    * この役割の GitHub App。役割は自分の App の名で GitHub を読み書きする。どの役割が書いたかは login で分かる。
    * git は harness 側で clone と push をするための接続で、トークンは sandbox に入れない。

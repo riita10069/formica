@@ -63,8 +63,10 @@ export interface ProcessConfig {
   readonly bindHost: string;
   readonly port: number;
   readonly formicaRepo?: string;
-  /** formica の GitHub App の login。publisher は、やり直しで見つけた印の付いたものを、この書き手のものだけ数える。 */
-  readonly appLogin: string;
+  /** この process の役割の GitHub App の login。役割はこの名で GitHub に書き、自分が書いたものを見分ける。 */
+  readonly githubLogin?: string;
+  /** 役割ごとの GitHub App の login。知らせる先を決め、同僚の文章を引用として渡す。 */
+  readonly githubLogins: Readonly<Partial<Record<Role, string>>>;
   /** 評価の Job。流す側は今のイメージで、採点する側は固定層のイメージで、別々の ServiceAccount で動く。 */
   readonly jobs?: { readonly namespace: string; readonly serviceAccount: string; readonly image: string; readonly scorerServiceAccount: string; readonly scorerImage: string };
 }
@@ -150,7 +152,8 @@ export function parseProcessConfig(argv: readonly string[], env: Env): ProcessCo
     bindHost: env.FORMICA_BIND_HOST ?? "127.0.0.1",
     port: Number(env.FORMICA_PORT ?? "8080"),
     ...(env.FORMICA_REPO === undefined ? {} : { formicaRepo: env.FORMICA_REPO }),
-    appLogin: env.FORMICA_APP_LOGIN ?? "formica[bot]",
+    ...(env.FORMICA_GITHUB_LOGIN === undefined || env.FORMICA_GITHUB_LOGIN === "" ? {} : { githubLogin: env.FORMICA_GITHUB_LOGIN }),
+    githubLogins: parseLogins(env.FORMICA_GITHUB_LOGINS ?? ""),
     ...(env.FORMICA_JOB_IMAGE === undefined
       ? {}
       : {
@@ -175,6 +178,17 @@ export function parseServeConfig(env: Env): { readonly secretsDir: string; reado
     bindHost: env.FORMICA_BIND_HOST ?? "127.0.0.1",
     port: Number(env.FORMICA_PORT ?? "8080"),
   };
+}
+
+/** role=login をカンマで並べた、役割ごとの GitHub App の login を読む。知らない役割の名は受けない。 */
+export function parseLogins(text: string): Readonly<Partial<Record<Role, string>>> {
+  const out: Partial<Record<Role, string>> = {};
+  for (const pair of text.split(",").map((p) => p.trim()).filter((p) => p !== "")) {
+    const [role, login] = pair.split("=");
+    if (role === undefined || login === undefined || login === "" || !(ROLES as readonly string[]).includes(role)) throw new Error(`FORMICA_GITHUB_LOGINS has an unknown entry: ${pair}`);
+    out[role as Role] = login;
+  }
+  return out;
 }
 
 /** argv の --name value を読む。 */

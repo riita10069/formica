@@ -40,6 +40,14 @@ describe("process config", () => {
     expect(parseProcessConfig(["worker"], { ...base, FORMICA_BUS: "nats", FORMICA_NATS_URL: "nats://nats:4222" }).bus).toEqual({ kind: "nats", servers: "nats://nats:4222", stream: "formica" });
   });
 
+  it("reads the role's own GitHub App and every role's login", () => {
+    const config = parseProcessConfig(["worker"], { ...base, FORMICA_GITHUB_LOGIN: "formica-builder[bot]", FORMICA_GITHUB_LOGINS: "builder=formica-builder[bot], judge=formica-judge[bot]" });
+    expect(config.githubLogin).toBe("formica-builder[bot]");
+    expect(config.githubLogins).toEqual({ builder: "formica-builder[bot]", judge: "formica-judge[bot]" });
+    expect(parseProcessConfig(["worker"], base).githubLogins).toEqual({});
+    expect(() => parseProcessConfig(["worker"], { ...base, FORMICA_GITHUB_LOGINS: "merger=formica[bot]" })).toThrow(/unknown entry/);
+  });
+
   it("refuses missing settings and unknown commands", () => {
     expect(() => parseProcessConfig(["worker"], { FORMICA_OBJECTS: "s3://x", FORMICA_FIXED: "s3://y" })).toThrow(/DATABASE_URL/);
     expect(() => parseProcessConfig(["serve-everything"], base)).toThrow(/Unknown command/);

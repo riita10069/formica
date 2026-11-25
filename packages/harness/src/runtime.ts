@@ -1,7 +1,7 @@
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { Models } from "@earendil-works/pi-ai";
 import type { ModelRef } from "@earendil-works/pi-durable";
-import type { GitHubClient, SlackClient } from "@formica/connectors";
+import type { SlackClient } from "@formica/connectors";
 import type { Bus, ConfigRegistry, FixedLayerRules, ObjectStore, Role } from "@formica/core";
 import type { TrustPolicy } from "@formica/policy";
 import { SandboxRouter, type SandboxProvider } from "@formica/sandbox";
@@ -52,13 +52,10 @@ export interface FormicaOptions {
   readonly holdout?: ObjectStore;
   readonly verdicts?: ObjectStore;
   readonly formicaRepo?: string;
-  readonly appLogin?: string;
   readonly fixed?: ObjectStore;
   readonly sandboxes: SandboxProvider;
   readonly sandboxPool: string;
   readonly sandboxIdleMs?: number;
-  readonly github?: GitHubClient;
-  readonly git?: RoleDeps["git"];
   /** 役割ごとの GitHub App。役割はこの名で GitHub を読み書きする。本番では process は一つの役割だけを持つ。 */
   readonly identities?: Readonly<Partial<Record<Role, NonNullable<RoleDeps["identity"]>>>>;
   /** 役割ごとに、役割の会話と作業の session のどちらを受け持つか。評価の Job で、judge と QA を二つの process に分ける。 */
@@ -215,10 +212,7 @@ export async function startFormica(options: FormicaOptions): Promise<Formica> {
     ...(options.holdout === undefined ? {} : { holdout: options.holdout }),
     ...(options.verdicts === undefined ? {} : { verdicts: options.verdicts }),
     ...(options.formicaRepo === undefined ? {} : { formicaRepo: options.formicaRepo }),
-    ...(options.appLogin === undefined ? {} : { appLogin: options.appLogin }),
     ...(options.fixed === undefined ? {} : { fixed: options.fixed }),
-    ...(options.github === undefined ? {} : { github: options.github }),
-    ...(options.git === undefined ? {} : { git: options.git }),
     ...(options.logins === undefined ? {} : { colleagues: options.logins }),
     ...(options.slack === undefined ? {} : { slack: options.slack }),
     ...(options.selectedExtensions === undefined ? {} : { selectedExtensions: options.selectedExtensions }),
