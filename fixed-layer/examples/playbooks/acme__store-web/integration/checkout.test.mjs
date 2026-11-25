@@ -1,3 +1,4 @@
+/* global fetch */
 // 結合テスト。製品のコードを周りの部品の twin につないで確かめる。rig の services が決済の twin を起動してから流れる。
 // 製品のリポジトリの外、固定層の playbook に置くので、builder が書き換えても judge は自分の sandbox で入れ直した版で流す。
 import assert from "node:assert/strict";
