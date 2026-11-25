@@ -32,7 +32,8 @@ export interface RoleWorkerOptions {
 export async function runRoleWorker(options: RoleWorkerOptions): Promise<void> {
   const connection = await NativeConnection.connect({
     address: options.address,
-    ...(options.token === undefined ? {} : { apiKey: options.token() }),
+    // token を渡すと SDK は TLS を既定で使う。cluster の中の frontend は TLS を使わず、NetworkPolicy で formica の Pod からだけ届く。
+    ...(options.token === undefined ? {} : { apiKey: options.token(), tls: false }),
   });
   try {
     const control = options.control;

@@ -123,7 +123,7 @@ spec:
             - >-
               for role in triage pm qa planner builder judge outer meta; do
               for name in FormicaRole FormicaSession FormicaState FormicaRepo; do
-              temporal operator search-attribute create --address temporal-internal-frontend:7236 --namespace "formica-$role" --name "$name" --type Keyword --yes 2>&1 | grep -v "already exists" || true;
+              temporal operator search-attribute create --address temporal-internal-frontend:7236 --namespace "formica-$role" --name "$name" --type Keyword 2>&1 | grep -v "already exists" || true;
               done; done;
               temporal operator search-attribute list --address temporal-internal-frontend:7236 --namespace formica-builder | grep -q FormicaRole
           env:

@@ -207,7 +207,7 @@ async function main(): Promise<void> {
     const { Client, Connection } = await import("@temporalio/client");
     const { namespaceOf, SessionOps } = await import("@formica/orchestration");
     const tokenFile = process.env.FORMICA_TEMPORAL_TOKEN_FILE;
-    const connection = await Connection.connect({ address: process.env.FORMICA_TEMPORAL_ADDRESS ?? "127.0.0.1:7233", ...(tokenFile === undefined ? {} : { apiKey: readFileSync(tokenFile, "utf8").trim() }) });
+    const connection = await Connection.connect({ address: process.env.FORMICA_TEMPORAL_ADDRESS ?? "127.0.0.1:7233", ...(tokenFile === undefined ? {} : { apiKey: readFileSync(tokenFile, "utf8").trim(), tls: false }) });
     const ops = new SessionOps(new Client({ connection, namespace: namespaceOf(role, process.env.FORMICA_TEMPORAL_NAMESPACE_PREFIX) }));
     const session = () => flags.get("session") ?? (() => { throw new Error("this operation needs --session"); })();
     const reason = flags.get("reason") ?? "an operator asked for it";
@@ -750,7 +750,8 @@ async function runDispatcher(options: { pool: ReturnType<typeof createPool>; sch
   const { PostgresSessionDirectory, MAILBOX_CHANNEL } = await import("@formica/storage-postgres");
   const token = () => (options.tokenFile === undefined ? undefined : readFileSync(options.tokenFile, "utf8").trim());
   const first = token();
-  const connection = await Connection.connect({ address: options.address, ...(first === undefined ? {} : { apiKey: first }) });
+  // token を渡すと SDK は TLS を既定で使う。cluster の中の frontend は TLS を使わず、NetworkPolicy で formica の Pod からだけ届く。
+  const connection = await Connection.connect({ address: options.address, ...(first === undefined ? {} : { apiKey: first, tls: false }) });
   const clients = new Map<string, InstanceType<typeof Client>>();
   const directory = new PostgresSessionDirectory(options.pool, options.schema);
   const dispatcherClient = (role: string) => {
