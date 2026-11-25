@@ -30,6 +30,19 @@ const PmDoc = defineDoc<{ morning: number; weekly: number; watch?: Record<string
 type Wakeup = { kind: "morning" | "weekly" };
 type WakeState = { phase: "wait" } | { phase: "fire"; at: number };
 
+/**
+ * PM が改善を待たせると書いたあとに、改善役の App が改善を知らせたか。改善の知らせは、書き換えていない改善役のコメントだけを数える。
+ */
+export function improvedSinceWaiting(comments: readonly { readonly login: string; readonly body: string; readonly edited: boolean }[], pm: string, improvers: readonly string[]): boolean {
+  const waiting = comments.findLastIndex((c) => c.login === pm && c.body.includes(WAITING_MARK));
+  return waiting >= 0 && comments.some((c, i) => i > waiting && improvers.includes(c.login) && !c.edited && c.body.includes(HARNESS_IMPROVED_MARK));
+}
+
+/** Issue の何回目の試みか。PM が改善を待たせた回数で数え、改善された harness でやり直すたびに一つ増える。 */
+export function attemptOf(comments: readonly { readonly login: string; readonly body: string }[], pm: string | undefined): number {
+  return comments.filter((c) => c.login === pm && c.body.includes(WAITING_MARK)).length;
+}
+
 /** builder の PR がこれだけ動かなければ、PM が担当を外す。 */
 export const STALE_HOURS = 24;
 
@@ -179,12 +192,8 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
         execute: async (args) => {
           const refusal = allowed(args.repo);
           if (refusal !== undefined) return { output: text(refusal), isError: true };
-          const comments = await identity.github.issueComments(args.repo, args.number);
-          const waiting = comments.findLastIndex((c) => c.login === identity.login && c.body.includes(WAITING_MARK));
           const improvers = [deps.colleagues?.outer, deps.colleagues?.meta].filter((l): l is string => l !== undefined);
-          // 改善の知らせは、待たせると書いたあとに、改善役の App が書いたものだけを数える。
-          const improved = comments.findIndex((c, i) => i > waiting && improvers.includes(c.login) && !c.edited && c.body.includes(HARNESS_IMPROVED_MARK));
-          if (waiting < 0 || improved < 0) return { output: text(`#${args.number} has no harness improvement since it started waiting.`), isError: true };
+          if (!improvedSinceWaiting(await identity.github.issueComments(args.repo, args.number), identity.login, improvers)) return { output: text(`#${args.number} has no harness improvement since it started waiting.`), isError: true };
           await identity.github.removeLabel(args.repo, args.number, LABELS.blocked);
           return { output: text(`#${args.number} is unblocked.`) };
         },
