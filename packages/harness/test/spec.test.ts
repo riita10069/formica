@@ -19,6 +19,13 @@ describe("spec template", () => {
       expect(leaksScenarios({ ...spec, successCriteria: [line] }), line).toBeDefined();
     }
     expect(leaksScenarios({ ...spec, requirements: ["Searching is given priority over browsing."] })).toBeUndefined();
+    // 目的と境界の節も書けて、そこに紛れ込ませた step も拒む。書かなければ節は出ない。
+    const full = renderSpec("Search", { ...spec, intent: "Clerks lose 40 seconds per lookup.", nonGoals: ["Price filters"], boundaries: { askFirst: ["Changing products.json"], never: ["Deleting failing tests"] } });
+    expect(full).toContain("## Intent\n\nClerks lose 40 seconds per lookup.");
+    expect(full).toContain("### Ask first\n\n- Changing products.json");
+    expect(full).not.toContain("### Always");
+    expect(text).not.toContain("## Boundaries");
+    expect(leaksScenarios({ ...spec, boundaries: { never: ["Then delete the tests"] } })).toBeDefined();
   });
 });
 
@@ -67,8 +74,12 @@ describe("spec template file", () => {
     const { readFile } = await import("node:fs/promises");
     const template = await readFile(new URL("../../../fixed-layer/templates/spec-template.md", import.meta.url), "utf8");
     const headings = (text: string) => text.split("\n").filter((line) => /^##+ /.test(line) && !/User Story \d/.test(line));
-    const rendered = renderSpec("x", { userStories: ["a"], requirements: ["b"], successCriteria: ["c"] });
+    const rendered = renderSpec("x", { intent: "i", userStories: ["a"], requirements: ["b"], successCriteria: ["c"], nonGoals: ["n"], boundaries: { always: ["a"], askFirst: ["q"], never: ["v"] } });
     expect(headings(rendered)).toEqual(headings(template));
+    // 例の spec も同じ見出しで書き、受け入れ条件を含まない。
+    const example = await readFile(new URL("../../../fixed-layer/examples/specs/acme__shop-search.md", import.meta.url), "utf8");
+    expect(headings(example)).toEqual(headings(template));
+    expect(leaksScenarios({ userStories: [example.split("\n").slice(1).join("\n")], requirements: [], successCriteria: [] })).toBeUndefined();
     expect(template).not.toMatch(/^##+ .*Acceptance/m);
   });
 });

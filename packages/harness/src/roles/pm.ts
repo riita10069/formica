@@ -8,7 +8,7 @@ import { createContextExtension } from "../extensions/context.ts";
 import { carriesMark, commentOnce, LABELS, latestMarked, MARKS, signaledBy } from "../extensions/github.ts";
 import { withRetries } from "../phases.ts";
 import type { RoleRuntime } from "../worker.ts";
-import { leaksScenarios, renderSpec, slackPostFacts, SlackDoc, summarizeSignals } from "./spec.ts";
+import { leaksScenarios, renderSpec, slackPostFacts, SlackDoc, specTexts, summarizeSignals } from "./spec.ts";
 import { asSession, githubExtension, openRole, outputRefusal, type RoleDeps } from "./common.ts";
 import { issueOfBranch } from "./judge.ts";
 import { nextHour, nextWeekday } from "./schedule.ts";
@@ -163,7 +163,7 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
       const writeSpec = defineTool({
         name: "write_spec",
         description:
-          "Write the spec of an issue as a comment: user stories, functional requirements and success criteria, and the issues it depends on. Never acceptance scenarios. The issue must be triaged, or one you opened.",
+          "Write the spec of an issue as a comment: why it matters (intent), user stories, functional requirements, success criteria, what is out of scope (nonGoals), the boundaries of the work (always, askFirst for changes that need a human Code Owner, never), and the issues it depends on. Never acceptance scenarios. The issue must be triaged, or one you opened.",
         parameters: obj({
           repo: str(),
           number: int({ minimum: 1 }),
@@ -171,6 +171,9 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
           userStories: arr(str(), { minItems: 1 }),
           requirements: arr(str(), { minItems: 1 }),
           successCriteria: arr(str(), { minItems: 1 }),
+          intent: opt(str({ maxLength: 2000 })),
+          nonGoals: opt(arr(str())),
+          boundaries: opt(obj({ always: opt(arr(str())), askFirst: opt(arr(str())), never: opt(arr(str())) })),
           dependsOn: opt(arr(int({ minimum: 1 }))),
         }),
         execute: async (args) => {
@@ -179,7 +182,7 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
           const leak = leaksScenarios(args);
           if (leak !== undefined) return { output: text(leak), isError: true };
           // spec はコメントになり、ほかの役割が読む。formica の印を紛れ込ませて、改善待ちや push の合図を装わせない。
-          if (carriesMark(args.title, ...args.userStories, ...args.requirements, ...args.successCriteria)) return { output: text("A spec may not carry formica's marks."), isError: true };
+          if (carriesMark(args.title, ...specTexts(args))) return { output: text("A spec may not carry formica's marks."), isError: true };
           const issue = await identity.github.getIssue(args.repo, args.number);
           const labels = issue.labels.map((l) => l.name);
           if (issue.state !== "open" || issue.pull_request !== undefined) return { output: text(`#${args.number} is not an open issue.`), isError: true };

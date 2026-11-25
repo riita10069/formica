@@ -2,9 +2,24 @@ import { defineDoc } from "@earendil-works/pi-durable";
 import type { FormicaEvent } from "@formica/core";
 
 export interface Spec {
+  /** なぜやるのか。誰の何が困っていて、やり終えると何が変わるか。エージェントは目的を自分では作れないので、PM が書き出す。 */
+  readonly intent?: string;
   readonly userStories: readonly string[];
   readonly requirements: readonly string[];
   readonly successCriteria: readonly string[];
+  /** この Issue ではやらないこと。builder が範囲を広げすぎないよう、境目を書く。 */
+  readonly nonGoals?: readonly string[];
+  /**
+   * 作業の境界。Always はいつも守ること、Ask first は人間の Code Owner の承認が要ること、Never はしないこと。
+   * Ask first に当たる変更は、固定層の humanReview のパスと同じく、judge が approve せずに人間に回す。
+   */
+  readonly boundaries?: { readonly always?: readonly string[]; readonly askFirst?: readonly string[]; readonly never?: readonly string[] };
+}
+
+/** spec の自由文のすべて。印や受け入れ条件が紛れ込んでいないかを確かめるのに使う。 */
+export function specTexts(spec: Spec): string[] {
+  const b = spec.boundaries ?? {};
+  return [spec.intent ?? "", ...spec.userStories, ...spec.requirements, ...spec.successCriteria, ...(spec.nonGoals ?? []), ...(b.always ?? []), ...(b.askFirst ?? []), ...(b.never ?? [])];
 }
 
 /**
@@ -13,9 +28,17 @@ export interface Spec {
  */
 export function renderSpec(title: string, spec: Spec): string {
   const list = (items: readonly string[], prefix: string) => items.map((item, i) => `- **${prefix}-${String(i + 1).padStart(3, "0")}**: ${item}`).join("\n");
+  const bullets = (items: readonly string[] | undefined) => (items ?? []).map((item) => `- ${item}`).join("\n");
+  const b = spec.boundaries ?? {};
+  const boundaries = [
+    ["Always", b.always],
+    ["Ask first", b.askFirst],
+    ["Never", b.never],
+  ].filter(([, items]) => (items?.length ?? 0) > 0) as [string, readonly string[]][];
   return [
     `# Feature Specification: ${title}`,
     "",
+    ...(spec.intent === undefined || spec.intent.trim() === "" ? [] : ["## Intent", "", spec.intent.trim(), ""]),
     "## User Stories",
     "",
     spec.userStories.map((story, i) => `### User Story ${i + 1}\n\n${story}`).join("\n\n"),
@@ -30,12 +53,14 @@ export function renderSpec(title: string, spec: Spec): string {
     "",
     list(spec.successCriteria, "SC"),
     "",
+    ...((spec.nonGoals?.length ?? 0) > 0 ? ["## Non-Goals", "", bullets(spec.nonGoals), ""] : []),
+    ...(boundaries.length > 0 ? ["## Boundaries", "", ...boundaries.flatMap(([name, items]) => [`### ${name}`, "", bullets(items), ""])] : []),
   ].join("\n");
 }
 
 /** Acceptance Scenarios や Given/When/Then を spec に書かせない。holdout が成り立たなくなるため。 */
 export function leaksScenarios(spec: Spec): string | undefined {
-  const all = [...spec.userStories, ...spec.requirements, ...spec.successCriteria].join("\n");
+  const all = specTexts(spec).join("\n");
   if (/acceptance scenario/i.test(all)) return "Specs must not contain acceptance scenarios; QA writes them.";
   // 箇条書きの記号や番号、引用、強調を落としてから行頭を見る。「- Given」「1. Given」「> **Given**」も step の書き出し。
   const lines = all.split(/\r?\n/).map((line) => line.replace(/^[\s>*_`#|-]*(\(?\d+[.)]\s*)?[\s*_`]*/, ""));

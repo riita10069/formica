@@ -1,11 +1,18 @@
 # Feature Specification: [FEATURE NAME]
 
 <!--
-  formica の spec の雛形。Spec Kit の spec-template.md から User Scenarios & Testing の
-  Acceptance Scenarios を外した。受け入れ条件は QA が Gherkin で書いて holdout に置く。
-  PM が書いた受け入れ条件が builder に渡ると、holdout が成り立たないため。
-  Given、When、Then の形の文もここには書かない。
+  formica の spec の雛形。PM の write_spec はこの見出しの順で Issue にコメントする。
+  Spec Kit の spec-template.md から User Scenarios & Testing の Acceptance Scenarios を外した。受け入れ条件は QA が Gherkin で
+  書いて holdout に置く。PM が書いた受け入れ条件が builder に渡ると、holdout が成り立たないため。Given、When、Then の形の文も
+  ここには書かない。
+  Intent、Non-Goals、Boundaries は Addy Osmani の How to write a good spec for AI agents (2026-01-13) の、目的を書き出すことと
+  Always、Ask first、Never の三段の境界に倣った。エージェントは目的を自分では作れないので、なぜやるかを PM が書く。
+  Ask first に書いたことは、固定層の rules の humanReview のパスと同じく、人間の Code Owner の承認がないと merge されない。
 -->
+
+## Intent
+
+[誰の何が困っていて、やり終えると何が変わるか。数字で言えるなら数字で]
 
 ## User Stories
 
@@ -22,3 +29,21 @@
 ## Success Criteria
 
 - **SC-001**: [測れる成功の条件]
+
+## Non-Goals
+
+- [この Issue ではやらないこと。別の Issue に分けるもの]
+
+## Boundaries
+
+### Always
+
+- [いつも守ること。例: 既存のコマンドの出力の形を変えない]
+
+### Ask first
+
+- [人間の Code Owner の承認が要る変更。例: products.json の形を変える]
+
+### Never
+
+- [しないこと。例: 落ちているテストを消して通す]
