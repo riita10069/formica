@@ -154,13 +154,30 @@ export class MockFactory {
     return this.github.openIssue(repo, issue);
   }
 
-  /** archive から取り出したイベントを、そのままバスに流す。本文は本番の置き場から写す。 */
+  /**
+   * archive から取り出したイベントを流し直す。役割は GitHub を読み直して仕事を決めるので、人が GitHub でしたことは mock の GitHub
+   * の上でもう一度行う。Issue は記録と同じ番号で立て、本文は本番の置き場から写す。formica の役割の書き込みは、再生される
+   * formica が自分でし直すので流さない。GitHub のほかの送信元のイベントは、そのままバスに流す。
+   */
   async inject(event: FormicaEvent): Promise<void> {
-    if (event.bodyRef !== undefined && this.#options.eventBodies !== undefined) {
-      const body = await this.#options.eventBodies.get(event.bodyRef);
-      if (body !== undefined) await this.objects.put(event.bodyRef, body);
+    const body = event.bodyRef === undefined ? undefined : await this.#options.eventBodies?.get(event.bodyRef);
+    if (event.source !== "github") {
+      if (event.bodyRef !== undefined && body !== undefined) await this.objects.put(event.bodyRef, body);
+      return this.bus.publish(event);
     }
-    await this.bus.publish(event);
+    const { repo, issue } = event.refs;
+    const login = event.actor.kind === "person" ? event.actor.github : undefined;
+    if (repo === undefined || issue === undefined || login === undefined || Object.values(MOCK_LOGINS).includes(login)) return;
+    const text = body === undefined ? "" : new TextDecoder().decode(body);
+    if (event.type === "github.issues.opened") {
+      // 立てたときの本文は、題と本文を空行でつないだもの。
+      const [title, ...rest] = text.split("\n\n");
+      await this.github.openIssue(repo, { title: title || `Issue ${issue}`, body: rest.join("\n\n"), user: login, number: issue });
+    } else if (event.type === "github.issues.labeled" && event.labels?.[0] !== undefined) {
+      await this.github.label(repo, issue, event.labels[0].name, login);
+    } else if (event.type === "github.issue_comment.created" && text !== "") {
+      await this.github.comment(repo, issue, text, login);
+    }
   }
 
   /**

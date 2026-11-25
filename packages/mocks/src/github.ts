@@ -152,7 +152,7 @@ export class MockGitHub {
   }
 
   #nextNumber(repo: string): number {
-    return (this.#issues.get(repo)?.length ?? 0) + 1;
+    return Math.max(0, ...(this.#issues.get(repo) ?? []).map((i) => i.number)) + 1;
   }
 
   #record(action: string, repo: string, detail: Record<string, unknown>): void {
@@ -182,8 +182,10 @@ export class MockGitHub {
 
   // ---- テストとデモのための差し込み ----
 
-  async openIssue(repo: string, issue: { title: string; body: string; user: string }): Promise<number> {
-    const number = this.#nextNumber(repo);
+  /** 人が Issue を立てる。再生では、記録した Issue と同じ番号で立て直せる。 */
+  async openIssue(repo: string, issue: { title: string; body: string; user: string; number?: number }): Promise<number> {
+    const taken = issue.number !== undefined && this.#issues.get(repo)?.some((i) => i.number === issue.number) === true;
+    const number = issue.number !== undefined && !taken ? issue.number : this.#nextNumber(repo);
     const created: Issue = { number, title: issue.title, body: issue.body, user: { login: issue.user }, labels: [], state: "open", comments: [] };
     this.#issues.get(repo)!.push(created);
     await this.#webhook("issues", { action: "opened", issue: created, sender: created.user, repository: this.#repoPayload(repo) });
