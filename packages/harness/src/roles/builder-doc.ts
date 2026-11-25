@@ -13,3 +13,23 @@ export const BuilderDoc = defineDoc<{ current?: { key: string; task: number }; i
   checkpointWhen: () => false,
 });
 
+export type IssueRecord = { builds: number; tasks: number[]; attempt?: number; since?: number };
+
+/** 記録に残す task の数。古い task から落とし、数え始めの位置も落とした分だけずらす。 */
+export const KEPT_TASKS = 20;
+
+/** 今の試みの記録。試みの番号が前と違えば、回数を零にし、それより前の task は予算に数えない。 */
+export function attemptRecord(previous: IssueRecord | undefined, attempt: number): IssueRecord {
+  const record = previous ?? { builds: 0, tasks: [] };
+  return (record.attempt ?? 0) === attempt ? record : { builds: 0, tasks: record.tasks, attempt, since: record.tasks.length };
+}
+
+/** 予算に数える task。今の試みのものだけ。 */
+export const budgetedTasks = (record: IssueRecord): number[] => record.tasks.slice(record.since ?? 0);
+
+/** 新しい作業の task を足した記録。回数は始めるたびに plan の件数だけ見込んで足す。 */
+export function withTask(record: IssueRecord, task: number, items: number, attempt: number): IssueRecord {
+  const tasks = [...record.tasks, task];
+  const dropped = Math.max(0, tasks.length - KEPT_TASKS);
+  return { builds: record.builds + items, tasks: tasks.slice(dropped), attempt, since: Math.max(0, (record.since ?? 0) - dropped) };
+}
