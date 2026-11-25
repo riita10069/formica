@@ -95,7 +95,7 @@ describe("roles", () => {
       // 常駐の会話は作り直さないので、Agent の YAML でモデルや考える深さを変えたら、開き直したときに今の会話にも書き直す。
       // 同じ storage を開き直すため、harness の close で storage を閉じさせない。
       const memory = new MemoryStorage();
-      const storage = new Proxy(memory, { get: (target, key) => (key === "close" ? () => Promise.resolve() : Reflect.get(target, key, target)) }) as never;
+      const storage = new Proxy(memory, { get: (target, key) => (key === "close" ? () => Promise.resolve() : (Reflect.get(target, key, target) as unknown)) }) as never;
       const services = { sessionId: "pm", directory };
       const reopen = async (runtime: RoleRuntime) => {
         const opened = await runtime.open({ sessionId: "pm", storage, services, replyTask: createRemoteReplyTask(services), onWake: () => undefined }, context);
