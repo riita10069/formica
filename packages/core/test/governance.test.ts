@@ -50,6 +50,10 @@ describe("the rules that keep the fixed layer for humans", () => {
     expect([...reached].filter((f) => statically(f).some((rel) => rel.endsWith("/builder.ts") || rel === "./builder.ts"))).toEqual([]);
   });
 
+  it("gives the judge the same tenets the docs hold, so its final check reviews changes against them", () => {
+    expect(read("fixed-layer/examples/tenets.md")).toBe(read("docs/tenets.md"));
+  });
+
   it("checks the stop switch for the builder outside the code Meta may merge", () => {
     // builder.ts は guard を入れるかどうかも決められるので、止める確かめは自動で merge できない runtime と worker に置く。
     const automatic = read("fixed-layer/examples/adoption/meta.rego");
