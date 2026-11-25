@@ -236,6 +236,9 @@ export async function startFormica(options: FormicaOptions): Promise<Formica> {
         // triage も止める。guard がツールを拒むだけだと、止めている間に届いたイベントは候補にならないまま ack されて消える。
         // worker が開かなければ、依頼は mailbox に残り、外したあとで処理される。
         ...(role === "builder" || role === "triage" ? { halted: () => (isStopped(options.rules(), "inner") ? "the Inner Loop was stopped by the fixed layer" : undefined) } : {}),
+        // builder の作業の session は、担当を外された Issue と閉じた Issue のものなら止める。PM が止まった Issue の担当を外すと、
+        // builder のコードが何をしても、その Issue の作業は続かない。
+        ...(role === "builder" && options.identities?.builder !== undefined ? { released: releasedDesk(options.identities.builder, () => options.rules().allowlist.repos) } : {}),
         ...(options.pollMs === undefined ? {} : { pollMs: options.pollMs }),
         ...(options.idleGraceMs === undefined ? {} : { idleGraceMs: options.idleGraceMs }),
         ...(options.leaseTtlMs === undefined ? {} : { leaseTtlMs: options.leaseTtlMs }),
@@ -301,5 +304,22 @@ export async function startFormica(options: FormicaOptions): Promise<Formica> {
       for (const worker of workers.values()) await worker.stop();
       await router.close(BACKGROUND_CONTEXT);
     },
+  };
+}
+
+/**
+ * builder の作業の session が、もう続けてはいけないかを GitHub で確かめる関数。session の名前の Issue が閉じたか、builder の担当が
+ * 外れていれば理由を返す。名前が作業の session の形でなければ何も返さない。
+ */
+export function releasedDesk(identity: NonNullable<RoleDeps["identity"]>, repos: () => readonly string[]) {
+  return async (sessionId: string): Promise<string | undefined> => {
+    const match = /^builder-(.+)-(\d+)-\d+$/.exec(sessionId);
+    if (match === null) return undefined;
+    const repo = repos().find((r) => r.replace(/[^\w.-]+/g, "-") === match[1]);
+    if (repo === undefined) return undefined;
+    const issue = await identity.github.getIssue(repo, Number(match[2]));
+    if (issue.state === "closed") return `${repo}#${match[2]} was closed`;
+    if (!(issue.assignees ?? []).some((a) => a.login === identity.login)) return `${repo}#${match[2]} is no longer assigned to the builder`;
+    return undefined;
   };
 }

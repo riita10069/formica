@@ -65,7 +65,16 @@ export interface WorkerOptions {
    * 入れなくても止まるよう、役割の外のここで確かめる。
    */
   readonly halted?: () => string | undefined;
+  /**
+   * 開いている session ごとに、もう続けてはいけない理由。返せば、その session に止める知らせを送る。builder の作業の session は、
+   * 担当を外された Issue のものなら止める。builder の役割のコードは Meta が自動で merge できるので、使いすぎを止める上限は
+   * 役割の外のここで持つ。
+   */
+  readonly released?: (sessionId: string) => Promise<string | undefined>;
 }
+
+/** 開いている session が続けてよいかを確かめる間隔。 */
+const RELEASE_CHECK_MS = 60_000;
 
 interface OpenEntry {
   readonly sessionId: string;
@@ -75,6 +84,7 @@ interface OpenEntry {
   renewedAt: number;
   lastActivity: number;
   failed: boolean;
+  releaseCheckedAt?: number;
 }
 
 /**
@@ -182,6 +192,7 @@ export class Worker {
     // 遅れたりしても、開いている session の lease は切らさない。切れると、別の Pod が同じ task を開き、ここで進めている
     // phase の外への副作用と重なる。
     await this.#renewAll(context);
+    await this.#checkReleased();
     try {
       await this.#claim(context);
     } catch (error) {
@@ -210,6 +221,26 @@ export class Worker {
       } catch (error) {
         // データベースに届かないときは、lease が切れるまで持ったまま次の巡回で試し直す。
         this.#log("renewing a lease failed", { sessionId: entry.sessionId, error: String(error) });
+      }
+    }
+  }
+
+  /** 続けてはいけなくなった session に、止める知らせを送る。確かめるのは session ごとに一分に一度。 */
+  async #checkReleased(): Promise<void> {
+    const released = this.#options.released;
+    if (released === undefined) return;
+    const now = (this.#options.now ?? Date.now)();
+    for (const entry of this.#open.values()) {
+      if (entry.releaseCheckedAt !== undefined && now - entry.releaseCheckedAt < RELEASE_CHECK_MS) continue;
+      entry.releaseCheckedAt = now;
+      try {
+        const reason = await released(entry.sessionId);
+        if (reason === undefined) continue;
+        this.#log("session released", { sessionId: entry.sessionId, reason });
+        await this.#directory.send(`release:${entry.sessionId}`, entry.sessionId, { kind: "abort", reason });
+      } catch (error) {
+        // 確かめられないときは止めない。GitHub が落ちている間に、進んでいる作業を止めない。
+        this.#log("checking whether a session was released failed", { sessionId: entry.sessionId, error: String(error) });
       }
     }
   }
