@@ -262,10 +262,7 @@ export type GitHubOutput = "github_push" | "github_create_pr" | "github_create_i
  * 書けることと allowlist のリポジトリかどうかを、ここでも確かめる。許されなければ理由を返す。
  */
 export function outputRefusal(deps: Pick<RoleDeps, "policy">, role: Role, action: GitHubOutput, repo: string): string | undefined {
-  const decision =
-    action === "github_comment"
-      ? deps.policy().authorizeOutput({ role, action, repo, ownPullRequest: true, originIssue: true })
-      : deps.policy().authorizeOutput({ role, action, repo });
+  const decision = deps.policy().authorizeOutput({ role, action, repo });
   return decision.allowed ? undefined : `The trust policy does not let ${role} use ${action} in ${repo}.`;
 }
 

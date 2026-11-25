@@ -90,15 +90,8 @@ export class TrustPolicy {
     request:
       | {
           readonly role: Role;
-          readonly action: "github_push" | "github_create_pr" | "github_merge_pr" | "github_create_issue" | "github_label" | "github_assign" | "github_review";
+          readonly action: "github_push" | "github_create_pr" | "github_merge_pr" | "github_create_issue" | "github_label" | "github_assign" | "github_review" | "github_comment";
           readonly repo: string;
-        }
-      | {
-          readonly role: Role;
-          readonly action: "github_comment";
-          readonly repo: string;
-          readonly ownPullRequest: boolean;
-          readonly originIssue: boolean;
         }
       | {
           readonly role: Role;
@@ -112,14 +105,6 @@ export class TrustPolicy {
   ): Decision {
     const principal = uid("Role", request.role);
     switch (request.action) {
-      case "github_comment":
-        return this.#authorize(
-          principal,
-          request.action,
-          uid("Repo", request.repo),
-          { ownPullRequest: request.ownPullRequest, originIssue: request.originIssue },
-          [],
-        );
       case "slack_post":
         return this.#authorize(
           principal,

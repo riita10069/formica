@@ -46,7 +46,6 @@ namespace Formica {
   action github_comment appliesTo {
     principal: Role,
     resource: Repo,
-    context: { ownPullRequest: Bool, originIssue: Bool },
   };
   action slack_post appliesTo {
     principal: Role,

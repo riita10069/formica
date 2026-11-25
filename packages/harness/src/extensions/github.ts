@@ -144,10 +144,7 @@ export interface GitHubExtensionOptions {
  */
 export function createGitHubExtension(options: GitHubExtensionOptions) {
   const allowed = (action: "github_comment" | "github_label" | "github_assign" | "github_create_issue", repo: string): boolean =>
-    (action === "github_comment"
-      ? options.policy().authorizeOutput({ role: options.role, action, repo, ownPullRequest: true, originIssue: true })
-      : options.policy().authorizeOutput({ role: options.role, action, repo })
-    ).allowed;
+    options.policy().authorizeOutput({ role: options.role, action, repo }).allowed;
   const exposure = (login: string | undefined) => exposureOfAuthor(options.policy(), login, options.formicaLogins);
 
   const list = defineTool({

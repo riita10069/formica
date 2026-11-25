@@ -92,7 +92,7 @@ describe("outputs", () => {
 
   it("lets the roles that keep the project going comment, and keeps the judge to its reviews", () => {
     const comment = (role: "triage" | "pm" | "planner" | "qa" | "builder" | "judge" | "outer" | "meta", repo = "acme/shop") =>
-      policy.authorizeOutput({ role, action: "github_comment", repo, ownPullRequest: false, originIssue: false }).allowed;
+      policy.authorizeOutput({ role, action: "github_comment", repo }).allowed;
     for (const role of ["triage", "pm", "planner", "qa", "builder", "outer", "meta"] as const) expect(comment(role), role).toBe(true);
     expect(comment("judge")).toBe(false);
     expect(comment("pm", "acme/other")).toBe(false);
