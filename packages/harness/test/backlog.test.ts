@@ -196,3 +196,10 @@ describe("candidateFrom", () => {
     expect(candidateFrom(policy, [mallory], { kind: "feature", title: "t", summary: "s" })).toMatch(/No sender/);
   });
 });
+
+describe("the backlog document", () => {
+  it("lives in the PM's conversation with a rewindable history, so the loops can read how it changed", async () => {
+    const { BacklogDoc } = await import("../src/roles/backlog.ts");
+    expect(BacklogDoc.definition).toMatchObject({ scope: "conversation", history: "rewindable" });
+  });
+});
