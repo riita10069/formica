@@ -26,4 +26,16 @@ describe("PostgresMemoryStore", () => {
     // LIKE の特殊文字は文字として扱う。
     expect(await store.recall(repo, "%", 10)).toEqual([]);
   });
+
+  it("retires older copies of the same lesson and stale lessons, and keeps them out of recall", async () => {
+    const repo = `acme/${randomUUID()}`;
+    await store.retain({ repo, note: "Run tests with CI=1", sourceSession: "builder-1" });
+    await store.retain({ repo, note: "run  tests with ci=1", sourceSession: "builder-2" });
+    await store.retain({ repo, note: "the old build used make", sourceSession: "builder-3" });
+    await pool.query(`UPDATE ${schema}.memories SET created_at = now() - interval '200 days' WHERE repo = $1 AND note = $2`, [repo, "the old build used make"]);
+    expect(await store.consolidate(repo, { maxAgeDays: 90 })).toEqual({ retired: 2 });
+    expect((await store.recall(repo, undefined, 10)).map((n) => n.note)).toEqual(["run  tests with ci=1"]);
+    // 退かせた覚え書きは消さずに残る。
+    expect((await pool.query<{ n: number }>(`SELECT count(*)::int AS n FROM ${schema}.memories WHERE repo = $1`, [repo])).rows[0]!.n).toBe(3);
+  });
 });

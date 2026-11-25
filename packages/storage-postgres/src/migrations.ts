@@ -196,6 +196,11 @@ export const MIGRATIONS: readonly { readonly version: number; readonly statement
     version: 8,
     statements: [`CREATE TABLE grants_applied (fingerprint text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT clock_timestamp())`],
   },
+  {
+    // 整理で退かせた覚え書き。消さずに残し、recall に出さない。
+    version: 9,
+    statements: [`ALTER TABLE memories ADD COLUMN retired_at timestamptz`],
+  },
 ];
 
 /** 何台の Pod が同時に起動しても migration が一度だけ流れるよう、transaction の advisory lock で順に並べる。 */

@@ -91,3 +91,11 @@ describe("PrefixedObjectStore", () => {
     expect(await inner.list("evaluations/runs/")).toEqual(["evaluations/runs/8/bundles/b.bundle"]);
   });
 });
+
+describe("looksLikeSecret", () => {
+  it("finds tokens, keys and passwords, and leaves ordinary lessons alone", async () => {
+    const { looksLikeSecret } = await import("../src/index.ts");
+    for (const secret of ["AKIAABCDEFGHIJKLMNOP", "ghp_abcdefghijklmnopqrstuvwxyz", "xoxb-1234567890-abc", "-----BEGIN RSA PRIVATE KEY-----", "password: hunter2hunter2"]) expect(looksLikeSecret(secret), secret).toBe(true);
+    for (const lesson of ["Run the tests with CI=1", "cli.js reads products.json from the working directory", "use pnpm, not npm"]) expect(looksLikeSecret(lesson), lesson).toBe(false);
+  });
+});
