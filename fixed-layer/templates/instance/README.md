@@ -32,10 +32,12 @@ builder と judge は、コードを読むのではなく、本物の環境で�
 
 `benchmark/scenarios/` は holdout です。固定層の bucket の policy が、採点する Job のほかには読ませません。
 
-置くのは formica のリポジトリの `terraform/fixed-layer` の module です。rules.cue、Rego の試験、promptfoo、inspect、rulesets は harness が読まないので置きません。
+固定層を S3 に置くのは infra/fixed-layer の root で、formica の `terraform/fixed-layer` の module を版の ref で読みます。rules.cue、Rego の試験、promptfoo、inspect、rulesets は harness が読まないので置きません。.formica の PR が main に入ると、.github/workflows/fixed-layer.yml がその版の formica のイメージで確かめてから、apply role で置きます。
+
+このリポジトリは formica の harness のイメージの init で作ります。formica のリポジトリは clone も fork もしません。始め方は formica の docs/getting-started.md にあります。
 
 ```
-terraform -chdir=formica/terraform/fixed-layer init -backend-config=fixed-layer.tfbackend
-terraform -chdir=formica/terraform/fixed-layer apply \
-  -var source_dir=$PWD/.formica -var fixed_bucket=<buckets.fixed> -var apply_role_arn=<fixed_layer_apply_role>
+infra/                       formica の Terraform の module を版の ref で読む root と、bootstrap と fixed-layer の root
+scripts/                     cluster.sh、kube-tunnel.sh、mirror-images.sh、deploy.sh、dev-secrets.mjs。その版のイメージから写したもの
+.formica-version             formica の版と、release のイメージの置き場
 ```

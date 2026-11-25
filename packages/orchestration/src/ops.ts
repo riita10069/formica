@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type { Client } from "@temporalio/client";
-import { temporal } from "@temporalio/proto";
+import type { temporal } from "@temporalio/proto";
+// @temporalio/proto は CommonJS なので、Node の ESM からは default で読む。
+import protos from "@temporalio/proto";
 import Long from "long";
 import { SEARCH_ATTRIBUTES, SIGNALS, workflowIdOf, type SessionState } from "./names.ts";
 
@@ -99,7 +101,7 @@ export class SessionOps {
   /** batch の操作が終わったか。 */
   async batchDone(jobId: string): Promise<boolean> {
     const described = await this.#client.workflowService.describeBatchOperation({ namespace: this.#client.options.namespace, jobId });
-    return described.state === temporal.api.enums.v1.BatchOperationState.BATCH_OPERATION_STATE_COMPLETED;
+    return described.state === protos.temporal.api.enums.v1.BatchOperationState.BATCH_OPERATION_STATE_COMPLETED;
   }
 
   /**

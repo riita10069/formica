@@ -1,0 +1,82 @@
+formica を自分の Project に当てる手順です。formica のリポジトリは clone も fork もしません。formica は版ごとの配布物として使い、自分の側に置くのは instance のリポジトリ一つだけです。製品のリポジトリには何も足しません。
+
+| 置き場 | 持ち主 | 中身 |
+|---|---|---|
+| formica のリポジトリ | formica の開発者 | formica の本体。版の tag を打ち、イメージと Terraform の module を配る。formica の不具合の Issue が集まる |
+| formica の release のイメージ | formica の開発者 | harness、sandbox、operator のイメージ。harness のイメージには、その版の manifest、固定層の schema と例と雛形、導入の script が入る |
+| instance のリポジトリ | formica を動かす人 | .formica の固定層、infra の Terraform の root、deploy/instance.json、導入の script、CI。private にする |
+| 製品のリポジトリ | 製品の持ち主 | 今までどおり。formica の役割の GitHub App が Issue と PR で関わる |
+
+formica を clone しないので、formica の版を上げるときは .formica-version と infra/main.tf の ref を書き換えるだけで済みます。instance のリポジトリに formica のコードの写しは無く、formica の側の直しはそのまま次の版で届きます。formica を fork して手で直すと、その直しは formica の Harness Improvement Loop にも、ほかの instance にも届きません。formica の不具合は、triage が formica のリポジトリに Issue として立てます。
+
+始める前に用意するものは次のとおりです。
+
+| もの | 決めること |
+|---|---|
+| AWS のアカウント | EKS Auto Mode と Nitro Sandbox と Bedrock が使えるリージョン。Bedrock のモデルの TPM の quota を Service Quotas で確かめておく |
+| GitHub の organization | instance のリポジトリを置き、製品のリポジトリに役割の GitHub App を入れる |
+| 製品のリポジトリ | formica に開発させるもの。一つから始める |
+| 人間の Code Owner | 固定層と tenets の変更を承認する人。formica のエージェントは固定層を書き換えられない |
+| 手元の道具 | aws、terraform、kubectl、helm、jq、finch、gh |
+
+一つ目に、空の private な instance のリポジトリを作り、formica の版のイメージで雛形を書き出します。製品のリポジトリと、不具合を報告する formica のリポジトリを渡します。
+
+```
+gh repo create acme/formica-instance --private --clone && cd formica-instance
+sudo finch run --rm -u "$(id -u)" -v "$PWD:/out" ghcr.io/riita10069/formica/harness:<版> \
+  init /out --products acme/web --formica-repo riita10069/formica --version <版> --registry ghcr.io/riita10069/formica
+```
+
+init は次のものを書き出します。.formica はその版の例から始まり、製品ごとの rig の下書きと、製品と formica のリポジトリを載せた allowlist が入ります。infra は formica の Terraform の module を版の ref で読む root で、bootstrap と fixed-layer の root も入ります。deploy/instance.json はイメージの tag を版にそろえた instance の設定です。scripts には導入の script が、.github には固定層を確かめて反映する CI と CODEOWNERS が入ります。もうある instance のリポジトリには書きません。
+
+二つ目に、固定層を自分の製品に合わせて書きます。どれも人間が書き、PR で人間の Code Owner が承認します。
+
+| ファイル | 書くこと |
+|---|---|
+| .formica/tenets/<owner>__<repo>.md | 製品の信条。どの役割も、役割の指示より先に守る。書くまで formica はその製品の仕事を始めない |
+| .formica/vision.md と constitution.md | 何を作り、何を作らないか。基本原則 |
+| .formica/rules.cue | allowlist の人と Slack の channel、KPI、予算、WIP、人間の承認が要るパス、web で読んでよいサイト、scaling の上限。scaling.models には Service Quotas の TPM を書く |
+| .formica/rigs/<owner>__<repo>.json | 製品の確かめ方。単体と結合の checks、services、launch、probes、playbook、探索の charter。書き方は fixed-layer.md と、例の rigs と playbooks |
+| .formica/playbooks/<owner>__<repo>/ | rig の files が sandbox に入れる script とデータと手作業のテストの手順書 |
+| sandbox/Dockerfile | 製品の toolchain と DB を足した sandbox のイメージ。formica の sandbox のイメージを土台にする |
+
+書いたら、その版のイメージで確かめます。PR の CI も同じものを流します。
+
+```
+sudo finch run --rm -u "$(id -u)" -v "$PWD/.formica:/work" ghcr.io/riita10069/formica/harness:<版> \
+  validate-fixed-layer /work --formica-repo riita10069/formica
+```
+
+三つ目に、AWS の基盤を Terraform で作ります。state の bucket を infra/bootstrap で作り、その名前を infra/backend.tfbackend に書いてから、infra を apply します。EKS の API は private で、操作は Session Manager の踏み台を通します。
+
+```
+terraform -chdir=infra/bootstrap init && terraform -chdir=infra/bootstrap apply
+cp infra/backend.tfbackend.example infra/backend.tfbackend   # bucket を書く
+cp infra/terraform.tfvars.example infra/terraform.tfvars       # 管理者と push と固定層の apply の principal を書く
+terraform -chdir=infra init -backend-config=backend.tfbackend && terraform -chdir=infra apply
+terraform -chdir=infra output -json > outputs.json
+```
+
+四つ目に、formica の版のイメージを自分の ECR に写し、製品の sandbox のイメージを作ります。sandbox のイメージは deploy/instance.json の pools に書きます。
+
+```
+scripts/mirror-images.sh outputs.json ghcr.io/riita10069/formica <版>
+sudo finch build --build-arg FORMICA_SANDBOX=<ECR の sandbox>:<版> -t <ECR>/acme/web-sandbox:1 sandbox && sudo finch push <ECR>/acme/web-sandbox:1
+```
+
+五つ目に、役割ごとの GitHub App を作り、製品のリポジトリと formica のリポジトリに入れます。製品のリポジトリには issues と pull requests と contents の権限を、formica のリポジトリには triage の App に issues の権限だけを与えます。App の token と webhook の秘密は Secrets Manager に置き、External Secrets Operator が cluster に写します。製品のリポジトリには、.formica/rulesets の ruleset を入れ、judge の approve と CI がそろった PR だけを merge させます。
+
+六つ目に、cluster に入れます。踏み台の tunnel を開き、External Secrets Operator、KEDA、Agent Sandbox を入れてから、その版の manifest を書き出して入れます。
+
+```
+scripts/kube-tunnel.sh outputs.json &
+scripts/cluster.sh
+scripts/deploy.sh outputs.json
+kubectl --context formica get agents -n formica
+```
+
+七つ目に、固定層を反映します。.formica の PR が main に入ると、CI が固定層の apply role で S3 に置きます。役割は一分ごとに固定層を読み直すので、formica を起動し直す必要はありません。
+
+八つ目に、製品のリポジトリに Issue を一つ立てます。triage が受け、PM が spec を書き、QA が受け入れの scenario を書き、planner が計画を立て、builder が sandbox で作って確かめて PR を出し、judge が自分の sandbox で確かめて approve します。人間は Issue と PR とレビューと Slack で関わり、エージェントに直接 prompt を書きません。
+
+版を上げるときは、.formica-version と deploy/instance.json の tag と infra/main.tf の ref を新しい版にし、validate-fixed-layer、terraform apply、mirror-images.sh、deploy.sh の順に流します。固定層の schema が変わった版では、validate-fixed-layer が直すところを示します。formica が壊れたら、triage が出会った人の目で formica のリポジトリに Issue を立てます。人間が気づいたときも、同じ formica のリポジトリに Issue を立てます。

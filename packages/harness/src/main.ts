@@ -1,5 +1,6 @@
 // formica の process の入口。役割の worker、connector、ベンチマークと再生の Job、読み取り専用の観察を起動する。
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
@@ -226,6 +227,41 @@ async function main(): Promise<void> {
     process.stdout.write(`${JSON.stringify(out ?? { ok: true }, null, 2)}\n`);
     await connection.close();
     return;
+  }
+  // formica を別の Project に当てるための三つの command。instance のリポジトリは formica を clone も fork もせず、この版のイメージを使う。
+  if (argv[0] === "init" || argv[0] === "render" || argv[0] === "validate-fixed-layer") {
+    const flags = new Map<string, string>();
+    const positional: string[] = [];
+    for (let i = 1; i < argv.length; i++) {
+      const arg = argv[i]!;
+      if (arg.startsWith("--")) flags.set(arg.slice(2), argv[++i] ?? "");
+      else positional.push(arg);
+    }
+    if (argv[0] === "init") {
+      // init <書き出す先> --products owner/repo,... --formica-repo owner/repo [--version <ref>] [--registry <置き場>] [--region] [--name]
+      const { initInstance } = await import("./instance-init.ts");
+      const written = initInstance({
+        out: positional[0] ?? "/out",
+        products: (flags.get("products") ?? "").split(",").map((p) => p.trim()).filter((p) => p !== ""),
+        formicaRepo: flags.get("formica-repo") ?? "riita10069/formica",
+        version: flags.get("version") ?? process.env.FORMICA_VERSION ?? "main",
+        ...(flags.has("registry") ? { registry: flags.get("registry")! } : {}),
+        ...(flags.has("region") ? { region: flags.get("region")! } : {}),
+        ...(flags.has("name") ? { name: flags.get("name")! } : {}),
+      });
+      process.stdout.write(`${written.join("\n")}\n`);
+      return;
+    }
+    if (argv[0] === "render") {
+      // render <terraform output -json の結果> <instance.json> <出力ディレクトリ>。この版の manifest を書き出す。
+      const render = fileURLToPath(new URL("../../../tools/manifests/render.mjs", import.meta.url));
+      const result = spawnSync(process.execPath, [render, ...positional], { stdio: "inherit" });
+      process.exit(result.status ?? 1);
+    }
+    const { validateFixedLayer } = await import("./validate-fixed.ts");
+    const problems = await validateFixedLayer(positional[0] ?? "/work", { formicaRepo: flags.get("formica-repo") ?? "riita10069/formica" });
+    for (const problem of problems) process.stderr.write(`${problem}\n`);
+    process.exit(problems.length === 0 ? 0 : 1);
   }
   if (argv[0] === "check-fixed-layer") {
     // instance の CI が、S3 に置く前の .formica を確かめる。データベースも AWS も使わない。

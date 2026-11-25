@@ -1,41 +1,33 @@
 # 固定層の検証と反映。PR では検証だけを流し、main に入ったら apply role で固定層の S3 に置く。
-# formica のリポジトリを formica/ に checkout し、その schema と terraform/fixed-layer の module を使う。
+# formica のリポジトリは checkout しない。.formica-version に書いた版の formica のイメージで確かめ、Terraform はその版の module を
+# git の ref で読む。
 name: fixed-layer
 on:
   pull_request:
-    paths: [".formica/**", ".github/workflows/fixed-layer.yml"]
+    paths: [".formica/**", ".formica-version", ".github/workflows/fixed-layer.yml"]
   push:
     branches: [main]
-    paths: [".formica/**"]
+    paths: [".formica/**", ".formica-version"]
 permissions:
   contents: read
   id-token: write
+  packages: read
 jobs:
   validate:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
-      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
-        with:
-          repository: ${{ vars.FORMICA_REPO }}
-          ref: ${{ vars.FORMICA_REF }}
-          path: formica
-          token: ${{ secrets.FORMICA_READ_TOKEN }}
-      - uses: DeterminateSystems/nix-installer-action@786fff0690178f1234e4e1fe9b536e94f5433196 # v20
-      - name: rules
+      - name: formica's version
+        id: formica
         run: |
-          nix develop ./formica -c cue vet -c formica/fixed-layer/schema/rules.cue .formica/rules.cue
-          nix develop ./formica -c cue export -e rules formica/fixed-layer/schema/rules.cue .formica/rules.cue > .formica/rules.json
-      - name: rigs
-        run: for f in .formica/rigs/*.json; do nix develop ./formica -c cue vet -c -d '#Rig' formica/fixed-layer/schema/rig.cue "$f"; done
-      - name: adoption
-        run: nix develop ./formica -c opa test .formica/adoption
-      - name: trust policy, prompts, rigs and the benchmark
-        # harness が開くときに拒むものを先に見つける。信頼ポリシーは formica の道具の一覧と Cedar の schema に照らす。
-        run: cd formica && nix develop -c bash -c 'pnpm install --frozen-lockfile && node packages/harness/src/main.ts check-fixed-layer "$GITHUB_WORKSPACE/.formica" --formica-repo "${{ vars.FORMICA_REPO }}"'
-      - name: tenets
-        # judge が最終確認で読む tenets は、formica の docs/tenets.md と同じものを置く。
-        run: diff formica/docs/tenets.md .formica/tenets.md
+          echo "version=$(sed -n 1p .formica-version)" >> "$GITHUB_OUTPUT"
+          echo "registry=$(sed -n 2p .formica-version)" >> "$GITHUB_OUTPUT"
+      - name: rules, rigs, adoption, trust policy, prompts and tenets
+        # harness が開くときに拒むものを、その版の schema と道具で先に見つける。rules.cue は rules.json に書き出す。
+        run: |
+          docker run --rm -u "$(id -u)" -v "$PWD/.formica:/work" \
+            "${{ steps.formica.outputs.registry }}/harness:${{ steps.formica.outputs.version }}" \
+            validate-fixed-layer /work --formica-repo "<formica-repo>"
       # 本物のモデルで prompt を確かめる。Bedrock を呼ぶことだけを許した role を OIDC で引き受ける。固定層にも AWS のほかの
       # 資源にも書けない role にする。
       - uses: aws-actions/configure-aws-credentials@a03048d87541d1d9fcf2ecf528a4a65ba9bd7838 # v5.0.0
@@ -57,11 +49,6 @@ jobs:
     environment: fixed-layer
     steps:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
-        with:
-          repository: ${{ vars.FORMICA_REPO }}
-          ref: ${{ vars.FORMICA_REF }}
-          path: formica
-          token: ${{ secrets.FORMICA_READ_TOKEN }}
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: fixed-layer
@@ -72,6 +59,6 @@ jobs:
           aws-region: ${{ vars.AWS_REGION }}
       - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
       - run: |
-          terraform -chdir=formica/terraform/fixed-layer init -input=false -backend-config="bucket=${{ vars.STATE_BUCKET }}" -backend-config="key=fixed-layer/terraform.tfstate" -backend-config="region=${{ vars.AWS_REGION }}" -backend-config="use_lockfile=true"
-          terraform -chdir=formica/terraform/fixed-layer apply -input=false -auto-approve \
-            -var source_dir=$GITHUB_WORKSPACE/.formica -var fixed_bucket=${{ vars.FIXED_BUCKET }} -var apply_role_arn=${{ vars.FIXED_LAYER_APPLY_ROLE }}
+          terraform -chdir=infra/fixed-layer init -input=false -backend-config="bucket=${{ vars.STATE_BUCKET }}" -backend-config="key=fixed-layer/terraform.tfstate" -backend-config="region=${{ vars.AWS_REGION }}" -backend-config="use_lockfile=true"
+          terraform -chdir=infra/fixed-layer apply -input=false -auto-approve \
+            -var fixed_bucket=${{ vars.FIXED_BUCKET }} -var apply_role_arn=${{ vars.FIXED_LAYER_APPLY_ROLE }}
