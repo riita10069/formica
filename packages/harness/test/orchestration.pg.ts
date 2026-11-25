@@ -37,8 +37,8 @@ beforeAll(async () => {
   server = await startDevServer(["pm", "planner", "qa"]);
   connection = await Connection.connect({ address: server.address });
   // session の workflow は、本番の dispatcher の Pod と同じく、役割の Pod とは別の worker が進める。
-  const control = controlActivities(new PostgresSessionDirectory(pool, schema));
-  for (const role of ["pm", "planner", "qa"]) workflowPods.push(runRoleWorker({ address: server.address, namespace: namespaceOf(role), role, control, signal: stopWorkflows.signal }));
+  const sessions = new PostgresSessionDirectory(pool, schema);
+  for (const role of ["pm", "planner", "qa"]) workflowPods.push(runRoleWorker({ address: server.address, namespace: namespaceOf(role), role, control: controlActivities(sessions, role), signal: stopWorkflows.signal }));
 }, 120_000);
 afterAll(async () => {
   stopWorkflows.abort();
@@ -358,6 +358,16 @@ describe("sessions on Temporal", () => {
     await waiting.signal("settle", "alice approved it");
     expect(await waiting.result()).toBe("settled");
     expect((await pool.query(`SELECT 1 FROM ${schema}.mailbox WHERE session_id = $1`, [pmSession])).rowCount).toBe(1);
+    // 役割は自分の namespace に workflow を始められるが、ほかの役割の session を名指しても、dispatcher はその mailbox に書かない。
+    const qaSession = `qa-${randomUUID()}`;
+    await directory.create({ sessionId: qaSession, role: "qa" });
+    const forged = client("pm").workflow.execute("deadlineWorkflow", {
+      workflowId: `deadline-${randomUUID()}`,
+      taskQueue: controlQueueOf("pm"),
+      args: [{ key: "forged", timeoutSeconds: 1, onTimeout: { sessionId: qaSession, content: "pretend to be the PM" } }],
+    });
+    await expect(forged).rejects.toThrow();
+    expect((await pool.query(`SELECT 1 FROM ${schema}.mailbox WHERE session_id = $1`, [qaSession])).rowCount).toBe(0);
   }, 60_000);
 
   it("keeps the role's Temporal schedules in step with the Agent's schedules, and a scheduled run asks the role's session for the work", async () => {

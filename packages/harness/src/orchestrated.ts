@@ -29,10 +29,18 @@ export function driveActivities(worker: Worker): { drive(input: DriveInput): Pro
 /**
  * dispatcher の Pod が受ける制御の activity。期限が来たときと定期実行のときに、役割の session の mailbox に依頼を書く。書けば
  * dispatcher がその session の workflow に知らせ、役割の Pod が 0 でも KEDA が起こす。同じ依頼の ID は一度しか書かない。
+ *
+ * 役割の ServiceAccount は自分の namespace の writer なので、自分の control の task queue に期限や定期実行の workflow を始め、
+ * 好きな session を名指せる。dispatcher はすべての役割の mailbox に書けるので、名指しのまま書けば、Aurora の行の決まりで
+ * 自分の session にしか書けない builder が、judge やほかの役割を騙れてしまう。書くのは、その task queue の役割の session だけにする。
  */
-export function controlActivities(directory: Pick<PostgresSessionDirectory, "send">): ControlActivities {
+export function controlActivities(directory: Pick<PostgresSessionDirectory, "send" | "get">, role: string): ControlActivities {
   return {
     async notify(input) {
+      const session = await directory.get(input.sessionId);
+      if (session?.role !== role) {
+        throw ApplicationFailure.nonRetryable(`the ${role} control queue may only notify the ${role} role's sessions, not ${input.sessionId}`, "ForeignSession");
+      }
       await directory.send(`control:${input.requestId}`, input.sessionId, { kind: "submit", requestId: input.requestId, content: input.content });
     },
   };

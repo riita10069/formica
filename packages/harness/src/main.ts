@@ -780,7 +780,7 @@ async function runDispatcher(options: { pool: ReturnType<typeof createPool>; sch
   }, 5 * 60_000);
   // session の workflow は dispatcher の Pod が進める。役割の Pod が 0 でも workflow は進み、activity を役割の task queue に積む。
   const workflowWorkers = options.roles.map((role) =>
-    runRoleWorker({ address: options.address, namespace: namespaceOf(role, options.namespacePrefix), role, control: controlActivities(directory), signal: options.signal, ...(options.tokenFile === undefined ? {} : { token: () => token()! }) }),
+    runRoleWorker({ address: options.address, namespace: namespaceOf(role, options.namespacePrefix), role, control: controlActivities(directory, role), signal: options.signal, ...(options.tokenFile === undefined ? {} : { token: () => token()! }) }),
   );
   // 固定層の scaling の上限を Aurora に置く。KEDA が読む desired_replicas はこれで Pod の数を抑える。役割の利用者は書けない。
   const { ScalingStore } = await import("@formica/storage-postgres");
@@ -808,7 +808,8 @@ async function runDispatcher(options: { pool: ReturnType<typeof createPool>; sch
   await syncSchedules();
   // 多数の session を見張り、滞留と落ちを triage に障害として知らせる。同じ知らせは mailbox の ID で一度だけ届く。
   const { patrol, SessionOps } = await import("@formica/orchestration");
-  const control = controlActivities(directory);
+  // stuck と失敗の知らせは triage の session にだけ書く。
+  const control = controlActivities(directory, "triage");
   const watch = () =>
     patrol((role) => new SessionOps(dispatcherClient(role)), options.roles, (input) => control.notify({ sessionId: "triage", ...input }), { thresholdMs: Number(process.env.FORMICA_STUCK_SECONDS ?? "900") * 1000 }).catch((error: unknown) =>
       options.log("patrol failed", { error: String(error) }),
