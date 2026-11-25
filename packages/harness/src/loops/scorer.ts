@@ -8,7 +8,7 @@ import type { Models } from "@earendil-works/pi-ai";
 import type { ModelRef } from "@earendil-works/pi-durable";
 import type { JsonValue } from "@earendil-works/chord/json";
 import { MemoryStorage } from "@earendil-works/pi-durable";
-import { CANDIDATE_KINDS, parseRigManifest, textOf, type FixedLayerRules, type FormicaEvent, type MailboxMessage, type ObjectStore, type SessionDirectory } from "@formica/core";
+import { CANDIDATE_KINDS, parseRigManifest, textOf, type RigManifest, type FixedLayerRules, type FormicaEvent, type MailboxMessage, type ObjectStore, type SessionDirectory } from "@formica/core";
 import { viewForAgent } from "@formica/policy";
 import { parseTaskPrefix, scoringPrefix } from "../holdout.ts";
 import { deliverMailbox } from "../mailbox.ts";
@@ -257,7 +257,7 @@ async function writeScoringScenarios(
         const message: MailboxMessage = {
           kind: "submit",
           requestId: `scoring:${index}`,
-          content: `Write acceptance scenarios and step definitions for this spec.\n\n${probeList(parseRigManifest(JSON.parse(rig)))}\n\n# Vision\n${vision}\n\n# Spec\n${view.text}`,
+          content: scoringRequest(parseRigManifest(JSON.parse(rig)), vision, view.text),
           replyTo: { sessionId: "scorer", taskId: 0, key: `scoring-${index}` },
           entry: { kind: "formica.request", data: { scenarioPrefix: scoringPrefix(w.repo, w.key), rig: JSON.parse(rig) as JsonValue } },
         };
@@ -287,6 +287,11 @@ async function writeScoringScenarios(
   } finally {
     await router.close(BACKGROUND_CONTEXT);
   }
+}
+
+/** 採点する QA への依頼の文。作業の QA と同じ probe の一覧を付ける。 */
+export function scoringRequest(rig: RigManifest, vision: string, spec: string): string {
+  return `Write acceptance scenarios and step definitions for this spec.\n\n${probeList(rig)}\n\n# Vision\n${vision}\n\n# Spec\n${spec}`;
 }
 
 /** judge が残した採点の観察を、リポジトリと task の key ごとにまとめ、最後のものを返す。 */

@@ -6,6 +6,7 @@ import { defineDoc, defineExtension, defineTool, type ToolExecutionApi } from "@
 import type { JsonValue } from "@earendil-works/chord/json";
 import { arr, int, obj, opt, str } from "@earendil-works/pi-schema";
 import { describeProbe, isStopped, stepArgsProblem, textOf, type ObjectStore, type RigManifest } from "@formica/core";
+import type { GitHubClient } from "@formica/connectors";
 import { quote } from "@formica/policy";
 import { createPatrol } from "../colleague.ts";
 import { createDeskTask, working } from "../desk.ts";
@@ -77,6 +78,62 @@ export async function reserveScenarioNames(holdout: ObjectStore, prefix: string,
   return undefined;
 }
 
+/** step definition を holdout に足す道具。依頼に付いた rig に無い probe と、引数の足りない step は書く前に断る。 */
+export function appendStepsTool(holdout: ObjectStore, scoring: boolean) {
+  return defineTool({
+    name: "append_steps",
+    description: "Add step definitions that map step text to a rig probe and the expected observation.",
+    parameters: obj({
+      name: str({ minLength: 1 }),
+      steps: arr(
+        obj({
+          pattern: str(),
+          probe: str(),
+          args: opt(arr(str())),
+          expect: opt(obj({ contains: opt(str()), status: opt(str()), exitCode: opt(str()) })),
+        }),
+        { minItems: 1 },
+      ),
+    }),
+    execute: async (args, api, ctx) => {
+      for (const step of args.steps) {
+        try {
+          new RegExp(step.pattern);
+        } catch {
+          return { output: [{ type: "text", text: `Invalid pattern: ${step.pattern}` }], isError: true };
+        }
+      }
+      const steps: StepDefinition[] = args.steps.map((s) => ({
+        pattern: s.pattern,
+        probe: s.probe,
+        ...(s.args === undefined ? {} : { args: s.args }),
+        ...(s.expect === undefined
+          ? {}
+          : {
+              expect: {
+                ...(s.expect.contains === undefined ? {} : { contains: s.expect.contains }),
+                ...(s.expect.status === undefined ? {} : { status: Number(s.expect.status) }),
+                ...(s.expect.exitCode === undefined ? {} : { exitCode: Number(s.expect.exitCode) }),
+              },
+            }),
+      }));
+      const data = (await api.snapshot(RequestDoc, api.conversationId, ctx))?.data;
+      // 依頼に rig が付いていれば、無い probe と、数の合わない引数を書く前に断る。合わない step は judge で必ず外れ、
+      // 製品が正しくても採点が下がる。
+      const rig = data?.rig as RigManifest | undefined;
+      const problem = rig === undefined ? undefined : stepsProblem(rig, args.steps);
+      if (problem !== undefined) return { output: [{ type: "text", text: problem }], isError: true };
+      const prefix = prefixFrom(data, scoring);
+      if (prefix === undefined) return { output: [{ type: "text", text: "This request names a place QA may not write to." }], isError: true };
+      const key = `${prefix}${name(args.name)}.steps.json`;
+      if (!(await holdout.putIfAbsent(key, JSON.stringify({ steps })))) {
+        return { output: [{ type: "text", text: `${key} already exists; choose a new name.` }], isError: true };
+      }
+      return { output: [{ type: "text", text: `Added ${steps.length} step definition(s) as ${key}.` }] };
+    },
+  });
+}
+
 /**
  * どの probe でも観察できない振る舞いを holdout に残す道具。別の命令を走らせる probe に step を当てると、judge は正しい製品を
  * 落とす。振る舞いの文には QA が考えた試験のデータと期待する出力が入るので、builder の読める GitHub には書かず、scenario と同じ
@@ -114,6 +171,17 @@ export function probeList(rig: RigManifest): string {
 export function missingProbeCount(result: Record<string, unknown> | undefined): number {
   const count = result?.missingProbes;
   return typeof count === "number" && Number.isInteger(count) && count > 0 ? count : 0;
+}
+
+/** probe の足りない振る舞いの数と置き場を、Issue に一度だけ知らせる。 */
+export async function announceMissingProbes(
+  identity: { readonly github: Pick<GitHubClient, "issueComments" | "createIssueComment">; readonly login: string },
+  repo: string,
+  number: number,
+  prefix: string,
+  count: number,
+): Promise<void> {
+  await commentOnce(identity.github, repo, number, missingProbeComment(repo, count, prefix), missingProbeOnce(repo, number), identity.login);
 }
 
 /**
@@ -177,62 +245,10 @@ export function qaRole(deps: RoleDeps): RoleRuntime {
           return { output: [{ type: "text", text: `Added ${parsed.scenarios.length} scenario(s) as ${key}.` }] };
         },
       });
-      const appendSteps = defineTool({
-        name: "append_steps",
-        description: "Add step definitions that map step text to a rig probe and the expected observation.",
-        parameters: obj({
-          name: str({ minLength: 1 }),
-          steps: arr(
-            obj({
-              pattern: str(),
-              probe: str(),
-              args: opt(arr(str())),
-              expect: opt(obj({ contains: opt(str()), status: opt(str()), exitCode: opt(str()) })),
-            }),
-            { minItems: 1 },
-          ),
-        }),
-        execute: async (args, api, ctx) => {
-          for (const step of args.steps) {
-            try {
-              new RegExp(step.pattern);
-            } catch {
-              return { output: [{ type: "text", text: `Invalid pattern: ${step.pattern}` }], isError: true };
-            }
-          }
-          const steps: StepDefinition[] = args.steps.map((s) => ({
-            pattern: s.pattern,
-            probe: s.probe,
-            ...(s.args === undefined ? {} : { args: s.args }),
-            ...(s.expect === undefined
-              ? {}
-              : {
-                  expect: {
-                    ...(s.expect.contains === undefined ? {} : { contains: s.expect.contains }),
-                    ...(s.expect.status === undefined ? {} : { status: Number(s.expect.status) }),
-                    ...(s.expect.exitCode === undefined ? {} : { exitCode: Number(s.expect.exitCode) }),
-                  },
-                }),
-          }));
-          const data = (await api.snapshot(RequestDoc, api.conversationId, ctx))?.data;
-          // 依頼に rig が付いていれば、無い probe と、数の合わない引数を書く前に断る。合わない step は judge で必ず外れ、
-          // 製品が正しくても採点が下がる。
-          const rig = data?.rig as RigManifest | undefined;
-          const problem = rig === undefined ? undefined : stepsProblem(rig, args.steps);
-          if (problem !== undefined) return { output: [{ type: "text", text: problem }], isError: true };
-          const prefix = prefixFrom(data, deps.scoringQa === true);
-          if (prefix === undefined) return { output: [{ type: "text", text: "This request names a place QA may not write to." }], isError: true };
-          const key = `${prefix}${name(args.name)}.steps.json`;
-          if (!(await holdout.putIfAbsent(key, JSON.stringify({ steps })))) {
-            return { output: [{ type: "text", text: `${key} already exists; choose a new name.` }], isError: true };
-          }
-          return { output: [{ type: "text", text: `Added ${steps.length} step definition(s) as ${key}.` }] };
-        },
-      });
       const opened = await openRole(
         session,
         deps,
-        { role: "qa", loop: "inner", defaultMode: "light", extensions: [defineExtension({ name: "formica.qa", tools: [appendScenario, appendSteps, missingProbeTool(holdout, deps.scoringQa === true)] })], maxTurns: 40 },
+        { role: "qa", loop: "inner", defaultMode: "light", extensions: [defineExtension({ name: "formica.qa", tools: [appendScenario, appendStepsTool(holdout, deps.scoringQa === true), missingProbeTool(holdout, deps.scoringQa === true)] })], maxTurns: 40 },
         context,
       );
       return asSession(opened);
@@ -287,14 +303,7 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
         // probe の足りない振る舞いは、人が固定層の rig に probe を足すまで judge が確かめられない。数と置き場だけを知らせ、
         // 振る舞いの文は出さない。
         assertOutput(deps, "qa", "github_comment", input.repo);
-        await commentOnce(
-          identity.github,
-          input.repo,
-          input.number,
-          missingProbeComment(input.repo, missing, input.prefix),
-          missingProbeOnce(input.repo, input.number),
-          identity.login,
-        );
+        await announceMissingProbes(identity, input.repo, input.number, input.prefix, missing);
       }
       if (count === 0) return { done: `QA wrote no scenarios for ${input.repo}#${input.number}${reply.timedOut ? " in time" : ""}.` };
       // 書いたことと数だけを知らせる。scenario の文面を GitHub に書くと、builder と planner に答えが伝わる。

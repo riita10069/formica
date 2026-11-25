@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { describeProbe, parseRigManifest, probeArity } from "@formica/core";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { MemoryObjectStore } from "@formica/core";
-import { missingProbeComment, missingProbeCount, missingProbeOnce, missingProbeTool, probeList, stepsProblem } from "../src/roles/qa.ts";
+import { scoringRequest } from "../src/loops/scorer.ts";
+import { announceMissingProbes, appendStepsTool, missingProbeComment, missingProbeCount, missingProbeOnce, missingProbeTool, probeList, stepsProblem } from "../src/roles/qa.ts";
 
 const rig = parseRigManifest({
   name: "shop",
@@ -106,5 +107,45 @@ describe("probe の足りない振る舞いの知らせ", () => {
   it("知らせは Issue ごとに一度で、巡回のたびに QA が書き直しても増えない", () => {
     expect(missingProbeOnce("acme/shop", 9)).toBe(missingProbeOnce("acme/shop", 9));
     expect(missingProbeOnce("acme/shop", 9)).not.toBe(missingProbeOnce("acme/shop", 10));
+  });
+});
+
+describe("QA の道具と知らせの通り道", () => {
+  const request = (data: Record<string, unknown>) => ({
+    conversationId: "c1",
+    snapshot: () => Promise.resolve({ data }),
+    commit: () => Promise.resolve(),
+  });
+
+  it("append_steps は依頼の rig に合わない step を holdout に書かずに断り、合う step だけを書く", async () => {
+    const holdout = new MemoryObjectStore();
+    const tool = appendStepsTool(holdout, false);
+    const data = { scenarioPrefix: "holdout/tasks/acme/shop/9/", rig: rig as unknown };
+    const refused = await tool.execute({ name: "count", steps: [{ pattern: "^I count$", probe: "search" }] }, request(data) as never, BACKGROUND_CONTEXT);
+    expect(refused.isError).toBe(true);
+    const unknown = await tool.execute({ name: "count", steps: [{ pattern: "^I count$", probe: "count" }] }, request(data) as never, BACKGROUND_CONTEXT);
+    expect(JSON.stringify(unknown)).toContain("report_missing_probe");
+    expect(await holdout.list("")).toEqual([]);
+    const added = await tool.execute({ name: "count", steps: [{ pattern: "^I count$", probe: "cli", args: ["count"] }] }, request(data) as never, BACKGROUND_CONTEXT);
+    expect(added.isError).toBeUndefined();
+    expect(await holdout.list("")).toEqual(["holdout/tasks/acme/shop/9/count.steps.json"]);
+  });
+
+  it("作業の QA は Issue に数と置き場だけを一度だけ書き、振る舞いの文は書かない", async () => {
+    const comments: { login: string; body: string }[] = [];
+    const github = {
+      issueComments: () => Promise.resolve(comments.map((c, i) => ({ id: i, edited: false, ...c }))),
+      createIssueComment: (_repo: string, _number: number, body: string) => (comments.push({ login: "formica-qa[bot]", body }), Promise.resolve({ id: comments.length })),
+    };
+    const identity = { github: github as never, login: "formica-qa[bot]" };
+    await announceMissingProbes(identity, "acme/shop", 9, "holdout/tasks/acme/shop/9/", 2);
+    await announceMissingProbes(identity, "acme/shop", 9, "holdout/tasks/acme/shop/9/", 3);
+    expect(comments).toHaveLength(1);
+    expect(comments[0]!.body).toContain("2 behavior(s)");
+    expect(comments[0]!.body).toContain("holdout/tasks/acme/shop/9/missing-probes/");
+  });
+
+  it("採点する QA への依頼にも、作業の QA と同じ probe の一覧が付く", () => {
+    expect(scoringRequest(rig, "the vision", "the spec")).toContain(probeList(rig));
   });
 });
