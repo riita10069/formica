@@ -6,7 +6,7 @@ import { CANDIDATE_KINDS, isStopped, textOf, type FormicaEvent, type TaskCandida
 import { viewForAgent, type TrustPolicy } from "@formica/policy";
 import { createPatrol } from "../colleague.ts";
 import { createContextExtension } from "../extensions/context.ts";
-import { commentOnce, LABELS, openIssueOnce } from "../extensions/github.ts";
+import { carriesMark, commentOnce, LABELS, openIssueOnce } from "../extensions/github.ts";
 import type { RoleRuntime } from "../worker.ts";
 import { asSession, githubExtension, issueKey, openRole, outputRefusal, type RoleDeps } from "./common.ts";
 
@@ -146,6 +146,7 @@ export function triageRole(deps: RoleDeps): RoleRuntime {
           if (refusal !== undefined) return { output: text(refusal), isError: true };
           const issue = await identity.github.getIssue(args.repo, args.number);
           if (issue.state !== "open" || issue.pull_request !== undefined) return { output: text(`#${args.number} is not an open issue.`), isError: true };
+          if (carriesMark(args.summary)) return { output: text("The summary may not carry formica's marks."), isError: true };
           const labeled = args.eventId === undefined ? undefined : await events.get(args.eventId);
           const decision = triageDecision(deps.policy(), { repo: args.repo, number: args.number, author: issue.user?.login ?? undefined }, args.kind, labeled, args.summary);
           if (typeof decision === "string") return { output: text(decision), isError: true };

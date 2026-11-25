@@ -9,7 +9,7 @@ import { createPatrol } from "../colleague.ts";
 import { createDeskTask, working } from "../desk.ts";
 import { CodingExtension } from "../extensions/coding.ts";
 import { createContextExtension } from "../extensions/context.ts";
-import { claimIssue, commentOnce, exposureOfAuthor, pushedByBuilder, LABELS, latestMarked, MARKS, quoteFor, signaledBy } from "../extensions/github.ts";
+import { carriesMark, claimIssue, commentOnce, exposureOfAuthor, pushedByBuilder, LABELS, latestMarked, MARKS, quoteFor, signaledBy } from "../extensions/github.ts";
 import { createLspExtension, type LspServerConfig } from "../extensions/lsp.ts";
 import { createMemoryExtension } from "../extensions/memory.ts";
 import { createRalphExtension } from "../extensions/ralph.ts";
@@ -309,6 +309,11 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       const doc = await api.snapshot(BuilderDoc, ctx);
       const key = issueKey(args.repo, args.number);
       if (doc?.current?.key === key && (await working(api, doc.current.task, ctx))) return { output: text(`The work on ${key} is still running; wait for it to end.`), isError: true };
+      const refusal = allowed(args.repo);
+      if (refusal !== undefined) return { output: text(refusal), isError: true };
+      // 理由はコメントになるので、formica の印を紛れ込ませて push の合図を装わせない。PR には書かない。
+      if (carriesMark(args.reason)) return { output: text("The reason may not carry formica's marks."), isError: true };
+      if ((await identity.github.getIssue(args.repo, args.number)).pull_request !== undefined) return { output: text(`#${args.number} is a pull request, not an issue.`), isError: true };
       const assignRefusal = outputRefusal(deps, "builder", "github_assign", args.repo);
       if (assignRefusal !== undefined) return { output: text(assignRefusal), isError: true };
       await identity.github.removeAssignees(args.repo, args.number, [identity.login]);
