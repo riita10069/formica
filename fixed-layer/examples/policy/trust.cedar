@@ -52,14 +52,15 @@ permit (
   resource in Formica::ToolGroup::"planning"
 );
 
-// planner は仕様とコードを読んで手順に分けるので、読むだけの道具は使える。書く道具と bash は使えない。
+// planner は仕様とコードを読んで手順に分け、judge は変更が tenets を守っているかを読んで確かめるので、読むだけの道具は使える。
+// 書く道具と bash は使えない。
 @id("planner-reads-code")
 permit (
-  principal == Formica::Role::"planner",
+  principal,
   action == Formica::Action::"call_tool",
   resource
 )
-when { [Formica::Tool::"read", Formica::Tool::"grep", Formica::Tool::"find"].contains(resource) };
+when { [Formica::Role::"planner", Formica::Role::"judge"].contains(principal) && [Formica::Tool::"read", Formica::Tool::"grep", Formica::Tool::"find"].contains(resource) };
 
 @id("judge-tools")
 permit (

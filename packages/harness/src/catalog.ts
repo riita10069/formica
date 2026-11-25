@@ -44,6 +44,9 @@ export const TOOL_CATALOG: readonly ToolDescriptor[] = [
   { name: "run_scenarios", group: "judging", location: "sandbox", readsHoldout: true },
   { name: "record_verdict", group: "judging", location: "harness", readsHoldout: true },
   { name: "probe", group: "judging", location: "sandbox", readsHoldout: false },
+  // judge の最終確認の道具。壊れていないかを自分の sandbox で流して確かめ、tenets を守っているかを記録する。
+  { name: "run_final_checks", group: "judging", location: "sandbox", readsHoldout: false },
+  { name: "record_review", group: "judging", location: "harness", readsHoldout: true },
   // judge の役割の会話の道具。scenario は作業の session が読み、役割の会話は読まない。
   { name: "review_pull_request", group: "judging", location: "harness", readsHoldout: false },
   // QA の道具。holdout には足すだけで、読み返すのは自分が書いたものの一覧だけ。
