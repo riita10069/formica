@@ -116,7 +116,7 @@ func TestEvaluationJobsKeepTheirFixedShape(t *testing.T) {
 		t.Fatalf("the scorer that decides a Meta change must be allowed: %v", err)
 	}
 	outer := evaluationJob(t, "outer")
-	outer.Spec.Template.Spec.Containers[0].Args = []string{"score", "--run", "outer-1-builder-2", "--kind", "benchmark", "--regression", "holdout/regression/1/",
+	outer.Spec.Template.Spec.Containers[0].Args = []string{"score", "--run", "outer-1-builder-2", "--kind", "benchmark", "--regression", "holdout/regression/",
 		"--adopt", "outer", "--against", "outer-1-builder-baseline", "--role", "builder", "--version", "2"}
 	if err := c.Create(ctx, outer); err != nil {
 		t.Fatalf("the scorer that decides an Outer version must be allowed: %v", err)

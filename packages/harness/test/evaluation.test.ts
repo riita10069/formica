@@ -112,9 +112,9 @@ describe("JobEvaluations", () => {
     await expect(evaluations.startBenchmark("outer-1-builder-2", { role: "builder", version: 2 })).rejects.toBeInstanceOf(EvaluationBusy);
     for (const name of started.keys()) states.set(name, "succeeded");
     await evaluations.benchmarkResult("outer-1-builder-baseline");
-    await evaluations.startBenchmark("outer-1-builder-2", { role: "builder", version: 2, regressionPrefix: "holdout/regression/1/", against: "outer-1-builder-baseline" });
+    await evaluations.startBenchmark("outer-1-builder-2", { role: "builder", version: 2, regressionPrefix: "holdout/regression/", against: "outer-1-builder-baseline" });
     const run = await runOf("outer-1-builder-2");
-    expect(started.get(`formica-${run}-score`)?.args).toEqual(["score", "--run", run, "--kind", "benchmark", "--regression", "holdout/regression/1/", "--adopt", "outer", "--against", await runOf("outer-1-builder-baseline"), "--role", "builder", "--version", "2"]);
+    expect(started.get(`formica-${run}-score`)?.args).toEqual(["score", "--run", run, "--kind", "benchmark", "--regression", "holdout/regression/", "--adopt", "outer", "--against", await runOf("outer-1-builder-baseline"), "--role", "builder", "--version", "2"]);
     expect(await evaluations.benchmarkResult("outer-1-builder-2")).toBeUndefined();
     states.set(`formica-${run}-run`, "succeeded");
     states.set(`formica-${run}-score`, "succeeded");
