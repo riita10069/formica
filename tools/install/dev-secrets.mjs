@@ -93,9 +93,12 @@ const values = {
   mocks: { ...mocks, "github-apps": JSON.stringify(apps) },
 };
 
+// パスワードを持つ秘密。database-roles を書き直すときは、同じパスワードを持つ temporal-database も書き直す。
+// 片方だけを書くと、setup の Job が変えたパスワードと、Temporal の server が読むパスワードがずれる。
+const holdsPassword = (key) => key.startsWith("database") || key === "temporal-database";
 for (const [key, value] of Object.entries(values)) {
   const id = `${name}/${key}`;
-  if (hasValue(id) && !(rotate && key.startsWith("database")) && !(added && key === "database-roles")) {
+  if (hasValue(id) && !(rotate && holdsPassword(key)) && !(added && (key === "database-roles" || key === "temporal-database"))) {
     console.log(`${id}: already set, left as it is`);
     continue;
   }
