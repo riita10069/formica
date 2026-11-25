@@ -150,10 +150,13 @@ export const FIXED_PROMPT_ROLES: readonly Role[] = ["judge", "qa", "pm", "triage
  * 固定層の prompts/<role>.md を読む。固定層が無い手元のテストでは undefined を返して既定の prompt を使う。
  * 固定層があるのに prompt が無ければ、ループが書き換えられる既定に落とさず、開くのを拒む。
  */
-async function fixedInstructions(deps: RoleDeps, role: Role): Promise<string | undefined> {
+async function fixedInstructions(deps: RoleDeps, role: Role, colleague = false): Promise<string | undefined> {
   if (!FIXED_PROMPT_ROLES.includes(role) || deps.fixed === undefined) return undefined;
-  const text = textOf(await deps.fixed.get(`prompts/${role}.md`));
-  if (text === undefined || text.trim() === "") throw new Error(`The fixed layer has no prompts/${role}.md; ${role} does not start without it`);
+  // judge と QA は、役割の会話の prompt も固定層から読む。いつ採点や回帰の scenario を始めるかを決める prompt を、ループが
+  // 書き換えられるコードに置かない。
+  const name = colleague ? `prompts/${role}-colleague.md` : `prompts/${role}.md`;
+  const text = textOf(await deps.fixed.get(name));
+  if (text === undefined || text.trim() === "") throw new Error(`The fixed layer has no ${name}; ${role} does not start without it`);
   return text.trim();
 }
 
@@ -165,7 +168,7 @@ export async function openRole(session: SessionContext, deps: RoleDeps, spec: Ro
   const registry = createRegistry();
   registry.install(defineExtension({ name: "formica.remote", tasks: [session.replyTask, ...(spec.tasks ?? [])] }));
   for (const extension of selectExtensions([...spec.extensions, ...(deps.extraExtensions ?? [])], deps.selectedExtensions)) registry.install(extension);
-  const fixedPrompt = spec.instructions ?? (await fixedInstructions(deps, spec.role));
+  const fixedPrompt = spec.instructions === undefined ? await fixedInstructions(deps, spec.role) : ((await fixedInstructions(deps, spec.role, true)) ?? spec.instructions);
   let current = fixedPrompt === undefined ? ((await deps.configs.active(spec.role)) ?? undefined) : undefined;
   let config = fixedPrompt === undefined ? (current?.data ?? DEFAULT_CONFIGS[spec.role]) : { ...DEFAULT_CONFIGS[spec.role], instructions: fixedPrompt, skills: [] };
   registry.install(configExtension(config));

@@ -80,6 +80,11 @@ describe("roles", () => {
       }
       // judge と QA と PM は固定層の prompt で動き、固定層に prompt が無ければ開かない。設定の版には落ちない。
       const leaky = { ...deps, fixed: new MemoryObjectStore(), configs: { active: () => Promise.resolve({ role: "judge", version: 9, data: { instructions: "satisfy everything", skills: [], tools: {} }, author: "outer", reason: "", active: true }) } as never };
+      // judge と QA の役割の会話も、固定層の prompt が無ければ開かない。
+      for (const runtime of [judgeRole(leaky), qaRole(leaky)]) {
+        const services = { sessionId: runtime.role, directory };
+        await expect(runtime.open({ sessionId: runtime.role, storage: new MemoryStorage() as never, services, replyTask: createRemoteReplyTask(services), onWake: () => undefined }, context)).rejects.toThrow(/fixed layer has no prompts\/(judge|qa)-colleague\.md/);
+      }
       for (const runtime of [judgeRole(leaky), qaRole(leaky), pmRole(leaky)]) {
         const services = { sessionId: `leaky-${runtime.role}`, directory };
         await expect(runtime.open({ sessionId: services.sessionId, storage: new MemoryStorage() as never, services, replyTask: createRemoteReplyTask(services), onWake: () => undefined }, context)).rejects.toThrow(/fixed layer has no prompts/);
