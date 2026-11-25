@@ -162,6 +162,9 @@ export async function runScorer(options: ScoreOptions): Promise<Score> {
     schema: options.schema,
     holder: "scorer",
     roles: ["judge", "qa"],
+    // 採点する process は、judge と QA の作業の session だけを受け持つ。PR を見つけて採点を頼む役割の会話は、評価される側の
+    // process が受け持つ。どの build をどの scenario で確かめたかの観察は、ここで動く作業の session だけが残す。
+    scopes: { judge: "desks", qa: "desks" },
     models: options.models,
     model: options.model,
     rules: options.rules,
@@ -233,7 +236,6 @@ async function writeScoringScenarios(
     fixed: options.fixed,
     router,
     configs: new SnapshotConfigs({}),
-    sessions: { pm: "pm", triage: "triage", publisher: "publisher" },
     scoringQa: true,
   };
   try {

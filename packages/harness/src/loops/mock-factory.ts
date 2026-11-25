@@ -16,10 +16,10 @@ import { MockGitHub, MockSlack } from "@formica/mocks";
 import type { TrustPolicy } from "@formica/policy";
 import { LocalDaemonProvider, type SandboxProvider } from "@formica/sandbox";
 import type { Pool } from "pg";
-import { BacklogDoc, type BacklogItem } from "../roles/backlog.ts";
-import type { InnerLoopResult } from "../roles/inner-loop.ts";
-import { startFormica, WELL_KNOWN_SESSIONS, type Formica } from "../runtime.ts";
-import { readSession, totalCost } from "./costs.ts";
+import { COLLEAGUE_ROLES } from "../colleague.ts";
+import { LABELS } from "../extensions/github.ts";
+import { startFormica, type Formica } from "../runtime.ts";
+import { totalCost } from "./costs.ts";
 
 const port = (server: Server) => (server.address() as { port: number }).port;
 
@@ -43,6 +43,8 @@ export interface MockFactoryOptions {
    * 省くと全部の役割を動かす。
    */
   readonly roles?: readonly Role[];
+  /** 役割ごとに、役割の会話と作業の session のどちらを受け持つか。評価の Job では judge と QA の会話だけをここで受け持つ。 */
+  readonly scopes?: Readonly<Partial<Record<Role, "all" | "colleague" | "desks">>>;
   /** 作業ツリーの bundle や spec の置き場。採点の Job と分け合うときに渡す。省くとこの process のメモリに置く。 */
   readonly objects?: ObjectStore;
   /** holdout。judge と QA をこの process で動かすときだけ使う。 */
@@ -50,12 +52,15 @@ export interface MockFactoryOptions {
   readonly log?: (message: string, fields?: Record<string, unknown>) => void;
 }
 
-/** formica 全体を動かすときの役割。 */
-export const FACTORY_ROLES: readonly Role[] = ["triage", "pm", "qa", "planner", "builder", "judge", "publisher"];
+/** formica 全体を動かすときの役割。GitHub で協働する役割のすべて。 */
+export const FACTORY_ROLES: readonly Role[] = COLLEAGUE_ROLES;
+
+/** mock の上の役割の GitHub App の login。本物と同じく、役割ごとに別の App で書く。 */
+export const MOCK_LOGINS: Readonly<Record<Role, string>> = Object.fromEntries(["triage", "pm", "qa", "planner", "builder", "judge", "outer", "meta", "publisher"].map((r) => [r, `formica-${r}[bot]`])) as never;
 
 export interface TaskOutcome {
   readonly key: string;
-  readonly status: BacklogItem["status"];
+  readonly status: "done" | "failed" | "waiting-harness" | "running";
   readonly satisfaction: number;
 }
 
@@ -93,7 +98,18 @@ export class MockFactory {
     const secret = crypto.randomUUID();
     const token = crypto.randomUUID();
     const hook = await startWebhookServer({ connector, secrets: { get: () => Promise.resolve(secret) } }, { port: 0 });
-    const github = new MockGitHub({ token, adminToken: crypto.randomUUID(), webhookSecret: secret, appLogin: "formica[bot]", webhookUrl: `http://127.0.0.1:${port(hook)}/webhooks/github`, ciDelayMs: 50 });
+    // 役割ごとに別のトークンの App を置き、本物の ruleset と同じく、CI と judge の App の approve がそろった PR だけを merge する。
+    const tokens = Object.fromEntries(Object.keys(MOCK_LOGINS).map((role) => [role, crypto.randomUUID()])) as Record<Role, string>;
+    const github = new MockGitHub({
+      token,
+      adminToken: crypto.randomUUID(),
+      webhookSecret: secret,
+      appLogin: "formica[bot]",
+      webhookUrl: `http://127.0.0.1:${port(hook)}/webhooks/github`,
+      ciDelayMs: 50,
+      apps: Object.fromEntries(Object.entries(tokens).map(([role, t]) => [t, MOCK_LOGINS[role as Role]])),
+      requiredApprovers: [MOCK_LOGINS.judge],
+    });
     for (const repo of options.repos) github.createRepo(repo.name, repo.dir);
     const githubServer = await github.listen(0);
     const slack = new MockSlack({ botToken: token, appToken: crypto.randomUUID(), adminToken: crypto.randomUUID(), botUserId: "UFORMICA" });
@@ -115,8 +131,14 @@ export class MockFactory {
       fixed: options.fixed,
       sandboxes: options.sandboxes ?? new LocalDaemonProvider(),
       sandboxPool: "node",
-      github: new GitHubClient({ baseUrl: githubUrl, token: () => Promise.resolve(token) }),
-      git: { baseUrl: githubUrl, token: () => Promise.resolve(token) },
+      identities: Object.fromEntries(
+        (Object.keys(MOCK_LOGINS) as Role[]).map((role) => [
+          role,
+          { login: MOCK_LOGINS[role], github: new GitHubClient({ baseUrl: githubUrl, token: () => Promise.resolve(tokens[role]) }), git: { baseUrl: githubUrl, token: () => Promise.resolve(tokens[role]) } },
+        ]),
+      ),
+      logins: MOCK_LOGINS,
+      ...(options.scopes === undefined ? {} : { scopes: options.scopes }),
       slack: new SlackClient({ baseUrl: `http://127.0.0.1:${port(slackServer)}/api`, token: () => Promise.resolve(token) }),
       bus,
       idleGraceMs: 60_000,
@@ -142,8 +164,8 @@ export class MockFactory {
   }
 
   /**
-   * backlog の項目がどれも終わるか、回数が尽きるまで回す。expected を省くと、項目が終わったまま quiet 回だけ
-   * 何も増えなくなるまで回す。再生では、流したイベントからいくつの項目ができるかを前もって知らないため。
+   * formica が受けた Issue がどれも終わるか、回数が尽きるまで回す。expected を省くと、quiet 回のあいだ GitHub に何も書かれなく
+   * なるまで回す。再生では、流したイベントからいくつの Issue ができるかを前もって知らないため。
    */
   async run(rounds: number, expected?: number, quiet = 200, budget?: number): Promise<void> {
     let still = 0;
@@ -152,40 +174,45 @@ export class MockFactory {
       await this.formica.tick(BACKGROUND_CONTEXT);
       // 予算を使い切ったら、そこで止める。新旧を同じ予算で比べるので、どちらも予算の中で終えたものだけが点になる。
       if (budget !== undefined && i % 20 === 0 && (await totalCost(this.#options.pool, this.#options.schema)) >= budget) return;
-      const items = await this.#backlog();
-      const settled = items.every((item) => ["done", "failed", "dropped", "waiting-harness"].includes(item.status));
+      const tasks = this.#tasks();
+      const settled = tasks.every((t) => t.status !== "running");
       if (expected !== undefined) {
-        if (items.length >= expected && settled) return;
+        if (tasks.length >= expected && settled) return;
       } else {
-        still = settled && items.length === seen ? still + 1 : 0;
-        seen = items.length;
-        if (still >= quiet && items.length > 0) return;
+        const written = this.github.recorded.length;
+        still = written === seen ? still + 1 : 0;
+        seen = written;
+        if (still >= quiet && tasks.length > 0 && settled) return;
       }
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
   }
 
-  async #backlog(): Promise<BacklogItem[]> {
-    const harness = this.formica.workers.get("pm")?.harness(WELL_KNOWN_SESSIONS.pm);
-    if (harness === undefined) return [];
-    const root = await harness.root(BACKGROUND_CONTEXT);
-    return [...((await harness.snapshot(BacklogDoc, root.id, BACKGROUND_CONTEXT))?.items ?? [])];
+  /** formica が受けた Issue と、その行方。backlog は GitHub の Issue そのものなので、mock の GitHub から読む。 */
+  #tasks(): TaskOutcome[] {
+    const out: TaskOutcome[] = [];
+    for (const repo of this.#options.repos) {
+      for (const issue of this.github.issues(repo.name)) {
+        if (issue.pull_request !== undefined) continue;
+        const labels = issue.labels.map((l) => l.name);
+        if (!labels.includes(LABELS.triaged)) continue;
+        const status = issue.state === "closed" ? "done" : labels.includes(LABELS.gaveUp) ? "failed" : labels.includes(LABELS.blocked) ? "waiting-harness" : "running";
+        // satisfaction は、その Issue の PR に judge の App が最後に書いたレビューから読む。採点は採点する process が別に数える。
+        const reviews = this.github
+          .issues(repo.name)
+          .filter((pr) => pr.pull_request?.head === `formica/issue-${issue.number}`)
+          .flatMap((pr) => pr.pull_request?.reviews ?? [])
+          .filter((r) => r.user.login === MOCK_LOGINS.judge && r.state !== "COMMENTED");
+        const satisfaction = Number(/Satisfaction ([\d.]+)/.exec(reviews.at(-1)?.body ?? "")?.[1] ?? 0);
+        out.push({ key: `${repo.name}#${issue.number}`, status, satisfaction });
+      }
+    }
+    return out;
   }
 
-  /** 各 task の satisfaction と、すべての session が使ったお金。 */
+  /** 各 Issue の行方と satisfaction と、すべての session が使ったお金。 */
   async results(): Promise<{ tasks: TaskOutcome[]; cost: number }> {
-    const items = await this.#backlog();
-    const tasks: TaskOutcome[] = [];
-    for (const item of items) {
-      let satisfaction = 0;
-      if (item.taskId !== undefined) {
-        const record = await readSession(this.#options.pool, this.#options.schema, WELL_KNOWN_SESSIONS.pm, (harness) => harness.getTask<InnerLoopResult>(item.taskId as never, BACKGROUND_CONTEXT));
-        const outcome = record?.state.status === "terminal" ? record.state.outcome : undefined;
-        satisfaction = outcome?.status === "completed" ? (outcome.result.satisfaction ?? 0) : 0;
-      }
-      tasks.push({ key: item.key, status: item.status, satisfaction });
-    }
-    return { tasks, cost: await totalCost(this.#options.pool, this.#options.schema) };
+    return { tasks: this.#tasks(), cost: await totalCost(this.#options.pool, this.#options.schema) };
   }
 
   async close(): Promise<void> {

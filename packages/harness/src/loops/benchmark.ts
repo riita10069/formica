@@ -57,8 +57,12 @@ export function pinned(base: ConfigRegistry, role: Role, version: number | undef
   };
 }
 
-/** 流す側の process で動かす役割。judge と QA は、固定層のイメージで動く採点の process が受け持つ。 */
-export const RUNNER_ROLES: readonly Role[] = ["triage", "pm", "planner", "builder", "publisher"];
+/**
+ * 流す側の process で動かす役割。judge と QA は役割の会話だけをここで受け持ち、PR と Issue を見つけて作業を頼む。採点と scenario
+ * を書く作業の session は、固定層のイメージで動く採点の process が受け持つ。
+ */
+export const RUNNER_ROLES: readonly Role[] = ["triage", "pm", "planner", "builder", "judge", "qa"];
+export const RUNNER_SCOPES = { judge: "colleague", qa: "colleague" } as const;
 
 export interface RunnerOptions extends RunOptions {
   /** 採点する process と分け合う、この一回の作業ツリーと spec の置き場。 */
@@ -85,7 +89,7 @@ async function mains(factory: MockFactory, cases: readonly BenchmarkCase[]): Pro
 export async function runBenchmark(options: RunnerOptions): Promise<RunnerReport> {
   const cases = JSON.parse(textOf(await options.fixed.get("benchmark/cases.json")) ?? "[]") as BenchmarkCase[];
   const repos = await Promise.all(cases.map(async (c) => ({ name: c.repo, dir: await materialize(options.fixed, `${c.fixture}/`) })));
-  const factory = await MockFactory.start({ ...options, repos, roles: RUNNER_ROLES });
+  const factory = await MockFactory.start({ ...options, repos, roles: RUNNER_ROLES, scopes: RUNNER_SCOPES });
   try {
     // 採点する process は、case の順に 1 から振られる Issue の番号を自分で数えるので、ここでも同じ順に立てる。
     for (const c of cases) await factory.openIssue(c.repo, c.issue);
@@ -109,7 +113,7 @@ export async function runReplay(options: RunnerOptions & { readonly events: Asyn
   const rules = options.rules();
   // 同じ予算の中で比べるので、一件の task の予算も全体の予算を超えないようにする。
   const budgeted = (): FixedLayerRules => ({ ...rules, budgets: { ...rules.budgets, task: { ...rules.budgets.task, maxCostUsd: Math.min(rules.budgets.task.maxCostUsd, options.budget) } } });
-  const factory = await MockFactory.start({ ...options, rules: budgeted, repos, eventBodies: options.eventBodies, roles: RUNNER_ROLES });
+  const factory = await MockFactory.start({ ...options, rules: budgeted, repos, eventBodies: options.eventBodies, roles: RUNNER_ROLES, scopes: RUNNER_SCOPES });
   try {
     let events = 0;
     for await (const event of options.events) {
