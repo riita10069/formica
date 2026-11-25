@@ -41,6 +41,8 @@ describe("render", () => {
     expect(pools).toContain("runtimeClassName: isolated-sandbox");
     expect(pools).toContain("automountServiceAccountToken: false");
     expect(readFileSync(join(out, "kustomization.yaml"), "utf8")).toContain("  - judge-sandbox/pools.yaml");
+    // sandbox の claim の admission も、足した pool から取ることを許す。
+    expect(readFileSync(join(out, "sandbox/admission.yaml"), "utf8")).toContain("object.spec.warmPoolRef.name in ['node', 'web']");
     expect(() => (addPools as (o: string, p: unknown) => string[])(out, { web: "acme/web:latest" })).toThrow(/fixed tag/);
     expect(() => (addPools as (o: string, p: unknown) => string[])(out, { node: "acme/web:1" })).toThrow(/other than node/);
   });
