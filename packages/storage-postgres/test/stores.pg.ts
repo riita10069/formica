@@ -42,4 +42,18 @@ describe("PostgresEventStore", () => {
     for (let page = 0; page < 5; page++) read.push(...(await store.since(start, 2, page * 2)).map((e) => e.id));
     expect(read.filter((id) => ids.includes(id)).sort()).toEqual([...ids].sort());
   });
+
+  it("reads only the reactions recorded before the end of the window", async () => {
+    const start = new Date().toISOString();
+    const early = randomUUID();
+    await store.record(event(early));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const until = new Date().toISOString();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const late = randomUUID();
+    await store.record(event(late));
+    const ids = (await store.since(start, 100, 0, until)).map((e) => e.id);
+    expect(ids).toContain(early);
+    expect(ids).not.toContain(late);
+  });
 });

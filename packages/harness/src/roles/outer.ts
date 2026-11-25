@@ -26,7 +26,7 @@ type Proposal = { at: number; role: "planner" | "builder"; version: number; reas
 /** list_reactions が一度に返す反応の数。 */
 const REACTIONS_PAGE = 200;
 
-export const OuterDoc = defineDoc<{ since: string; hypotheses: Hypothesis[]; proposals: Proposal[]; dayStartCost?: number }>({
+export const OuterDoc = defineDoc<{ since: string; until?: string; hypotheses: Hypothesis[]; proposals: Proposal[]; dayStartCost?: number }>({
   kind: "formica.outer",
   version: 1,
   scope: "session",
@@ -80,11 +80,12 @@ export function outerRole(deps: OuterDeps): RoleRuntime {
         parameters: obj({ page: opt(int({ minimum: 0 })) }),
         replay: "safe",
         execute: async (args, api, ctx) => {
-          const since = (await api.snapshot(OuterDoc, ctx))?.since ?? "1970-01-01T00:00:00.000Z";
+          const doc = await api.snapshot(OuterDoc, ctx);
+          const since = doc?.since ?? "1970-01-01T00:00:00.000Z";
           // 一日の反応が一度に読める数を超えても、続きの page で残りを読めるようにする。日の終わりには since を進めるので、
           // ここで読み残すと二度と読まれない。
           const page = args.page ?? 0;
-          const reactions = await events.since(since, REACTIONS_PAGE, page * REACTIONS_PAGE);
+          const reactions = await events.since(since, REACTIONS_PAGE, page * REACTIONS_PAGE, doc?.until);
           const views = await Promise.all(
             reactions.map(async (event) => viewForAgent(deps.policy(), event, event.bodyRef === undefined ? undefined : textOf(await deps.objects.get(event.bodyRef)))),
           );
@@ -169,7 +170,11 @@ export function outerRole(deps: OuterDeps): RoleRuntime {
             const root = await runtime.conversation(runtime.conversationId, ctx);
             const startCost = await conversationCost(runtime, runtime.conversationId, ctx);
             await runtime.commit(async (tx) => {
-              (await tx.doc(OuterDoc)).dayStartCost = startCost;
+              const doc = await tx.doc(OuterDoc);
+              doc.dayStartCost = startCost;
+              // その日に読む反応は、予定の時刻より前に記録されたものだけ。終わりに since をこの時刻まで進めるので、あとから
+              // 記録された反応は次の日に一度だけ読まれる。
+              doc.until = new Date(at).toISOString();
               await root?.submit(tx, {
                 type: "input",
                 content: "Daily improvement: read the reactions and the Inner Loop results, record hypotheses, and propose configuration changes that would have prevented the problems.",
@@ -188,9 +193,11 @@ export function outerRole(deps: OuterDeps): RoleRuntime {
             // 何を回帰 scenario にするかを評価される側のモデルに選ばせると、見落としが見つかっても評価が厳しくならない日ができ、
             // since が進むとその反応は二度と QA に届かない。信頼しない送り手の反応は文章が無いので渡さない。
             const since = (await runtime.snapshot(OuterDoc, ctx))?.since ?? "1970-01-01T00:00:00.000Z";
+            const until = new Date(at).toISOString();
             const views: string[] = [];
-            for (let page = 0; page < 20; page++) {
-              const batch = await events.since(since, REACTIONS_PAGE, page * REACTIONS_PAGE);
+            // 終わりに since を at まで進めるので、その前の反応は数に上限を設けずにすべて読む。読み残すと二度と QA に届かない。
+            for (let page = 0; ; page++) {
+              const batch = await events.since(since, REACTIONS_PAGE, page * REACTIONS_PAGE, until);
               for (const event of batch) {
                 const view = viewForAgent(deps.policy(), event, event.bodyRef === undefined ? undefined : textOf(await deps.objects.get(event.bodyRef)));
                 if (view.exposure !== "counts") views.push(view.text);

@@ -13,7 +13,8 @@ export interface EventStore {
 export interface ReactionStore {
   record(event: FormicaEvent): Promise<void>;
   /** at より後に記録した反応を、記録した順に limit 件ずつ返す。offset で続きを読む。 */
-  since(at: string, limit: number, offset?: number): Promise<readonly FormicaEvent[]>;
+  /** at 以降、until を渡せばその前までに記録された反応。 */
+  since(at: string, limit: number, offset?: number, until?: string): Promise<readonly FormicaEvent[]>;
 }
 
 /** 外の出来事を待っている task。CI の結果は、PR を待っている publisher の task に signal で届ける。 */
