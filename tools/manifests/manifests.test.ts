@@ -75,6 +75,17 @@ describe("the deploy manifests", () => {
     }
   });
 
+  it("never print the database users' passwords in the setup Job's log", () => {
+    const sql = readFileSync(join(deploy, "database/setup.sql"), "utf8");
+    const lines = sql.split("\n");
+    const off = lines.indexOf("\\o /dev/null");
+    const on = lines.indexOf("\\o");
+    expect(off).toBeGreaterThanOrEqual(0);
+    lines.forEach((line, i) => {
+      if (/set_config\(.*password/.test(line)) expect(i > off && i < on, line).toBe(true);
+    });
+  });
+
   it("keep Aurora's admin secret out of formica's namespaces and let each secret store serve only its own namespaces", () => {
     const stores: Record<string, string[]> = {};
     for (const d of all.filter((x) => x.kind === "ClusterSecretStore")) {
