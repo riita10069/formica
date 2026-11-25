@@ -203,14 +203,15 @@ export async function openRole(session: SessionContext, deps: RoleDeps, spec: Ro
   registry.install(defineExtension({ name: "formica.remote", tasks: [session.replyTask, ...(spec.tasks ?? [])] }));
   // tenets はどの節よりも先に置く。どの役割にも、選ばなくても入る。
   if (deps.fixed !== undefined) registry.install(createTenetsExtension({ fixed: deps.fixed, rules: deps.rules, ...(deps.formicaRepo === undefined ? {} : { formicaRepo: deps.formicaRepo }) }));
+  // 自律して動く決まりは役割の指示より前に置き、予告したまま止まった答えの onYield は、ralph の確かめより先に見る。最初に答えを
+  // 決めた hook が勝つので、後ろに置くと ralph がいつも先に決め、steady の戻しが働かない。
+  registry.install(SteadyExtension);
   const web = deps.web !== undefined && WEB_ROLES.includes(spec.role) ? [createWebExtension({ ...deps.web, rules: deps.rules })] : [];
   for (const extension of selectExtensions([...spec.extensions, ...web, ...(deps.extraExtensions ?? [])], deps.selectedExtensions)) registry.install(extension);
   const fixedPrompt = spec.instructions === undefined ? await fixedInstructions(deps, spec.role) : ((await fixedInstructions(deps, spec.role, true)) ?? spec.instructions);
   let current = fixedPrompt === undefined ? ((await deps.configs.active(spec.role)) ?? undefined) : undefined;
   let config = fixedPrompt === undefined ? (current?.data ?? DEFAULT_CONFIGS[spec.role]) : { ...DEFAULT_CONFIGS[spec.role], instructions: fixedPrompt, skills: [] };
   registry.install(configExtension(config));
-  // 結果の上限と繰り返しへの割り込みは、どの役割の会話にも入れる。選ばなくても入るのは guard と同じ。
-  registry.install(SteadyExtension);
   registry.install(createGuardExtension({ role: spec.role, loop: spec.loop, policy: deps.policy, rules: deps.rules }));
   const rootRef: { id?: Conversation["id"] } = {};
   const harness = await Harness.open(
