@@ -21,9 +21,17 @@ export function exposureOf(policy: TrustPolicy, event: FormicaEvent): Exposure {
   return "counts";
 }
 
+/**
+ * 参照を ID として出す。branch の名前や alarm の名前のように、書き込める人なら誰でも付けられる文字列があるので、形の決まった ID
+ * だけを出し、ほかは隠す。branch は formica の形のときだけ出す。
+ */
 const refsText = (event: FormicaEvent): string =>
   Object.entries(event.refs)
-    .map(([key, value]) => `${key}=${String(value)}`)
+    .map(([key, value]) => {
+      const text = String(value);
+      const safe = key === "branch" ? /^formica\/[\w.-]+$/.test(text) : /^[\w.:/@#[\]-]{1,120}$/.test(text);
+      return `${key}=${safe ? text : "(hidden)"}`;
+    })
     .join(" ");
 
 /**
