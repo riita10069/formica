@@ -14,6 +14,7 @@ import { createDeskTask, working } from "../desk.ts";
 import { RequestDoc, ResultDoc } from "../docs.ts";
 import { fetchBranch } from "../git-remote.ts";
 import type { RoleRuntime } from "../worker.ts";
+import { latestMarked, MARKS } from "../extensions/github.ts";
 import { asSession, assertOutput, githubExtension, issueKey, openRole, outputRefusal, rigFor, type RoleDeps } from "./common.ts";
 import { deskSession } from "./planner.ts";
 import { WAITING_MARK } from "./pm.ts";
@@ -496,6 +497,8 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
     next: async (input, memo, reply, taskId) => {
       if (reply === undefined) {
         const head = await fetchBranch(identity.git, deps.objects, input.repo, input.branch, "judge");
+        // 確かめたあとに branch が動いていたら、builder が push したと確かめた commit ではないので採点しない。
+        if (head.sha !== input.sha) return { done: `The head of ${input.repo}#${input.number} moved since it was checked; look again on the next notification.` };
         const rig = await rigFor(deps, input.repo);
         // triage が障害から立てた Issue は、本文にまとめた障害の鍵を書く。評価の Job では、その障害の採点用の scenario も同じ build
         // で確かめる。鍵は triage の App が立てた Issue の本文からだけ読む。
@@ -543,6 +546,10 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       if (pr.state !== "open" || pr.user?.login !== deps.colleagues?.builder) return { output: text(`#${args.number} is not an open pull request of the builder.`), isError: true };
       const issue = issueOfBranch(pr.head.ref);
       if (issue === undefined) return { output: text(`#${args.number} is not on a formica/issue-<number> branch.`), isError: true };
+      // 採点するのは、builder の App が push したと印を残した commit だけ。書き込める協力者が branch に commit を積んでも、その
+      // コードを judge の approve で merge させない。
+      const pushed = await latestMarked(identity.github, args.repo, args.number, deps.colleagues?.builder, MARKS.pushed);
+      if (pushed === undefined || !pushed.includes(`Pushed ${pr.head.sha}.`)) return { output: text(`The head of #${args.number} was not pushed by the builder.`), isError: true };
       const reviews = (await identity.github.listReviews(args.repo, args.number)).filter((r) => r.user?.login === identity.login && r.state !== "COMMENTED");
       const asked = (pr.requested_reviewers ?? []).some((r) => r.login === identity.login);
       if (!asked && reviews.some((r) => r.commit_id === pr.head.sha)) return { output: text(`You already reviewed the head of #${args.number}; wait for new commits.`), isError: true };

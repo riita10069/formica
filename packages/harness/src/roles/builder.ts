@@ -9,7 +9,7 @@ import { createPatrol } from "../colleague.ts";
 import { createDeskTask, working } from "../desk.ts";
 import { CodingExtension } from "../extensions/coding.ts";
 import { createContextExtension } from "../extensions/context.ts";
-import { claimIssue, exposureOfAuthor, LABELS, latestMarked, MARKS, quoteFor, signaledBy } from "../extensions/github.ts";
+import { claimIssue, commentOnce, exposureOfAuthor, LABELS, latestMarked, MARKS, quoteFor, signaledBy } from "../extensions/github.ts";
 import { createLspExtension, type LspServerConfig } from "../extensions/lsp.ts";
 import { createMemoryExtension } from "../extensions/memory.ts";
 import { createRalphExtension } from "../extensions/ralph.ts";
@@ -171,6 +171,8 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       const open = (await identity.github.listPullRequests(input.repo, `${owner}:${input.branch}`))[0];
       const number = open?.number ?? (await identity.github.createPullRequest(input.repo, { title: input.title, head: input.branch, base: "main", body: `Closes #${input.number}\n\nImplements the plan on #${input.number}.` })).number;
       const pr = await identity.github.getPullRequest(input.repo, number);
+      // push した commit を、builder の App の印のコメントで残す。judge は、この印が指す commit だけを採点する。
+      await commentOnce(identity.github, input.repo, number, `${MARKS.pushed}\nPushed ${progress.last.sha}.`, `pushed:${progress.last.sha}`, identity.login);
       if (judge !== undefined) await identity.github.requestReviewers(input.repo, number, [judge]);
       // merge の判断は builder ではなく ruleset がする。CI と judge の approve がそろったら GitHub が merge する。
       if (pr.node_id !== undefined && (pr.auto_merge === null || pr.auto_merge === undefined)) await identity.github.enableAutoMerge(pr.node_id);
