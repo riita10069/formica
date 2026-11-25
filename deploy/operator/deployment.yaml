@@ -24,7 +24,8 @@ spec:
       containers:
         - name: operator
           image: ${IMAGE_OPERATOR}
-          args: ["--leader-elect=true"]
+          # Agent の ServiceAccount に役割の IAM role を、EKS Capabilities の ACK の PodIdentityAssociation で関連付ける。
+          args: ["--leader-elect=true", "--cluster-name=${CLUSTER_NAME}", '--agent-role-arns=${AGENT_ROLE_ARNS}']
           ports:
             - name: health
               containerPort: 8081

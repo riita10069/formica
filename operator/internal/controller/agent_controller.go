@@ -38,6 +38,17 @@ const (
 // scaledObjectGVK は KEDA の ScaledObject。KEDA が入っているクラスタでだけ使い、仕事の無い役割を 0 まで縮める。
 var scaledObjectGVK = schema.GroupVersionKind{Group: "keda.sh", Version: "v1alpha1", Kind: "ScaledObject"}
 
+// podIdentityGVK は EKS Capabilities の ACK の PodIdentityAssociation。Agent ごとの ServiceAccount に、Terraform が作った役割の
+// IAM role を関連付ける。ACK の CRD がある cluster で、役割の role が渡されているときだけ作る。
+var podIdentityGVK = schema.GroupVersionKind{Group: "eks.services.k8s.aws", Version: "v1alpha1", Kind: "PodIdentityAssociation"}
+
+// PodIdentity は、Agent の ServiceAccount に関連付ける IAM role。role と権限は Terraform が最小にして作り、operator は名前で引くだけ。
+type PodIdentity struct {
+	ClusterName string
+	// 役割から IAM role の ARN へ。Terraform の agent_role_arns の出力。
+	RoleARNs map[string]string
+}
+
 // rolesUsingKubernetes は Kubernetes の API を使う役割。重い sandbox を SandboxClaim で取る役割と、Job を作る改善のループ。
 // ほかの役割の Pod には ServiceAccount のトークンをつながない。
 var rolesUsingKubernetes = []string{"builder", "judge", "outer", "meta"}
@@ -46,6 +57,8 @@ var rolesUsingKubernetes = []string{"builder", "judge", "outer", "meta"}
 type AgentReconciler struct {
 	client.Client
 	Scheme *runtime.Scheme
+	// PodIdentity が nil なら、関連付けは作らない。手元の cluster や、Terraform が関連付けを作る環境で使う。
+	PodIdentity *PodIdentity
 }
 
 // +kubebuilder:rbac:groups=formica.dev,resources=agents,verbs=get;list;watch,namespace=formica
@@ -54,6 +67,7 @@ type AgentReconciler struct {
 // +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch;create;update;patch,namespace=formica
 // +kubebuilder:rbac:groups=policy,resources=poddisruptionbudgets,verbs=get;list;watch;create;update;patch,namespace=formica
 // +kubebuilder:rbac:groups=keda.sh,resources=scaledobjects,verbs=get;list;watch;create;update;patch,namespace=formica
+// +kubebuilder:rbac:groups=eks.services.k8s.aws,resources=podidentityassociations,verbs=get;list;watch;create;update;patch,namespace=formica
 
 // Reconcile は Agent ごとに ConfigMap、ServiceAccount、Deployment、PodDisruptionBudget と、あれば ScaledObject をそろえる。
 func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
@@ -79,7 +93,7 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 	serviceAccount := &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: serviceAccountName(&agent), Namespace: agent.Namespace}}
 	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, serviceAccount, func() error {
 		serviceAccount.Labels = labels(&agent)
-		// Pod Identity の関連付けは Terraform が名前で作る。トークンは Kubernetes の API を使う役割にだけつなぐ。
+		// Pod Identity の関連付けは ACK の PodIdentityAssociation で作る。トークンは Kubernetes の API を使う役割にだけつなぐ。
 		serviceAccount.AutomountServiceAccountToken = ptr.To(slices.Contains(rolesUsingKubernetes, agent.Spec.Role))
 		return controllerutil.SetControllerReference(&agent, serviceAccount, r.Scheme)
 	}); err != nil {
@@ -115,6 +129,10 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 		}
 	}
 
+	if err := r.reconcilePodIdentity(ctx, &agent, serviceAccount.Name); err != nil {
+		return ctrl.Result{}, err
+	}
+
 	ready := deployment.Status.ReadyReplicas
 	condition := metav1.Condition{Type: "Ready", Status: metav1.ConditionTrue, Reason: "Reconciled", Message: "the harness Deployment is up to date", ObservedGeneration: agent.Generation}
 	if ready == 0 && agent.Spec.Replicas.Min > 0 {
@@ -134,6 +152,46 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 	}
 	logger.V(1).Info("reconciled agent", "role", agent.Spec.Role, "keda", keda)
 	return ctrl.Result{}, nil
+}
+
+// reconcilePodIdentity は、Agent の ServiceAccount と役割の IAM role の関連付けを、ACK の PodIdentityAssociation として作る。
+// 関連付けるのは Agent の役割の role だけで、Agent の YAML から別の role は選べない。ACK の role も、Terraform が formica の役割の
+// role の PassRole だけを許している。
+func (r *AgentReconciler) reconcilePodIdentity(ctx context.Context, agent *formicav1alpha1.Agent, serviceAccount string) error {
+	if r.PodIdentity == nil {
+		return nil
+	}
+	role, ok := r.PodIdentity.RoleARNs[agent.Spec.Role]
+	if !ok {
+		return fmt.Errorf("no IAM role for the %s role", agent.Spec.Role)
+	}
+	if _, err := r.RESTMapper().RESTMapping(podIdentityGVK.GroupKind(), podIdentityGVK.Version); err != nil {
+		if meta.IsNoMatchError(err) {
+			return fmt.Errorf("the ACK PodIdentityAssociation CRD is missing; enable the EKS ACK capability: %w", err)
+		}
+		return err
+	}
+	association := &unstructured.Unstructured{}
+	association.SetGroupVersionKind(podIdentityGVK)
+	association.SetName("formica-" + agent.Name)
+	association.SetNamespace(agent.Namespace)
+	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, association, func() error {
+		association.SetLabels(labels(agent))
+		spec := map[string]any{
+			"clusterName":    r.PodIdentity.ClusterName,
+			"namespace":      agent.Namespace,
+			"serviceAccount": serviceAccount,
+			"roleARN":        role,
+		}
+		if err := unstructured.SetNestedField(association.Object, spec, "spec"); err != nil {
+			return err
+		}
+		return controllerutil.SetControllerReference(agent, association, r.Scheme)
+	})
+	if err != nil {
+		return fmt.Errorf("pod identity association: %w", err)
+	}
+	return nil
 }
 
 func (r *AgentReconciler) kedaInstalled() (bool, error) {

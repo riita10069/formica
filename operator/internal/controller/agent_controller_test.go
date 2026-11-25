@@ -27,7 +27,7 @@ import (
 )
 
 // startEnv は本物の kube-apiserver と etcd を立て、operator を動かす。withKEDA なら KEDA の CRD も入れる。
-func startEnv(t *testing.T, withKEDA bool) (client.Client, func()) {
+func startEnv(t *testing.T, withKEDA bool, identity ...*PodIdentity) (client.Client, func()) {
 	t.Helper()
 	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
 		t.Fatal("KUBEBUILDER_ASSETS must point at a directory with kube-apiserver and etcd")
@@ -54,7 +54,11 @@ func startEnv(t *testing.T, withKEDA bool) (client.Client, func()) {
 	if err != nil {
 		t.Fatalf("manager: %v", err)
 	}
-	if err := (&AgentReconciler{Client: mgr.GetClient(), Scheme: mgr.GetScheme()}).SetupWithManager(mgr); err != nil {
+	reconciler := &AgentReconciler{Client: mgr.GetClient(), Scheme: mgr.GetScheme()}
+	if len(identity) > 0 {
+		reconciler.PodIdentity = identity[0]
+	}
+	if err := reconciler.SetupWithManager(mgr); err != nil {
 		t.Fatalf("setup: %v", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -286,4 +290,40 @@ func TestReconcileKeepsTheHumansPauseOnTheScaledObject(t *testing.T) {
 		maximum, _, _ := unstructured.NestedInt64(got.Object, "spec", "maxReplicaCount")
 		return maximum == 7 && got.GetAnnotations()["autoscaling.keda.sh/paused-replicas"] == "0"
 	})
+}
+
+// Agent の ServiceAccount と役割の IAM role の関連付けは、ACK の PodIdentityAssociation として作る。役割の role しか選べない。
+func TestAgentGetsItsRoleThroughACK(t *testing.T) {
+	identity := &PodIdentity{ClusterName: "formica", RoleARNs: map[string]string{"builder": "arn:aws:iam::111122223333:role/formica-builder"}}
+	k8s, stop := startEnv(t, true, identity)
+	defer stop()
+	ctx := context.Background()
+	if err := k8s.Create(ctx, agent("builder", "builder")); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	association := &unstructured.Unstructured{}
+	association.SetGroupVersionKind(podIdentityGVK)
+	eventually(t, "the pod identity association", func() bool {
+		return k8s.Get(ctx, types.NamespacedName{Namespace: "default", Name: "formica-builder"}, association) == nil
+	})
+	spec, _, _ := unstructured.NestedStringMap(association.Object, "spec")
+	want := map[string]string{"clusterName": "formica", "namespace": "default", "serviceAccount": "formica-builder", "roleARN": "arn:aws:iam::111122223333:role/formica-builder"}
+	for k, v := range want {
+		if spec[k] != v {
+			t.Fatalf("spec.%s = %q, want %q", k, spec[k], v)
+		}
+	}
+	if owners := association.GetOwnerReferences(); len(owners) != 1 || owners[0].Kind != "Agent" {
+		t.Fatalf("the association must belong to its Agent: %+v", owners)
+	}
+	// role の無い役割の Agent には、関連付けを作らない。
+	if err := k8s.Create(ctx, agent("judge", "judge")); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	time.Sleep(2 * time.Second)
+	other := &unstructured.Unstructured{}
+	other.SetGroupVersionKind(podIdentityGVK)
+	if err := k8s.Get(ctx, types.NamespacedName{Namespace: "default", Name: "formica-judge"}, other); err == nil {
+		t.Fatalf("an agent without a role ARN got an association")
+	}
 }

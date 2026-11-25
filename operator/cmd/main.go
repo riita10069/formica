@@ -2,6 +2,7 @@
 package main
 
 import (
+	"encoding/json"
 	"flag"
 	"os"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
@@ -19,13 +20,16 @@ import (
 )
 
 func main() {
-	var metricsAddr, probeAddr, watchNamespace string
+	var metricsAddr, probeAddr, watchNamespace, clusterName, roleARNs string
 	var leaderElection bool
 	// metrics は既定では loopback にだけ出す。health probe は kubelet が Pod の IP に来るので Pod の中で待ち受けるが、Service は作らない。
 	flag.StringVar(&metricsAddr, "metrics-bind-address", "127.0.0.1:8080", "metrics endpoint")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "health probe endpoint")
 	flag.BoolVar(&leaderElection, "leader-elect", true, "run one active operator at a time")
 	flag.StringVar(&watchNamespace, "namespace", "formica", "the only namespace whose Agents the operator reconciles")
+	// 二つとも渡したときだけ、Agent の ServiceAccount に役割の IAM role を ACK の PodIdentityAssociation で関連付ける。
+	flag.StringVar(&clusterName, "cluster-name", "", "the EKS cluster whose Pod Identity associations the operator creates through ACK")
+	flag.StringVar(&roleARNs, "agent-role-arns", "", "a JSON object from each role to its IAM role ARN, Terraform's agent_role_arns")
 	opts := zap.Options{}
 	opts.BindFlags(flag.CommandLine)
 	flag.Parse()
@@ -48,7 +52,16 @@ func main() {
 		ctrl.Log.Error(err, "could not create the manager")
 		os.Exit(1)
 	}
-	if err := (&controller.AgentReconciler{Client: mgr.GetClient(), Scheme: mgr.GetScheme()}).SetupWithManager(mgr); err != nil {
+	reconciler := &controller.AgentReconciler{Client: mgr.GetClient(), Scheme: mgr.GetScheme()}
+	if clusterName != "" && roleARNs != "" {
+		identity := &controller.PodIdentity{ClusterName: clusterName}
+		if err := json.Unmarshal([]byte(roleARNs), &identity.RoleARNs); err != nil {
+			ctrl.Log.Error(err, "agent-role-arns is not a JSON object of role ARNs")
+			os.Exit(1)
+		}
+		reconciler.PodIdentity = identity
+	}
+	if err := reconciler.SetupWithManager(mgr); err != nil {
 		ctrl.Log.Error(err, "could not set up the agent controller")
 		os.Exit(1)
 	}

@@ -29,6 +29,17 @@ rules:
   - update
   - watch
 - apiGroups:
+  - eks.services.k8s.aws
+  resources:
+  - podidentityassociations
+  verbs:
+  - create
+  - get
+  - list
+  - patch
+  - update
+  - watch
+- apiGroups:
   - formica.dev
   resources:
   - agents

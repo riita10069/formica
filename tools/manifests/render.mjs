@@ -35,6 +35,7 @@ export function values(outputs, instance) {
     AWS_REGION: out("region"),
     VPC_CIDR: out("vpc_cidr"),
     CLUSTER_NAME: out("cluster_name"),
+    AGENT_ROLE_ARNS: JSON.stringify(out("agent_role_arns")),
     NAME: out("name"),
     USAGE_BUCKET: out("usage").bucket,
     USAGE_PREFIX: out("usage").prefix,

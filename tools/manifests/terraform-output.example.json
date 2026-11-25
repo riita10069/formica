@@ -1,13 +1,39 @@
 {
-  "name": { "value": "formica" },
-  "database_admin_reader_role": { "value": "arn:aws:iam::000000000000:role/formica-database-admin-secrets" },
-  "usage": { "value": { "bucket": "formica-usage-000000000000", "prefix": "AWSLogs/000000000000/BedrockModelInvocationLogs/ap-northeast-1/", "runner_role": "formica-evaluation_runner" } },
-  "cluster_name": { "value": "formica" },
-  "region": { "value": "ap-northeast-1" },
-  "vpc_cidr": { "value": "10.40.0.0/16" },
-  "database_endpoint": { "value": "formica.cluster-abcdefghijkl.ap-northeast-1.rds.amazonaws.com" },
-  "database_admin_secret": { "value": "arn:aws:secretsmanager:ap-northeast-1:000000000000:secret:rds!cluster-0000-abcdef" },
-  "buckets": { "value": { "objects": "formica-objects-000000000000", "fixed": "formica-fixed-000000000000", "holdout": "formica-holdout-000000000000" } },
+  "name": {
+    "value": "formica"
+  },
+  "database_admin_reader_role": {
+    "value": "arn:aws:iam::000000000000:role/formica-database-admin-secrets"
+  },
+  "usage": {
+    "value": {
+      "bucket": "formica-usage-000000000000",
+      "prefix": "AWSLogs/000000000000/BedrockModelInvocationLogs/ap-northeast-1/",
+      "runner_role": "formica-evaluation_runner"
+    }
+  },
+  "cluster_name": {
+    "value": "formica"
+  },
+  "region": {
+    "value": "ap-northeast-1"
+  },
+  "vpc_cidr": {
+    "value": "10.40.0.0/16"
+  },
+  "database_endpoint": {
+    "value": "formica.cluster-abcdefghijkl.ap-northeast-1.rds.amazonaws.com"
+  },
+  "database_admin_secret": {
+    "value": "arn:aws:secretsmanager:ap-northeast-1:000000000000:secret:rds!cluster-0000-abcdef"
+  },
+  "buckets": {
+    "value": {
+      "objects": "formica-objects-000000000000",
+      "fixed": "formica-fixed-000000000000",
+      "holdout": "formica-holdout-000000000000"
+    }
+  },
   "event_bus": {
     "value": {
       "bus": "formica",
@@ -28,5 +54,20 @@
       "operator": "000000000000.dkr.ecr.ap-northeast-1.amazonaws.com/formica/operator",
       "evaluator": "000000000000.dkr.ecr.ap-northeast-1.amazonaws.com/formica/fixed/evaluator"
     }
+  },
+  "agent_role_arns": {
+    "value": {
+      "triage": "arn:aws:iam::111122223333:role/formica-triage",
+      "pm": "arn:aws:iam::111122223333:role/formica-pm",
+      "qa": "arn:aws:iam::111122223333:role/formica-qa",
+      "planner": "arn:aws:iam::111122223333:role/formica-planner",
+      "builder": "arn:aws:iam::111122223333:role/formica-builder",
+      "judge": "arn:aws:iam::111122223333:role/formica-judge",
+      "outer": "arn:aws:iam::111122223333:role/formica-outer",
+      "meta": "arn:aws:iam::111122223333:role/formica-meta"
+    }
+  },
+  "ack_capability": {
+    "value": "arn:aws:eks:ap-northeast-1:111122223333:capability/formica/ack/ack"
   }
 }
