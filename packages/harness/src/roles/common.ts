@@ -1,5 +1,5 @@
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
-import type { Models } from "@earendil-works/pi-ai";
+import type { ModelThinkingLevel, Models } from "@earendil-works/pi-ai";
 import {
   createRegistry,
   defineExtension,
@@ -44,11 +44,32 @@ export const HARNESS_SETTINGS = {
   afterFailedRun: "continue",
   retry: { maxRetries: 3 },
   compaction: { enabled: true, reserveTokens: 8_192, backgroundTokens: 0 },
+  // 常駐の役割は 15 分ごとに見回り、作業の session も CI やレビューを待って間が空く。provider の prompt cache が既定の 5 分で
+  // 切れると、何か月も続く会話の頭から毎回読み直すことになるので、長く残す。
+  stream: { cacheRetention: "long" },
 } as const;
+
+/**
+ * 役割ごとの考える深さの既定。Pi Durable の既定は off で、何も渡さないとどの役割も考えずに答える。コードを書き、計画を立て、
+ * 採点し、改善を選ぶ役割は深く考えさせる。受け付けと進み具合の確認と scenario 書きは、それより浅くてよい。
+ * Agent の YAML の thinkingLevel で役割ごとに上書きできる。
+ */
+export const DEFAULT_THINKING: Readonly<Record<Role, ModelThinkingLevel>> = {
+  triage: "medium",
+  pm: "medium",
+  qa: "medium",
+  planner: "high",
+  builder: "high",
+  judge: "high",
+  outer: "high",
+  meta: "high",
+};
 
 export interface RoleDeps {
   readonly models: Models;
   readonly model: ModelRef;
+  /** 考える深さ。省けば DEFAULT_THINKING の役割の既定。 */
+  readonly thinkingLevel?: ModelThinkingLevel;
   /** 子の会話やレビューに使う安いモデル。 */
   readonly smallModel?: ModelRef;
   readonly rules: () => FixedLayerRules;
@@ -195,9 +216,17 @@ export async function openRole(session: SessionContext, deps: RoleDeps, spec: Ro
     },
     context,
   );
+  const model = spec.model ?? deps.model;
+  const thinkingLevel = deps.thinkingLevel ?? DEFAULT_THINKING[spec.role];
   const root = await harness.root(context, {
-    agent: { model: spec.model ?? deps.model, ...(spec.maxTurns === undefined ? {} : { maxTurns: spec.maxTurns }) },
+    agent: { model, thinkingLevel, ...(spec.maxTurns === undefined ? {} : { maxTurns: spec.maxTurns }) },
   });
+  // root は会話を作るときにだけ agent を書く。常駐の会話は何か月も続くので、Agent の YAML でモデルや考える深さを変えたら、
+  // 開き直したときに今の会話にも書き直す。
+  const stored = await root.agent(context);
+  if (stored.model?.provider !== model.provider || stored.model.modelId !== model.modelId || stored.thinkingLevel !== thinkingLevel) {
+    await root.configure({ model, thinkingLevel }, context);
+  }
   rootRef.id = root.id;
   let checkedAt = 0;
   return {

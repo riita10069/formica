@@ -13,7 +13,7 @@ import { exampleRules } from "../../core/test/rules.ts";
 import { TOOL_CATALOG } from "../src/catalog.ts";
 import { createRemoteReplyTask } from "../src/remote.ts";
 import { builderRole } from "../src/roles/builder.ts";
-import { selectExtensions, type RoleDeps } from "../src/roles/common.ts";
+import { DEFAULT_THINKING, selectExtensions, type RoleDeps } from "../src/roles/common.ts";
 import { judgeRole } from "../src/roles/judge.ts";
 import { metaRole } from "../src/roles/meta.ts";
 import { outerRole } from "../src/roles/outer.ts";
@@ -70,7 +70,10 @@ describe("roles", () => {
         const services = { sessionId, directory };
         const opened = await runtime.open({ sessionId, storage: new MemoryStorage() as never, services, replyTask: createRemoteReplyTask(services), onWake: () => undefined }, context);
         const root = await opened.harness.root(context);
-        const tools = (await root.agent(context)).tools.map((t) => t.name);
+        const agent = await root.agent(context);
+        // Pi Durable の既定の off のままにせず、役割の既定の深さで考えさせる。
+        expect(agent.thinkingLevel).toBe(DEFAULT_THINKING[role]);
+        const tools = agent.tools.map((t) => t.name);
         expect(tools.length).toBeGreaterThan(0);
         for (const tool of tools) {
           expect(TOOL_CATALOG.some((d) => d.name === tool), `${role} offers ${tool}, which is not in the catalog`).toBe(true);
@@ -89,6 +92,21 @@ describe("roles", () => {
         const services = { sessionId: `leaky-${runtime.role}`, directory };
         await expect(runtime.open({ sessionId: services.sessionId, storage: new MemoryStorage() as never, services, replyTask: createRemoteReplyTask(services), onWake: () => undefined }, context)).rejects.toThrow(/fixed layer has no prompts/);
       }
+      // 常駐の会話は作り直さないので、Agent の YAML でモデルや考える深さを変えたら、開き直したときに今の会話にも書き直す。
+      // 同じ storage を開き直すため、harness の close で storage を閉じさせない。
+      const memory = new MemoryStorage();
+      const storage = new Proxy(memory, { get: (target, key) => (key === "close" ? () => Promise.resolve() : Reflect.get(target, key, target)) }) as never;
+      const services = { sessionId: "pm", directory };
+      const reopen = async (runtime: RoleRuntime) => {
+        const opened = await runtime.open({ sessionId: "pm", storage, services, replyTask: createRemoteReplyTask(services), onWake: () => undefined }, context);
+        const agent = await (await opened.harness.root(context)).agent(context);
+        await opened.harness.close(context);
+        return agent;
+      };
+      expect((await reopen(pmRole(deps))).thinkingLevel).toBe("medium");
+      const changed = await reopen(pmRole({ ...deps, thinkingLevel: "low", model: { provider: "faux-roles", modelId: "other" } }));
+      expect(changed.thinkingLevel).toBe("low");
+      expect(changed.model).toEqual({ provider: "faux-roles", modelId: "other" });
     } finally {
       await router.close(context);
     }
