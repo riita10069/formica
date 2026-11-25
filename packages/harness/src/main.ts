@@ -174,6 +174,7 @@ async function main(): Promise<void> {
     });
     const child = spawn(process.execPath, [`${dir}/packages/harness/src/main.ts`, ...argv.slice(split + 1)], { stdio: "inherit" });
     const code = await new Promise<number>((resolve) => child.on("exit", (c) => resolve(c ?? 1)));
+    if (code !== 0) await markRunFailed(new Error(`the candidate exited with ${code}`));
     process.exit(code);
   }
   const config = parseProcessConfig(argv, process.env);
@@ -339,6 +340,9 @@ async function main(): Promise<void> {
             return events;
           },
           report: async () => {
+            // 流す Job が報告を書けずに終わったなら、待たずに投げて片付けに入る。
+            const failed = textOf(await run.get("failed.json"));
+            if (failed !== undefined) throw new Error(`the run failed: ${failed.slice(0, 500)}`);
             const text = textOf(await run.get("report.json"));
             finished = text === undefined ? undefined : (JSON.parse(text) as RunnerReport);
             return finished;
@@ -519,7 +523,25 @@ async function main(): Promise<void> {
   await pool.end();
 }
 
-main().catch((error: unknown) => {
+/**
+ * 流す Job が報告を書けずに終わるとき、その一回の置き場に失敗の印を置く。採点する Job はこれを見て待つのをやめ、期限まで
+ * 評価の印と Job を残してほかの評価を待たせたり、使われない採点用の scenario に払い続けたりしない。候補も書けるが、書けば
+ * 採点が早く終わって採られないだけになる。
+ */
+async function markRunFailed(error: unknown): Promise<void> {
+  const argv = process.argv.slice(2);
+  const command = argv[0] === "candidate" ? argv[argv.indexOf("--") + 1] : argv[0];
+  const id = flag(argv, "run");
+  if ((command !== "benchmark" && command !== "replay") || id === undefined || !/^[a-z0-9-]{1,40}$/.test(id)) return;
+  const location = process.env.FORMICA_OBJECTS;
+  if (location === undefined || location === "") return;
+  await store(parseStoreLocation(location))
+    .put(`evaluations/runs/${id}/failed.json`, JSON.stringify({ at: Date.now(), reason: String(error).slice(0, 500) }))
+    .catch(() => undefined);
+}
+
+main().catch(async (error: unknown) => {
   log("formica stopped with an error", { error: error instanceof Error ? (error.stack ?? error.message) : String(error) });
+  await markRunFailed(error);
   process.exit(1);
 });
