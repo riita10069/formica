@@ -30,13 +30,7 @@ spec:
         app.kubernetes.io/name: formica-sandbox
     spec:
       runtimeClassName: isolated-sandbox
-      nodeSelector:
-        formica.dev/pool: sandbox
-      tolerations:
-        - key: formica.dev/sandbox
-          operator: Equal
-          value: "true"
-          effect: NoSchedule
+      # node は Auto Mode が出す。Nitro Sandbox を動かせる node への載せ方は RuntimeClass が決める。
       serviceAccountName: formica-sandbox
       automountServiceAccountToken: false
       enableServiceLinks: false

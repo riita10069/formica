@@ -1,3 +1,13 @@
+# EKS Auto Mode の node は、この ConfigMap があると NetworkPolicy を確かめる。無いと、sandbox の egress を registry の proxy だけに
+# する規則も、formica の namespace の既定の拒否も効かない。
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: amazon-vpc-cni
+  namespace: kube-system
+data:
+  enable-network-policy-controller: "true"
+---
 # 既定では formica の namespace の Pod に何も届かない。必要な口だけを、送り元を名指しで開ける。
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

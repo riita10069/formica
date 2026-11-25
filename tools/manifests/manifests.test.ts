@@ -142,17 +142,16 @@ describe("the deploy manifests", () => {
       .flatMap((d) => ((d.spec as { volumeClaimTemplates?: { spec: { storageClassName: string } }[] }).volumeClaimTemplates ?? []).map((v) => v.spec.storageClassName));
     expect(asked.length).toBeGreaterThan(0);
     for (const name of asked) expect(classes.has(name), name).toBe(true);
-    expect(find("StorageClass", "gp3")).toMatchObject({ provisioner: "ebs.csi.aws.com", parameters: { encrypted: "true" }, volumeBindingMode: "WaitForFirstConsumer" });
+    expect(find("StorageClass", "gp3")).toMatchObject({ provisioner: "ebs.csi.eks.amazonaws.com", parameters: { encrypted: "true" }, volumeBindingMode: "WaitForFirstConsumer" });
   });
 
   it("run heavy sandboxes in Nitro Sandbox without any credential", () => {
     const template = find("SandboxTemplate", "node-toolchain", "formica-sandbox") as { spec: { podTemplate: { spec: Record<string, unknown> } } };
     const pod = template.spec.podTemplate.spec;
     expect(pod.runtimeClassName).toBe("isolated-sandbox");
-    // sandbox の node は taint で sandbox の Pod だけを受け、Cluster Autoscaler が 0 から増やす。
-    expect(pod.nodeSelector).toEqual({ "formica.dev/pool": "sandbox" });
-    expect(pod.tolerations).toEqual([{ key: "formica.dev/sandbox", operator: "Equal", value: "true", effect: "NoSchedule" }]);
-    expect(find("Deployment", "cluster-autoscaler")).toBeDefined();
+    // node は EKS Auto Mode が出し、Nitro Sandbox を動かせる node への載せ方は RuntimeClass が決める。NetworkPolicy は Auto Mode の
+    // ConfigMap で効かせる。
+    expect(find("ConfigMap", "amazon-vpc-cni", "kube-system")).toMatchObject({ data: { "enable-network-policy-controller": "true" } });
     expect(pod.automountServiceAccountToken).toBe(false);
     expect(find("ServiceAccount", "formica-sandbox")?.automountServiceAccountToken).toBe(false);
     expect(JSON.stringify(pod)).not.toMatch(/secretKeyRef|"secret":|projected/);
