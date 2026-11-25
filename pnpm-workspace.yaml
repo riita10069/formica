@@ -2,10 +2,13 @@ packages:
   - "packages/*"
   - "e2e"
 
-# pi-ai が引き込む SDK の postinstall は formica では使わないので、実行しない。
+# pi-ai が引き込む SDK の postinstall は formica では使わないので、実行しない。just-bash の圧縮のコマンドが使う native の
+# 部品も、軽い sandbox では zstd と xz を使わないのでビルドしない。決めておかないと、イメージの pnpm install が止まる。
 allowBuilds:
   "@google/genai": false
   protobufjs: false
+  "@mongodb-js/zstd": false
+  node-liblzma: false
 
 minimumReleaseAgeExclude:
   - "@aws-sdk/client-eventbridge@3.1176.0"
