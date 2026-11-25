@@ -1,45 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { dispatchRefusal, leaksScenarios, renderSpec, summarizeSignals, type BacklogItem } from "../src/roles/backlog.ts";
+import { leaksScenarios, renderSpec, summarizeSignals } from "../src/roles/spec.ts";
 import { buildCandidate, candidateFrom, candidateKey, mentionedByTrusted } from "../src/roles/triage.ts";
-import { itemRefs, rememberCandidate, repoChangeRefusal, type CandidateRefs } from "../src/roles/backlog.ts";
 import { nextHour, nextWeekday } from "../src/roles/schedule.ts";
 
-const item = (key: string, extra: Partial<BacklogItem> = {}): BacklogItem => ({
-  key,
-  kind: "feature",
-  title: key,
-  summary: "",
-  status: "spec",
-  specKey: `specs/${key}.md`,
-  touches: [`src/${key}`],
-  dependsOn: [],
-  attempts: 0,
-  repo: "acme/shop",
-  ...extra,
-});
-
-describe("dispatch rules", () => {
-  it("keeps the WIP limit, runs overlapping work in order, and waits for dependencies to merge", () => {
-    const items = [
-      item("a", { status: "running" }),
-      item("b", { touches: ["src/a/inner.ts"] }),
-      item("c", { dependsOn: ["d"] }),
-      item("d"),
-      item("e"),
-    ];
-    expect(dispatchRefusal(items, "b", { wip: 2, stopped: false })).toMatch(/same files as a/);
-    expect(dispatchRefusal(items, "c", { wip: 2, stopped: false })).toMatch(/waits for the merge of d/);
-    expect(dispatchRefusal(items, "d", { wip: 2, stopped: false })).toBeUndefined();
-    expect(dispatchRefusal([...items, item("f", { status: "running" })], "e", { wip: 2, stopped: false })).toMatch(/WIP limit/);
-    expect(dispatchRefusal(items, "d", { wip: 2, stopped: true })).toMatch(/stop switch/);
-  });
-
-  it("leaves coordination and unspecified items to the PM", () => {
-    expect(dispatchRefusal([item("x", { kind: "coordination" })], "x", { wip: 5, stopped: false })).toMatch(/PM's own work/);
-    const { specKey: _drop, ...noSpec } = item("y");
-    expect(dispatchRefusal([noSpec], "y", { wip: 5, stopped: false })).toMatch(/spec first/);
-  });
-});
 
 describe("spec template", () => {
   it("has user stories, requirements and success criteria but no acceptance scenarios", () => {
@@ -134,21 +97,6 @@ describe("buildCandidate", () => {
   });
 });
 
-describe("dispatchRefusal, again", () => {
-  const item = (key: string, touches: string[], status: BacklogItem["status"] = "spec"): BacklogItem => ({ key, kind: "feature", title: key, summary: "", status, touches, dependsOn: [], attempts: 0, specKey: `specs/${key}.md` });
-
-  it("treats differently written paths that name the same place as overlapping", () => {
-    expect(dispatchRefusal([item("a", ["src/"], "running"), item("b", ["src/a.ts"])], "b", { wip: 5, stopped: false })).toContain("same files");
-    expect(dispatchRefusal([item("a", ["./src"], "running"), item("b", ["src"])], "b", { wip: 5, stopped: false })).toContain("same files");
-    expect(dispatchRefusal([item("a", ["."], "running"), item("b", ["docs/x.md"])], "b", { wip: 5, stopped: false })).toContain("same files");
-    expect(dispatchRefusal([item("a", ["src"], "running"), item("b", ["srcs/x"])], "b", { wip: 5, stopped: false })).toBeUndefined();
-  });
-
-  it("does not dispatch an item that failed and came back unchanged", () => {
-    expect(dispatchRefusal([item("a", [], "failed")], "a", { wip: 5, stopped: false })).toContain("failed");
-  });
-});
-
 describe("mentionedByTrusted", () => {
   it("counts a thread as formica's only where a trusted person mentioned formica", () => {
     const event = (type: string, slack: string) => ({ id: "x", source: "slack" as const, type, occurredAt: "", actor: { kind: "person" as const, slack }, refs: { channel: "C", thread: "1" } });
@@ -156,27 +104,6 @@ describe("mentionedByTrusted", () => {
     expect(mentionedByTrusted(event("slack.app_mention", "U0ALICE"), trusted)).toBe(true);
     expect(mentionedByTrusted(event("slack.message", "U0ALICE"), trusted)).toBe(false);
     expect(mentionedByTrusted(event("slack.app_mention", "U0MALLORY"), trusted)).toBe(false);
-  });
-});
-
-describe("item references", () => {
-  it("come from the candidate triage sent, never from the PM's arguments", () => {
-    const refs: Record<string, CandidateRefs> = {};
-    rememberCandidate(refs, { kind: "formica.candidate", data: { key: "acme/shop#7", repo: "acme/shop", issue: 7, thread: { channel: "C", ts: "1.0" } } });
-    // 同じ鍵の後の候補は、覚えた参照を置き換えない。
-    rememberCandidate(refs, { kind: "formica.candidate", data: { key: "acme/shop#7", repo: "acme/other", issue: 9 } });
-    expect(itemRefs(refs["acme/shop#7"], "acme/other")).toEqual({ repo: "acme/shop", issue: 7, thread: { channel: "C", ts: "1.0" } });
-    // 候補の無い vision の項目は、リポジトリだけを持つ。
-    expect(itemRefs(refs["search"], "acme/shop")).toEqual({ repo: "acme/shop" });
-  });
-});
-
-describe("repoChangeRefusal", () => {
-  it("keeps an item that came from an issue on the issue's repository", () => {
-    const fromIssue = item("acme/shop#7", { repo: "acme/shop", issue: 7 });
-    expect(repoChangeRefusal(fromIssue, "acme/shop")).toBeUndefined();
-    expect(repoChangeRefusal(fromIssue, "acme/other")).toMatch(/must target acme\/shop/);
-    expect(repoChangeRefusal(item("search"), "acme/other")).toBeUndefined();
   });
 });
 
@@ -194,12 +121,5 @@ describe("candidateFrom", () => {
     expect(candidateFrom(policy, [mallory, alice], { kind: "feature", title: "t", summary: "s" })).toMatchObject({ key: "acme/shop#1", repo: "acme/shop", issue: 1, sourceEvents: [{ id: "a", source: "github" }] });
     // 送り手のだれも作れない種類なら、候補を作らない。
     expect(candidateFrom(policy, [mallory], { kind: "feature", title: "t", summary: "s" })).toMatch(/No sender/);
-  });
-});
-
-describe("the backlog document", () => {
-  it("lives in the PM's conversation with a rewindable history, so the loops can read how it changed", async () => {
-    const { BacklogDoc } = await import("../src/roles/backlog.ts");
-    expect(BacklogDoc.definition).toMatchObject({ scope: "conversation", history: "rewindable" });
   });
 });

@@ -8,7 +8,7 @@ import { createContextExtension } from "../extensions/context.ts";
 import { commentOnce, LABELS, latestMarked, MARKS } from "../extensions/github.ts";
 import { withRetries } from "../phases.ts";
 import type { RoleRuntime } from "../worker.ts";
-import { leaksScenarios, renderSpec, slackPostFacts, SlackDoc, summarizeSignals } from "./backlog.ts";
+import { leaksScenarios, renderSpec, slackPostFacts, SlackDoc, summarizeSignals } from "./spec.ts";
 import { asSession, githubExtension, openRole, outputRefusal, type RoleDeps } from "./common.ts";
 import { issueOfBranch } from "./judge.ts";
 import { nextHour, nextWeekday } from "./schedule.ts";
@@ -233,7 +233,7 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
         parameters: obj({ channel: str(), text: str({ minLength: 1, maxLength: 4000 }), purpose: oneOf(["progress", "reply", "consultation"] as const), threadTs: opt(str()) }),
         execute: async (args, api, ctx) => {
           const record = (await api.snapshot(SlackDoc, ctx)) ?? { threads: [], lastProgressAt: 0 };
-          const facts = slackPostFacts(record, [], args, api.now());
+          const facts = slackPostFacts(record, args, api.now());
           if (typeof facts === "string") return { output: text(facts), isError: true };
           const decision = deps.policy().authorizeOutput({ role: "pm", action: "slack_post", channel: args.channel, ...facts });
           if (!decision.allowed) return { output: text("The trust policy does not allow that post."), isError: true };
