@@ -61,3 +61,17 @@ export async function clearRun(run: ObjectStore): Promise<void> {
   if (run.remove === undefined) throw new Error("this store cannot remove the run's objects");
   for (const key of await run.list("")) if (key !== "stop.json") await run.remove(key);
 }
+
+/** 採点する Job が流す Job の報告を受け取ったために置いた止める印の理由。 */
+export const REPORTED = "the run reported";
+
+/** 止める印の理由。印が無いか読めなければ undefined。 */
+export async function stopReason(run: ObjectStore): Promise<string | undefined> {
+  const text = textOf(await run.get("stop.json").catch(() => undefined));
+  if (text === undefined) return undefined;
+  try {
+    return (JSON.parse(text) as { reason?: string }).reason;
+  } catch {
+    return undefined;
+  }
+}

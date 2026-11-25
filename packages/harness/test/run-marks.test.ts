@@ -1,7 +1,7 @@
 import { MemoryObjectStore } from "@formica/core";
 import { MIGRATIONS } from "@formica/storage-postgres";
 import { describe, expect, it } from "vitest";
-import { checkSchemaVersion, clearRun, markRunFailed, readRunReport, watchStopMark } from "../src/loops/run-marks.ts";
+import { checkSchemaVersion, clearRun, markRunFailed, readRunReport, REPORTED, stopReason, watchStopMark } from "../src/loops/run-marks.ts";
 
 describe("the marks one evaluation run leaves for its other job", () => {
   it("lets the scorer stop waiting once the runner says it failed", async () => {
@@ -30,6 +30,15 @@ describe("the marks one evaluation run leaves for its other job", () => {
     await run.put("stop.json", "{}");
     await clearRun(run);
     expect(await run.list("")).toEqual(["stop.json"]);
+  });
+
+  it("tells a stop for scoring a finished run apart from a stop for overspending", async () => {
+    const run = new MemoryObjectStore();
+    expect(await stopReason(run)).toBeUndefined();
+    await run.put("stop.json", JSON.stringify({ at: 1, reason: REPORTED }));
+    expect(await stopReason(run)).toBe(REPORTED);
+    await run.put("stop.json", JSON.stringify({ at: 1, reason: "the candidate spent 40.00 USD" }));
+    expect(await stopReason(run)).not.toBe(REPORTED);
   });
 
   it("stops the candidate once the stop mark appears", async () => {

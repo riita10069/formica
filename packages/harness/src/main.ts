@@ -17,7 +17,7 @@ import { TOOL_CATALOG } from "./catalog.ts";
 import { flag, parseAgentConfig, parseProcessConfig, parseServeConfig, parseStoreLocation, type ProcessConfig, type StoreLocation } from "./config.ts";
 import { OpaAdoption } from "./loops/adoption.ts";
 import { BedrockInvocationLogMeter, meteredCost, parsePrices } from "./loops/usage-meter.ts";
-import { checkSchemaVersion, clearRun, markRunFailed, readRunReport, watchStopMark } from "./loops/run-marks.ts";
+import { checkSchemaVersion, clearRun, markRunFailed, readRunReport, REPORTED, stopReason, watchStopMark } from "./loops/run-marks.ts";
 import { releaseRunnerSandboxes } from "./loops/sandbox-cleanup.ts";
 import { runBenchmark, runReplay } from "./loops/benchmark.ts";
 import { readSession } from "./loops/costs.ts";
@@ -179,9 +179,21 @@ async function main(): Promise<void> {
     // 止める印を置いたら、今のイメージのこの process が候補を止める。
     const run = flag(argv, "run");
     const runs = store(parseStoreLocation(process.env.FORMICA_OBJECTS ?? ""));
-    const unwatch = run === undefined ? undefined : watchStopMark(new PrefixedObjectStore(runs, `evaluations/runs/${run}/`), () => child.kill("SIGKILL"));
+    const runStore = run === undefined ? undefined : new PrefixedObjectStore(runs, `evaluations/runs/${run}/`);
+    let stoppedByMark = false;
+    const unwatch =
+      runStore === undefined
+        ? undefined
+        : watchStopMark(runStore, () => {
+            stoppedByMark = true;
+            child.kill("SIGKILL");
+          });
     const code = await new Promise<number>((resolve) => child.on("exit", (c) => resolve(c ?? 1)));
     unwatch?.();
+    // 採点する Job は報告を受け取るとすぐ止める印を置くので、報告を書いて後片付けをしている候補を止めることがある。印が報告を
+    // 受け取ったためのものなら、失敗として扱わない。失敗にすると、採点する Job が採ると決めた候補も採られない。印は採点する Job
+    // だけが書けるので、候補が理由を偽ることはできない。
+    if (stoppedByMark && runStore !== undefined && (await stopReason(runStore)) === REPORTED) process.exit(0);
     if (code !== 0) await failRun(new Error(`the candidate exited with ${code}`));
     process.exit(code);
   }
@@ -388,7 +400,7 @@ async function main(): Promise<void> {
         // 採点する Job だけが書ける置き場に写し、採否はそこから読む。
         // 報告が来たら、まず流す側を止めさせる。候補は報告を書いたあとも Bedrock を呼び続けられ、このあとの記録の待ちのあいだは
         // 使いすぎの見張りが止まるので、ここで止めないと上限の無いまま使い続けられる。
-        await run.put("stop.json", JSON.stringify({ at: Date.now(), reason: "the run reported" }));
+        await run.put("stop.json", JSON.stringify({ at: Date.now(), reason: REPORTED }));
         await objects.put(`evaluations/scores/${id}/report.json`, JSON.stringify(finished));
         // 流す Job の置き場は、評価される側が読み書きできる。採点が済んだら作業ツリーの bundle ごと消し、あとで流れる Meta の
         // 候補が今の版の成果を自分の置き場に写して、自分の点として採点させられないようにする。
