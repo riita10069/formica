@@ -52,8 +52,8 @@ describe("an issue whose pull request a person reverted", () => {
       const reverted: FormicaEvent = { id: "github:revert", source: "github", type: "github.pull_request.reverted", occurredAt: "", actor: { kind: "person", github: "alice" }, refs: { repo: "acme/shop", pullRequest: pr.number } };
       const deps = { policy: () => policy, rules: () => exampleRules, colleagues: logins, events: { get: (id: string) => Promise.resolve(id === reverted.id ? reverted : undefined) } } as unknown as RoleDeps;
       const { waitForHarness, resume } = harnessWaitTools(deps, identity("ghs_pm", logins.pm), () => undefined);
-      const call = async (tool: typeof waitForHarness, args: Record<string, unknown>) => {
-        const result = await tool.execute(args as never, undefined as never, context);
+      const call = async (tool: typeof waitForHarness | typeof resume, args: Record<string, unknown>) => {
+        const result = await (tool.execute)(args as never, undefined as never, context);
         return { text: (result.output as { text: string }[]).map((o) => o.text).join(""), isError: result.isError === true };
       };
       expect((await call(waitForHarness, { repo: "acme/shop", pullRequest: pr.number, eventId: reverted.id })).isError).toBe(false);
