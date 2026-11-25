@@ -3,7 +3,7 @@ import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { createRegistry, defineExtension, defineTask, Harness } from "@earendil-works/pi-durable";
-import { controlQueueOf, Dispatcher, namespaceOf, runRoleWorker, SEARCH_ATTRIBUTES, SessionOps, startDevServer, workflowIdOf } from "@formica/orchestration";
+import { controlQueueOf, Dispatcher, namespaceOf, reconcileSchedules, runRoleWorker, SEARCH_ATTRIBUTES, SessionOps, startDevServer, workflowIdOf } from "@formica/orchestration";
 import { ApplicationFailure } from "@temporalio/common";
 import { createPool, migrate, PostgresSessionDirectory } from "@formica/storage-postgres";
 import { Client, Connection } from "@temporalio/client";
@@ -358,5 +358,29 @@ describe("sessions on Temporal", () => {
     await waiting.signal("settle", "alice approved it");
     expect(await waiting.result()).toBe("settled");
     expect((await pool.query(`SELECT 1 FROM ${schema}.mailbox WHERE session_id = $1`, [pmSession])).rowCount).toBe(1);
+  }, 60_000);
+
+  it("keeps the role's Temporal schedules in step with the Agent's schedules, and a scheduled run asks the role's session for the work", async () => {
+    const directory = new Worker({ pool, schema, role: pmRole, holder: "directory" }).directory;
+    const pmSession = `pm-${randomUUID()}`;
+    await directory.create({ sessionId: pmSession, role: "pm" });
+    const morning = { role: "pm", name: "morning-plan", cron: "0 0 * * *", content: "Plan the day from the vision and the KPIs.", sessionId: pmSession };
+    const weekly = { role: "pm", name: "weekly-progress", cron: "0 9 * * 5", content: "Write the weekly progress to Slack.", sessionId: pmSession };
+    expect(await reconcileSchedules(client("pm"), "pm", [morning, weekly])).toEqual({ created: ["agent:morning-plan", "agent:weekly-progress"], updated: [], deleted: [] });
+    // 二度目は何も変えない。cron を変えれば直し、Agent から消したものは消す。
+    expect(await reconcileSchedules(client("pm"), "pm", [morning, weekly])).toEqual({ created: [], updated: [], deleted: [] });
+    expect(await reconcileSchedules(client("pm"), "pm", [{ ...morning, cron: "30 0 * * *" }])).toEqual({ created: [], updated: ["agent:morning-plan"], deleted: ["agent:weekly-progress"] });
+    // 回を今すぐ流すと、役割の session の mailbox に依頼が届く。
+    await client("pm").schedule.getHandle("agent:morning-plan").trigger();
+    const deadline = Date.now() + 30_000;
+    let contents: string[] = [];
+    while (Date.now() < deadline) {
+      const rows = await pool.query<{ message: string }>(`SELECT message FROM ${schema}.mailbox WHERE session_id = $1`, [pmSession]);
+      contents = rows.rows.map((r) => (JSON.parse(r.message) as { content: string }).content);
+      if (contents.length > 0) break;
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    expect(contents).toEqual(["Plan the day from the vision and the KPIs."]);
+    await reconcileSchedules(client("pm"), "pm", []);
   }, 60_000);
 });

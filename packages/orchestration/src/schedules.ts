@@ -1,0 +1,64 @@
+import type { Client } from "@temporalio/client";
+import { controlQueueOf } from "./names.ts";
+
+/** Agent カスタムリソースの schedules の一つ。コントローラが ConfigMap に集め、dispatcher が Temporal の Schedule にそろえる。 */
+export interface AgentSchedule {
+  readonly role: string;
+  readonly name: string;
+  /** cron の式。UTC で読む。 */
+  readonly cron: string;
+  /** 役割の session の mailbox に書く依頼。 */
+  readonly content: string;
+  /** 依頼を書く session。省けば役割の会話。 */
+  readonly sessionId?: string;
+}
+
+const PREFIX = "agent:";
+const scheduleIdOf = (name: string) => `${PREFIX}${name}`;
+
+function actionOf(schedule: AgentSchedule) {
+  return {
+    type: "startWorkflow" as const,
+    workflowType: "scheduledWorkflow",
+    taskQueue: controlQueueOf(schedule.role),
+    args: [{ schedule: schedule.name, sessionId: schedule.sessionId ?? schedule.role, content: schedule.content }],
+  };
+}
+
+/**
+ * 役割の namespace の Schedule を、Agent に書いた schedules にそろえる。無いものは作り、変わったものは直し、Agent から消えた
+ * ものは消す。formica が作った Schedule だけを触り、運用者がほかに作った Schedule には触らない。
+ */
+export async function reconcileSchedules(client: Client, role: string, desired: readonly AgentSchedule[]): Promise<{ created: string[]; updated: string[]; deleted: string[] }> {
+  const mine = desired.filter((s) => s.role === role);
+  const existing = new Set<string>();
+  for await (const s of client.schedule.list()) if (s.scheduleId.startsWith(PREFIX)) existing.add(s.scheduleId);
+  const created: string[] = [];
+  const updated: string[] = [];
+  const deleted: string[] = [];
+  for (const schedule of mine) {
+    const id = scheduleIdOf(schedule.name);
+    if (!existing.has(id)) {
+      // 前の回がまだ動いていれば、次の回は飛ばす。cron は Temporal が calendar に直すので、比べるために memo にも残す。
+      await client.schedule.create({ scheduleId: id, spec: { cronExpressions: [schedule.cron] }, action: actionOf(schedule), policies: { overlap: "SKIP" }, memo: { cron: schedule.cron } });
+      created.push(id);
+      continue;
+    }
+    const handle = client.schedule.getHandle(id);
+    const described = await handle.describe();
+    const cron = (described.memo as { cron?: string } | undefined)?.cron;
+    const action = described.action as { args?: unknown[] };
+    if (cron === schedule.cron && JSON.stringify(action.args) === JSON.stringify(actionOf(schedule).args)) continue;
+    // memo は update で変えられないので、作り直す。
+    await handle.delete();
+    await client.schedule.create({ scheduleId: id, spec: { cronExpressions: [schedule.cron] }, action: actionOf(schedule), policies: { overlap: "SKIP" }, memo: { cron: schedule.cron } });
+    updated.push(id);
+  }
+  const wanted = new Set(mine.map((s) => scheduleIdOf(s.name)));
+  for (const id of existing) {
+    if (wanted.has(id)) continue;
+    await client.schedule.getHandle(id).delete();
+    deleted.push(id);
+  }
+  return { created, updated, deleted };
+}

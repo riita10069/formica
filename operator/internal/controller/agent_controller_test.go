@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -397,4 +398,30 @@ func TestAgentGetsItsRoleThroughACK(t *testing.T) {
 	if err := k8s.Get(ctx, types.NamespacedName{Namespace: "default", Name: "formica-judge"}, other); err == nil {
 		t.Fatalf("an agent without a role ARN got an association")
 	}
+}
+
+// Agent の schedules は、namespace の一つの ConfigMap に集まり、Agent を消せば外れる。dispatcher がこれを Temporal の Schedule にそろえる。
+func TestAgentSchedulesGatherIntoOneConfigMapForTheDispatcher(t *testing.T) {
+	k8s, stop := startEnv(t, true)
+	defer stop()
+	ctx := context.Background()
+	pm := agent("pm", "pm")
+	pm.Spec.Schedules = []formicav1alpha1.AgentSchedule{{Name: "morning-plan", Cron: "0 0 * * *", Content: "Plan the day from the vision and the KPIs."}}
+	if err := k8s.Create(ctx, pm); err != nil {
+		t.Fatal(err)
+	}
+	var configMap corev1.ConfigMap
+	key := types.NamespacedName{Namespace: "default", Name: schedulesConfigMap}
+	eventually(t, "the schedules", func() bool {
+		return k8s.Get(ctx, key, &configMap) == nil && strings.Contains(configMap.Data["schedules.json"], "pm-morning-plan")
+	})
+	if configMap.Data["schedules.json"] != `[{"role":"pm","name":"pm-morning-plan","cron":"0 0 * * *","content":"Plan the day from the vision and the KPIs."}]` {
+		t.Fatalf("schedules = %s", configMap.Data["schedules.json"])
+	}
+	if err := k8s.Delete(ctx, pm); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the schedules without pm", func() bool {
+		return k8s.Get(ctx, key, &configMap) == nil && configMap.Data["schedules.json"] == "[]"
+	})
 }

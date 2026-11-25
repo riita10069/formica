@@ -61,6 +61,18 @@ type ReplicaSpec struct {
 	Max int32 `json:"max"`
 }
 
+// AgentSchedule は一つの定期実行。
+type AgentSchedule struct {
+	// +kubebuilder:validation:Pattern=`^[a-z0-9][a-z0-9-]{0,62}$`
+	Name string `json:"name"`
+	// UTC の cron の式。
+	// +kubebuilder:validation:MinLength=9
+	Cron string `json:"cron"`
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=2000
+	Content string `json:"content"`
+}
+
 // AgentSpec は一つの役割のエージェント。operator はこれを読んで、Pi Durable の harness の Deployment を作る。
 type AgentSpec struct {
 	// +kubebuilder:validation:Enum=triage;pm;qa;planner;builder;judge;outer;meta
@@ -93,6 +105,12 @@ type AgentSpec struct {
 	// +kubebuilder:validation:Minimum=1
 	// +kubebuilder:validation:Maximum=64
 	Capacity *int32 `json:"capacity,omitempty"`
+	// 定期実行。cron の時刻に、役割の会話の mailbox に content の依頼を書く。コントローラが formica-schedules の ConfigMap に集め、
+	// dispatcher が Temporal の Schedule にそろえる。
+	// +optional
+	// +listType=map
+	// +listMapKey=name
+	Schedules []AgentSchedule `json:"schedules,omitempty"`
 	// +optional
 	Resources corev1.ResourceRequirements `json:"resources,omitempty"`
 	// 秘密ではない設定。場所や URL を渡す。

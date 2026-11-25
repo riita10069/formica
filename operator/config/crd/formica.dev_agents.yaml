@@ -415,6 +415,33 @@ spec:
                 required:
                 - pool
                 type: object
+              schedules:
+                description: |-
+                  定期実行。cron の時刻に、役割の会話の mailbox に content の依頼を書く。コントローラが formica-schedules の ConfigMap に集め、
+                  dispatcher が Temporal の Schedule にそろえる。
+                items:
+                  description: AgentSchedule は一つの定期実行。
+                  properties:
+                    content:
+                      maxLength: 2000
+                      minLength: 1
+                      type: string
+                    cron:
+                      description: UTC の cron の式。
+                      minLength: 9
+                      type: string
+                    name:
+                      pattern: ^[a-z0-9][a-z0-9-]{0,62}$
+                      type: string
+                  required:
+                  - content
+                  - cron
+                  - name
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
               secretNames:
                 description: /var/run/formica/secrets に読み取り専用でつなぐ Secret の名前。External
                   Secrets Operator が Secrets Manager から作る。

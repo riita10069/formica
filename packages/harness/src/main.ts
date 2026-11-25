@@ -717,15 +717,16 @@ async function runDispatcher(options: { pool: ReturnType<typeof createPool>; sch
   const connection = await Connection.connect({ address: options.address, ...(first === undefined ? {} : { apiKey: first }) });
   const clients = new Map<string, InstanceType<typeof Client>>();
   const directory = new PostgresSessionDirectory(options.pool, options.schema);
+  const dispatcherClient = (role: string) => {
+    let c = clients.get(role);
+    if (c === undefined) {
+      c = new Client({ connection, namespace: namespaceOf(role, options.namespacePrefix) });
+      clients.set(role, c);
+    }
+    return c;
+  };
   const dispatcher = new Dispatcher({
-    client: (role) => {
-      let c = clients.get(role);
-      if (c === undefined) {
-        c = new Client({ connection, namespace: namespaceOf(role, options.namespacePrefix) });
-        clients.set(role, c);
-      }
-      return c;
-    },
+    client: dispatcherClient,
     roles: options.roles,
     claimable: (role) => directory.claimable(role as Role, 500, [], "all"),
     log: options.log,
@@ -748,7 +749,26 @@ async function runDispatcher(options: { pool: ReturnType<typeof createPool>; sch
   const scaling = new ScalingStore(options.pool, options.schema);
   const publish = () => scaling.publish(options.scaling()).then(() => scaling.prune()).catch((error: unknown) => options.log("could not publish the scaling limits", { error: String(error) }));
   await publish();
-  const published = setInterval(() => void publish(), 60_000);
+  // Agent の schedules を、役割の namespace の Temporal の Schedule にそろえる。コントローラが集めた ConfigMap を一分ごとに読む。
+  const { reconcileSchedules } = await import("@formica/orchestration");
+  const schedulesFile = process.env.FORMICA_SCHEDULES_FILE ?? "/etc/formica-schedules/schedules.json";
+  const syncSchedules = async () => {
+    let desired: { role: string; name: string; cron: string; content: string }[];
+    try {
+      desired = JSON.parse(readFileSync(schedulesFile, "utf8")) as typeof desired;
+    } catch {
+      return;
+    }
+    for (const role of options.roles) {
+      const changed = await reconcileSchedules(dispatcherClient(role), role, desired).catch((error: unknown) => {
+        options.log("could not reconcile the schedules", { role, error: String(error) });
+        return undefined;
+      });
+      if (changed !== undefined && changed.created.length + changed.updated.length + changed.deleted.length > 0) options.log("schedules reconciled", { role, ...changed });
+    }
+  };
+  await syncSchedules();
+  const published = setInterval(() => void publish().then(syncSchedules), 60_000);
   options.log("dispatcher started", { roles: options.roles });
   try {
     while (!options.signal.aborted) {

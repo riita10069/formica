@@ -4,3 +4,4 @@ export { runRoleWorker, type RoleWorkerOptions } from "./worker.ts";
 export type { SessionWorkflowInput } from "./workflows.ts";
 export { startDevServer } from "./dev-server.ts";
 export { SessionOps, visibilityQuery, type SessionQuery, type SessionRow } from "./ops.ts";
+export { reconcileSchedules, type AgentSchedule } from "./schedules.ts";

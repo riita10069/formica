@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"sort"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -108,7 +109,11 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 	logger := log.FromContext(ctx)
 	var agent formicav1alpha1.Agent
 	if err := r.Get(ctx, req.NamespacedName, &agent); err != nil {
-		return ctrl.Result{}, client.IgnoreNotFound(err)
+		if apierrors.IsNotFound(err) {
+			// 消えた Agent の定期実行も、集めた ConfigMap から外す。
+			return ctrl.Result{}, r.reconcileSchedules(ctx, req.Namespace)
+		}
+		return ctrl.Result{}, err
 	}
 
 	config, err := agentConfig(&agent)
@@ -158,6 +163,9 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 	}
 
 	if keda {
+		if err := r.reconcileSchedules(ctx, agent.Namespace); err != nil {
+			return ctrl.Result{}, err
+		}
 		if err := r.reconcileScaledObject(ctx, &agent, deployment.Name); err != nil {
 			return ctrl.Result{}, err
 		}
@@ -288,6 +296,48 @@ func (r *AgentReconciler) reconcileScaledObject(ctx context.Context, agent *form
 	})
 	if err != nil {
 		return fmt.Errorf("scaled object: %w", err)
+	}
+	return nil
+}
+
+// schedulesConfigMap は、namespace のすべての Agent の schedules を集めた ConfigMap の名前。dispatcher がこれを読む。
+const schedulesConfigMap = "formica-schedules"
+
+// reconcileSchedules は、namespace のすべての Agent の schedules を一つの ConfigMap に集める。Agent を足しても消しても、
+// 定期実行は Agent の YAML から決まる。
+func (r *AgentReconciler) reconcileSchedules(ctx context.Context, namespace string) error {
+	var agents formicav1alpha1.AgentList
+	if err := r.List(ctx, &agents, client.InNamespace(namespace)); err != nil {
+		return fmt.Errorf("list agents: %w", err)
+	}
+	type entry struct {
+		Role    string `json:"role"`
+		Name    string `json:"name"`
+		Cron    string `json:"cron"`
+		Content string `json:"content"`
+	}
+	entries := []entry{}
+	for _, agent := range agents.Items {
+		if !agent.DeletionTimestamp.IsZero() {
+			continue
+		}
+		for _, schedule := range agent.Spec.Schedules {
+			entries = append(entries, entry{Role: agent.Spec.Role, Name: agent.Spec.Role + "-" + schedule.Name, Cron: schedule.Cron, Content: schedule.Content})
+		}
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Name < entries[j].Name })
+	data, err := json.Marshal(entries)
+	if err != nil {
+		return err
+	}
+	configMap := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: schedulesConfigMap, Namespace: namespace}}
+	_, err = controllerutil.CreateOrUpdate(ctx, r.Client, configMap, func() error {
+		configMap.Labels = map[string]string{"app.kubernetes.io/managed-by": "formica-operator"}
+		configMap.Data = map[string]string{"schedules.json": string(data)}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("schedules: %w", err)
 	}
 	return nil
 }
