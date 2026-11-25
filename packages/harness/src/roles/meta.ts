@@ -15,9 +15,8 @@ import { ProvisionExtension } from "../sandbox-env.ts";
 import { RemoteSettled } from "../signals.ts";
 import { withRetries } from "../phases.ts";
 import type { RoleRuntime } from "../worker.ts";
-import { asSession, openRole, type RoleDeps } from "./common.ts";
+import { asSession, openRole, type OpenedRole, type RoleDeps } from "./common.ts";
 import type { InnerResult } from "./outer.ts";
-import { conversationCost } from "../usage.ts";
 import { nextWeekday } from "./schedule.ts";
 
 const text = (value: string) => [{ type: "text" as const, text: value }];
@@ -126,6 +125,14 @@ export function metaRole(deps: MetaDeps): RoleRuntime {
         },
       });
 
+      // 週の予算は、review の子の会話も含めた session 全体の費用で数える。根の会話だけを数えると、review を繰り返して上限を越えられる。
+      const harnessRef: { current?: OpenedRole["harness"] } = {};
+      const sessionTotal = async (ctx: Context) => {
+        const usage = await harnessRef.current?.usage(ctx);
+        let sum = 0;
+        for (const bucket of [usage?.models ?? {}, usage?.tools ?? {}]) for (const entry of Object.values(bucket)) sum += (entry as { cost?: { total?: number } }).cost?.total ?? 0;
+        return sum;
+      };
       const abandonWeek = async (at: number) => {
         for (const id of [`meta-${at}-new`, `meta-${at}-old`]) await deps.evaluations.abandon?.(id);
       };
@@ -159,7 +166,7 @@ export function metaRole(deps: MetaDeps): RoleRuntime {
             const base = (await readRemote(runtime, `base-${at}`, ctx))?.result;
             const rig = textOf(await deps.fixed?.get("rigs/formica.json"));
             const root = await runtime.conversation(runtime.conversationId, ctx);
-            const startCost = await conversationCost(runtime, runtime.conversationId, ctx);
+            const startCost = await sessionTotal(ctx);
             await runtime.commit(async (tx) => {
               (await tx.doc(MetaDoc)).weekStartCost = startCost;
               await root?.submit(tx, {
@@ -361,6 +368,7 @@ export function metaRole(deps: MetaDeps): RoleRuntime {
         },
         context,
       );
+      harnessRef.current = opened.harness;
       await opened.harness.commit(async (tx) => {
         const { items } = await tx.scanTasks({ kind: Weekly.definition.name }, 1);
         if (items.length === 0) await tx.createTask(Weekly, null, { ownership: { kind: "conversation" }, conversationId: opened.root.id, background: true });
@@ -369,7 +377,7 @@ export function metaRole(deps: MetaDeps): RoleRuntime {
       // 超えたらその週の改善の会話だけを止める。
       const overBudget = async (ctx: Context) => {
         const start = (await opened.harness.snapshot(MetaDoc, ctx))?.weekStartCost ?? 0;
-        return Math.max(0, (await conversationCost(opened.harness, opened.root.id, ctx)) - start) > deps.rules().budgets.meta.maxCostUsd;
+        return Math.max(0, (await sessionTotal(ctx)) - start) > deps.rules().budgets.meta.maxCostUsd;
       };
       return asSession(opened, {
         refresh: async (ctx) => {
