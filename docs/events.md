@@ -1,4 +1,4 @@
-formica はイベントで動きます。Slack、GitHub の Issue と PR、Sentry、CloudWatch、Outlook を常に見て、triage が task の候補を作り、PM がそれを Inner Loop に流します。
+formica はイベントで動きます。Slack、GitHub の Issue と PR、Sentry、CloudWatch、Outlook を常に見て、人間が通知を受けるのと同じく、それに関わる役割の会話に知らせとして届けます。何をするかは、知らせを受けた役割が GitHub を読み直して自分で決めます。
 
 ```
 ┌─ 取り込み  いまは CloudWatch 以外すべて mock ────────────────────────────────────────┐
@@ -13,26 +13,31 @@ formica はイベントで動きます。Slack、GitHub の Issue と PR、Sentr
   EventBridge の formica バス ──▶ SQS ──▶ inbox
         │ archive に全部残るので、過去のイベントの流れをあとから再生できる
         ▼
-┌─ triage  常駐する Pi Durable の会話。小さいモデル ───────────────────────────────────┐
-│ requestId に送信元のイベント ID を使い、同じイベントを二度処理しない                 │
-│ Sentry のエラー、alarm、Slack の報告が同じ障害なら一つの候補にまとめる               │
-│ 信頼ポリシーに従って、送信元ごとに作ってよい候補の種類を変える                       │
+┌─ inbox  知らせを届ける ──────────────────────────────────────────────────────────────┐
+│ GitHub の動きは、それに関わる役割の会話に、本文を載せない知らせとして届ける          │
+│ 役割は自分の発言の知らせを受けない。requestId で同じ知らせは一度しか入らない         │
+│ Sentry、CloudWatch、Slack は triage に、KPI の alarm は PM に渡す                    │
 └──────────────────────────────────────────────────────────────────────────────────────┘
-        │ task の候補
+        │ 知らせ。届かなくても、どの役割も十五分ごとに GitHub を見回る
         ▼
-┌─ PM  常駐する Pi Durable の会話 ─────────────────────────────────────────────────────┐
-│ backlog に積んで順番を決め、WIP の上限の中で Inner Loop に渡す                       │
+┌─ 役割の会話  どれも常駐する Pi Durable の会話で、自分の GitHub App で書く ───────────┐
+│ triage   Issue と障害を受けて formica:triaged を付ける。障害からは Issue を立てる    │
+│ PM       spec をコメントし、WIP の上限の中で formica:ready を付ける                  │
+│ planner  plan をコメントし、formica:planned を付ける                                 │
+│ QA       scenario を holdout に書き、formica:scenarios を付ける                      │
+│ builder  担当を名乗って PR を出し、judge にレビューを頼み、auto-merge を付ける       │
+│ judge    新しい sandbox で scenario を流し、approve か changes requested を付ける    │
+└──────────────────────────────────────────────────────────────────────────────────────┘
+        │ 重い作業は、同じ役割の作業の session に頼み、返事を signal で待つ
+        ▼
+┌─ 作業の session  頼んだ task だけが持ち、task が終われば止まる ──────────────────────┐
+│ planner と builder と judge と QA の作業は sandbox で動く                            │
+│ 待つ間は Pod も sandbox も持たない                                                   │
 └──────────────────────────────────────────────────────────────────────────────────────┘
         │
         ▼
-┌─ task  一件ずつが Pi Durable の durable task ────────────────────────────────────────┐
-│ plan ─▶ build ─▶ judge ─▶ merge ─▶ report          ここが Inner Loop                 │
-│ CI の結果や deploy の完了は signal で待つ。待つ間は Pod も sandbox も持たない        │
-│ planner、builder、judge は task が所有する会話。task を止めれば全部止まる            │
-└──────────────────────────────────────────────────────────────────────────────────────┘
-        │
-        ▼
-  出力  mock-github への PR と merge、mock-slack のスレッドへの返信
+  出力  mock-github への Issue、コメント、ラベル、PR とレビュー。merge は ruleset の条件がそろったときに GitHub が行う。
+        mock-slack のスレッドへの返信
 ```
 
 いまは CloudWatch 以外の外部サービスには実際にはつなぎません。mock-slack、mock-github、mock-sentry、mock-outlook をクラスタの中で ClusterIP の Service として動かし、外には公開しません。どの mock も formica が使う API の範囲だけを本物と同じ形で返すので、本物につなぎ替えるときに connector のコードは変わりません。mock-github は git の置き場も兼ね、formica はここに branch を push して PR を作ります。mock には、テストとデモのためにイベントを差し込む API と、formica が書き込んだ内容を記録する仕組みを持たせます。ベンチマークもこの mock の上で流すので、Harness Improvement Loop は本物のサービスなしで formica 全体を試せます。
