@@ -81,6 +81,12 @@ describe("PostgresSessionDirectory", () => {
     await directory.create({ sessionId, role: "judge" });
     expect(await directory.claimable("judge", 100, [])).toContain(sessionId);
     expect(await directory.claimable("builder", 100, [])).not.toContain(sessionId);
+    // 評価の Job では、役割の会話と作業の session を別の process が受け持つ。
+    expect(await directory.claimable("judge", 100, [], "desks")).toContain(sessionId);
+    expect(await directory.claimable("judge", 100, [], "colleague")).not.toContain(sessionId);
+    await directory.create({ sessionId: "judge", role: "judge" });
+    expect(await directory.claimable("judge", 100, [], "colleague")).toEqual(["judge"]);
+    expect(await directory.claimable("judge", 100, [], "desks")).not.toContain("judge");
 
     const lease = (await leases.acquire(sessionId, "pod-a"))!;
     expect(await directory.claimable("judge", 100, [])).not.toContain(sessionId);

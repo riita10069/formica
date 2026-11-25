@@ -52,6 +52,8 @@ export interface WorkerOptions {
   /** Pod の名前。lease の holder になる。 */
   readonly holder: string;
   readonly capacity?: number;
+  /** 受け持つ session。役割の会話だけか、作業の session だけか、両方か。省けば両方。 */
+  readonly scope?: "all" | "colleague" | "desks";
   readonly leaseTtlMs?: number;
   readonly pollMs?: number;
   /** 仕事が無くなってから session を手放すまでの猶予。すぐに次の依頼が来るときの開き直しを避ける。 */
@@ -215,7 +217,7 @@ export class Worker {
   async #claim(context: Context): Promise<void> {
     const room = (this.#options.capacity ?? 20) - this.#open.size;
     if (room <= 0) return;
-    const ids = await this.#directory.claimable(this.#options.role.role, room, [...this.#open.keys()]);
+    const ids = await this.#directory.claimable(this.#options.role.role, room, [...this.#open.keys()], this.#options.scope ?? "all");
     for (const sessionId of ids) {
       const lease = await this.#leases.acquire(sessionId, this.#options.holder);
       if (lease === undefined) continue;

@@ -141,12 +141,17 @@ export class PostgresSessionDirectory implements SessionDirectory {
    * この役割の worker が開くべき session。lease が空いていて、仕事があるか、眠りの期限が来たか、
    * mailbox に未処理の指示があるもの。古い順に返し、取り残される session を作らない。
    */
-  async claimable(role: Role, limit: number, exclude: readonly string[]): Promise<readonly string[]> {
+  /**
+   * 役割の worker が取れる session。scope が colleague なら役割の会話だけ、desks なら作業の session だけを返す。評価の Job では、
+   * 評価される側の process が judge と QA の役割の会話を受け持ち、採点する process が作業の session だけを受け持つ。
+   */
+  async claimable(role: Role, limit: number, exclude: readonly string[], scope: "all" | "colleague" | "desks" = "all"): Promise<readonly string[]> {
+    const scoped = scope === "colleague" ? "AND s.session_id = s.role" : scope === "desks" ? "AND s.session_id <> s.role" : "";
     const result = await this.#pool.query<{ session_id: string }>(
       `SELECT s.session_id FROM ${this.#sessions} s
        LEFT JOIN ${this.#leases} l ON l.session_id = s.session_id
        WHERE s.role = $1 AND s.status = 'open' AND (l.session_id IS NULL OR l.expires_at <= now())
-         AND NOT (s.session_id = ANY($3::text[]))
+         AND NOT (s.session_id = ANY($3::text[])) ${scoped}
          AND (s.active OR s.wake_at <= now()
               OR EXISTS (SELECT 1 FROM ${this.#mailbox} m WHERE m.session_id = s.session_id AND m.acked_at IS NULL))
        ORDER BY s.created_at, s.session_id LIMIT $2`,
