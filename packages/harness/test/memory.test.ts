@@ -22,6 +22,9 @@ describe("memory extension", () => {
         (await tx.doc(RequestDoc, h.root.id)).data = { repo: "acme/shop" };
       }, BACKGROUND_CONTEXT);
       await h.call([{ name: "retain", args: { note: "run npm test with CI=1" } }]);
+      // 秘密に見える文字列は覚え書きに残さない。
+      const refused = await h.call([{ name: "retain", args: { note: "the deploy token is ghs_abcdefghijklmnopqrstuvwxyz0123" } }]);
+      expect(refused.results[0]).toMatchObject({ isError: true });
       const recalled = await h.call([{ name: "recall", args: {} }]);
       expect(recalled.results[0]!.text).toContain("run npm test with CI=1");
       expect(notes[0]).toMatchObject({ repo: "acme/shop", sourceSession: "builder-7" });

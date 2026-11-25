@@ -1,7 +1,7 @@
 import { defineExtension, defineTool, section, type ToolExecutionApi } from "@earendil-works/pi-durable";
 import type { Context } from "@earendil-works/chord/context";
 import { obj, opt, str } from "@earendil-works/pi-schema";
-import type { MemoryStore } from "@formica/core";
+import { looksLikeSecret, type MemoryStore } from "@formica/core";
 import { RequestDoc } from "../docs.ts";
 
 const text = (value: string) => [{ type: "text" as const, text: value }];
@@ -25,6 +25,8 @@ export function createMemoryExtension(options: { readonly store: MemoryStore; re
     execute: async (args, api, ctx) => {
       const repo = await repoOf(api, ctx);
       if (repo === undefined) return { output: text("This conversation works on no repository."), isError: true };
+      // 覚え書きはほかの run が読み、消えずに残るので、秘密に見える文字列は残さない。
+      if (looksLikeSecret(args.note)) return { output: text("That note looks like it contains a secret or a token; write the lesson without it."), isError: true };
       await options.store.retain({ repo, note: args.note, sourceSession: options.sessionId });
       return { output: text("Remembered.") };
     },
