@@ -114,16 +114,21 @@ export interface PlaybookStep {
   readonly expect: { readonly exitCode?: number; readonly status?: number; readonly contains?: string; readonly noConsoleErrors?: boolean };
 }
 
-export type Probe =
-  | {
-      readonly name: string;
-      readonly kind: "exec";
-      /** {0}、{1} が scenario の step から取った値に置き換わる。値は shell の引用をして渡す。 */
-      readonly command: string;
-    }
-  | { readonly name: string; readonly kind: "http"; readonly baseUrl: string }
-  /** sandbox の中のブラウザで、起動した製品の画面を開いて操作する。 */
-  | { readonly name: string; readonly kind: "browser"; readonly baseUrl: string };
+/** probe の一回の上限の秒数。書かなければ三十秒。E2E の script のように長く流れる probe は長くする。 */
+type ProbeLimit = { readonly timeoutSeconds?: number };
+
+export type Probe = ProbeLimit &
+  (
+    | {
+        readonly name: string;
+        readonly kind: "exec";
+        /** {0}、{1} が scenario の step から取った値に置き換わる。値は shell の引用をして渡す。 */
+        readonly command: string;
+      }
+    | { readonly name: string; readonly kind: "http"; readonly baseUrl: string }
+    /** sandbox の中のブラウザで、起動した製品の画面を開いて操作する。 */
+    | { readonly name: string; readonly kind: "browser"; readonly baseUrl: string }
+  );
 
 const PLAYBOOK_FILE = /^[A-Za-z0-9_][A-Za-z0-9_./-]{0,200}$/;
 
@@ -148,6 +153,10 @@ export function parseRigManifest(value: unknown): RigManifest {
     names.add(charter.name);
     if (typeof charter.goal !== "string" || charter.goal.trim() === "") throw new Error(`rig charter ${charter.name} needs a goal`);
     if (charter.file !== undefined && !(rig.files ?? []).includes(charter.file)) throw new Error(`rig charter ${charter.name} reads ${charter.file}, which is not in files`);
+  }
+  for (const probe of rig.probes as readonly Probe[]) {
+    const t = probe.timeoutSeconds;
+    if (t !== undefined && !(Number.isInteger(t) && t > 0 && t <= 1800)) throw new Error(`rig probe ${probe.name} needs a timeoutSeconds from 1 to 1800`);
   }
   for (const step of rig.playbook ?? []) {
     for (const action of step.actions ?? []) {

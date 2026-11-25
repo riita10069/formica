@@ -27,10 +27,13 @@ export async function sh(env: ExecutionEnv, command: string, context: Context, c
   const seconds = Math.max(1, Math.ceil(timeoutSeconds));
   const bounded = `if command -v timeout >/dev/null 2>&1; then exec timeout -k 5 ${seconds} sh -c ${quoteShell(command)}; else exec sh -c ${quoteShell(command)}; fi`;
   // 命令を流せなかったときは、誤りの Result で返るときも投げるときも、終了コード -1 にそろえる。
+  const started = Date.now();
   const result = await env.exec(["sh", "-c", bounded], { ...(cwd === undefined ? {} : { cwd }), onOutput: (t) => (output += t) }, context).catch((error: unknown) => ({ ok: false as const, error: error instanceof Error ? error : new Error(String(error)) }));
   if (!result.ok) return { command, exitCode: -1, output: result.error.message };
   const exitCode = result.value.exitCode;
-  return { command, exitCode, output: exitCode === TIMED_OUT ? `${output}\n[stopped after ${seconds} seconds]` : output };
+  // TERM で止まれば 124、止まらずに五秒後の KILL で止まれば 137 になる。どちらも上限で止めたと書く。
+  const stopped = exitCode === TIMED_OUT || (exitCode === 137 && Date.now() - started >= seconds * 1000);
+  return { command, exitCode, output: stopped ? `${output}\n[stopped after ${seconds} seconds]` : output };
 }
 
 /** rig の確かめを順に流し、落ちたものを返す。 */

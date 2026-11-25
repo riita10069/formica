@@ -46,7 +46,7 @@ export async function runProbe(
 ): Promise<ProbeResult> {
   if (probe.kind === "exec") {
     const command = probe.command.replace(/\{(\d+)\}/g, (_m, i: string) => quote(args[Number(i)] ?? ""));
-    const result = await sh(env, withEnv(rig, command, playbookDir(env)), context, undefined, PROBE_TIMEOUT_SECONDS);
+    const result = await sh(env, withEnv(rig, command, playbookDir(env)), context, undefined, probe.timeoutSeconds ?? PROBE_TIMEOUT_SECONDS);
     return { exitCode: result.exitCode, status: undefined, output: result.output };
   }
   if (probe.kind === "browser") {
@@ -60,7 +60,8 @@ export async function runProbe(
   const body = args[2] === undefined ? "" : ` -H 'content-type: application/json' --data-binary ${quote(args[2])}`;
   // 応答の置き場は呼び出しごとに mktemp で作り、並んで走る probe と取り合わない。
   // 答えない製品で止まらないよう、curl にも上限を付ける。
-  const result = await sh(env, `out=$(mktemp); curl -s --max-time ${PROBE_TIMEOUT_SECONDS} -X ${method}${body} -o "$out" -w '%{http_code}' ${quote(url)}; echo; cat "$out"; rm -f "$out"`, context, undefined, PROBE_TIMEOUT_SECONDS + 10);
+  const limit = probe.timeoutSeconds ?? PROBE_TIMEOUT_SECONDS;
+  const result = await sh(env, `out=$(mktemp); curl -s --max-time ${limit} -X ${method}${body} -o "$out" -w '%{http_code}' ${quote(url)}; c=$?; echo; cat "$out"; rm -f "$out"; exit $c`, context, undefined, limit + 10);
   const [status, ...rest] = result.output.split("\n");
   return { exitCode: result.exitCode, status: Number(status), output: rest.join("\n") };
 }

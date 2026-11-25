@@ -4,7 +4,7 @@ import { parseRigManifest, type RigManifest } from "@formica/core";
 import { LocalDaemonProvider, SandboxRouter } from "@formica/sandbox";
 import { afterEach, describe, expect, it } from "vitest";
 import { sh } from "../src/checks.ts";
-import { launchProduct, runDir, runPlaybook, runRigChecks, verifyRig } from "../src/rig-run.ts";
+import { launchProduct, runDir, runPlaybook, runProbe, runRigChecks, verifyRig } from "../src/rig-run.ts";
 
 const routers: SandboxRouter[] = [];
 afterEach(async () => {
@@ -104,6 +104,24 @@ describe("rig run", () => {
     const started = await verifyRig(env, service, context);
     expect(started.checks.map((c) => c.name)).toEqual(["services"]);
     expect(started.checks[0]?.result.output).toContain("service-db did not become ready");
+  }, 30_000);
+
+  it("stops an http probe against a product that takes the connection but never answers, at the probe's timeout", async () => {
+    const router = new SandboxRouter({ provider: new LocalDaemonProvider(), pool: "node", idleMs: 60_000 });
+    routers.push(router);
+    const { env } = await router.heavy(`rig-${Math.random().toString(36).slice(2)}`);
+    // TCP を受けたまま答えない製品。
+    const silent = createServer(() => undefined).listen(0, "127.0.0.1");
+    await new Promise((resolve) => silent.once("listening", resolve));
+    const { port } = silent.address() as AddressInfo;
+    try {
+      const started = Date.now();
+      const seen = await runProbe(env, { name: "api", kind: "http", baseUrl: `http://127.0.0.1:${port}`, timeoutSeconds: 1 }, ["/"], context);
+      expect(seen.exitCode).not.toBe(0);
+      expect(Date.now() - started).toBeLessThan(10_000);
+    } finally {
+      silent.close();
+    }
   }, 30_000);
 
   it("refuses services and env that are not well formed", () => {
