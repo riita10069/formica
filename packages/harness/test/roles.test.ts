@@ -4,6 +4,7 @@ import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { defineExtension, MemoryStorage } from "@earendil-works/pi-durable";
+import { GitHubClient } from "@formica/connectors";
 import { MemoryObjectStore, type Role, type SessionDirectory } from "@formica/core";
 import { loadPolicyFiles, TrustPolicy } from "@formica/policy";
 import { LocalDaemonProvider, SandboxRouter } from "@formica/sandbox";
@@ -43,6 +44,8 @@ describe("roles", () => {
       configs: { active: () => Promise.resolve(undefined), history: () => Promise.resolve([]) } as never,
       memory: { retain: () => Promise.resolve(), recall: () => Promise.resolve([]) },
       events: store,
+      identity: { login: "formica-x[bot]", github: new GitHubClient({ baseUrl: "http://127.0.0.1:9", token: () => Promise.resolve("t") }), git: { baseUrl: "http://127.0.0.1:9", token: () => Promise.resolve("t") } },
+      colleagues: { pm: "formica-pm[bot]", builder: "formica-builder[bot]", judge: "formica-judge[bot]" },
     };
     const loops = {
       evaluations: {} as never,
@@ -60,10 +63,12 @@ describe("roles", () => {
       ["meta", metaRole({ ...deps, ...loops })],
     ];
     const directory = { create: () => Promise.resolve(), send: () => Promise.resolve() } as unknown as SessionDirectory;
+    // planner、QA、builder、judge は、役割の会話と作業の session で別の道具を持つ。どちらも確かめる。
+    const desks: [Role, RoleRuntime, string][] = roles.filter(([role]) => ["qa", "planner", "builder", "judge"].includes(role)).map(([role, runtime]) => [role, runtime, `${role}-acme-shop-1-1`]);
     try {
-      for (const [role, runtime] of roles) {
-        const services = { sessionId: role, directory };
-        const opened = await runtime.open({ sessionId: role, storage: new MemoryStorage() as never, services, replyTask: createRemoteReplyTask(services), onWake: () => undefined }, context);
+      for (const [role, runtime, sessionId] of [...roles.map(([role, runtime]) => [role, runtime, role] as [Role, RoleRuntime, string]), ...desks]) {
+        const services = { sessionId, directory };
+        const opened = await runtime.open({ sessionId, storage: new MemoryStorage() as never, services, replyTask: createRemoteReplyTask(services), onWake: () => undefined }, context);
         const root = await opened.harness.root(context);
         const tools = (await root.agent(context)).tools.map((t) => t.name);
         expect(tools.length).toBeGreaterThan(0);
