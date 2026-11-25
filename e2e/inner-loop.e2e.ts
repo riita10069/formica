@@ -64,6 +64,7 @@ describe("Inner Loop on the mocks", () => {
       expect(recorded.find((r) => r.action === "pull_request.create")?.detail).toMatchObject({ head: "formica/issue-1", base: "main" });
       expect(recorded.find((r) => r.action === "pull_request.review")?.detail).toMatchObject({ state: "APPROVED", by: MOCK_LOGINS.judge });
       expect(recorded.find((r) => r.action === "pull_request.auto_merge")?.detail).toMatchObject({ by: MOCK_LOGINS.builder });
+      expect(recorded.find((r) => r.action === "status")?.detail).toMatchObject({ context: "formica/judge", state: "success", by: MOCK_LOGINS.judge });
       expect(recorded.filter((r) => r.action === "pull_request.merge")).toHaveLength(1);
       // 役割は GitHub の上で合図を渡し合った。どの合図も、それを出す役割の App が付けた。
       const issue = factory.github.issues("acme/shop").find((i) => i.number === 1)!;

@@ -109,6 +109,9 @@ export class MockFactory {
       ciDelayMs: 50,
       apps: Object.fromEntries(Object.entries(tokens).map(([role, t]) => [t, MOCK_LOGINS[role as Role]])),
       requiredApprovers: [MOCK_LOGINS.judge],
+      // 製品のリポジトリの ruleset と同じく、judge の App が付ける status も merge の条件にし、ほかの App には付けさせない。
+      requiredStatuses: Object.fromEntries(options.repos.map((r) => [r.name, ["formica/judge"]])),
+      statusWriters: { "formica/judge": MOCK_LOGINS.judge },
     });
     for (const repo of options.repos) github.createRepo(repo.name, repo.dir);
     const githubServer = await github.listen(0);
