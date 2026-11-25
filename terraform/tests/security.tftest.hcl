@@ -627,3 +627,37 @@ run "nitro_sandbox_needs_kubernetes_1_36" {
 
   expect_failures = [var.kubernetes_version]
 }
+
+run "ack_only_associates_the_agent_roles_and_only_web_roles_reach_agentcore" {
+  command = apply
+
+  # Agent の役割の関連付けは operator が ACK で作るので、Terraform は Agent ではない ServiceAccount だけを関連付ける。
+  assert {
+    condition     = length(setintersection(keys(aws_eks_pod_identity_association.pod), ["triage", "pm", "qa", "planner", "builder", "judge", "outer", "meta"])) == 0
+    error_message = "the operator associates the agent roles through ACK"
+  }
+  # ACK の role は関連付けを作り、formica の役割の role を渡せるだけで、IAM の role や権限は作れない。
+  assert {
+    condition = alltrue([
+      for st in jsondecode(aws_iam_role_policy.ack_capability.policy).Statement : alltrue([for a in flatten([st.Action]) : startswith(a, "eks:") || contains(["iam:PassRole", "iam:GetRole"], a)])
+    ])
+    error_message = "the ACK capability role may only manage Pod Identity associations and pass the agent roles"
+  }
+  assert {
+    condition     = aws_eks_capability.ack.type == "ACK" && aws_eks_capability.ack.delete_propagation_policy == "RETAIN"
+    error_message = "ACK runs as an EKS capability"
+  }
+  # web の道具は、計画を立て、コードを書き、改善を選ぶ役割にだけ。triage と judge と QA は AgentCore に届かない。
+  assert {
+    condition = alltrue([
+      for role in ["triage", "qa", "judge"] : alltrue([for st in jsondecode(aws_iam_role_policy.pod[role].policy).Statement : !anytrue([for a in flatten([st.Action]) : startswith(a, "bedrock-agentcore:")])])
+    ])
+    error_message = "triage, QA and the judge must not search or read the web"
+  }
+  assert {
+    condition = alltrue([
+      for role in ["pm", "planner", "builder", "outer", "meta"] : anytrue([for st in jsondecode(aws_iam_role_policy.pod[role].policy).Statement : contains(flatten([st.Action]), "bedrock-agentcore:InvokeWebSearch")])
+    ])
+    error_message = "the web roles search through AgentCore"
+  }
+}

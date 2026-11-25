@@ -79,3 +79,13 @@ output "database_admin_reader_role" {
   description = "database の Job の namespace の ClusterSecretStore が assume して、管理者の秘密と利用者のパスワードを読む role。"
   value       = aws_iam_role.database_admin_secrets.arn
 }
+
+output "agent_role_arns" {
+  description = "Agent の役割の IAM role。operator が ACK の PodIdentityAssociation で、役割の ServiceAccount に関連付ける。"
+  value       = { for role in local.agent_roles : role => aws_iam_role.pod[role].arn }
+}
+
+output "ack_capability" {
+  description = "EKS Capabilities の ACK の ARN。"
+  value       = aws_eks_capability.ack.arn
+}

@@ -104,6 +104,25 @@ locals {
     scorer = { Effect = "Allow", Action = ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:ChangeMessageVisibility"], Resource = aws_sqs_queue.replay_scorer.arn }
   }
 
+  # web の検索とページの読み取り。検索は AgentCore の組み込みの web-search.v1、ページは組み込みのブラウザ aws.browser.v1 で、
+  # どちらもアカウントの欄が aws のリソースになる。web の道具を持つ役割にだけ許す。
+  web = {
+    Effect   = "Allow"
+    Action   = ["bedrock-agentcore:InvokeWebSearch"]
+    Resource = "arn:${data.aws_partition.current.partition}:bedrock-agentcore:${var.region}:aws:tool/web-search.v1"
+  }
+  browser = {
+    Effect = "Allow"
+    Action = [
+      "bedrock-agentcore:StartBrowserSession", "bedrock-agentcore:GetBrowserSession", "bedrock-agentcore:StopBrowserSession",
+      "bedrock-agentcore:UpdateBrowserStream", "bedrock-agentcore:ConnectBrowserAutomationStream",
+    ]
+    Resource = "arn:${data.aws_partition.current.partition}:bedrock-agentcore:${var.region}:aws:browser/aws.browser.v1"
+  }
+
+  # Agent の CRD から operator が作る役割。この ServiceAccount と role の関連付けは、operator が ACK の PodIdentityAssociation で作る。
+  agent_roles = ["triage", "pm", "qa", "planner", "builder", "judge", "outer", "meta"]
+
   # 役割の ServiceAccount と、その役割に許す操作。
   pod_roles = {
     triage = {
@@ -111,16 +130,16 @@ locals {
       statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_read,
       { Effect = "Allow", Action = ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:ChangeMessageVisibility"], Resource = aws_sqs_queue.inbox.arn }]
     }
-    pm      = { service_account = "formica-pm", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw] }
+    pm      = { service_account = "formica-pm", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw, local.web, local.browser] }
     qa      = { service_account = "formica-qa", statements = [local.bedrock, local.kms_use, local.read_fixed, local.append_holdout, local.list_holdout] }
-    planner = { service_account = "formica-planner", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw] }
+    planner = { service_account = "formica-planner", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw, local.web, local.browser] }
     # builder の process では Meta が自動で merge できるコードが動く。objects は読めるが、書けるのは自分の作業ツリーの bundle だけ。
-    builder = { service_account = "formica-builder", statements = [local.bedrock, local.kms_use, local.read_fixed, local.builder_read, local.builder_bundles] }
+    builder = { service_account = "formica-builder", statements = [local.bedrock, local.kms_use, local.read_fixed, local.builder_read, local.builder_bundles, local.web, local.browser] }
     # triage は objects を読むだけで書かない。書けると、採点する Job が読む候補の bundle や plan を書き換えられる。
     # judge が書けるのは、自分で取った PR の head の bundle だけ。
     judge = { service_account = "formica-judge", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_read, local.read_holdout, local.judge_bases] }
-    outer = { service_account = "formica-outer", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw] }
-    meta  = { service_account = "formica-meta", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw] }
+    outer = { service_account = "formica-outer", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw, local.web, local.browser] }
+    meta  = { service_account = "formica-meta", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw, local.web, local.browser] }
     connector = {
       service_account = "formica-connector"
       statements = [local.kms_use, local.objects_rw,
@@ -166,8 +185,9 @@ resource "aws_iam_role_policy" "pod" {
   policy   = jsonencode({ Version = "2012-10-17", Statement = each.value.statements })
 }
 
+# Agent の役割の関連付けは operator が ACK で作るので、ここでは Agent ではない ServiceAccount だけを関連付ける。
 resource "aws_eks_pod_identity_association" "pod" {
-  for_each        = local.pod_roles
+  for_each        = { for k, v in local.pod_roles : k => v if !contains(local.agent_roles, k) }
   cluster_name    = aws_eks_cluster.this.name
   namespace       = try(each.value.namespace, "formica")
   service_account = each.value.service_account
