@@ -17,3 +17,4 @@ __pycache__/
 .terraform.lock.hcl.bak
 *.plan
 apply.log
+outputs.local.json

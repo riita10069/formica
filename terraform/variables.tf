@@ -79,6 +79,8 @@ variable "allowed_domains" {
   type        = list(string)
   default = [
     "amazonaws.com.", "*.amazonaws.com.", "*.compute.internal.", "*.ec2.internal.",
+    # EKS Pod Identity の認証 (eks-auth.<region>.api.aws) のように、新しい AWS の API は api.aws の名前を使う。
+    "api.aws.", "*.api.aws.",
     "registry.npmjs.org.", "pypi.org.", "*.pypi.org.", "files.pythonhosted.org.",
     "proxy.golang.org.", "sum.golang.org.", "crates.io.", "static.crates.io.", "index.crates.io.",
     # cluster の部品のイメージの置き場。node が pull するので、ここで止めると cluster が立たない。
