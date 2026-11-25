@@ -54,11 +54,11 @@ describe("the deploy manifests", () => {
       const env = Object.fromEntries((spec.env ?? []).map((e) => [e.name, e.value]));
       expect(env.FORMICA_CONFIGS_SCHEMA, spec.role).toBe("formica_configs");
       if (spec.role === "outer") {
-        expect(spec.secretNames).toEqual(["formica-database-outer"]);
+        expect(spec.secretNames).toEqual(["formica-database-outer", "formica-github-outer"]);
         expect(env.FORMICA_CONFIGS_READERS).toBe("formica_app,formica_builder");
       } else if (spec.role === "builder") {
         // builder は Meta が自動で merge できるコードを動かすので、builder の session の行だけを書ける利用者でつなぐ。
-        expect(spec.secretNames).toEqual(["formica-database-builder"]);
+        expect(spec.secretNames).toEqual(["formica-database-builder", "formica-github-builder"]);
         expect(env.FORMICA_MIGRATE).toBe("false");
       } else if (spec.role === "judge" || spec.role === "qa") {
         // 固定層の evaluator のイメージは harness と commit が違うので、本番の schema の形も権限も入れない。
@@ -205,17 +205,20 @@ describe("the deploy manifests", () => {
 
   it("define every role as an Agent the operator turns into a harness", () => {
     const roles = all.filter((d) => d.kind === "Agent").map((d) => (d.spec as { role: string }).role).sort();
-    expect(roles).toEqual(["builder", "judge", "meta", "outer", "planner", "pm", "publisher", "qa", "triage"]);
+    expect(roles).toEqual(["builder", "judge", "meta", "outer", "planner", "pm", "qa", "triage"]);
   });
 
-  it("run triage on the small model and keep the long-lived conversations folded with acp-kernel", () => {
+  it("run every role on Opus 5.5 and keep the long-lived conversations folded with acp-kernel", () => {
     const agents = Object.fromEntries(all.filter((d) => d.kind === "Agent").map((d) => [(d.spec as { role: string }).role, d.spec as { model: { modelId: string }; smallModel?: { modelId: string }; extensions?: string[] }]));
-    expect(agents.triage!.model.modelId).toBe(agents.pm!.smallModel?.modelId);
+    for (const [role, spec] of Object.entries(agents)) {
+      expect(spec.model.modelId, role).toBe("global.anthropic.claude-opus-5-5");
+      if (spec.smallModel !== undefined) expect(spec.smallModel.modelId, role).toBe("global.anthropic.claude-opus-5-5");
+    }
     expect(agents.triage!.extensions).toContain("context");
     expect(agents.pm!.extensions).toContain("context");
   });
 
-  it("let the mocks read only their own secret, never the publisher's token or the real webhook secrets", () => {
+  it("let the mocks read only their own secret, never a role's GitHub App token or the real webhook secrets", () => {
     for (const doc of all.filter((d) => d.kind === "ExternalSecret" && d.metadata?.namespace === "formica-mocks")) {
       const keys = ((doc.spec as { data: { remoteRef: { key: string } }[] }).data ?? []).map((d) => d.remoteRef.key);
       expect(new Set(keys), doc.metadata?.name).toEqual(new Set(["${NAME}/mocks"]));
@@ -266,15 +269,25 @@ describe("the deploy manifests", () => {
     for (const agent of all.filter((d) => d.kind === "Agent")) expect((agent.spec as { secretNames?: string[] }).secretNames ?? []).not.toContain("formica-mcp");
   });
 
-  it("tell the publisher which repository is formica itself, so it never merges formica without the scorer", () => {
-    const publisher = all.find((d) => d.kind === "Agent" && (d.spec as { role: string }).role === "publisher")!.spec as { env: { name: string; value: string }[] };
-    expect(publisher.env).toContainEqual({ name: "FORMICA_REPO", value: "${FORMICA_REPO}" });
+  it("tell the improvement loops and the scorer which repository is formica itself", () => {
+    for (const role of ["outer", "meta"]) {
+      const spec = all.find((d) => d.kind === "Agent" && (d.spec as { role: string }).role === role)!.spec as { env: { name: string; value: string }[] };
+      expect(spec.env, role).toContainEqual({ name: "FORMICA_REPO", value: "${FORMICA_REPO}" });
+    }
+    expect((find("ConfigMap", "formica-evaluation") as { data: Record<string, string> }).data.FORMICA_REPO).toBe("${FORMICA_REPO}");
   });
 
-  it("give the GitHub token only to the publisher", () => {
+  it("give each role only its own GitHub App's token, named after its own login", () => {
     for (const agent of all.filter((d) => d.kind === "Agent")) {
-      const spec = agent.spec as { role: string; secretNames?: string[] };
-      if (spec.role !== "publisher") expect(spec.secretNames ?? [], spec.role).not.toContain("formica-github");
+      const spec = agent.spec as { role: string; secretNames?: string[]; env?: { name: string; value: string }[] };
+      const github = (spec.secretNames ?? []).filter((n) => n.startsWith("formica-github"));
+      expect(github, spec.role).toEqual([`formica-github-${spec.role}`]);
+      expect(spec.env, spec.role).toContainEqual({ name: "FORMICA_GITHUB_LOGIN", value: `\${NAME}-${spec.role}[bot]` });
+      const secret = find("ExternalSecret", `formica-github-${spec.role}`, "formica") as { spec: { data: { remoteRef: { key: string } }[] } } | undefined;
+      expect(secret?.spec.data.map((d) => d.remoteRef.key), spec.role).toEqual([`\${NAME}/github-${spec.role}`]);
     }
+    // 採点する Job の App のトークンは、採点する Job の Secret にだけある。
+    const users = all.filter((d) => JSON.stringify(d).includes("github-scorer"));
+    expect(users.map((d) => `${d.kind}/${d.metadata?.namespace}/${d.metadata?.name}`)).toEqual(["ExternalSecret/formica-evaluation/formica-database"]);
   });
 });
