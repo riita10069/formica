@@ -131,8 +131,8 @@ export type Probe = ProbeLimit &
   );
 
 /**
- * probe が受け取る引数の数。exec は command の {0}、{1} の数だけを受け、足りない値は空の引数になって別の command になるので、
- * 数をちょうど合わせる。http は [path, method, body]、browser は [path] までを受ける。
+ * probe が使う引数の数。exec は command の {0}、{1} の数だけを使い、足りない値は空の引数になって別の command になる。
+ * http は [path, method, body]、browser は [path] までを使い、どれも書かなくてよい。
  */
 export function probeArity(probe: Probe): { readonly min: number; readonly max: number } {
   if (probe.kind === "http") return { min: 0, max: 3 };
@@ -150,15 +150,19 @@ export function describeProbe(probe: Probe): string {
   if (probe.kind === "http") return `${probe.name} (http): sends a request to the launched product at ${probe.baseUrl}; args are [path, method, body], method defaults to GET`;
   if (probe.kind === "browser") return `${probe.name} (browser): opens the launched product at ${probe.baseUrl} in a browser; args are [path]`;
   const { max } = probeArity(probe);
-  return `${probe.name} (exec): runs \`${probe.command}\` in the repository; takes exactly ${max} argument(s), which fill {0}, {1} in order`;
+  return `${probe.name} (exec): runs \`${probe.command}\` in the repository; needs ${max} argument(s), which fill {0}, {1} in order`;
 }
 
-/** step definition が probe に渡す引数の数が probe に合わなければ、その理由を返す。args を書かなければ、正規表現の捕獲が引数になる。 */
+/**
+ * step definition が probe に渡す引数が足りなければ、その理由を返す。args を書かなければ、正規表現の捕獲が引数になる。
+ * 足りない値は空の引数になって別の command を走らせるので断る。余った値は probe が使わず、judge は捕獲を expect の $2 などにも
+ * 使うので、多いことは断らない。
+ */
 export function stepArgsProblem(probe: Probe, pattern: string, args: readonly string[] | undefined): string | undefined {
   const count = args?.length ?? new RegExp(`${pattern}|`).exec("")!.length - 1;
-  const { min, max } = probeArity(probe);
-  if (count < min || count > max) {
-    return `The ${probe.name} probe takes ${min === max ? `exactly ${min}` : `${min} to ${max}`} argument(s), but this step passes ${count}.`;
+  const { min } = probeArity(probe);
+  if (count < min) {
+    return `The ${probe.name} probe needs ${min} argument(s), but this step passes ${count}. Capture them in the pattern, or give args such as ["$1"] or fixed values.`;
   }
   return undefined;
 }

@@ -14,7 +14,7 @@ import { parseTaskPrefix, scoringPrefix } from "../holdout.ts";
 import { deliverMailbox } from "../mailbox.ts";
 import { createRemoteReplyTask } from "../remote.ts";
 import type { RoleDeps } from "../roles/common.ts";
-import { qaRole } from "../roles/qa.ts";
+import { missingProbesOf, probeList, qaRole } from "../roles/qa.ts";
 import { candidateKey } from "../roles/triage.ts";
 import { SnapshotConfigs } from "./evaluation.ts";
 import type { Adoption, AdoptionDecision } from "./adoption.ts";
@@ -252,11 +252,12 @@ async function writeScoringScenarios(
       const replyTask = createRemoteReplyTask(services);
       const opened = await qaRole(deps).open({ sessionId, storage: new MemoryStorage() as never, services, replyTask, onWake: () => undefined }, BACKGROUND_CONTEXT);
       try {
-        const probes = (JSON.parse(rig) as { probes?: { name: string }[] }).probes?.map((p) => p.name).join(", ") ?? "";
+        // 採点する QA にも、作業の QA と同じく probe が何を走らせるかを見せる。名前だけだと別の命令の probe に step を当て、
+        // judge が正しい候補を落とし、採否の点がずれる。
         const message: MailboxMessage = {
           kind: "submit",
           requestId: `scoring:${index}`,
-          content: `Write acceptance scenarios and step definitions for this spec.\n\nRig probes: ${probes}\n\n# Vision\n${vision}\n\n# Spec\n${view.text}`,
+          content: `Write acceptance scenarios and step definitions for this spec.\n\n${probeList(parseRigManifest(JSON.parse(rig)))}\n\n# Vision\n${vision}\n\n# Spec\n${view.text}`,
           replyTo: { sessionId: "scorer", taskId: 0, key: `scoring-${index}` },
           entry: { kind: "formica.request", data: { scenarioPrefix: scoringPrefix(w.repo, w.key), rig: JSON.parse(rig) as JsonValue } },
         };
@@ -274,6 +275,11 @@ async function writeScoringScenarios(
           opened.harness.resume();
           await new Promise((resolve) => setTimeout(resolve, options.pollMs ?? 10));
         }
+        // probe の足りない振る舞いは、どの候補でも judge が確かめられない。新旧を同じ scenario で比べるので点はずれないが、
+        // 固定層の rig に probe を足すよう人が気づけるように残す。
+        const reply = replies[replies.length - 1];
+        const missing = reply?.kind === "signal" ? missingProbesOf((reply.value as { result?: Record<string, unknown> } | null)?.result) : [];
+        if (missing.length > 0) options.log?.("scoring QA found behaviors no rig probe can observe", { repo: w.repo, missing });
       } finally {
         await opened.harness.close(BACKGROUND_CONTEXT);
       }

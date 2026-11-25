@@ -77,6 +77,42 @@ export async function reserveScenarioNames(holdout: ObjectStore, prefix: string,
   return undefined;
 }
 
+/**
+ * どの probe でも観察できない振る舞いを、作業の結果に残す道具。別の命令を走らせる probe に step を当てると、judge は正しい製品を
+ * 落とす。残した振る舞いは、作業を頼んだ QA の役割の会話が Issue で人に知らせる。
+ */
+export const reportMissingProbe = defineTool({
+  name: "report_missing_probe",
+  description:
+    "Say that no rig probe can observe a behavior the spec asks for, instead of mapping its steps onto a probe that runs something else. Describe the behavior in the spec's words; a person adds the probe to the rig.",
+  parameters: obj({ behavior: str({ minLength: 1, maxLength: 300 }) }),
+  execute: async (args, api, ctx) => {
+    await api.commit(async (tx) => {
+      const result = await tx.doc(ResultDoc, api.conversationId);
+      const missing = Array.isArray(result.value.missingProbes) ? result.value.missingProbes : [];
+      result.value.missingProbes = [...missing, args.behavior];
+    }, ctx);
+    return { output: [{ type: "text", text: "Recorded. Do not write steps for this behavior; the judge cannot observe it until the rig has a probe." }] };
+  },
+});
+
+/** QA への依頼に付ける probe の一覧。作業の QA と採点する QA が同じものを読む。 */
+export function probeList(rig: RigManifest): string {
+  return `Rig probes. Map a step only onto a probe that observes that very behavior:\n${rig.probes.map((p) => `- ${describeProbe(p)}`).join("\n")}`;
+}
+
+/** 作業の結果に残った、probe の足りない振る舞い。 */
+export function missingProbesOf(result: Record<string, unknown> | undefined): string[] {
+  const missing = result?.missingProbes;
+  return (Array.isArray(missing) ? missing : []).filter((m): m is string => typeof m === "string" && m.trim() !== "");
+}
+
+/** probe の足りない振る舞いを人に知らせるコメント。振る舞いは一行ずつにし、固定層のどの rig に足すかを書く。 */
+export function missingProbeComment(repo: string, missing: readonly string[]): string {
+  const [owner, name] = repo.split("/");
+  return `QA found no rig probe that can observe these behaviors, so the judge cannot check them yet:\n\n${missing.map((m) => `- ${m.replace(/\s+/g, " ").trim()}`).join("\n")}\n\nA person needs to add a probe for them to rigs/${owner}__${name}.json in the fixed layer.`;
+}
+
 const name = (value: string) => value.replace(/[^\w.-]+/g, "-").slice(0, 80);
 
 /**
@@ -173,20 +209,6 @@ export function qaRole(deps: RoleDeps): RoleRuntime {
           return { output: [{ type: "text", text: `Added ${steps.length} step definition(s) as ${key}.` }] };
         },
       });
-      const reportMissingProbe = defineTool({
-        name: "report_missing_probe",
-        description:
-          "Say that no rig probe can observe a behavior the spec asks for, instead of mapping its steps onto a probe that runs something else. Describe the behavior in the spec's words; a person adds the probe to the rig.",
-        parameters: obj({ behavior: str({ minLength: 1, maxLength: 300 }) }),
-        execute: async (args, api, ctx) => {
-          await api.commit(async (tx) => {
-            const result = await tx.doc(ResultDoc, api.conversationId);
-            const missing = Array.isArray(result.value.missingProbes) ? result.value.missingProbes : [];
-            result.value.missingProbes = [...missing, args.behavior];
-          }, ctx);
-          return { output: [{ type: "text", text: "Recorded. Do not write steps for this behavior; the judge cannot observe it until the rig has a probe." }] };
-        },
-      });
       const opened = await openRole(
         session,
         deps,
@@ -232,25 +254,24 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
         return {
           ask: {
             sessionId: deskSession("qa", input.repo, input.number, taskId),
-            content: `${input.content}\n\nRig probes. Map a step only onto a probe that observes that very behavior:\n${rig.probes.map((p) => `- ${describeProbe(p)}`).join("\n")}`,
+            content: `${input.content}\n\n${probeList(rig)}`,
             data: { scenarioPrefix: input.prefix, rig: rig as unknown as JsonValue },
           },
           memo: null,
         };
       }
       const count = Number(reply.reply?.result?.scenarios ?? 0);
-      const missing = (Array.isArray(reply.reply?.result?.missingProbes) ? reply.reply.result.missingProbes : []).filter((m): m is string => typeof m === "string");
+      const missing = missingProbesOf(reply.reply?.result);
       if (isStopped(deps.rules(), "inner")) return { done: `The Inner Loop is stopped; QA did not report the scenarios for #${input.number}.` };
       if (missing.length > 0) {
         // probe の足りない振る舞いは、人が固定層の rig に probe を足すまで judge が確かめられない。spec の言葉で書かれた振る舞いだけを
         // 知らせ、scenario の文面は出さない。
         assertOutput(deps, "qa", "github_comment", input.repo);
-        const [owner, repo] = input.repo.split("/");
         await commentOnce(
           identity.github,
           input.repo,
           input.number,
-          `QA found no rig probe that can observe these behaviors, so the judge cannot check them yet:\n\n${missing.map((m) => `- ${m.replace(/\s+/g, " ")}`).join("\n")}\n\nA person needs to add a probe for them to rigs/${owner}__${repo}.json in the fixed layer.`,
+          missingProbeComment(input.repo, missing),
           `missing-probes:${taskId}`,
           identity.login,
         );
