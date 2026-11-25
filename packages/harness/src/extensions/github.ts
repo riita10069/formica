@@ -74,6 +74,9 @@ function shown(exposure: Exposure, value: string | null | undefined, edited = fa
 /**
  * Issue の一行。題は、変えた人を確かめたときだけ載せる。一覧では一件ずつ確かめないので題を載せず、github_read で読ませる。
  */
+/** 書いた人に合わせて、文章を本文か引用にして返す。信頼しない人の文章は返さない。 */
+export const quoteFor = (exposure: Exposure, body: string): string => shown(exposure, body);
+
 function issueLine(issue: GitHubIssue, title: { readonly exposure: Exposure; readonly renamedByOther: boolean } | undefined): string {
   const kind = issue.pull_request === undefined ? "issue" : "pr";
   const labels = issue.labels.map((l) => l.name).join(",") || "-";
