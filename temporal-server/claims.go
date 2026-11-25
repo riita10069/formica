@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"strings"
@@ -77,7 +78,12 @@ func (m *tokenClaimMapper) GetClaims(info *authorization.AuthInfo) (*authorizati
 		defer cancel()
 		reviewed, err := m.reviewer.Review(ctx, token)
 		if err != nil {
+			// 確かめられなかった理由を残す。token そのものは書かない。
+			log.Printf("formica: could not review a token: %v", err)
 			return nil, fmt.Errorf("could not review the token: %w", err)
+		}
+		if reviewed == "" {
+			log.Printf("formica: a token is not a ServiceAccount token for this audience")
 		}
 		subject = reviewed
 		m.mu.Lock()
