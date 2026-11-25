@@ -6,6 +6,9 @@ const env = { FORMICA_BROWSER_IDLE_MS: "60000" };
 
 export default defineConfig({
   test: {
+    // 試験の多くが Chromium、git の置き場、PostgreSQL、子の process を起こす。CPU の数だけ並べると手元の memory を超え、
+    // 待たされた試験が時間切れで落ちるので、同時に流すのは六つまでにする。
+    maxWorkers: 6,
     projects: [
       // 単体の試験にも、git や mock の GitHub や sandbox の process を起こすものがある。一つなら一秒もかからないが、make check で
       // 並んで流れると既定の五秒を越えて落ちるので、上限を三十秒にする。止まった試験はそれでも落ちる。
