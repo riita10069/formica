@@ -257,7 +257,8 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       const asks: PlanItem[] = [];
       for (const review of reviews) {
         const exposure = exposureOfAuthor(deps.policy(), review.user?.login ?? undefined, formica);
-        if (exposure === "hidden") continue;
+        // 作者のほかの人が書き換えたレビューは、作者の言葉として作業に渡さない。
+        if (exposure === "hidden" || review.edited === true) continue;
         asks.push({ title: `Address the review by ${review.user?.login ?? "?"}`, detail: quoteFor(exposure, review.body ?? "") });
       }
       const ci = await ciConclusion(identity.github, args.repo, pr.head.sha, deps.rules().ci.apps);

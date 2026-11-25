@@ -274,7 +274,7 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       const formica = Object.values(deps.colleagues ?? {}).filter((l): l is string => typeof l === "string");
       const trusted = (login: string | undefined) => exposureOfAuthor(deps.policy(), login, formica) === "body";
       // 信頼する人のレビューとコメントだけを、書き換えていないものに限って渡す。
-      const reviews = (await identity.github.listReviews(args.repo, args.pullRequest)).filter((r) => trusted(r.user?.login) && (r.body ?? "") !== "").map((r) => `Review by ${r.user?.login}: ${r.body}`);
+      const reviews = (await identity.github.listReviews(args.repo, args.pullRequest)).filter((r) => trusted(r.user?.login) && r.edited !== true && (r.body ?? "") !== "").map((r) => `Review by ${r.user?.login}: ${r.body}`);
       const comments = (await identity.github.issueComments(args.repo, args.pullRequest)).filter((c) => trusted(c.login) && !c.edited).map((c) => `Comment by ${c.login}: ${c.body}`);
       const feedback = [...reviews, ...comments];
       if (feedback.length === 0) return { output: text(`Nobody trusted said why #${args.pullRequest} was ${event.type.endsWith("reverted") ? "reverted" : "closed"}.`), isError: true };

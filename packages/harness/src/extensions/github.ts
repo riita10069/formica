@@ -166,7 +166,7 @@ export function createGitHubExtension(options: GitHubExtensionOptions) {
         const pr = await options.github.getPullRequest(args.repo, args.number);
         lines.push(`head=${pr.head.sha} branch=${pr.head.ref} merged=${String(pr.merged)} auto_merge=${pr.auto_merge === null || pr.auto_merge === undefined ? "off" : "on"} requested=${(pr.requested_reviewers ?? []).map((r) => r.login).join(",") || "-"}`);
         for (const review of await options.github.listReviews(args.repo, args.number)) {
-          lines.push(`--- review ${review.state} by ${review.user?.login ?? "?"} on ${review.commit_id ?? "?"}`, shown(exposure(review.user?.login ?? undefined), review.body));
+          lines.push(`--- review ${review.state} by ${review.user?.login ?? "?"} on ${review.commit_id ?? "?"}`, shown(exposure(review.user?.login ?? undefined), review.body, review.edited === true));
         }
         const suites = (await options.github.checkSuites(args.repo, pr.head.sha)).check_suites;
         lines.push(`ci=${suites.map((s) => `${s.app?.slug ?? "?"}:${s.status}:${s.conclusion ?? "-"}`).join(",") || "none"}`);
