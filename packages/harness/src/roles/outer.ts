@@ -165,7 +165,7 @@ export function outerRole(deps: OuterDeps): RoleRuntime {
           ask: async (task, runtime, ctx) => {
             if (task.state.checkpoint.phase !== "ask") return;
             const at = task.state.checkpoint.at;
-            if (isStopped(deps.rules(), "outer")) return void (await runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), ctx));
+            if (isStopped(deps.rules(), "outer") || isStopped(deps.rules(), "inner")) return void (await runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), ctx));
             const root = await runtime.conversation(runtime.conversationId, ctx);
             const startCost = await conversationCost(runtime, runtime.conversationId, ctx);
             await runtime.commit(async (tx) => {
@@ -182,7 +182,7 @@ export function outerRole(deps: OuterDeps): RoleRuntime {
           regress: async (task, runtime, ctx) => {
             if (task.state.checkpoint.phase !== "regress") return;
             // 停止スイッチが入ったら、QA に回帰 scenario を頼まず、次の日を待つ。
-            if (isStopped(deps.rules(), "outer")) return void (await runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), ctx));
+            if (isStopped(deps.rules(), "outer") || isStopped(deps.rules(), "inner")) return void (await runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), ctx));
             const at = task.state.checkpoint.at;
             const doc = await runtime.snapshot(OuterDoc, ctx);
             const evidence = [...new Set((doc?.hypotheses ?? []).filter((h) => h.at >= at).flatMap((h) => h.evidence))];

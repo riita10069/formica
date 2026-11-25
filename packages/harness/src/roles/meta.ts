@@ -149,7 +149,7 @@ export function metaRole(deps: MetaDeps): RoleRuntime {
           base: async (task, runtime, ctx) => {
             if (task.state.checkpoint.phase !== "base") return;
             const at = task.state.checkpoint.at;
-            if (isStopped(deps.rules(), "meta")) return void (await runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), ctx));
+            if (isStopped(deps.rules(), "meta") || isStopped(deps.rules(), "inner")) return void (await runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), ctx));
             await sendRemote(session.services, task.id, {
               role: "publisher",
               sessionId: `publisher-${session.sessionId}-${at}`,
@@ -184,7 +184,7 @@ export function metaRole(deps: MetaDeps): RoleRuntime {
           publish: async (task, runtime, ctx) => {
             if (task.state.checkpoint.phase !== "publish") return;
             // 停止スイッチが入ったら、PR、評価、merge のどれも始めず、次の週を待つ。
-            if (isStopped(deps.rules(), "meta")) return void (await runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), ctx));
+            if (isStopped(deps.rules(), "meta") || isStopped(deps.rules(), "inner")) return void (await runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), ctx));
             const at = task.state.checkpoint.at;
             const change = ((await runtime.snapshot(MetaDoc, ctx))?.changes ?? []).filter((c) => c.at >= at).at(-1);
             if (change === undefined) return void (await runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), ctx));
