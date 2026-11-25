@@ -642,8 +642,9 @@ async function main(): Promise<void> {
     const sessionId = argv[1] ?? "pm";
     await readSession(pool, config.schema, sessionId, async (harness) => {
       const root = await harness.root(BACKGROUND_CONTEXT);
-      const { items } = await root.entries({ order: "ascending" }, 200, undefined, BACKGROUND_CONTEXT);
-      for (const entry of items) process.stdout.write(`${entry.kind}\t${JSON.stringify(entry.model ?? entry.data ?? null).slice(0, 400)}\n`);
+      // 長く続く会話で見たいのは今の様子なので、新しいほうから二百件を取り、古い順に並べて出す。
+      const { items } = await root.entries({ order: "descending" }, 200, undefined, BACKGROUND_CONTEXT);
+      for (const entry of [...items].reverse()) process.stdout.write(`${entry.kind}\t${JSON.stringify(entry.model ?? entry.data ?? null).slice(0, 400)}\n`);
     });
     await pool.end();
     return;
