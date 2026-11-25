@@ -213,3 +213,63 @@ describe("mock-sentry and mock-outlook", () => {
     }
   });
 });
+
+const until = async (done: () => boolean) => {
+  for (let i = 0; i < 400 && !done(); i++) await new Promise((resolve) => setTimeout(resolve, 10));
+  expect(done()).toBe(true);
+};
+
+describe("mock-github's collaboration between role apps", () => {
+  it("lets each role act under its own app, and merges only once CI and the judge's approval meet the ruleset", async () => {
+    const github = new MockGitHub({
+      token: "ghs_app",
+      adminToken: "admin",
+      webhookSecret: "whsec",
+      appLogin: "formica[bot]",
+      ciDelayMs: 5,
+      apps: { ghs_builder: "formica-builder[bot]", ghs_judge: "formica-judge[bot]", ghs_pm: "formica-pm[bot]" },
+      requiredApprovers: ["formica-judge[bot]"],
+    });
+    const seed = mkdtempSync(join(tmpdir(), "seed-"));
+    writeFileSync(join(seed, "README.md"), "shop\n");
+    github.createRepo("acme/shop", seed);
+    const server = await github.listen(0);
+    const base = `http://127.0.0.1:${port(server)}`;
+    const as = (token: string) => new GitHubClient({ baseUrl: base, token: () => Promise.resolve(token) });
+    try {
+      const issue = await github.openIssue("acme/shop", { title: "add search", body: "please", user: "alice" });
+      await as("ghs_pm").addLabels("acme/shop", issue, ["formica:ready"]);
+      expect((await as("ghs_builder").listIssues("acme/shop", { labels: ["formica:ready"] })).map((i) => i.number)).toEqual([issue]);
+      await as("ghs_builder").addAssignees("acme/shop", issue, ["formica-builder[bot]"]);
+      expect((await as("ghs_builder").getIssue("acme/shop", issue)).assignees?.map((a) => a.login)).toEqual(["formica-builder[bot]"]);
+      await as("ghs_pm").removeLabel("acme/shop", issue, "missing-label");
+
+      const work = mkdtempSync(join(tmpdir(), "clone-"));
+      await run("git", ["clone", "-q", `http://x-access-token:ghs_builder@127.0.0.1:${port(server)}/acme/shop.git`, work]);
+      const g = (...args: string[]) => run("git", ["-c", "user.name=f", "-c", "user.email=f@x", ...args], { cwd: work });
+      writeFileSync(join(work, "search.txt"), "search\n");
+      await g("checkout", "-qb", "formica/search");
+      await g("add", "-A");
+      await g("commit", "-qm", "search");
+      await g("push", "-q", "origin", "formica/search");
+      const pr = await as("ghs_builder").createPullRequest("acme/shop", { title: "Add search", head: "formica/search", base: "main", body: `Closes #${issue}` });
+      await as("ghs_builder").requestReviewers("acme/shop", pr.number, ["formica-judge[bot]"]);
+      await as("ghs_builder").enableAutoMerge(pr.node_id!);
+      // App が直接 merge しようとしても、ruleset が拒む。
+      await expect(as("ghs_builder").mergePullRequest("acme/shop", pr.number, pr.head.sha)).rejects.toThrow(/rule/);
+      await until(() => github.issues("acme/shop").find((i) => i.number === pr.number)?.pull_request?.ciPassed === pr.head.sha);
+      expect((await as("ghs_judge").getPullRequest("acme/shop", pr.number)).merged).toBe(false);
+      // judge 以外の approve では merge されない。
+      await as("ghs_pm").createReview("acme/shop", pr.number, { event: "APPROVE", body: "looks fine", commitId: pr.head.sha });
+      expect((await as("ghs_judge").getPullRequest("acme/shop", pr.number)).merged).toBe(false);
+      await as("ghs_judge").createReview("acme/shop", pr.number, { event: "APPROVE", body: "satisfied", commitId: pr.head.sha });
+      expect((await as("ghs_judge").getPullRequest("acme/shop", pr.number)).merged).toBe(true);
+      expect((await as("ghs_judge").listReviews("acme/shop", pr.number)).map((r) => [r.user?.login, r.state])).toEqual([
+        ["formica-pm[bot]", "APPROVED"],
+        ["formica-judge[bot]", "APPROVED"],
+      ]);
+    } finally {
+      await github.close();
+    }
+  });
+});

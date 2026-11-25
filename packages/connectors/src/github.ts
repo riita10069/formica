@@ -30,11 +30,11 @@ export class GitHubClient {
   }
 
   createPullRequest(repo: string, pr: { title: string; head: string; base: string; body: string }) {
-    return this.#request<{ number: number; html_url: string; head: { sha: string } }>("POST", `/repos/${repo}/pulls`, pr);
+    return this.#request<{ number: number; node_id?: string; html_url: string; head: { sha: string } }>("POST", `/repos/${repo}/pulls`, pr);
   }
 
   getPullRequest(repo: string, number: number) {
-    return this.#request<{ number: number; state: string; merged: boolean; head: { sha: string; ref: string } }>(
+    return this.#request<{ number: number; node_id?: string; title?: string; body?: string | null; user?: { login?: string } | null; state: string; merged: boolean; head: { sha: string; ref: string }; requested_reviewers?: { login: string }[]; auto_merge?: unknown }>(
       "GET",
       `/repos/${repo}/pulls/${number}`,
     );
@@ -97,9 +97,91 @@ export class GitHubClient {
     return this.#request<{ number: number; html_url: string }>("POST", `/repos/${repo}/issues`, issue);
   }
 
+  // ---- 役割が GitHub の上で協働するための読み書き ----
+
+  getIssue(repo: string, number: number) {
+    return this.#request<GitHubIssue>("GET", `/repos/${repo}/issues/${number}`);
+  }
+
+  /** Issue と PR の一覧。labels はすべてを持つものに絞る。新しい順に、頁を送って読む。 */
+  async listIssues(repo: string, options: { readonly state?: "open" | "closed" | "all"; readonly labels?: readonly string[]; readonly pages?: number } = {}): Promise<GitHubIssue[]> {
+    const out: GitHubIssue[] = [];
+    const labels = options.labels === undefined || options.labels.length === 0 ? "" : `&labels=${encodeURIComponent(options.labels.join(","))}`;
+    for (let page = 1; page <= (options.pages ?? 5); page++) {
+      const batch = await this.#request<GitHubIssue[]>("GET", `/repos/${repo}/issues?state=${options.state ?? "open"}&sort=created&direction=desc&per_page=100&page=${page}${labels}`);
+      out.push(...batch);
+      if (batch.length < 100) break;
+    }
+    return out;
+  }
+
+  addLabels(repo: string, number: number, labels: readonly string[]) {
+    return this.#request<unknown>("POST", `/repos/${repo}/issues/${number}/labels`, { labels });
+  }
+
+  async removeLabel(repo: string, number: number, label: string): Promise<void> {
+    try {
+      await this.#request<unknown>("DELETE", `/repos/${repo}/issues/${number}/labels/${encodeURIComponent(label)}`);
+    } catch (error) {
+      // 付いていないラベルを外そうとしたのは、外れた状態にしたいので成功とみなす。
+      if (!(error instanceof GitHubError && error.status === 404)) throw error;
+    }
+  }
+
+  addAssignees(repo: string, number: number, assignees: readonly string[]) {
+    return this.#request<GitHubIssue>("POST", `/repos/${repo}/issues/${number}/assignees`, { assignees });
+  }
+
+  removeAssignees(repo: string, number: number, assignees: readonly string[]) {
+    return this.#request<GitHubIssue>("DELETE", `/repos/${repo}/issues/${number}/assignees`, { assignees });
+  }
+
+  requestReviewers(repo: string, number: number, reviewers: readonly string[]) {
+    return this.#request<unknown>("POST", `/repos/${repo}/pulls/${number}/requested_reviewers`, { reviewers });
+  }
+
+  listReviews(repo: string, number: number) {
+    return this.#request<GitHubReview[]>("GET", `/repos/${repo}/pulls/${number}/reviews?per_page=100`);
+  }
+
+  /** PR にレビューを付ける。commit_id を渡すと、その commit へのレビューになる。 */
+  createReview(repo: string, number: number, review: { readonly event: "APPROVE" | "REQUEST_CHANGES" | "COMMENT"; readonly body: string; readonly commitId: string }) {
+    return this.#request<{ id: number; state: string }>("POST", `/repos/${repo}/pulls/${number}/reviews`, { event: review.event, body: review.body, commit_id: review.commitId });
+  }
+
+  /** auto-merge を付ける。REST には無く、GraphQL の enablePullRequestAutoMerge で PR の node_id を名指す。 */
+  async enableAutoMerge(nodeId: string): Promise<void> {
+    const result = await this.#request<{ errors?: { message: string }[] }>("POST", "/graphql", {
+      query: "mutation($id: ID!) { enablePullRequestAutoMerge(input: { pullRequestId: $id, mergeMethod: SQUASH }) { pullRequest { number } } }",
+      variables: { id: nodeId },
+    });
+    if (result.errors !== undefined && result.errors.length > 0) throw new Error(`auto-merge: ${result.errors.map((e) => e.message).join("; ")}`);
+  }
+
   getRef(repo: string, branch: string) {
     return this.#request<{ object: { sha: string } }>("GET", `/repos/${repo}/git/ref/heads/${branch}`);
   }
+}
+
+/** Issue と PR の一覧と取得で返る形のうち、役割が使う欄。 */
+export interface GitHubIssue {
+  readonly number: number;
+  readonly title: string;
+  readonly body?: string | null;
+  readonly user?: { readonly login?: string; readonly type?: string } | null;
+  readonly state: string;
+  readonly labels: readonly { readonly name: string }[];
+  readonly assignees?: readonly { readonly login: string }[];
+  readonly comments?: number;
+  readonly pull_request?: unknown;
+}
+
+export interface GitHubReview {
+  readonly id: number;
+  readonly user?: { readonly login?: string } | null;
+  readonly state: string;
+  readonly body?: string;
+  readonly commit_id?: string;
 }
 
 export class GitHubError extends Error {
