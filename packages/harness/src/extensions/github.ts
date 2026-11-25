@@ -25,6 +25,32 @@ export const LABELS_BY_ROLE: Readonly<Partial<Record<Role, readonly string[]>>> 
   qa: [LABELS.scenarios],
 };
 
+/** 役割が Issue に残す、形の決まったコメントの印。役割はこの印と書き手の login で、ほかの役割の成果を見つける。 */
+export const MARKS = {
+  spec: "<!-- formica:spec -->",
+  plan: "<!-- formica:plan -->",
+  scenarios: "<!-- formica:scenarios -->",
+} as const;
+
+/**
+ * 決まった役割が書いた、印の付いた最後のコメント。書き換えたコメントは数えない。印は誰でも書けるので、書き手の login も照らす。
+ */
+export async function latestMarked(github: Pick<GitHubClient, "issueComments">, repo: string, number: number, login: string | undefined, mark: string): Promise<string | undefined> {
+  if (login === undefined) return undefined;
+  const found = (await github.issueComments(repo, number)).filter((c) => c.login === login && !c.edited && c.body.includes(mark)).at(-1);
+  return found?.body;
+}
+
+/**
+ * まだ書いていなければコメントする。task がやり直されても同じコメントを二度書かないよう、本文に once の印を入れ、自分の App が
+ * もう書いていれば書かない。
+ */
+export async function commentOnce(github: Pick<GitHubClient, "issueComments" | "createIssueComment">, repo: string, number: number, body: string, once: string, self: string): Promise<void> {
+  const mark = `<!-- formica:once:${once} -->`;
+  if ((await github.issueComments(repo, number)).some((c) => c.login === self && c.body.includes(mark))) return;
+  await github.createIssueComment(repo, number, `${body}\n\n${mark}`);
+}
+
 /** 書いた人の文章をどう見せるか。信頼する人は本文、formica の役割は引用、それ以外は見せない。 */
 export type Exposure = "body" | "quoted" | "hidden";
 
