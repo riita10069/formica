@@ -103,7 +103,10 @@ type AgentReconciler struct {
 // +kubebuilder:rbac:groups=formica.dev,resources=agents,verbs=get;list;watch,namespace=formica
 // +kubebuilder:rbac:groups=formica.dev,resources=agents/status,verbs=get;update;patch,namespace=formica
 // +kubebuilder:rbac:groups="",resources=configmaps;serviceaccounts,verbs=get;list;watch;create;update;patch,namespace=formica
-// +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;create;update;patch,namespace=temporal
+// Temporal の namespace では、権限の対応の ConfigMap だけを読み書きする。Helm が置く Temporal の server の設定には触れず、
+// operator が乗っ取られても authorizer を外せない。名前で絞れない create だけは残すが、server が読むのは決まった名前だけ。
+// +kubebuilder:rbac:groups="",resources=configmaps,verbs=create,namespace=temporal
+// +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;update;patch,namespace=temporal,resourceNames=formica-temporal-permissions
 // +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch;create;update;patch,namespace=formica
 // +kubebuilder:rbac:groups=policy,resources=poddisruptionbudgets,verbs=get;list;watch;create;update;patch,namespace=formica
 // +kubebuilder:rbac:groups=keda.sh,resources=scaledobjects,verbs=get;list;watch;create;update;patch,namespace=formica

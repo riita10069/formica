@@ -250,6 +250,15 @@ describe("the deploy manifests", () => {
     expect(dispatcher.spec.template.spec.volumes.flatMap((v) => v.projected?.sources.map((src) => src.serviceAccountToken?.audience) ?? [])).toEqual(["formica-temporal"]);
   });
 
+  it("let the operator touch only the permissions ConfigMap in the Temporal namespace, never the server's own config", () => {
+    const role = find("Role", "formica-operator", "temporal") as { rules: { resources: string[]; verbs: string[]; resourceNames?: string[] }[] };
+    for (const rule of role.rules) {
+      if (rule.verbs.some((v) => v !== "create")) expect(rule.resourceNames, rule.verbs.join(",")).toEqual(["formica-temporal-permissions"]);
+      expect(rule.verbs).not.toContain("delete");
+      expect(rule.verbs).not.toContain("list");
+    }
+  });
+
   it("run two dispatchers, so a node going away does not stop every session's workflow", () => {
     const dispatcher = find("Deployment", "formica-dispatcher", "formica") as { spec: { replicas: number } };
     expect(dispatcher.spec.replicas).toBe(2);

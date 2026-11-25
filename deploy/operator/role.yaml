@@ -90,8 +90,13 @@ rules:
   - configmaps
   verbs:
   - create
+- apiGroups:
+  - ""
+  resourceNames:
+  - formica-temporal-permissions
+  resources:
+  - configmaps
+  verbs:
   - get
-  - list
   - patch
   - update
-  - watch
