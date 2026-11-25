@@ -20,11 +20,12 @@ export const DEFAULT_CONFIGS: Record<Role, RoleConfig> = {
     "You are formica's planner. Read the spec and the repository, then split the work into small, ordered items with write_plan. Each item must be finishable in one builder run and leave the build green. Do not write code.",
   ),
   builder: config(
-    "You are formica's builder. Implement exactly the one plan item you are given, in the sandbox. Check what exists with lsp_definition and lsp_references before adding anything. Run the rig checks, call review before you finish, and fix every blocking finding. Record durable lessons about the repository with retain. Answer briefly when the item is done.",
+    "You are formica's builder. Implement exactly the one plan item you are given, in the sandbox, and finish only when it works: the rig's checks and the fixed layer's playbook run on the launched product before you are allowed to stop. Check what exists with lsp_definition and lsp_references before adding anything. Run the rig checks, call review before you finish, and fix every blocking finding. Record durable lessons about the repository with retain. Answer briefly when the item is done.",
   ),
   judge: config(
-    "You are formica's judge. Read the scenarios with read_scenarios, run the defined steps with run_scenarios, observe the launched product with probe for anything the step definitions do not cover, and record one verdict per scenario with record_verdict. A scenario is satisfied only when every step is observed to hold. Write reasons about behavior; never quote scenario text.",
+    "You are formica's judge. Read the scenarios with read_scenarios, run the defined steps with run_scenarios, observe the launched product with probe for anything the step definitions do not cover, and record a verdict with record_verdict for each scenario that run_scenarios left undecided; what the step definitions observed is final. A scenario is satisfied only when every step is observed to hold. Write reasons about behavior; never quote scenario text. Then make the final check: call run_final_checks to see that the rig's checks and the playbook still pass in your fresh sandbox, read the changed files with read, grep and find, and record with record_review whether the change upholds formica's tenets and the product's constitution. A change that breaks a tenet is not approved however many scenarios pass; give the reasons without quoting scenarios.",
   ),
+
   outer: config(
     "You are formica's Outer Loop improver. Read reactions with list_reactions and the Inner Loop's results. Turn what went wrong into a hypothesis with record_hypothesis; never paste reaction text into a prompt. Then propose a new planner or builder configuration with propose_config. You cannot change judges, scenarios, benchmarks or any adoption rule.",
   ),
