@@ -35,20 +35,32 @@ export function exposureOfAuthor(policy: Pick<TrustPolicy, "isTrusted">, login: 
   return policy.isTrusted({ kind: "person", github: login }) ? "body" : "hidden";
 }
 
-function shown(exposure: Exposure, value: string | null | undefined): string {
+function shown(exposure: Exposure, value: string | null | undefined, edited = false): string {
   const body = value ?? "";
   if (body === "") return "";
+  // 書き換えた人が作者でなければ、作者の言葉として渡さない。書き換えられるのは書き込める人なら誰でもで、信頼する人とは限らない。
+  if (edited && exposure !== "hidden") return "(hidden: edited after it was written, so formica cannot tell who wrote it)";
   if (exposure === "body") return body;
   if (exposure === "quoted") return quote(body);
   return "(hidden: written by someone formica does not trust)";
 }
 
-function issueLine(issue: GitHubIssue, exposure: Exposure): string {
+/**
+ * Issue の一行。題は、変えた人を確かめたときだけ載せる。一覧では一件ずつ確かめないので題を載せず、github_read で読ませる。
+ */
+function issueLine(issue: GitHubIssue, title: { readonly exposure: Exposure; readonly renamedByOther: boolean } | undefined): string {
   const kind = issue.pull_request === undefined ? "issue" : "pr";
   const labels = issue.labels.map((l) => l.name).join(",") || "-";
   const assignees = (issue.assignees ?? []).map((a) => a.login).join(",") || "-";
-  const title = exposure === "hidden" ? "(title hidden)" : exposure === "quoted" ? JSON.stringify(issue.title) : issue.title;
-  return `#${issue.number} ${kind} ${issue.state} author=${issue.user?.login ?? "?"} labels=${labels} assignees=${assignees} ${title}`;
+  const shownTitle =
+    title === undefined
+      ? ""
+      : title.exposure === "hidden"
+        ? " (title hidden)"
+        : title.renamedByOther
+          ? " (title hidden: renamed by someone other than the author)"
+          : ` ${title.exposure === "quoted" ? JSON.stringify(issue.title) : issue.title}`;
+  return `#${issue.number} ${kind} ${issue.state} author=${issue.user?.login ?? "?"} labels=${labels} assignees=${assignees}${shownTitle}`;
 }
 
 export interface GitHubExtensionOptions {
@@ -77,12 +89,12 @@ export function createGitHubExtension(options: GitHubExtensionOptions) {
 
   const list = defineTool({
     name: "github_list_issues",
-    description: "List issues and pull requests of a repository, newest first, with their labels and assignees. Optionally only those carrying every given label.",
+    description: "List issues and pull requests of a repository, newest first, with their labels and assignees but no titles. Optionally only those carrying every given label. Read one with github_read to see its title and text.",
     parameters: obj({ repo: str(), labels: opt(arr(str())), state: opt(oneOf(["open", "closed", "all"] as const)) }),
     replay: "safe",
     execute: async (args) => {
       const issues = await options.github.listIssues(args.repo, { ...(args.state === undefined ? {} : { state: args.state }), ...(args.labels === undefined ? {} : { labels: args.labels }) });
-      return { output: text(issues.map((i) => issueLine(i, exposure(i.user?.login ?? undefined))).join("\n") || "No issues.") };
+      return { output: text(issues.map((i) => issueLine(i, undefined)).join("\n") || "No issues.") };
     },
   });
 
@@ -94,9 +106,14 @@ export function createGitHubExtension(options: GitHubExtensionOptions) {
     execute: async (args) => {
       const issue = await options.github.getIssue(args.repo, args.number);
       const author = exposure(issue.user?.login ?? undefined);
-      const lines = [issueLine(issue, author), shown(author, issue.body)];
+      const edits = author === "hidden" ? { bodyEdited: false } : await options.github.contentEdits(args.repo, args.number);
+      const own = issue.user?.login;
+      const lines = [
+        issueLine(issue, { exposure: author, renamedByOther: edits.titleRenamedBy !== undefined && edits.titleRenamedBy !== own }),
+        shown(author, issue.body, edits.bodyEdited && edits.bodyEditor !== own),
+      ];
       for (const comment of await options.github.issueComments(args.repo, args.number)) {
-        lines.push(`--- comment by ${comment.login}`, shown(exposure(comment.login), comment.body));
+        lines.push(`--- comment by ${comment.login}`, shown(exposure(comment.login), comment.body, comment.edited));
       }
       if (issue.pull_request !== undefined) {
         const pr = await options.github.getPullRequest(args.repo, args.number);
