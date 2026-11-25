@@ -28,7 +28,7 @@ allowlist にない人の Issue も、allowlist の人がラベルを付けた�
 | judge | holdout の読み取りと PR のレビュー、formica/judge の commit status |
 | QA | holdout への追記と Issue のコメントとラベル。holdout の上書きと削除はできない |
 | triage | Issue の作成とコメントとラベル、formica を名指したスレッドへの Slack の返信 |
-| PM | Issue の作成とコメントとラベルと担当者、Slack への投稿 |
+| PM | Issue の作成とコメントとラベルと担当者、revert された PR の Issue の開き直し、Slack への投稿 |
 | Outer の改善役 | planner と builder の設定に新しい版を足す。改善を待つ Issue へのコメント |
 | Meta の改善役 | formica のリポジトリの formica/ の branch への push と PR、PR のコメント |
 | 採点する Job | 評価の置き場への書き込みと、formica のリポジトリの commit status。Meta の候補の採否を残すためだけに使う |

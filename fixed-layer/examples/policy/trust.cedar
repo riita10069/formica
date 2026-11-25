@@ -165,6 +165,15 @@ permit (
 )
 when { [Formica::Role::"triage", Formica::Role::"pm", Formica::Role::"planner", Formica::Role::"qa"].contains(principal) && resource.allowlisted };
 
+// revert された PR の Issue は、merge で閉じている。改善された harness で作り直すため、PM だけがそれを開き直せる。
+@id("pm-reopens-reverted-issues")
+permit (
+  principal == Formica::Role::"pm",
+  action == Formica::Action::"github_reopen_issue",
+  resource
+)
+when { resource.allowlisted };
+
 @id("builder-and-pm-assign")
 permit (
   principal,

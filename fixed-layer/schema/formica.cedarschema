@@ -39,7 +39,7 @@ namespace Formica {
     resource: Repo,
   };
   // 役割が GitHub の上で協働するための書き込み。ラベルと担当者で仕事を名乗り、judge はレビューで判定を返す。
-  action github_label, github_assign, github_review appliesTo {
+  action github_label, github_assign, github_review, github_reopen_issue appliesTo {
     principal: Role,
     resource: Repo,
   };

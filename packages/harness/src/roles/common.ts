@@ -255,7 +255,7 @@ export async function rigFor(deps: Pick<RoleDeps, "fixed">, repo: string): Promi
 /** Issue の鍵。holdout の置き場と、作業の重なりを見分けるのに使う。 */
 export const issueKey = (repo: string, number: number): string => `${repo}#${number}`;
 
-export type GitHubOutput = "github_push" | "github_create_pr" | "github_create_issue" | "github_label" | "github_assign" | "github_review" | "github_comment";
+export type GitHubOutput = "github_push" | "github_create_pr" | "github_create_issue" | "github_label" | "github_assign" | "github_review" | "github_comment" | "github_reopen_issue";
 
 /**
  * 役割が GitHub に書く前に、信頼ポリシーの出力の決まりで確かめる。GitHub App の権限でも絞るが、App の権限は粗いので、役割ごとに
