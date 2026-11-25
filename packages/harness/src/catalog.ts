@@ -20,6 +20,9 @@ export const TOOL_CATALOG: readonly ToolDescriptor[] = [
   { name: "github_label", group: "common", location: "harness", readsHoldout: false },
   { name: "github_assign_self", group: "common", location: "harness", readsHoldout: false },
   { name: "github_open_issue", group: "common", location: "harness", readsHoldout: false },
+  // web の道具。検索は AgentCore Web Search、ページは固定層が許したサイトだけを AgentCore Browser で読む。
+  { name: "web_search", group: "web", location: "harness", readsHoldout: false },
+  { name: "web_fetch", group: "web", location: "harness", readsHoldout: false },
   // コードを書く道具。builder と Meta の改善役が使う。
   { name: "read", group: "coding", location: "sandbox", readsHoldout: false },
   { name: "edit", group: "coding", location: "sandbox", readsHoldout: false },

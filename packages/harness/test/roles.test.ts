@@ -13,7 +13,7 @@ import { exampleRules } from "../../core/test/rules.ts";
 import { TOOL_CATALOG } from "../src/catalog.ts";
 import { createRemoteReplyTask } from "../src/remote.ts";
 import { builderRole } from "../src/roles/builder.ts";
-import { DEFAULT_THINKING, selectExtensions, type RoleDeps } from "../src/roles/common.ts";
+import { DEFAULT_THINKING, selectExtensions, WEB_ROLES, type RoleDeps } from "../src/roles/common.ts";
 import { judgeRole } from "../src/roles/judge.ts";
 import { metaRole } from "../src/roles/meta.ts";
 import { outerRole } from "../src/roles/outer.ts";
@@ -46,6 +46,8 @@ describe("roles", () => {
       events: store,
       identity: { login: "formica-x[bot]", github: new GitHubClient({ baseUrl: "http://127.0.0.1:9", token: () => Promise.resolve("t") }), git: { baseUrl: "http://127.0.0.1:9", token: () => Promise.resolve("t") } },
       colleagues: { pm: "formica-pm[bot]", builder: "formica-builder[bot]", judge: "formica-judge[bot]" },
+      // web の道具も渡し、許された役割にだけ入り、信頼ポリシーがその役割に許すことを確かめる。
+      web: { search: { search: () => Promise.resolve([]) }, fetch: { fetch: (url) => Promise.resolve({ url, text: "" }) } },
     };
     const loops = {
       evaluations: {} as never,
@@ -75,6 +77,7 @@ describe("roles", () => {
         expect(agent.thinkingLevel).toBe(DEFAULT_THINKING[role]);
         const tools = agent.tools.map((t) => t.name);
         expect(tools.length).toBeGreaterThan(0);
+        expect(tools.includes("web_search"), `${role} web_search`).toBe(WEB_ROLES.includes(role));
         for (const tool of tools) {
           expect(TOOL_CATALOG.some((d) => d.name === tool), `${role} offers ${tool}, which is not in the catalog`).toBe(true);
           expect(policy.authorizeTool({ role, tool, loop: role === "outer" ? "outer" : role === "meta" ? "meta" : "inner", stopped: false }).allowed, `${role} may not call ${tool}`).toBe(true);

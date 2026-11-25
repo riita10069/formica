@@ -7,7 +7,7 @@ import { amazonBedrockProvider } from "@earendil-works/pi-ai/providers/amazon-be
 import { EventBridgeClient } from "@aws-sdk/client-eventbridge";
 import { S3Client } from "@aws-sdk/client-s3";
 import { SQSClient } from "@aws-sdk/client-sqs";
-import { DirectoryObjectStore, EventBridgeSqsBus, NatsJetStreamBus, S3ObjectStore, SqsAlarmSource } from "@formica/adapters";
+import { AgentCoreBrowserFetcher, AgentCoreWebSearch, DirectoryObjectStore, EventBridgeSqsBus, NatsJetStreamBus, S3ObjectStore, SqsAlarmSource } from "@formica/adapters";
 import { AlarmQueuePoller, Connector, GitHubClient, OutlookDeltaPoller, SlackClient, SlackSocketMode, slackBody, startWebhookServer } from "@formica/connectors";
 import { FileSecretSource, parseFixedLayerRules, PrefixedObjectStore, textOf, type Bus, type FormicaEvent, type FixedLayerRules, type ObjectStore, type Role } from "@formica/core";
 import { loadPolicyFiles, TrustPolicy, type ToolDescriptor } from "@formica/policy";
@@ -582,6 +582,10 @@ async function main(): Promise<void> {
     ...(mcp === undefined ? {} : { extraExtensions: [mcp.extension] }),
     ...(agent.contextWindow === undefined ? {} : { contextWindow: agent.contextWindow }),
     ...(agent.thinkingLevel === undefined ? {} : { thinkingLevel: agent.thinkingLevel }),
+    // web の道具は AgentCore を使う。Web Search のあるリージョンを FORMICA_AGENTCORE_REGION で渡す。渡さなければ web の道具は入らない。
+    ...(process.env.FORMICA_AGENTCORE_REGION === undefined
+      ? {}
+      : { web: { search: new AgentCoreWebSearch({ region: process.env.FORMICA_AGENTCORE_REGION }), fetch: new AgentCoreBrowserFetcher({ region: process.env.FORMICA_AGENTCORE_REGION }) } }),
     ...(config.jobs === undefined || config.formicaRepo === undefined
       ? {}
       : {

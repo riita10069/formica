@@ -13,6 +13,8 @@ import {
   type SetTimer,
 } from "@earendil-works/pi-durable";
 import type {
+  WebFetcher,
+  WebSearch,
   ConfigRegistry,
   CorrelationStore,
   EventStore,
@@ -31,6 +33,7 @@ import type { SandboxRouter } from "@formica/sandbox";
 import { createGitHubExtension, type GitHubExtensionOptions } from "../extensions/github.ts";
 import { createGuardExtension } from "../extensions/guard.ts";
 import { SteadyExtension } from "../extensions/steady.ts";
+import { createWebExtension } from "../extensions/web.ts";
 import { createEnvFactory } from "../sandbox-env.ts";
 import type { OpenedSession, SessionContext } from "../worker.ts";
 import { DEFAULT_CONFIGS } from "./prompts.ts";
@@ -69,6 +72,8 @@ export const DEFAULT_THINKING: Readonly<Record<Role, ModelThinkingLevel>> = {
 export interface RoleDeps {
   readonly models: Models;
   readonly model: ModelRef;
+  /** web の検索とページの読み取り。本番は AgentCore Web Search と AgentCore Browser。 */
+  readonly web?: { readonly search?: WebSearch; readonly fetch?: WebFetcher };
   /** 考える深さ。省けば DEFAULT_THINKING の役割の既定。 */
   readonly thinkingLevel?: ModelThinkingLevel;
   /** 子の会話やレビューに使う安いモデル。 */
@@ -127,7 +132,13 @@ export interface RoleSpec {
 }
 
 /** Agent の YAML で選べる extension。harness.md の表の道具に当たる。 */
-export const SELECTABLE_EXTENSIONS = ["coding", "lsp", "mcp", "subagent", "memory", "context", "review", "ralph", "provision"] as const;
+export const SELECTABLE_EXTENSIONS = ["coding", "lsp", "mcp", "subagent", "memory", "context", "review", "ralph", "provision", "web"] as const;
+
+/**
+ * web で調べる役割。計画を立て、コードを書き、改善を選ぶ役割は、今の文書や版を確かめる。triage は外の文章に最初に触れる役割なので
+ * 渡さず、judge と QA は採点と scenario が外の情報で揺れないよう渡さない。
+ */
+export const WEB_ROLES: readonly Role[] = ["pm", "planner", "builder", "outer", "meta"];
 
 export function selectExtensions(extensions: readonly Extension[], selected: readonly string[] | undefined): Extension[] {
   if (selected === undefined) return [...extensions];
@@ -189,7 +200,8 @@ async function fixedInstructions(deps: RoleDeps, role: Role, colleague = false):
 export async function openRole(session: SessionContext, deps: RoleDeps, spec: RoleSpec, context: Context): Promise<OpenedRole> {
   const registry = createRegistry();
   registry.install(defineExtension({ name: "formica.remote", tasks: [session.replyTask, ...(spec.tasks ?? [])] }));
-  for (const extension of selectExtensions([...spec.extensions, ...(deps.extraExtensions ?? [])], deps.selectedExtensions)) registry.install(extension);
+  const web = deps.web !== undefined && WEB_ROLES.includes(spec.role) ? [createWebExtension({ ...deps.web, rules: deps.rules })] : [];
+  for (const extension of selectExtensions([...spec.extensions, ...web, ...(deps.extraExtensions ?? [])], deps.selectedExtensions)) registry.install(extension);
   const fixedPrompt = spec.instructions === undefined ? await fixedInstructions(deps, spec.role) : ((await fixedInstructions(deps, spec.role, true)) ?? spec.instructions);
   let current = fixedPrompt === undefined ? ((await deps.configs.active(spec.role)) ?? undefined) : undefined;
   let config = fixedPrompt === undefined ? (current?.data ?? DEFAULT_CONFIGS[spec.role]) : { ...DEFAULT_CONFIGS[spec.role], instructions: fixedPrompt, skills: [] };

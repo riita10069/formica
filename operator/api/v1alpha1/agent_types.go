@@ -72,7 +72,7 @@ type AgentSpec struct {
 	Image string `json:"image"`
 	// harness.md の表の extension のうち、この役割で使うもの。guard は選ばなくても必ず入る。
 	// +optional
-	// +kubebuilder:validation:items:Enum=coding;lsp;mcp;subagent;memory;context;review;ralph;provision
+	// +kubebuilder:validation:items:Enum=coding;lsp;mcp;subagent;memory;context;review;ralph;provision;web
 	Extensions []string `json:"extensions,omitempty"`
 	// +optional
 	LSP []LSPServer `json:"lsp,omitempty"`

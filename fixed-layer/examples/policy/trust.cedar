@@ -30,6 +30,15 @@ permit (
 )
 when { resource in Formica::ToolGroup::"common" };
 
+// 計画を立て、コードを書き、改善を選ぶ役割は、web で今の文書を確かめられる。triage と judge と QA には許さない。
+@id("roles-read-the-web")
+permit (
+  principal,
+  action == Formica::Action::"call_tool",
+  resource in Formica::ToolGroup::"web"
+)
+when { [Formica::Role::"pm", Formica::Role::"planner", Formica::Role::"builder", Formica::Role::"outer", Formica::Role::"meta"].contains(principal) };
+
 @id("builder-tools")
 permit (
   principal == Formica::Role::"builder",

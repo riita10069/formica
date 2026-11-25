@@ -227,6 +227,7 @@ spec:
                   - review
                   - ralph
                   - provision
+                  - web
                   type: string
                 type: array
               image:
