@@ -1,0 +1,72 @@
+import type { FormicaEvent, Role } from "@formica/core";
+import type { ColleagueRole } from "./colleague.ts";
+import { LABELS } from "./extensions/github.ts";
+
+/** 役割の GitHub App の login。どの役割の発言かを見分ける。 */
+export type RoleLogins = Readonly<Partial<Record<Role, string>>>;
+
+/** イベントの送り手の GitHub の login。人と App のどちらでも返す。 */
+export function githubLogin(event: FormicaEvent): string | undefined {
+  const actor = event.actor;
+  if (actor.kind === "person") return actor.github;
+  return actor.kind === "system" && actor.name === "github" ? actor.login : undefined;
+}
+
+/** 送り手が formica のどの役割か。役割の App でなければ undefined。 */
+export function roleOfLogin(logins: RoleLogins, login: string | undefined): Role | undefined {
+  if (login === undefined) return undefined;
+  return (Object.entries(logins) as [Role, string | undefined][]).find(([, l]) => l === login)?.[0];
+}
+
+/**
+ * GitHub のイベントを、どの役割に知らせるか。人間が通知の設定で、自分の担当と自分の PR と自分が頼まれたレビューだけを受ける
+ * のと同じく、役割ごとに受ける動きを決める。どの役割も自分の発言は受けない。知らせは合図にすぎず、何をするかは役割が GitHub
+ * を読み直して決める。知らせが落ちても、見回りで拾い直す。
+ */
+export function noticeRoles(event: FormicaEvent, logins: RoleLogins, ciApps: readonly string[]): ColleagueRole[] {
+  if (event.source !== "github") return [];
+  const { type, refs } = event;
+  const label = event.labels?.[0]?.name;
+  const byBuilder = refs.author !== undefined && refs.author === logins.builder;
+  const out = new Set<ColleagueRole>();
+  if (type === "github.issues.opened" || type === "github.issues.reopened") out.add("triage");
+  if (type === "github.issues.labeled") {
+    if (label === LABELS.triaged) out.add("pm");
+    if (label === LABELS.ready) for (const role of ["planner", "qa"] as const) out.add(role);
+    if (label === LABELS.planned || label === LABELS.scenarios || label === LABELS.blocked || label === LABELS.gaveUp) out.add("builder");
+  }
+  // 閉じた Issue は、PM が進み具合に数え、triage が報告をくれたスレッドに返し、builder が手を引く。
+  if (type === "github.issues.closed") for (const role of ["pm", "triage", "builder"] as const) out.add(role);
+  // Issue のコメントは PM が読む。人間が spec に口を出したり、改善の知らせが来たりするのは Issue のコメントだから。
+  if (type === "github.issue_comment.created") out.add("pm");
+  if ((type === "github.pr_comment.created" || type.startsWith("github.pull_request_review.")) && byBuilder) out.add("builder");
+  if (type === "github.pull_request.review_requested" && refs.reviewer !== undefined && refs.reviewer === logins.judge) out.add("judge");
+  // 頼まれたあとに新しい commit が積まれたら、judge はもう一度見る。
+  if (type === "github.pull_request.synchronize" && byBuilder) out.add("judge");
+  if (type === "github.pull_request.merged" || type === "github.pull_request.closed" || type === "github.pull_request.reverted") {
+    out.add("pm");
+    if (byBuilder) out.add("builder");
+    // 直さずに閉じた PR と revert は、QA が回帰の scenario にする。
+    if (type !== "github.pull_request.merged") out.add("qa");
+  }
+  // CI の結果は、固定層が CI と決めた App のものだけを、formica/ の branch の持ち主の builder に知らせる。
+  if (type.startsWith("github.check_suite.") && refs.branch?.startsWith("formica/") === true && typeof refs.ciApp === "string" && ciApps.includes(refs.ciApp)) out.add("builder");
+  const self = roleOfLogin(logins, githubLogin(event));
+  if (self !== undefined) out.delete(self as ColleagueRole);
+  return [...out];
+}
+
+/**
+ * 知らせの文。本文は載せず、種類と場所と送り手だけを書く。本文は役割が github_read で、信頼ポリシーを通して読む。
+ * イベントの ID を載せるので、役割の道具は、誰が何をしたかをイベントの記録から確かめられる。
+ */
+export function noticeText(event: FormicaEvent): string {
+  const { refs } = event;
+  const where = refs.pullRequest !== undefined ? `pull request #${refs.pullRequest}` : refs.issue !== undefined ? `issue #${refs.issue}` : `commit ${refs.commit ?? "?"}`;
+  const label = event.labels?.[0]?.name;
+  const by = githubLogin(event) ?? "someone";
+  return [
+    `GitHub notification ${event.id}: ${event.type} on ${where} in ${refs.repo ?? "?"} by ${by}${label === undefined ? "" : ` (label ${label})`}.`,
+    "Read the issue or pull request with github_read and decide whether it is your turn to act.",
+  ].join("\n");
+}

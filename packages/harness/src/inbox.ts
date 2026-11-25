@@ -1,6 +1,8 @@
 import type { Bus, CorrelationStore, FixedLayerRules, EventStore, FormicaEvent, ObjectStore, ReactionStore, SessionDirectory } from "@formica/core";
 import { textOf } from "@formica/core";
 import { viewForAgent, type TrustPolicy } from "@formica/policy";
+import { colleagueSession } from "./colleague.ts";
+import { githubLogin, noticeRoles, noticeText, roleOfLogin, type RoleLogins } from "./notices.ts";
 import { CiFinished } from "./signals.ts";
 
 /** Outer Loop が読む反応の種類。PR のレビューは merge を止める関門ではなく、merge のあとでも読む反応として扱う。 */
@@ -36,14 +38,17 @@ export interface InboxOptions {
   readonly pmSessionId?: string;
   /** CI の結果として数える GitHub App。 */
   readonly ciApps?: () => readonly string[];
+  /** 役割の GitHub App の login。知らせる先を決め、役割の発言を Outer Loop の反応に数えない。 */
+  readonly logins?: () => RoleLogins;
   readonly kpis?: () => FixedLayerRules["kpi"];
   readonly log?: (message: string, fields?: Record<string, unknown>) => void;
 }
 
 /**
- * inbox。バスから受けたイベントを triage の会話に渡す。requestId に送信元のイベント ID を使うので、
- * 同じイベントは二度処理されない。本文は信頼ポリシーで見せるものを決めてから渡し、信頼しない送信者の文章は会話に入らない。
- * CI の結果は PR を待っている task に signal で届け、閉じられた PR はその task を持つ PM に知らせる。
+ * inbox。バスから受けたイベントを、人間が受ける通知と同じく、役割の会話に知らせとして届ける。GitHub の動きは役割ごとに受ける
+ * ものを決めて知らせ、Sentry と CloudWatch と Slack は triage に渡し、KPI の変化は PM に渡す。requestId に送信元のイベント ID を
+ * 使うので、同じイベントは二度処理されない。本文は信頼ポリシーで見せるものを決めてから渡し、信頼しない送信者の文章は会話に
+ * 入らない。GitHub の知らせには本文を載せず、役割が github_read で信頼ポリシーを通して読む。
  */
 export class Inbox {
   readonly #options: InboxOptions;
@@ -72,47 +77,30 @@ export class Inbox {
 
   async #route(event: FormicaEvent): Promise<void> {
     const { directory, correlations } = this.#options;
-    const { repo, pullRequest, commit } = event.refs;
+    const { repo, commit } = event.refs;
     if (event.type.startsWith("github.check_suite.") && repo !== undefined && commit !== undefined) {
       // 固定層が CI と決めた App の check suite だけを CI の結果にする。ほかの App が先に成功を返しても merge へ進めない。
       const app = event.refs.ciApp;
       if (typeof app !== "string" || !(this.#options.ciApps?.() ?? []).includes(app)) return;
       const waiting = await correlations.find(ciKey(repo, commit));
-      if (waiting === undefined) return;
-      const conclusion = event.type.endsWith(".success") ? "success" : event.type.endsWith(".cancelled") ? "cancelled" : "failure";
-      await directory.send(`event:${event.id}`, waiting.sessionId, {
-        kind: "signal",
-        taskId: waiting.taskId,
-        signal: CiFinished.name,
-        key: waiting.signalKey,
-        value: { conclusion },
-      });
+      if (waiting !== undefined) {
+        const conclusion = event.type.endsWith(".success") ? "success" : event.type.endsWith(".cancelled") ? "cancelled" : "failure";
+        await directory.send(`event:${event.id}`, waiting.sessionId, {
+          kind: "signal",
+          taskId: waiting.taskId,
+          signal: CiFinished.name,
+          key: waiting.signalKey,
+          value: { conclusion },
+        });
+      }
+      await this.#notify(event);
       return;
     }
     await this.#options.events.put(event);
-    if (isReaction(event)) await this.#options.reactions.record(event);
-    // PR を閉じたことを改善の入力にするのは、信頼する人が閉じたときだけ。書き込めるだけの協力者や stale bot が閉じても、走って
-    // いる task を戻して実装をやり直させない。
-    if (
-      (event.type === "github.pull_request.closed" || event.type === "github.pull_request.reverted") &&
-      repo !== undefined &&
-      pullRequest !== undefined &&
-      this.#options.policy().isTrusted(event.actor)
-    ) {
-      const owner = await correlations.find(prKey(repo, pullRequest));
-      // 改善待ちにするのは、PM の Inner Loop の task の PR だけ。Meta の PR を閉じた知らせを Meta の会話に入れると、週の予定の外で
-      // 重い sandbox を持つ改善の run が始まる。Meta は閉じた PR を反応として読む。
-      if (owner !== undefined && owner.sessionId === this.#options.pmSessionId) {
-        // 人間は失敗した PR を直さずに閉じる。PM はその Issue を、改善された harness でもう一度実装する。
-        await directory.send(`closed:${event.id}`, owner.sessionId, {
-          kind: "submit",
-          // reopen して閉じ直すたびに別の知らせになるよう、イベントの ID を入れる。
-          requestId: `${event.type}:${repo}#${pullRequest}:${event.id}`,
-          content: `The pull request ${repo}#${pullRequest} of task ${owner.taskId} was ${event.type.endsWith("reverted") ? "reverted" : "closed without merging"}. Its issue waits for a harness improvement and is then implemented again from scratch.`,
-          entry: { kind: "formica.pr-closed", data: { repo, pullRequest, taskId: owner.taskId, closedAt: Date.parse(event.occurredAt) } },
-        });
-      }
-    }
+    const logins = this.#options.logins?.() ?? {};
+    // 役割の発言は、Outer Loop が読む人の反応に数えない。
+    if (isReaction(event) && roleOfLogin(logins, githubLogin(event)) === undefined) await this.#options.reactions.record(event);
+    if (event.source === "github") return this.#notify(event);
     const kpi = event.source === "cloudwatch" && event.refs.alarm !== undefined ? this.#options.kpis?.().find((k) => k.alarm === event.refs.alarm) : undefined;
     if (kpi !== undefined && this.#options.pmSessionId !== undefined) {
       // KPI の変化は障害ではないので triage に回さず、PM を起こして計画を見直させる。渡すのは alarm の状態だけで、文章は渡さない。
@@ -125,6 +113,7 @@ export class Inbox {
       });
       return;
     }
+    // GitHub のほかの外の出来事は、triage が最初に読む。
     const body = event.bodyRef === undefined ? undefined : textOf(await this.#options.objects.get(event.bodyRef));
     const view = viewForAgent(this.#options.policy(), event, body);
     await directory.send(`event:${event.id}`, this.#options.triageSessionId, {
@@ -136,5 +125,18 @@ export class Inbox {
         data: { id: event.id, source: event.source, type: event.type, exposure: view.exposure, refs: event.refs as Record<string, string | number> },
       },
     });
+  }
+
+  /** GitHub の動きを、受ける役割の会話に知らせる。同じイベントの知らせは、役割ごとに一度しか入らない。 */
+  async #notify(event: FormicaEvent): Promise<void> {
+    const roles = noticeRoles(event, this.#options.logins?.() ?? {}, this.#options.ciApps?.() ?? []);
+    for (const role of roles) {
+      await this.#options.directory.send(`notice:${event.id}:${role}`, colleagueSession(role), {
+        kind: "submit",
+        requestId: `notice:${event.id}`,
+        content: noticeText(event),
+        entry: { kind: "formica.notice", data: { id: event.id, type: event.type, refs: event.refs as Record<string, string | number> } },
+      });
+    }
   }
 }
