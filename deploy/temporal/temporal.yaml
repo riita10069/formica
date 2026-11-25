@@ -48,7 +48,8 @@ spec:
   target: { name: temporal-database }
   data:
     - secretKey: password
-      remoteRef: { key: "${NAME}/database-roles", property: temporal-password }
+      # 利用者のパスワードをまとめた database-roles は formica の store から読めない。Temporal の分だけを別の秘密に置く。
+      remoteRef: { key: "${NAME}/temporal-database", property: password }
 ---
 # 外からの入り口は frontend の 7233 だけで、formica の namespace の Pod からだけ届く。sandbox の Pod からは届かない。Temporal の
 # 中の行き来は namespace の中に閉じる。

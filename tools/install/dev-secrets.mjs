@@ -78,6 +78,8 @@ const apps = Object.fromEntries(ROLES.map((role) => [mocks.tokens[role], `${name
 
 const values = {
   "database-roles": passwords,
+  // Temporal の server は、自分のパスワードだけを別の秘密から読む。
+  "temporal-database": { password: passwords["temporal-password"] },
   database: { url: url("app") },
   "database-outer": { url: url("outer") },
   "database-builder": { url: url("builder") },

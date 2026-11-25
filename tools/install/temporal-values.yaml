@@ -102,5 +102,11 @@ server:
       requests: { cpu: 50m, memory: 256Mi }
 admintools:
   enabled: false
+  # schema を入れる Job は admin-tools の値を使う。Aurora の証明書を確かめる CA を載せる。
+  additionalVolumes:
+    - name: rds-ca
+      configMap: { name: formica-database-ca }
+  additionalVolumeMounts:
+    - { name: rds-ca, mountPath: /etc/formica-ca, readOnly: true }
 web:
   enabled: false
