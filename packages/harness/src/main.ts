@@ -12,7 +12,7 @@ import { AlarmQueuePoller, Connector, GitHubClient, OutlookDeltaPoller, SlackCli
 import { FileSecretSource, parseFixedLayerRules, PrefixedObjectStore, textOf, type Bus, type FormicaEvent, type FixedLayerRules, type ObjectStore, type Role } from "@formica/core";
 import { loadPolicyFiles, TrustPolicy, type ToolDescriptor } from "@formica/policy";
 import { AgentSandboxProvider, kubeObjects, LocalDaemonProvider, ScopedSandboxProvider, type SandboxProvider } from "@formica/sandbox";
-import { createPool, createSchemaExclusively, dropEvaluationSchema, grantCandidate, PostgresConfigRegistry, waitForSchema } from "@formica/storage-postgres";
+import { createPool, createSchemaExclusively, dropEvaluationSchema, grantCandidate, MIGRATIONS, PostgresConfigRegistry, waitForSchema } from "@formica/storage-postgres";
 import { TOOL_CATALOG } from "./catalog.ts";
 import { flag, parseAgentConfig, parseProcessConfig, parseServeConfig, parseStoreLocation, type ProcessConfig, type StoreLocation } from "./config.ts";
 import { OpaAdoption } from "./loops/adoption.ts";
@@ -257,7 +257,16 @@ async function main(): Promise<void> {
           // 流す Job は、今の版でも候補でも、judge と QA の記録を読めない利用者で、この schema の表にだけ触れる。
           await grantCandidate(client, schema);
         }
-        else await waitForSchema(client, schema);
+        else {
+          await waitForSchema(client, schema);
+          // 評価の schema は採点する Job が固定層の evaluator のイメージの migration で作る。流す harness のイメージの方が新しい
+          // migration を持っていると、候補の利用者は表を作り替えられずに途中で落ちる。理由の分かる形で先に止める。
+          const made = await client.query<{ version: number | null }>(`SELECT max(version) AS version FROM "${schema}".schema_migrations`);
+          const expected = MIGRATIONS.at(-1)?.version ?? 0;
+          if (Number(made.rows[0]?.version ?? 0) !== expected) {
+            throw new Error(`The evaluation schema is at migration ${String(made.rows[0]?.version)}, but this harness expects ${expected}; build the evaluator image from the same commit as the harness`);
+          }
+        }
       } finally {
         client.release();
       }
