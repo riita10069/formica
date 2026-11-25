@@ -56,7 +56,7 @@ describe("starting formica on another project", () => {
     // harness の process を起こして全部の manifest を書き出すので、一つで二秒ほどかかり、make check の並びの中では五秒を越える。
   }, 30_000);
 
-  it("deploys with one script: the manifests, then Temporal of the same version, then waits for the search attributes", () => {
+  it("deploys with one script: checks the database passwords, then the manifests, then Temporal of the same version, then waits for the search attributes", () => {
     const out = mkdtempSync(join(tmpdir(), "instance-"));
     initInstance({ root, out, products: ["acme/web"], formicaRepo: "acme/formica", version: "v1.2.3", registry: "ghcr.io/acme/formica" });
     // 手元に cluster は無いので、kubectl と finch と helm を、呼ばれた順を書き残す偽物にする。
@@ -65,9 +65,17 @@ describe("starting formica on another project", () => {
     for (const tool of ["kubectl", "helm", "sudo"]) {
       writeFileSync(join(bin, tool), `#!/bin/sh\necho "${tool} $*" >> ${calls}\n`, { mode: 0o755 });
     }
+    // Secrets Manager の偽物。SECRETS_READY が 1 のときだけ、Temporal のパスワードまでそろった値を返す。
+    writeFileSync(join(bin, "aws"), `#!/bin/sh\n[ "$SECRETS_READY" = 1 ] || exit 254\ncase "$*" in *SecretString*) echo '{"app-password":"x","temporal-password":"y"}' ;; *) echo v1 ;; esac\n`, { mode: 0o755 });
     const outputs = join(out, "outputs.json");
-    writeFileSync(outputs, JSON.stringify({ images: { value: { "temporal-server": "123.dkr.ecr/formica/temporal-server" } }, database_endpoint: { value: "db.example" } }));
-    const result = spawnSync("bash", [join(out, "scripts/deploy.sh"), outputs], { encoding: "utf8", env: { ...process.env, PATH: `${bin}:${process.env.PATH ?? ""}` } });
+    writeFileSync(outputs, JSON.stringify({ name: { value: "formica" }, region: { value: "ap-northeast-1" }, images: { value: { "temporal-server": "123.dkr.ecr/formica/temporal-server" } }, database_endpoint: { value: "db.example" } }));
+    const deploy = (ready: string) => spawnSync("bash", [join(out, "scripts/deploy.sh"), outputs], { encoding: "utf8", env: { ...process.env, SECRETS_READY: ready, PATH: `${bin}:${process.env.PATH ?? ""}` } });
+    // パスワードがそろっていなければ、cluster に何も入れずに止まり、足す命令を示す。
+    const stopped = deploy("0");
+    expect(stopped.status).toBe(1);
+    expect(stopped.stderr).toContain("dev-secrets.mjs");
+    expect(existsSync(calls)).toBe(false);
+    const result = deploy("1");
     expect(result.status, result.stderr).toBe(0);
     const order = readFileSync(calls, "utf8").trim().split("\n");
     const at = (needle: string) => order.findIndex((line) => line.includes(needle));

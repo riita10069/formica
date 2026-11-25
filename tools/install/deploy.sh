@@ -10,6 +10,15 @@ version=$(sed -n 1p .formica-version)
 registry=$(sed -n 2p .formica-version)
 out=$(mktemp -d)
 trap 'rm -rf "${out}"' EXIT
+# cluster に何かを入れる前に、Aurora の利用者のパスワードがそろっているかを確かめる。足りないまま入れると、database の Job が
+# 秘密を読めずに止まり、新しい operator と dispatcher だけが入って Temporal の無い cluster になる。
+name=$(jq -r .name.value "${outputs}")
+region=$(jq -r .region.value "${outputs}")
+if ! aws --region "${region}" secretsmanager get-secret-value --secret-id "${name}/database-roles" --query SecretString --output text 2>/dev/null | jq -e 'has("temporal-password")' >/dev/null \
+  || ! aws --region "${region}" secretsmanager get-secret-value --secret-id "${name}/temporal-database" --query VersionId --output text >/dev/null 2>&1; then
+  echo "stop: the database passwords are not all set; run node scripts/dev-secrets.mjs ${outputs} --database-only first" >&2
+  exit 1
+fi
 cp "${outputs}" "${out}/outputs.json"
 cp deploy/instance.json "${out}/instance.json"
 sudo finch run --rm -v "${out}:/work" "${registry}/harness:${version}" render /work/outputs.json /work/instance.json /work/manifests

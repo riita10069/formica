@@ -1,7 +1,9 @@
 // 外部サービスを mock で代える開発の instance の秘密を、Secrets Manager に入れる。本物の GitHub、Slack、Sentry の
 // トークンは使わない。値は乱数で作り、表示も引数にも出さない。AWS CLI には、自分だけが読める一時ファイルで渡してすぐ消す。
 // 値がもう入っている秘密は書き換えない。
-// 使い方: node tools/install/dev-secrets.mjs <terraform output -json の結果>
+// 使い方: node tools/install/dev-secrets.mjs <terraform output -json の結果> [--database-only] [--rotate-database]
+// --database-only は、Aurora の利用者のパスワードと接続の URL だけを、まだ無い値だけ乱数で入れる。本物の GitHub や Slack を
+// 使う instance でも流してよく、版を上げて Temporal のように利用者が増えたときも、deploy.sh の前にこれで足りない値を足す。
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -96,8 +98,11 @@ const values = {
 // パスワードを持つ秘密。database-roles を書き直すときは、同じパスワードを持つ temporal-database も書き直す。
 // 片方だけを書くと、setup の Job が変えたパスワードと、Temporal の server が読むパスワードがずれる。
 const holdsPassword = (key) => key.startsWith("database") || key === "temporal-database";
+const databaseOnly = process.argv.includes("--database-only");
 for (const [key, value] of Object.entries(values)) {
   const id = `${name}/${key}`;
+  // 本物の外のサービスを使う instance では、mock のトークンを書かない。
+  if (databaseOnly && !holdsPassword(key)) continue;
   if (hasValue(id) && !(rotate && holdsPassword(key)) && !(added && (key === "database-roles" || key === "temporal-database"))) {
     console.log(`${id}: already set, left as it is`);
     continue;
