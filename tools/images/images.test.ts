@@ -17,6 +17,10 @@ describe("the image builds", () => {
     }
   });
 
+  it("start the harness without the SIGUSR1 inspector, so a candidate cannot pause the process watching it", () => {
+    expect(readFileSync(new URL("images/harness/Dockerfile", root), "utf8")).toMatch(/^ENTRYPOINT \["node", "--disable-sigusr1", /m);
+  });
+
   it("put the sandbox daemon for both architectures into the sandbox image", () => {
     const bin = new URL("packages/sandbox/node_modules/@earendil-works/pi-env/bin/", root);
     for (const arch of ["x64", "arm64"]) expect(existsSync(new URL(`pi-env-linux-${arch}`, bin)), arch).toBe(true);
