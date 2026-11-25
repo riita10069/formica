@@ -94,6 +94,14 @@ describe("the rules that keep the fixed layer for humans", () => {
       expect(branches.rules.map((x) => x.type).sort(), path).toEqual(["creation", "deletion", "update"]);
       expect(branches.bypass_actors.every((a) => a.actor_type === "RepositoryRole"), path).toBe(true);
     }
+    // formica/ の branch に書けるのは、builder と Meta の App と人間の admin だけ。協力者が builder の PR の branch に commit を
+    // 積んで、judge の approve を自分のコードで受けることはできない。
+    for (const path of [".github/rulesets/work-branches.json", "fixed-layer/examples/rulesets/work-branches.json"]) {
+      const work = JSON.parse(read(path)) as { conditions: { ref_name: { include: string[] } }; bypass_actors: { actor_id: string | number; actor_type: string }[]; rules: { type: string }[] };
+      expect(work.conditions.ref_name.include, path).toEqual(["refs/heads/formica/**"]);
+      expect(work.rules.map((x) => x.type).sort(), path).toEqual(["creation", "deletion", "update"]);
+      expect(work.bypass_actors.map((a) => a.actor_id), path).toEqual(["${BUILDER_APP_ID}", "${META_APP_ID}", 5]);
+    }
     // ruleset が待つ check は、formica のリポジトリの CI の job の名前と同じ。CI は make check をそのまま流す。
     const workflow = read(".github/workflows/check.yml");
     expect(workflow).toMatch(/^jobs:\n {2}check:\n/m);
