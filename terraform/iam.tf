@@ -105,7 +105,8 @@ locals {
   }
 
   # web の検索とページの読み取り。検索は AgentCore の組み込みの web-search.v1、ページは組み込みのブラウザ aws.browser.v1 で、
-  # どちらもアカウントの欄が aws のリソースになる。web の道具を持つ役割にだけ許す。
+  # どちらもアカウントの欄が aws のリソースになる。許すのは web の proxy の role だけで、役割の role には許さない。builder の process
+  # では Meta が自動で merge できるコードが動くので、ブラウザの権限を持たせると、読んでよいサイトの確かめを迂回できるから。
   web = {
     Effect   = "Allow"
     Action   = ["bedrock-agentcore:InvokeWebSearch"]
@@ -130,16 +131,18 @@ locals {
       statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_read,
       { Effect = "Allow", Action = ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:ChangeMessageVisibility"], Resource = aws_sqs_queue.inbox.arn }]
     }
-    pm      = { service_account = "formica-pm", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw, local.web, local.browser] }
+    pm      = { service_account = "formica-pm", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw] }
     qa      = { service_account = "formica-qa", statements = [local.bedrock, local.kms_use, local.read_fixed, local.append_holdout, local.list_holdout] }
-    planner = { service_account = "formica-planner", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw, local.web, local.browser] }
+    planner = { service_account = "formica-planner", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw] }
     # builder の process では Meta が自動で merge できるコードが動く。objects は読めるが、書けるのは自分の作業ツリーの bundle だけ。
-    builder = { service_account = "formica-builder", statements = [local.bedrock, local.kms_use, local.read_fixed, local.builder_read, local.builder_bundles, local.web, local.browser] }
+    builder = { service_account = "formica-builder", statements = [local.bedrock, local.kms_use, local.read_fixed, local.builder_read, local.builder_bundles] }
     # triage は objects を読むだけで書かない。書けると、採点する Job が読む候補の bundle や plan を書き換えられる。
     # judge が書けるのは、自分で取った PR の head の bundle だけ。
     judge = { service_account = "formica-judge", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_read, local.read_holdout, local.judge_bases] }
-    outer = { service_account = "formica-outer", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw, local.web, local.browser] }
-    meta  = { service_account = "formica-meta", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw, local.web, local.browser] }
+    outer = { service_account = "formica-outer", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw] }
+    meta  = { service_account = "formica-meta", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw] }
+    # web の proxy。AgentCore の検索とブラウザを呼べる唯一の role。
+    web = { service_account = "formica-web", statements = [local.kms_use, local.read_fixed, local.web, local.browser] }
     connector = {
       service_account = "formica-connector"
       statements = [local.kms_use, local.objects_rw,

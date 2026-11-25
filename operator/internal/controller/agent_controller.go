@@ -49,6 +49,9 @@ type PodIdentity struct {
 	RoleARNs map[string]string
 }
 
+// rolesUsingWeb は web の道具を持つ役割。web の proxy に名乗る、その proxy 専用の audience の token をつなぐ。
+var rolesUsingWeb = []string{"pm", "planner", "builder", "outer", "meta"}
+
 // rolesUsingKubernetes は Kubernetes の API を使う役割。重い sandbox を SandboxClaim で取る役割と、Job を作る改善のループ。
 // ほかの役割の Pod には ServiceAccount のトークンをつながない。
 var rolesUsingKubernetes = []string{"builder", "judge", "outer", "meta"}
@@ -331,6 +334,13 @@ func mutateDeployment(deployment *appsv1.Deployment, agent *formicav1alpha1.Agen
 			Sources: []corev1.VolumeProjection{{ServiceAccountToken: &corev1.ServiceAccountTokenProjection{Audience: "formica-mcp-proxy", ExpirationSeconds: ptr.To[int64](3600), Path: "mcp-token"}}},
 		}}})
 		mounts = append(mounts, corev1.VolumeMount{Name: "mcp-token", MountPath: "/var/run/secrets/formica", ReadOnly: true})
+	}
+	if slices.Contains(rolesUsingWeb, agent.Spec.Role) {
+		// AgentCore を呼ぶ権限は web の proxy だけが持つ。役割はこの token で proxy に名乗るだけで、AWS の権限は持たない。
+		volumes = append(volumes, corev1.Volume{Name: "web-token", VolumeSource: corev1.VolumeSource{Projected: &corev1.ProjectedVolumeSource{
+			Sources: []corev1.VolumeProjection{{ServiceAccountToken: &corev1.ServiceAccountTokenProjection{Audience: "formica-web", ExpirationSeconds: ptr.To[int64](3600), Path: "web-token"}}},
+		}}})
+		mounts = append(mounts, corev1.VolumeMount{Name: "web-token", MountPath: "/var/run/secrets/formica-web", ReadOnly: true})
 	}
 	template := &deployment.Spec.Template
 	template.Labels = labels(agent)

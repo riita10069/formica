@@ -84,9 +84,9 @@ spec:
     limits:
       memory: 1Gi
   env:
-    # web_search と web_fetch は AgentCore を使う。Web Search のあるリージョン。
-    - name: FORMICA_AGENTCORE_REGION
-      value: ${AWS_REGION}
+    # web_search と web_fetch は web の proxy を通す。AgentCore を呼ぶ権限は proxy だけが持つ。
+    - name: FORMICA_WEB_URL
+      value: http://formica-web.formica.svc:8080
     - name: FORMICA_CONFIGS_SCHEMA
       value: formica_configs
     - name: FORMICA_SHARE_SCHEMA_WITH
@@ -189,9 +189,9 @@ spec:
     limits:
       memory: 1Gi
   env:
-    # web_search と web_fetch は AgentCore を使う。Web Search のあるリージョン。
-    - name: FORMICA_AGENTCORE_REGION
-      value: ${AWS_REGION}
+    # web_search と web_fetch は web の proxy を通す。AgentCore を呼ぶ権限は proxy だけが持つ。
+    - name: FORMICA_WEB_URL
+      value: http://formica-web.formica.svc:8080
     - name: FORMICA_CONFIGS_SCHEMA
       value: formica_configs
     - name: FORMICA_SHARE_SCHEMA_WITH
@@ -261,9 +261,9 @@ spec:
     limits:
       memory: 1Gi
   env:
-    # web_search と web_fetch は AgentCore を使う。Web Search のあるリージョン。
-    - name: FORMICA_AGENTCORE_REGION
-      value: ${AWS_REGION}
+    # web_search と web_fetch は web の proxy を通す。AgentCore を呼ぶ権限は proxy だけが持つ。
+    - name: FORMICA_WEB_URL
+      value: http://formica-web.formica.svc:8080
     - name: FORMICA_CONFIGS_SCHEMA
       value: formica_configs
     - name: FORMICA_MIGRATE
@@ -372,9 +372,9 @@ spec:
     limits:
       memory: 1Gi
   env:
-    # web_search と web_fetch は AgentCore を使う。Web Search のあるリージョン。
-    - name: FORMICA_AGENTCORE_REGION
-      value: ${AWS_REGION}
+    # web_search と web_fetch は web の proxy を通す。AgentCore を呼ぶ権限は proxy だけが持つ。
+    - name: FORMICA_WEB_URL
+      value: http://formica-web.formica.svc:8080
     - name: FORMICA_CONFIGS_SCHEMA
       value: formica_configs
     - name: FORMICA_CONFIGS_READERS
@@ -443,9 +443,9 @@ spec:
     limits:
       memory: 1Gi
   env:
-    # web_search と web_fetch は AgentCore を使う。Web Search のあるリージョン。
-    - name: FORMICA_AGENTCORE_REGION
-      value: ${AWS_REGION}
+    # web_search と web_fetch は web の proxy を通す。AgentCore を呼ぶ権限は proxy だけが持つ。
+    - name: FORMICA_WEB_URL
+      value: http://formica-web.formica.svc:8080
     - name: FORMICA_CONFIGS_SCHEMA
       value: formica_configs
     - name: FORMICA_SHARE_SCHEMA_WITH

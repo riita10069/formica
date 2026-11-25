@@ -631,7 +631,7 @@ run "nitro_sandbox_needs_kubernetes_1_36" {
   expect_failures = [var.kubernetes_version]
 }
 
-run "ack_only_associates_the_agent_roles_and_only_web_roles_reach_agentcore" {
+run "ack_only_associates_the_agent_roles_and_only_the_web_proxy_reaches_agentcore" {
   command = apply
 
   # Agent の役割の関連付けは operator が ACK で作るので、Terraform は Agent ではない ServiceAccount だけを関連付ける。
@@ -650,18 +650,20 @@ run "ack_only_associates_the_agent_roles_and_only_web_roles_reach_agentcore" {
     condition     = aws_eks_capability.ack.type == "ACK" && aws_eks_capability.ack.delete_propagation_policy == "RETAIN"
     error_message = "ACK runs as an EKS capability"
   }
-  # web の道具は、計画を立て、コードを書き、改善を選ぶ役割にだけ。triage と judge と QA は AgentCore に届かない。
+  # AgentCore の検索とブラウザを呼べるのは web の proxy の role だけ。どの役割の role も、読んでよいサイトの確かめを迂回して直接呼べない。
   assert {
     condition = alltrue([
-      for role in ["triage", "qa", "judge"] : alltrue([for st in jsondecode(aws_iam_role_policy.pod[role].policy).Statement : !anytrue([for a in flatten([st.Action]) : startswith(a, "bedrock-agentcore:")])])
+      for role, policy in aws_iam_role_policy.pod : role == "web" || alltrue([for st in jsondecode(policy.policy).Statement : !anytrue([for a in flatten([st.Action]) : startswith(a, "bedrock-agentcore:")])])
     ])
-    error_message = "triage, QA and the judge must not search or read the web"
+    error_message = "only the web proxy may call AgentCore"
   }
   assert {
-    condition = alltrue([
-      for role in ["pm", "planner", "builder", "outer", "meta"] : anytrue([for st in jsondecode(aws_iam_role_policy.pod[role].policy).Statement : contains(flatten([st.Action]), "bedrock-agentcore:InvokeWebSearch")])
-    ])
-    error_message = "the web roles search through AgentCore"
+    condition     = anytrue([for st in jsondecode(aws_iam_role_policy.pod["web"].policy).Statement : contains(flatten([st.Action]), "bedrock-agentcore:InvokeWebSearch")])
+    error_message = "the web proxy searches through AgentCore"
+  }
+  assert {
+    condition     = contains(keys(aws_vpc_endpoint.interface), "bedrock-agentcore")
+    error_message = "the web proxy reaches AgentCore through the VPC"
   }
 }
 

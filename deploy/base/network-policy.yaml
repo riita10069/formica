@@ -37,6 +37,13 @@ spec:
               app.kubernetes.io/name: formica-mcp-proxy
       ports:
         - { protocol: TCP, port: 8080 }
+    # web の proxy。AgentCore に届くのは proxy だけで、役割の harness は proxy を通してしか web を使えない。
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: formica-web
+      ports:
+        - { protocol: TCP, port: 8080 }
     # Aurora と、VPC endpoint 越しの Bedrock、S3、EventBridge、SQS、Secrets Manager、EKS の API。どれも VPC の中にあり、
     # インターネットには出ない。NAT gateway を使うのは package registry の proxy だけ。
     - to:

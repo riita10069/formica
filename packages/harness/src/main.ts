@@ -29,6 +29,7 @@ import { decideMeta, decideOuter, reportScorerStatus, runScorer, type RunnerRepo
 import { startFormica } from "./runtime.ts";
 import { createMcpExtension } from "./extensions/mcp.ts";
 import { proxyFetch, startMcpProxy, TokenReviewVerifier, type ProxiedServer } from "./mcp-proxy.ts";
+import { startWebProxy, WEB_PROXY_AUDIENCE, WebProxyClient } from "./web-proxy.ts";
 import { MockGitHub, MockOutlook, MockSentry, MockSlack } from "@formica/mocks";
 import { StreamableHttpTransport } from "@earendil-works/pi-mcp";
 
@@ -169,6 +170,26 @@ async function main(): Promise<void> {
     const servers = JSON.parse(readFileSync(process.env.FORMICA_MCP_PROXY_FILE ?? "/etc/formica/mcp-proxy.json", "utf8")) as ProxiedServer[];
     await startMcpProxy({ servers, secrets: serveSecrets, verifier: new TokenReviewVerifier(), port: serve.port, host: serve.bindHost, log });
     log("mcp proxy started", { servers: servers.map((s) => s.name) });
+    return;
+  }
+  if (argv[0] === "web-proxy") {
+    // AgentCore の検索とブラウザを呼ぶ権限は、この process の role だけが持つ。読んでよいサイトは固定層から読み、ここで確かめる。
+    const serve = parseServeConfig(process.env);
+    const region = process.env.FORMICA_AGENTCORE_REGION;
+    if (region === undefined || region === "") throw new Error("web-proxy needs FORMICA_AGENTCORE_REGION");
+    const layer = await fixedLayer(store(parseStoreLocation(process.env.FORMICA_FIXED ?? "")), TOOL_CATALOG);
+    const callers = (process.env.FORMICA_WEB_CALLERS ?? "").split(",").map((c) => c.trim()).filter((c) => c !== "");
+    await startWebProxy({
+      search: new AgentCoreWebSearch({ region }),
+      fetch: new AgentCoreBrowserFetcher({ region }),
+      rules: layer.rules,
+      verifier: new TokenReviewVerifier(undefined, WEB_PROXY_AUDIENCE),
+      callers,
+      port: serve.port,
+      host: serve.bindHost,
+      log,
+    });
+    log("web proxy started", { callers });
     return;
   }
   if (argv[0] === "check-fixed-layer") {
@@ -592,10 +613,14 @@ async function main(): Promise<void> {
     ...(mcp === undefined ? {} : { extraExtensions: [mcp.extension] }),
     ...(agent.contextWindow === undefined ? {} : { contextWindow: agent.contextWindow }),
     ...(agent.thinkingLevel === undefined ? {} : { thinkingLevel: agent.thinkingLevel }),
-    // web の道具は AgentCore を使う。Web Search のあるリージョンを FORMICA_AGENTCORE_REGION で渡す。渡さなければ web の道具は入らない。
-    ...(process.env.FORMICA_AGENTCORE_REGION === undefined
+    // web の道具は web の proxy を通す。AgentCore を呼ぶ権限は proxy だけが持ち、読んでよいサイトも proxy が確かめる。
+    // FORMICA_WEB_URL を渡さなければ web の道具は入らない。
+    ...(process.env.FORMICA_WEB_URL === undefined || process.env.FORMICA_WEB_URL === ""
       ? {}
-      : { web: { search: new AgentCoreWebSearch({ region: process.env.FORMICA_AGENTCORE_REGION }), fetch: new AgentCoreBrowserFetcher({ region: process.env.FORMICA_AGENTCORE_REGION }) } }),
+      : (() => {
+          const client = new WebProxyClient({ url: process.env.FORMICA_WEB_URL, token: () => readFileSync(process.env.FORMICA_WEB_TOKEN_FILE ?? "/var/run/secrets/formica-web/web-token", "utf8") });
+          return { web: { search: client, fetch: client } };
+        })()),
     ...(config.jobs === undefined || config.formicaRepo === undefined
       ? {}
       : {

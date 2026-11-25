@@ -16,15 +16,17 @@ export const MCP_PROXY_AUDIENCE = "formica-mcp-proxy";
  */
 export class TokenReviewVerifier implements CallerVerifier {
   readonly #api: k8s.AuthenticationV1Api;
+  readonly #audience: string;
 
-  constructor(config: k8s.KubeConfig = defaultConfig()) {
+  constructor(config: k8s.KubeConfig = defaultConfig(), audience: string = MCP_PROXY_AUDIENCE) {
     this.#api = config.makeApiClient(k8s.AuthenticationV1Api);
+    this.#audience = audience;
   }
 
   async verify(token: string): Promise<{ username: string } | undefined> {
-    const review = await this.#api.createTokenReview({ body: { apiVersion: "authentication.k8s.io/v1", kind: "TokenReview", spec: { token, audiences: [MCP_PROXY_AUDIENCE] } } });
+    const review = await this.#api.createTokenReview({ body: { apiVersion: "authentication.k8s.io/v1", kind: "TokenReview", spec: { token, audiences: [this.#audience] } } });
     const status = review.status;
-    if (status?.authenticated !== true || !(status.audiences ?? []).includes(MCP_PROXY_AUDIENCE)) return undefined;
+    if (status?.authenticated !== true || !(status.audiences ?? []).includes(this.#audience)) return undefined;
     return status.user?.username === undefined ? undefined : { username: status.user.username };
   }
 }

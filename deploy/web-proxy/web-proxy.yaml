@@ -1,0 +1,107 @@
+# web の検索とページの読み取りの proxy。AgentCore の検索とブラウザを呼ぶ IAM の権限は、この proxy の role だけが持つ。読んでよい
+# サイトは固定層の web.fetchDomains から読み、ここで確かめる。呼び手は proxy 専用の audience の ServiceAccount token を TokenReview で
+# 確かめ、web の道具を持つ役割だけを通す。
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: formica-web
+  namespace: formica
+automountServiceAccountToken: true
+---
+# TokenReview を使うための権限だけを持つ。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: formica-web-auth-delegator
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:auth-delegator
+subjects:
+  - kind: ServiceAccount
+    name: formica-web
+    namespace: formica
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: formica-web
+  namespace: formica
+  labels:
+    app.kubernetes.io/name: formica-web
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: formica-web
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: formica-web
+    spec:
+      serviceAccountName: formica-web
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: proxy
+          image: ${IMAGE_HARNESS}
+          args: ["web-proxy"]
+          env:
+            - { name: FORMICA_BIND_HOST, value: "0.0.0.0" }
+            - { name: FORMICA_PORT, value: "8080" }
+            - { name: FORMICA_FIXED, value: "s3://${FIXED_BUCKET}" }
+            - { name: FORMICA_AGENTCORE_REGION, value: "${AWS_REGION}" }
+            - name: FORMICA_WEB_CALLERS
+              value: "system:serviceaccount:formica:formica-pm,system:serviceaccount:formica:formica-planner,system:serviceaccount:formica:formica-builder,system:serviceaccount:formica:formica-outer,system:serviceaccount:formica:formica-meta"
+            - { name: HOME, value: /tmp }
+          ports:
+            - containerPort: 8080
+          resources:
+            requests: { cpu: 50m, memory: 192Mi }
+            limits: { memory: 512Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: formica-web
+  namespace: formica
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: formica-web
+  ports:
+    - port: 8080
+      targetPort: 8080
+---
+# web の道具を持つ役割の harness だけが proxy に届く。届いても、token の確かめを通らなければ何もできない。
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: formica-web
+  namespace: formica
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: formica-web
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - { key: app.kubernetes.io/component, operator: In, values: [harness] }
+              - { key: formica.dev/role, operator: In, values: [pm, planner, builder, outer, meta] }
+      ports:
+        - { protocol: TCP, port: 8080 }

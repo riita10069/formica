@@ -91,8 +91,8 @@ class Cdp {
 const READ_PAGE = "JSON.stringify({ url: location.href, title: document.title, text: document.body ? document.body.innerText : '' })";
 
 /**
- * AgentCore Browser でページを開いて本文を読む。ブラウザは AWS の管理する環境で動くので、formica の VPC の DNS の firewall の外の
- * サイトも、cluster から外へ出ずに読める。一ページごとに session を開き、読み終われば必ず閉じる。閉じ忘れても sessionTimeoutSeconds で終わる。
+ * AgentCore Browser でページを開いて本文を読む。ブラウザは AWS の管理する環境で動き、formica の web の proxy は VPC の interface
+ * endpoint で AgentCore につなぐので、DNS の firewall の外のサイトも、cluster からインターネットに出ずに読める。一ページごとに session を開き、読み終われば必ず閉じる。閉じ忘れても sessionTimeoutSeconds で終わる。
  */
 export class AgentCoreBrowserFetcher implements WebFetcher {
   readonly #region: string;

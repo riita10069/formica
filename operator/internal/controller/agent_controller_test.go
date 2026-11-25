@@ -125,6 +125,20 @@ func TestAgentBecomesAHarnessDeployment(t *testing.T) {
 	if *deployment.Spec.Replicas != 1 {
 		t.Fatalf("replicas = %d", *deployment.Spec.Replicas)
 	}
+	// web の道具を持つ役割には、web の proxy 専用の audience の token だけをつなぐ。AWS の権限は proxy だけが持つ。
+	webToken := false
+	for _, v := range pod.Volumes {
+		if v.Projected != nil {
+			for _, s := range v.Projected.Sources {
+				if s.ServiceAccountToken != nil && s.ServiceAccountToken.Audience == "formica-web" {
+					webToken = true
+				}
+			}
+		}
+	}
+	if !webToken {
+		t.Fatalf("the builder needs the web proxy token: %+v", pod.Volumes)
+	}
 	if deployment.Spec.Strategy.RollingUpdate.MaxUnavailable.IntValue() != 0 {
 		t.Fatalf("rolling updates must not take a Pod away before its replacement is up")
 	}
@@ -182,8 +196,9 @@ func TestHarnessMCPServersGetAProxyToken(t *testing.T) {
 	})
 	found := false
 	for _, volume := range deployment.Spec.Template.Spec.Volumes {
-		if volume.Projected != nil && len(volume.Projected.Sources) == 1 && volume.Projected.Sources[0].ServiceAccountToken != nil {
-			found = volume.Projected.Sources[0].ServiceAccountToken.Audience == "formica-mcp-proxy"
+		// web の proxy の token も並ぶので、MCP の proxy の audience のものがあるかを見る。
+		if volume.Projected != nil && len(volume.Projected.Sources) == 1 && volume.Projected.Sources[0].ServiceAccountToken != nil && volume.Projected.Sources[0].ServiceAccountToken.Audience == "formica-mcp-proxy" {
+			found = true
 		}
 	}
 	if !found {

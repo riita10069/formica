@@ -23,6 +23,7 @@ resources:
   - jobs/evaluation.yaml
   - connector/connector.yaml
   - mcp-proxy/mcp-proxy.yaml
+  - web-proxy/web-proxy.yaml
   - mocks/mocks.yaml
   - agents/agents.yaml
 configMapGenerator:

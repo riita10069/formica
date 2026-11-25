@@ -108,7 +108,7 @@ resource "aws_security_group" "endpoints" {
 }
 
 locals {
-  interface_endpoints = ["bedrock-runtime", "events", "sqs", "secretsmanager", "sts", "ecr.api", "ecr.dkr", "eks", "eks-auth", "logs", "kms"]
+  interface_endpoints = ["bedrock-runtime", "bedrock-agentcore", "events", "sqs", "secretsmanager", "sts", "ecr.api", "ecr.dkr", "eks", "eks-auth", "logs", "kms"]
 
   # 置き場や queue のように、別の account のものを名指せる service の endpoint は、この account のものにだけ通す。
   # Pod の中のコードが持ち込んだ別の account の認証情報で、VPC の中から外の bucket や queue にデータを書き出せないようにする。
@@ -150,7 +150,7 @@ locals {
   })
   endpoint_policies = merge(
     { for name in local.own_account_endpoints : name => local.own_account_policy },
-    { "ecr.api" = local.ecr_endpoint_policy, "ecr.dkr" = local.ecr_endpoint_policy, "bedrock-runtime" = local.own_principal_policy, "sts" = local.own_principal_policy },
+    { "ecr.api" = local.ecr_endpoint_policy, "ecr.dkr" = local.ecr_endpoint_policy, "bedrock-runtime" = local.own_principal_policy, "bedrock-agentcore" = local.own_principal_policy, "sts" = local.own_principal_policy },
   )
   own_account_policy = jsonencode({
     Version = "2012-10-17"
