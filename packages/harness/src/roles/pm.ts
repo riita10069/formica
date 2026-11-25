@@ -201,6 +201,10 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
           const refusal = allowed(args.repo);
           if (refusal !== undefined) return { output: text(refusal), isError: true };
           if ((await latestMarked(identity.github, args.repo, args.number, identity.login, MARKS.spec)) === undefined) return { output: text(`#${args.number} has no spec of yours.`), isError: true };
+          // write_spec と同じく、triage の App が受けた Issue か、PM が立てた Issue だけを ready にする。
+          const target = await identity.github.getIssue(args.repo, args.number);
+          const triaged = target.labels.some((l) => l.name === LABELS.triaged) && (await signaledBy(identity.github, args.repo, args.number, LABELS.triaged, deps.colleagues?.triage));
+          if (!triaged && target.user?.login !== identity.login) return { output: text(`#${args.number} is not triaged by formica's triage.`), isError: true };
           // WIP は、許されたリポジトリで開いている formica:ready の Issue の数で数える。数えるのは GitHub の記録なので、誰が見ても同じ。
           let open = 0;
           for (const repo of deps.rules().allowlist.repos) open += (await identity.github.listIssues(repo, { state: "open", labels: [LABELS.ready] })).filter((i) => i.pull_request === undefined && i.number !== args.number).length;
