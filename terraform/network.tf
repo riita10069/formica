@@ -246,11 +246,14 @@ resource "aws_route53_resolver_firewall_rule_group" "this" {
 }
 
 resource "aws_route53_resolver_firewall_rule" "allow" {
-  name                    = "allow-known-names"
-  action                  = "ALLOW"
-  firewall_domain_list_id = aws_route53_resolver_firewall_domain_list.allowed.id
-  firewall_rule_group_id  = aws_route53_resolver_firewall_rule_group.this.id
-  priority                = 100
+  name   = "allow-known-names"
+  action = "ALLOW"
+  # 許した名前が CNAME で転送する先は信頼する。registry.k8s.io の転送先の docker.pkg.dev は googleusercontent.com に、ECR の層は
+  # 別の名前に転送する。問い合わせに載せられるのは最初に引く名前なので、データを書き出せる名前は許した名前のまま絞れる。
+  firewall_domain_redirection_action = "TRUST_REDIRECTION_DOMAIN"
+  firewall_domain_list_id            = aws_route53_resolver_firewall_domain_list.allowed.id
+  firewall_rule_group_id             = aws_route53_resolver_firewall_rule_group.this.id
+  priority                           = 100
 }
 
 resource "aws_route53_resolver_firewall_rule" "block" {
