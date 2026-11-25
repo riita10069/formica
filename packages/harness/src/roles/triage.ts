@@ -2,8 +2,8 @@ import { createHash } from "node:crypto";
 import type { Context } from "@earendil-works/chord/context";
 import { defineDoc, defineExtension, defineTool } from "@earendil-works/pi-durable";
 import { arr, int, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
-import { CANDIDATE_KINDS, isStopped, type FormicaEvent, type TaskCandidate } from "@formica/core";
-import type { TrustPolicy } from "@formica/policy";
+import { CANDIDATE_KINDS, isStopped, textOf, type FormicaEvent, type TaskCandidate } from "@formica/core";
+import { viewForAgent, type TrustPolicy } from "@formica/policy";
 import { createPatrol } from "../colleague.ts";
 import { createContextExtension } from "../extensions/context.ts";
 import { commentOnce, LABELS, openIssueOnce } from "../extensions/github.ts";
@@ -110,16 +110,17 @@ export function triageRole(deps: RoleDeps): RoleRuntime {
         }
         return undefined;
       };
-      const label = async (repo: string, number: number, kind: string) => {
-        await commentOnce(identity.github, repo, number, `Triaged as ${kind}.`, `triaged:${repo}#${number}`, identity.login);
+      const label = async (repo: string, number: number, kind: string, summary?: string) => {
+        const body = summary === undefined ? `Triaged as ${kind}.` : `Triaged as ${kind}. What a trusted person accepted when labeling this issue:\n\n${summary}`;
+        await commentOnce(identity.github, repo, number, body, `triaged:${repo}#${number}`, identity.login);
         await identity.github.addLabels(repo, number, [LABELS.triaged]);
       };
 
       const markTriaged = defineTool({
         name: "mark_triaged",
         description:
-          "Accept an issue as work for formica: label it formica:triaged so the PM writes its spec. Only issues opened by a trusted person, or labeled by one (pass that labeled notification's eventId), and only kinds the sender may create.",
-        parameters: obj({ repo: str(), number: int({ minimum: 1 }), kind: oneOf(CANDIDATE_KINDS), eventId: opt(str()) }),
+          "Accept an issue as work for formica: label it formica:triaged so the PM writes its spec. Only issues opened by a trusted person, or labeled by one (pass that labeled notification's eventId and a summary of what you read with read_notification), and only kinds the sender may create.",
+        parameters: obj({ repo: str(), number: int({ minimum: 1 }), kind: oneOf(CANDIDATE_KINDS), eventId: opt(str()), summary: opt(str({ minLength: 1, maxLength: 4000 })) }),
         execute: async (args) => {
           const refusal = allowed(args.repo);
           if (refusal !== undefined) return { output: text(refusal), isError: true };
@@ -131,8 +132,25 @@ export function triageRole(deps: RoleDeps): RoleRuntime {
           const labelers = labeled?.type === "github.issues.labeled" && labeled.refs.repo === args.repo && labeled.refs.issue === args.number ? (labeled.labels ?? []).map((l) => l.by) : [];
           const decision = deps.policy().authorizeCandidate({ kind: "person", github: author ?? "" }, args.kind, labelers);
           if (author === undefined || !decision.allowed) return { output: text(`Neither the author of #${args.number} nor a labeler may create a ${args.kind}.`), isError: true };
-          await label(args.repo, args.number, args.kind);
+          // 作者を信頼しない Issue は、本文が誰にも見えない。信頼する人がラベルを付けた時点の文章を triage が読み、その要約を
+          // コメントに残して PM に渡す。
+          const vouched = !deps.policy().isTrusted({ kind: "person", github: author });
+          if (vouched && args.summary === undefined) return { output: text("The author is not trusted; read the labeled notification with read_notification and pass a summary."), isError: true };
+          await label(args.repo, args.number, args.kind, vouched ? args.summary : undefined);
           return { output: text(`Triaged #${args.number} as ${args.kind}.`) };
+        },
+      });
+
+      const readNotification = defineTool({
+        name: "read_notification",
+        description: "Read what a notification's event carried, with the trust policy applied: a trusted labeler's issue as it was when they labeled it, or a Sentry or alarm event's details.",
+        parameters: obj({ eventId: str() }),
+        replay: "safe",
+        execute: async (args) => {
+          const event = await events.get(args.eventId);
+          if (event === undefined) return { output: text(`Unknown event ${args.eventId}`), isError: true };
+          const body = event.bodyRef === undefined ? undefined : textOf(await deps.objects.get(event.bodyRef));
+          return { output: text(viewForAgent(deps.policy(), event, body).text) };
         },
       });
 
@@ -262,7 +280,7 @@ export function triageRole(deps: RoleDeps): RoleRuntime {
           defaultMode: "light",
           extensions: [
             githubExtension(deps, "triage", ["comment"]),
-            defineExtension({ name: "formica.triage", tools: [markTriaged, openIncident, fromThread, reply, report] }),
+            defineExtension({ name: "formica.triage", tools: [markTriaged, readNotification, openIncident, fromThread, reply, report] }),
             patrol.extension,
             createContextExtension({ contextWindow: deps.contextWindow ?? 200_000 }),
           ],

@@ -53,6 +53,7 @@ export const TOOL_CATALOG: readonly ToolDescriptor[] = [
   { name: "write_regression", group: "qa", location: "harness", readsHoldout: false },
   // triage の道具。
   { name: "mark_triaged", group: "triage", location: "harness", readsHoldout: false },
+  { name: "read_notification", group: "triage", location: "harness", readsHoldout: false },
   { name: "open_incident_issue", group: "triage", location: "harness", readsHoldout: false },
   { name: "open_issue_from_thread", group: "triage", location: "harness", readsHoldout: false },
   { name: "report_to_thread", group: "triage", location: "harness", readsHoldout: false },
