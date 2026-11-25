@@ -78,39 +78,51 @@ export async function reserveScenarioNames(holdout: ObjectStore, prefix: string,
 }
 
 /**
- * どの probe でも観察できない振る舞いを、作業の結果に残す道具。別の命令を走らせる probe に step を当てると、judge は正しい製品を
- * 落とす。残した振る舞いは、作業を頼んだ QA の役割の会話が Issue で人に知らせる。
+ * どの probe でも観察できない振る舞いを holdout に残す道具。別の命令を走らせる probe に step を当てると、judge は正しい製品を
+ * 落とす。振る舞いの文には QA が考えた試験のデータと期待する出力が入るので、builder の読める GitHub には書かず、scenario と同じ
+ * 置き場に残す。作業の結果には数だけを入れ、作業を頼んだ QA の役割の会話が、数と置き場を Issue で人に知らせる。
  */
-export const reportMissingProbe = defineTool({
-  name: "report_missing_probe",
-  description:
-    "Say that no rig probe can observe a behavior the spec asks for, instead of mapping its steps onto a probe that runs something else. Describe the behavior in the spec's words; a person adds the probe to the rig.",
-  parameters: obj({ behavior: str({ minLength: 1, maxLength: 300 }) }),
-  execute: async (args, api, ctx) => {
-    await api.commit(async (tx) => {
-      const result = await tx.doc(ResultDoc, api.conversationId);
-      const missing = Array.isArray(result.value.missingProbes) ? result.value.missingProbes : [];
-      result.value.missingProbes = [...missing, args.behavior];
-    }, ctx);
-    return { output: [{ type: "text", text: "Recorded. Do not write steps for this behavior; the judge cannot observe it until the rig has a probe." }] };
-  },
-});
+export function missingProbeTool(holdout: ObjectStore, scoring: boolean) {
+  return defineTool({
+    name: "report_missing_probe",
+    description:
+      "Say that no rig probe can observe a behavior the spec asks for, instead of mapping its steps onto a probe that runs something else. The note stays in the holdout with the scenarios; a person reads it and adds the probe to the rig.",
+    parameters: obj({ behavior: str({ minLength: 1, maxLength: 600 }) }),
+    execute: async (args, api, ctx) => {
+      const prefix = prefixFrom((await api.snapshot(RequestDoc, api.conversationId, ctx))?.data, scoring);
+      if (prefix === undefined) return { output: [{ type: "text", text: "This request names a place QA may not write to." }], isError: true };
+      const key = `${prefix}missing-probes/${createHash("sha256").update(args.behavior).digest("hex").slice(0, 16)}.md`;
+      const added = await holdout.putIfAbsent(key, args.behavior);
+      if (added) {
+        await api.commit(async (tx) => {
+          const result = await tx.doc(ResultDoc, api.conversationId);
+          result.value.missingProbes = missingProbeCount(result.value) + 1;
+          result.value.scenarioPrefix = prefix;
+        }, ctx);
+      }
+      return { output: [{ type: "text", text: "Recorded in the holdout. Do not write steps for this behavior; the judge cannot observe it until the rig has a probe." }] };
+    },
+  });
+}
 
 /** QA への依頼に付ける probe の一覧。作業の QA と採点する QA が同じものを読む。 */
 export function probeList(rig: RigManifest): string {
   return `Rig probes. Map a step only onto a probe that observes that very behavior:\n${rig.probes.map((p) => `- ${describeProbe(p)}`).join("\n")}`;
 }
 
-/** 作業の結果に残った、probe の足りない振る舞い。 */
-export function missingProbesOf(result: Record<string, unknown> | undefined): string[] {
-  const missing = result?.missingProbes;
-  return (Array.isArray(missing) ? missing : []).filter((m): m is string => typeof m === "string" && m.trim() !== "");
+/** 作業の結果に残った、probe の足りない振る舞いの数。 */
+export function missingProbeCount(result: Record<string, unknown> | undefined): number {
+  const count = result?.missingProbes;
+  return typeof count === "number" && Number.isInteger(count) && count > 0 ? count : 0;
 }
 
-/** probe の足りない振る舞いを人に知らせるコメント。振る舞いは一行ずつにし、固定層のどの rig に足すかを書く。 */
-export function missingProbeComment(repo: string, missing: readonly string[]): string {
+/**
+ * probe の足りない振る舞いを人に知らせるコメント。builder も Issue を読むので、振る舞いの文は書かず、数と holdout の置き場と、
+ * probe を足す固定層の rig だけを書く。
+ */
+export function missingProbeComment(repo: string, count: number, prefix: string): string {
   const [owner, name] = repo.split("/");
-  return `QA found no rig probe that can observe these behaviors, so the judge cannot check them yet:\n\n${missing.map((m) => `- ${m.replace(/\s+/g, " ").trim()}`).join("\n")}\n\nA person needs to add a probe for them to rigs/${owner}__${name}.json in the fixed layer.`;
+  return `QA found ${count} behavior(s) that no rig probe can observe, so the judge cannot check them yet. The notes stay in the holdout under ${prefix}missing-probes/, with the scenarios. A person who can read the holdout needs to add probes for them to rigs/${owner}__${name}.json in the fixed layer.`;
 }
 
 const name = (value: string) => value.replace(/[^\w.-]+/g, "-").slice(0, 80);
@@ -212,7 +224,7 @@ export function qaRole(deps: RoleDeps): RoleRuntime {
       const opened = await openRole(
         session,
         deps,
-        { role: "qa", loop: "inner", defaultMode: "light", extensions: [defineExtension({ name: "formica.qa", tools: [appendScenario, appendSteps, reportMissingProbe] })], maxTurns: 40 },
+        { role: "qa", loop: "inner", defaultMode: "light", extensions: [defineExtension({ name: "formica.qa", tools: [appendScenario, appendSteps, missingProbeTool(holdout, deps.scoringQa === true)] })], maxTurns: 40 },
         context,
       );
       return asSession(opened);
@@ -261,17 +273,17 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
         };
       }
       const count = Number(reply.reply?.result?.scenarios ?? 0);
-      const missing = missingProbesOf(reply.reply?.result);
+      const missing = missingProbeCount(reply.reply?.result);
       if (isStopped(deps.rules(), "inner")) return { done: `The Inner Loop is stopped; QA did not report the scenarios for #${input.number}.` };
-      if (missing.length > 0) {
-        // probe の足りない振る舞いは、人が固定層の rig に probe を足すまで judge が確かめられない。spec の言葉で書かれた振る舞いだけを
-        // 知らせ、scenario の文面は出さない。
+      if (missing > 0) {
+        // probe の足りない振る舞いは、人が固定層の rig に probe を足すまで judge が確かめられない。数と置き場だけを知らせ、
+        // 振る舞いの文は出さない。
         assertOutput(deps, "qa", "github_comment", input.repo);
         await commentOnce(
           identity.github,
           input.repo,
           input.number,
-          missingProbeComment(input.repo, missing),
+          missingProbeComment(input.repo, missing, input.prefix),
           `missing-probes:${taskId}`,
           identity.login,
         );

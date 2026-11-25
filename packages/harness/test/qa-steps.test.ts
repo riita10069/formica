@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { describeProbe, parseRigManifest, probeArity } from "@formica/core";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { missingProbeComment, missingProbesOf, probeList, reportMissingProbe, stepsProblem } from "../src/roles/qa.ts";
+import { MemoryObjectStore } from "@formica/core";
+import { missingProbeComment, missingProbeCount, missingProbeTool, probeList, stepsProblem } from "../src/roles/qa.ts";
 
 const rig = parseRigManifest({
   name: "shop",
@@ -60,27 +61,45 @@ describe("QA の step definition と rig の probe", () => {
 });
 
 describe("probe の足りない振る舞いの知らせ", () => {
-  it("report_missing_probe は振る舞いを作業の結果に足していく", async () => {
+  const api = (value: Record<string, unknown>, scenarioPrefix: string) => ({
+    conversationId: "c1",
+    snapshot: () => Promise.resolve({ data: { scenarioPrefix } }),
+    commit: async (fn: (tx: unknown) => Promise<void>) => fn({ doc: () => Promise.resolve({ value }) }),
+  });
+
+  it("report_missing_probe は振る舞いを holdout に置き、作業の結果には数だけを足す。同じ振る舞いは二度数えない", async () => {
+    const holdout = new MemoryObjectStore();
     const value: Record<string, unknown> = {};
-    const api = {
-      conversationId: "c1",
-      commit: async (fn: (tx: unknown) => Promise<void>) => fn({ doc: () => Promise.resolve({ value }) }),
-    };
-    const run = (behavior: string) => reportMissingProbe.execute({ behavior }, api as never, BACKGROUND_CONTEXT);
-    const first = await run("running the new count command");
+    const tool = missingProbeTool(holdout, false);
+    const run = (behavior: string) => tool.execute({ behavior }, api(value, "holdout/tasks/acme/shop/9/") as never, BACKGROUND_CONTEXT);
+    const first = await run('sorted prints "Apple" before "apple" on a fixture');
+    await run('sorted prints "Apple" before "apple" on a fixture');
     await run("opening the product page");
     expect(JSON.stringify(first)).toContain("Do not write steps");
-    expect(missingProbesOf(value)).toEqual(["running the new count command", "opening the product page"]);
+    expect(missingProbeCount(value)).toBe(2);
+    const keys = await holdout.list("holdout/tasks/acme/shop/9/missing-probes/");
+    expect(keys).toHaveLength(2);
+    expect(JSON.stringify(value)).not.toContain("Apple");
   });
 
-  it("結果に残った振る舞いだけを読み、空の値と文字でない値は捨てる", () => {
-    expect(missingProbesOf(undefined)).toEqual([]);
-    expect(missingProbesOf({ missingProbes: ["a", " ", 3, "b"] })).toEqual(["a", "b"]);
+  it("書いてよい置き場の外を名指す依頼では、holdout に書かない", async () => {
+    const holdout = new MemoryObjectStore();
+    const value: Record<string, unknown> = {};
+    const result = await missingProbeTool(holdout, false).execute({ behavior: "x" }, api(value, "holdout/scoring/acme/") as never, BACKGROUND_CONTEXT);
+    expect(result.isError).toBe(true);
+    expect(await holdout.list("")).toEqual([]);
   });
 
-  it("Issue のコメントは振る舞いを一行ずつ並べ、人が probe を足す固定層の rig を名指す", () => {
-    const comment = missingProbeComment("acme/shop", ["running the\ncount command"]);
-    expect(comment).toContain("- running the count command\n");
+  it("結果の数は正の整数だけを読む", () => {
+    expect(missingProbeCount(undefined)).toBe(0);
+    expect(missingProbeCount({ missingProbes: ["a"] })).toBe(0);
+    expect(missingProbeCount({ missingProbes: 3 })).toBe(3);
+  });
+
+  it("Issue のコメントは振る舞いの文を書かず、数と holdout の置き場と、probe を足す固定層の rig だけを書く", () => {
+    const comment = missingProbeComment("acme/shop", 2, "holdout/tasks/acme/shop/9/");
+    expect(comment).toContain("2 behavior(s)");
+    expect(comment).toContain("holdout/tasks/acme/shop/9/missing-probes/");
     expect(comment).toContain("rigs/acme__shop.json in the fixed layer");
   });
 });

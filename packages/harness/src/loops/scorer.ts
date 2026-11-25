@@ -14,7 +14,7 @@ import { parseTaskPrefix, scoringPrefix } from "../holdout.ts";
 import { deliverMailbox } from "../mailbox.ts";
 import { createRemoteReplyTask } from "../remote.ts";
 import type { RoleDeps } from "../roles/common.ts";
-import { missingProbesOf, probeList, qaRole } from "../roles/qa.ts";
+import { missingProbeCount, probeList, qaRole } from "../roles/qa.ts";
 import { candidateKey } from "../roles/triage.ts";
 import { SnapshotConfigs } from "./evaluation.ts";
 import type { Adoption, AdoptionDecision } from "./adoption.ts";
@@ -278,8 +278,8 @@ async function writeScoringScenarios(
         // probe の足りない振る舞いは、どの候補でも judge が確かめられない。新旧を同じ scenario で比べるので点はずれないが、
         // 固定層の rig に probe を足すよう人が気づけるように残す。
         const reply = replies[replies.length - 1];
-        const missing = reply?.kind === "signal" ? missingProbesOf((reply.value as { result?: Record<string, unknown> } | null)?.result) : [];
-        if (missing.length > 0) options.log?.("scoring QA found behaviors no rig probe can observe", { repo: w.repo, missing });
+        const missing = reply?.kind === "signal" ? missingProbeCount((reply.value as { result?: Record<string, unknown> } | null)?.result) : 0;
+        if (missing > 0) options.log?.("scoring QA found behaviors no rig probe can observe", { repo: w.repo, missing, holdout: `${scoringPrefix(w.repo, w.key)}missing-probes/` });
       } finally {
         await opened.harness.close(BACKGROUND_CONTEXT);
       }
