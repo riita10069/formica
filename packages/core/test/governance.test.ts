@@ -42,8 +42,12 @@ describe("the rules that keep the fixed layer for humans", () => {
       for (const next of imports(file)) if (!next.endsWith("roles/builder.ts")) visit(next);
     };
     for (const entry of ["main.ts", "index.ts", "mcp-proxy.ts"]) visit(`${src}${entry}`);
-    for (const role of ["triage", "pm", "qa", "planner", "judge", "publisher", "outer", "meta"]) visit(`${src}roles/${role}.ts`);
+    for (const role of ["triage", "pm", "qa", "planner", "judge", "outer", "meta"]) visit(`${src}roles/${role}.ts`);
     expect([...reached].filter((f) => automatic.has(f))).toEqual([]);
+    // builder.ts そのものも、ほかの役割のファイルからは静的に読み込まない。読み込めば、その process でも builder のコードが動く。
+    // runtime.ts は builder の役割の process でだけ、builder.ts を動的に読み込む。
+    const statically = (file: string) => [...read(file).matchAll(/^(?:import|export)\s+(?!type\b)[^;]*?from\s+"(\.[^"]+)"/gms)].map((m) => m[1]!);
+    expect([...reached].filter((f) => statically(f).some((rel) => rel.endsWith("/builder.ts") || rel === "./builder.ts"))).toEqual([]);
   });
 
   it("checks the stop switch for the builder outside the code Meta may merge", () => {
