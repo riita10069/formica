@@ -17,6 +17,7 @@ Oh My Pi は Pi のコーディングエージェントを fork した MIT ラ�
 | steady | 自律して動く決まりを入れ、大きすぎる結果を切り、同じ呼び出しや同じ失敗の繰り返しと、予告したまま止まった run に割り込む | harness の section と hook | Oh My Pi、OpenHands の stuck detector |
 | todo | 三つ以上の手順を書き出させ、残りがあるうちは終わらせない | harness の tool と hook | Oh My Pi の todo |
 | web | web_search と web_fetch。web の proxy を通し、固定層が許したサイトだけを読む | harness と web の proxy | AgentCore Web Search、AgentCore Browser |
+| browser | builder と judge が、起動した製品を sandbox の Chromium で開き、番号の付いた要素を押し、入力し、スクショを撮る。スクショは画像として見せ、console の誤りと落ちた要求も返す。record_exploration で charter の結果を残す | sandbox の browserd | Playwright、Devin のブラウザでの確かめ |
 
 MCP は Managed Agents の vault と proxy の形に合わせます。認証情報が要る MCP サーバーは harness 側の proxy の後ろで動かし、トークンは Secrets Manager から proxy だけが取り出します。pi-mcp には、別の場所で起動したプログラムとパイプでつなぐ stdio の transport があるので、sandbox の中の MCP サーバーとは pi-env の openProcess でつなぎます。MCP の道具も guard を通ります。
 
@@ -58,12 +59,14 @@ builder と judge が確かめるのは、コードではなく動いている�
 | setup | 新しい sandbox で一度だけ流す、依存を入れる command |
 | env | 製品と周りの部品に渡す環境変数。sandbox には秘密を入れないので、使い捨ての値だけを書く |
 | services | 製品より先に起動する周りの部品。DB、queue、外部サービスの twin。動いていれば起動し直さない |
-| checks | 単体テストと型検査。周りの部品を起動したうえで流し、すぐに結果を返す。一つの確かめは timeoutSeconds で、書かなければ六百秒で止める |
+| checks | level の unit は単体テストと型検査で、周りの部品を待たずに先に流し、すぐに結果を返す。integration は結合テストで、services を起動してから本物の部品や twin につないで流す。一つの確かめは timeoutSeconds で、書かなければ六百秒で止める |
+| files | 固定層の playbooks/<owner>__<repo>/ から sandbox の FORMICA_PLAYBOOK に置く script、twin、データ、手作業のテストの手順書。毎回置き直し、builder が書き換えても固定層の中身に戻る |
 | launch | 製品を起動する command と、起動し終えたことを確かめる ready。コードが変わるたびに起動し直す |
-| probes | 製品の入り口。CLI は exec で、Web アプリと API は http で、メソッドと本文も送る。ブラウザで動かす試験は exec から流す |
-| playbook | probe で流す端から端までの手順と、あるべき結果 |
+| probes | 製品の入り口。CLI と script は exec で、API は http で、メソッドと本文も送る。Web アプリの画面は browser で、sandbox のブラウザで開いて操作する。probe ごとに timeoutSeconds を書ける |
+| playbook | probe で流す端から端までの手順と、あるべき結果。browser の手順は操作を並べ、終わりにスクショを撮って証拠に残し、noConsoleErrors で console の誤りと落ちた要求を落ちとする |
+| explore | 探索のテストと手作業のテストの charter。何を確かめるか、どんな崩れを落ちとするか、手順書の file を書く。builder と judge がブラウザで歩き、record_exploration でスクショと一緒に記録する |
 
-builder は作業の途中で verify の道具を何度でも呼び、checks で単体テストの結果を、launch と playbook で製品を周りの部品ごと起動して端から端まで動かした結果を、その場で受け取ります。onYield と afterRun の hook も同じものを流すので、verify が通らないうちは終われず、commit もされません。judge は自分の新しい sandbox で同じ rig から起動し直し、playbook と holdout の scenario の両方で確かめます。確かめも ready も probe も sandbox の中で時間の上限を付けて流すので、答えない製品があっても verify と最終確認は落ちとして返り、止まったままにはなりません。
+builder は作業の途中で verify の道具を何度でも呼び、checks で単体テストの結果を、launch と playbook で製品を周りの部品ごと起動して端から端まで動かした結果を、その場で受け取ります。onYield と afterRun の hook も同じものを流すので、verify が通らないうちは終われず、commit もされません。judge は自分の新しい sandbox で同じ rig から起動し直し、playbook と holdout の scenario の両方で確かめ、charter も自分でブラウザで歩きます。最後に書き換えたあとに通ったと記録されていない charter が残るうちは、builder は終われず、judge は承認しません。確かめも ready も probe も sandbox の中で時間の上限を付けて流すので、答えない製品があっても verify と最終確認は落ちとして返り、止まったままにはなりません。
 
 Huntley が挙げた失敗には、次のように手を打ちます。
 

@@ -55,7 +55,7 @@ export function initInstance(options: InitOptions): string[] {
 
   // 固定層は、その版の例から始める。例の製品の rig と tenets は製品の名前で写し、人間が書き直す。
   const examples = join(root, "fixed-layer/examples");
-  cpSync(examples, join(options.out, ".formica"), { recursive: true, filter: (src) => !src.includes("__pycache__") && !/\/(rigs|tenets)\/acme__/.test(src) && !src.endsWith("rules.json") });
+  cpSync(examples, join(options.out, ".formica"), { recursive: true, filter: (src) => !src.includes("__pycache__") && !/\/(rigs|tenets|playbooks)\/acme__/.test(src) && !src.endsWith("rules.json") });
   // 製品の tenets は人間だけが書く。雛形は置かず、validate-fixed-layer が無いことを知らせる。書くまで、formica はその製品の仕事を始めない。
   for (const product of options.products) {
     const rig = JSON.parse(readFileSync(join(examples, "rigs/acme__shop.json"), "utf8")) as Record<string, unknown>;

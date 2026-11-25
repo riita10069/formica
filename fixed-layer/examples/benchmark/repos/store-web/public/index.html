@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>acme store</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 720px; margin: 2rem auto; padding: 0 1rem; }
+  li { display: flex; justify-content: space-between; align-items: center; padding: .3rem 0; }
+  #message { min-height: 1.5rem; }
+  .error { color: #b00020; }
+</style>
+</head>
+<body>
+<h1>acme store</h1>
+<form id="search">
+  <label for="q">Search</label>
+  <input id="q" name="q" autocomplete="off">
+  <button>Find</button>
+</form>
+<ul id="results"></ul>
+<h2>Cart</h2>
+<ul id="cart"></ul>
+<p>Total: <span id="total">¥0</span></p>
+<form id="checkout">
+  <label for="card">Card number</label>
+  <input id="card" name="card" inputmode="numeric" autocomplete="off">
+  <button>Place order</button>
+</form>
+<p id="message" role="status"></p>
+<script type="module">
+  const cart = localStorage.getItem("cart") ?? crypto.randomUUID();
+  localStorage.setItem("cart", cart);
+  const $ = (id) => document.getElementById(id);
+  const say = (text, error = false) => { $("message").textContent = text; $("message").className = error ? "error" : ""; };
+  const yen = (n) => `¥${n.toLocaleString("ja-JP")}`;
+  async function showCart() {
+    const c = await (await fetch(`/api/carts/${cart}`)).json();
+    $("cart").replaceChildren(...c.lines.map((l) => Object.assign(document.createElement("li"), { textContent: `${l.name} × ${l.quantity}` })));
+    $("total").textContent = c.totalText;
+  }
+  $("search").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const found = await (await fetch(`/api/products?q=${encodeURIComponent($("q").value)}`)).json();
+    if (found.length === 0) { $("results").replaceChildren(); return say("No products match."); }
+    say(`${found.length} result(s)`);
+    $("results").replaceChildren(...found.map((p) => {
+      const li = document.createElement("li");
+      const add = Object.assign(document.createElement("button"), { textContent: `Add ${p.name}` });
+      add.addEventListener("click", async () => {
+        await fetch(`/api/carts/${cart}/lines`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ productId: p.id, quantity: 1 }) });
+        await showCart();
+        say(`Added ${p.name}.`);
+      });
+      li.append(`${p.name} ${yen(p.price)}`, add);
+      return li;
+    }));
+  });
+  $("checkout").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const res = await fetch(`/api/carts/${cart}/checkout`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ card: $("card").value }) });
+    const body = await res.json();
+    if (res.status === 201) { say(`Thank you! Order #${body.orderId} for ${body.amountText} is placed.`); await showCart(); }
+    else say(body.error, true);
+  });
+  showCart();
+</script>
+</body>
+</html>
