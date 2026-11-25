@@ -79,14 +79,17 @@ describe("the GitHub tools every role reads the project with", () => {
     const issue = await github.openIssue("acme/shop", { title: "Export", body: "CSV export", user: "alice" });
     const pm = extension("pm", "ghs_pm", "formica-pm[bot]", ["comment", "label"]);
     expect(pm.names).not.toContain("github_assign_self");
-    expect((await pm.call("github_label", { repo: "acme/shop", number: issue, add: [LABELS.ready] })).isError).toBe(false);
+    // ready と blocked は、WIP と改善の知らせを確かめる PM の道具でしか付け外しできない。
+    expect((await pm.call("github_label", { repo: "acme/shop", number: issue, add: [LABELS.ready] })).text).toContain("may not change");
+    expect((await pm.call("github_label", { repo: "acme/shop", number: issue, remove: [LABELS.blocked] })).text).toContain("may not change");
+    expect((await pm.call("github_label", { repo: "acme/shop", number: issue, add: [LABELS.gaveUp] })).isError).toBe(false);
     expect((await pm.call("github_label", { repo: "acme/shop", number: issue, add: [LABELS.planned] })).text).toContain("may not change");
     expect((await pm.call("github_comment", { repo: "acme/other", number: issue, body: "x" })).text).toContain("may not comment");
     const builder = extension("builder", "ghs_builder", "formica-builder[bot]", ["comment", "assign"]);
     expect((await builder.call("github_assign_self", { repo: "acme/shop", number: issue })).text).toContain("Took");
     const other = extension("builder", "ghs_pm", "formica-pm[bot]", ["assign"]);
     expect((await other.call("github_assign_self", { repo: "acme/shop", number: issue })).text).toContain("Someone else already took");
-    expect(github.issues("acme/shop").find((i) => i.number === issue)?.labels.map((l) => l.name)).toEqual([LABELS.ready]);
+    expect(github.issues("acme/shop").find((i) => i.number === issue)?.labels.map((l) => l.name)).toEqual([LABELS.gaveUp]);
   });
 
   it("counts a signal label only when the role meant to give it set it", async () => {

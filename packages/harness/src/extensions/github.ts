@@ -20,7 +20,8 @@ export const LABELS = {
 /** 役割ごとに付け外ししてよいラベル。ほかの役割の合図を勝手に立てたり倒したりさせない。 */
 export const LABELS_BY_ROLE: Readonly<Partial<Record<Role, readonly string[]>>> = {
   triage: [LABELS.triaged],
-  pm: [LABELS.ready, LABELS.blocked, LABELS.gaveUp],
+  // ready は mark_ready が WIP と spec を確かめて付け、blocked は wait_for_harness と resume_issue が付け外す。汎用の道具では触らせない。
+  pm: [LABELS.gaveUp],
   planner: [LABELS.planned],
   qa: [LABELS.scenarios],
 };
