@@ -18,6 +18,11 @@
       "name": "list",
       "kind": "exec",
       "command": "node cli.js list"
+    },
+    {
+      "name": "cli",
+      "kind": "exec",
+      "command": "node cli.js {0}"
     }
   ],
   "playbook": [
