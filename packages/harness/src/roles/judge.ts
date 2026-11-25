@@ -474,11 +474,15 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       if (reply === undefined) {
         const head = await fetchBranch(identity.git, deps.objects, input.repo, input.branch);
         const rig = await rigFor(deps, input.repo);
+        // triage が障害から立てた Issue は、本文にまとめた障害の鍵を書く。評価の Job では、その障害の採点用の scenario も同じ build
+        // で確かめる。鍵は triage の App が立てた Issue の本文からだけ読む。
+        const issue = await identity.github.getIssue(input.repo, input.issue);
+        const incidents = issue.user?.login === deps.colleagues?.triage ? [...(issue.body ?? "").matchAll(/^Incident: (\S+)$/gm)].map((m) => m[1]!) : [];
         return {
           ask: {
             sessionId: deskSession("judge", input.repo, input.number, taskId),
             content: "Evaluate this build against the scenarios.",
-            data: { rig: rig as unknown as JsonValue, base: head as unknown as JsonValue, scenarioPrefix: taskPrefix(input.repo, issueKey(input.repo, input.issue)), incidents: [] },
+            data: { rig: rig as unknown as JsonValue, base: head as unknown as JsonValue, scenarioPrefix: taskPrefix(input.repo, issueKey(input.repo, input.issue)), incidents },
           },
           memo: head.sha,
         };

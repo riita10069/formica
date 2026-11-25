@@ -163,7 +163,7 @@ export function triageRole(deps: RoleDeps): RoleRuntime {
             }
           }
           // 直したあとに再発したら、新しいイベントの組から新しい Issue を立てる。
-          const created = await openIssueOnce(identity.github, args.repo, { title: args.title, body: `${args.summary}\n\nIncident: ${candidate.key}\nEvents: ${args.eventIds.join(", ")}` }, `incident:${candidate.key}:${digest}`, identity.login);
+          const created = await openIssueOnce(identity.github, args.repo, { title: args.title, body: `${args.summary}\n\n${(candidate.incidents ?? [candidate.key]).map((i) => `Incident: ${i}`).join("\n")}\nEvents: ${args.eventIds.join(", ")}` }, `incident:${candidate.key}:${digest}`, identity.login);
           await label(args.repo, created.number, args.kind);
           await api.commit(async (tx) => {
             (await tx.doc(TriageDoc)).incidents[candidate.key] = issueKey(args.repo, created.number);
