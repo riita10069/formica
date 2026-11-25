@@ -30,14 +30,14 @@ describe("benchmark and replay on the mocks", () => {
     const { policy, models, model, fixed } = await setup();
     const schema = `formica_bench_${Date.now()}`;
     const holdout = new MemoryObjectStore();
-    // Outer Loop の QA が反応から作った回帰 scenario の代わり。
-    await holdout.put("holdout/regression/1/search.feature", (await fixed.get("benchmark/scenarios/search/search.feature"))!);
-    await holdout.put("holdout/regression/1/search.steps.json", (await fixed.get("benchmark/scenarios/search/search.steps.json"))!);
+    // QA が人の閉じた PR から作った回帰 scenario の代わり。置き場は QA が書くのと同じ形にし、Outer と同じく置き場のすべてで比べる。
+    await holdout.put("holdout/regression/acme/shop/7/search.feature", (await fixed.get("benchmark/scenarios/search/search.feature"))!);
+    await holdout.put("holdout/regression/acme/shop/7/search.steps.json", (await fixed.get("benchmark/scenarios/search/search.steps.json"))!);
     const common = { pool, schema, models, model, rules: () => exampleRules, policy: () => policy, fixed };
     // 流す側は judge と QA を持たず、holdout も読まない。採点する側が同じ schema の上で judge と QA を動かし、点を数える。
     const { report, score } = await evaluateLocally(
       (objects) => runBenchmark({ ...common, objects, configs: pinned(new PostgresConfigRegistry(pool, schema), "builder", undefined) }),
-      { ...common, kind: "benchmark", regression: { holdout, prefix: "holdout/regression/1/" } },
+      { ...common, kind: "benchmark", regression: { holdout, prefix: "holdout/regression/" } },
     );
     const result = { satisfaction: score.satisfaction, cost: report.cost, regression: score.regression, works: score.works };
     expect(score.works?.map((w) => w.satisfaction)).toEqual([1]);
