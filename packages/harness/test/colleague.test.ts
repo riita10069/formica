@@ -109,6 +109,17 @@ describe("the signals the roles leave each other on GitHub", () => {
     expect([unreviewed.passed, unreviewed.critique.includes("not reviewed against the tenets")]).toEqual([false, true]);
   });
 
+  it("let the judge approve only after it walked every charter of the rig in the browser itself and saw it pass", () => {
+    const good = { total: 2, satisfaction: 1, checksPassed: true, checksFailed: [], tenets: "upheld", tenetsReasons: [], charters: ["checkout", "search"] };
+    // 歩いていない charter が残れば、ほかがすべて通っても approve しない。
+    const unwalked = finalVerdict({ ...good, explored: { checkout: { verdict: "passed", observed: "paid" } } }, 0.9);
+    expect([unwalked.passed, unwalked.critique.includes("the charter search was not explored")]).toEqual([false, true]);
+    const failed = finalVerdict({ ...good, explored: { checkout: { verdict: "passed", observed: "paid" }, search: { verdict: "failed", observed: "the results page is blank" } } }, 0.9);
+    expect([failed.passed, failed.critique.includes("the results page is blank")]).toEqual([false, true]);
+    const walked = finalVerdict({ ...good, explored: { checkout: { verdict: "passed", observed: "paid" }, search: { verdict: "passed", observed: "3 results" } } }, 0.9);
+    expect([walked.passed, walked.summary.includes("2 of 2 charter(s) passed")]).toEqual([true, true]);
+  });
+
   it("leave a record of what the judge checked, and hand changes the fixed layer keeps for humans to a Code Owner", () => {
     const good = { total: 2, satisfaction: 1, checksPassed: true, checksFailed: [], tenets: "upheld", tenetsReasons: [] };
     const rules = { ...exampleRules, humanReview: [{ repo: "acme/shop", paths: ["products.json", ".github/**"] }] };
