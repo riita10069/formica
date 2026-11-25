@@ -78,11 +78,15 @@ export class GitHubClient {
   }
 
   /** Issue と PR のコメント。やり直したときに、もう書いたコメントを本文の印で探すのに使う。 */
-  async issueComments(repo: string, issue: number): Promise<{ id: number; body: string; login: string }[]> {
-    const out: { id: number; body: string; login: string }[] = [];
+  async issueComments(repo: string, issue: number): Promise<{ id: number; body: string; login: string; edited: boolean }[]> {
+    const out: { id: number; body: string; login: string; edited: boolean }[] = [];
     for (let page = 1; page <= 30; page++) {
-      const comments = await this.#request<{ id: number; body?: string; user?: { login?: string } | null }[]>("GET", `/repos/${repo}/issues/${issue}/comments?per_page=100&page=${page}`);
-      out.push(...comments.map((c) => ({ id: c.id, body: c.body ?? "", login: c.user?.login ?? "" })));
+      const comments = await this.#request<{ id: number; body?: string; user?: { login?: string } | null; created_at?: string; updated_at?: string }[]>(
+        "GET",
+        `/repos/${repo}/issues/${issue}/comments?per_page=100&page=${page}`,
+      );
+      // 書き換えたコメントは、書き換えた人が REST に載らない。作者の言葉として渡さないよう、書き換えたかどうかを返す。
+      out.push(...comments.map((c) => ({ id: c.id, body: c.body ?? "", login: c.user?.login ?? "", edited: c.updated_at !== undefined && c.updated_at !== c.created_at })));
       if (comments.length < 100) return out;
     }
     throw new Error(`${repo}#${issue} has too many comments to check`);

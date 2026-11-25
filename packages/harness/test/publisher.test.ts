@@ -46,7 +46,7 @@ describe("writing to GitHub again after a crash", () => {
     const comments: { id: number; body: string; login: string }[] = [];
     const issues: { number: number; body: string; user: { login: string } }[] = [];
     const github = {
-      issueComments: () => Promise.resolve(comments),
+      issueComments: () => Promise.resolve(comments.map((c) => ({ ...c, edited: false }))),
       createIssueComment: (_r: string, _i: number, body: string) => (comments.push({ id: comments.length + 1, body, login: "formica[bot]" }), Promise.resolve({ id: comments.length })),
       recentIssues: () => Promise.resolve([...issues].reverse()),
       createIssue: (_r: string, issue: { body: string }) => (issues.push({ number: issues.length + 1, body: issue.body, user: { login: "formica[bot]" } }), Promise.resolve({ number: issues.length, html_url: "" })),

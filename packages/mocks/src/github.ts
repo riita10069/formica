@@ -16,7 +16,7 @@ interface Issue {
   user: User;
   labels: { name: string }[];
   state: "open" | "closed";
-  comments: { id: number; body: string; user: User }[];
+  comments: { id: number; body: string; user: User; edited?: boolean }[];
   assignees?: User[];
   pull_request?: {
     head: string;
@@ -195,6 +195,14 @@ export class MockGitHub {
     await this.#webhook("issue_comment", { action: "created", issue, comment, sender: { login: by }, repository: this.#repoPayload(repo) });
   }
 
+  /** 書き込める人がコメントを書き換える。REST には書き換えた人が載らず、updated_at だけが進む。 */
+  editComment(repo: string, number: number, id: number, body: string): void {
+    const comment = this.#issue(repo, number).comments.find((c) => c.id === id);
+    if (comment === undefined) throw new Error(`no comment ${id}`);
+    comment.body = body;
+    comment.edited = true;
+  }
+
   /** 人間がレビューを付けて PR を閉じる。直さずに閉じるのが formica への関わり方。 */
   async closeWithReview(repo: string, number: number, review: string, by: string): Promise<void> {
     const pr = this.#issue(repo, number);
@@ -202,13 +210,13 @@ export class MockGitHub {
     await this.#webhook("pull_request_review", {
       action: "submitted",
       review: { state: "changes_requested", body: review, user: { login: by } },
-      pull_request: { number, title: pr.title, body: pr.body },
+      pull_request: { number, title: pr.title, body: pr.body, user: pr.user },
       sender: { login: by },
       repository: this.#repoPayload(repo),
     });
     await this.#webhook("pull_request", {
       action: "closed",
-      pull_request: { number, merged: false, title: pr.title, body: pr.body },
+      pull_request: { number, merged: false, title: pr.title, body: pr.body, user: pr.user },
       sender: { login: by },
       repository: this.#repoPayload(repo),
     });
@@ -216,6 +224,7 @@ export class MockGitHub {
 
   /** 本物の GitHub Actions と同じく、workflow ごとに check suite を作り、順に終える。最後の workflow が結果を決める。 */
   async #ci(repo: string, number: number, sha: string): Promise<void> {
+    const branch = this.#issue(repo, number).pull_request?.head ?? null;
     const workflows = this.#ciWorkflows.get(repo) ?? 1;
     const suites = Array.from({ length: workflows }, () => ({ app: { slug: "github-actions" }, status: "in_progress", conclusion: null as string | null }));
     this.#suites.set(`${repo}@${sha}`, suites);
@@ -225,7 +234,7 @@ export class MockGitHub {
       suite.conclusion = index === suites.length - 1 ? (this.#ciConclusion.get(repo) ?? "success") : "success";
       await this.#webhook("check_suite", {
         action: "completed",
-        check_suite: { conclusion: suite.conclusion, head_sha: sha, pull_requests: [{ number }], app: { slug: "github-actions" } },
+        check_suite: { conclusion: suite.conclusion, head_sha: sha, head_branch: branch, pull_requests: [{ number }], app: { slug: "github-actions" } },
         repository: this.#repoPayload(repo),
         sender: { login: "github-actions[bot]", type: "Bot" },
       });
@@ -255,7 +264,7 @@ export class MockGitHub {
     }
     const merged = this.#squash(repo, pr);
     this.#record("pull_request.merge", repo, { number: pr.number, sha: merged });
-    await this.#webhook("pull_request", { action: "closed", pull_request: { number: pr.number, merged: true, title: pr.title, body: pr.body }, sender: { login: "github-merge-queue[bot]", type: "Bot" }, repository: this.#repoPayload(repo) });
+    await this.#webhook("pull_request", { action: "closed", pull_request: { number: pr.number, merged: true, title: pr.title, body: pr.body, user: pr.user }, sender: { login: "github-merge-queue[bot]", type: "Bot" }, repository: this.#repoPayload(repo) });
   }
 
   #issuePayload(repo: string, issue: Issue) {
@@ -300,7 +309,7 @@ export class MockGitHub {
         };
         this.#issues.get(repo)!.push(pr);
         this.#record("pull_request.create", repo, { number, head: body.head, base: body.base, title: body.title });
-        void this.#webhook("pull_request", { action: "opened", pull_request: { number, title: pr.title, head: { sha, ref: body.head } }, sender: app, repository: this.#repoPayload(repo) });
+        void this.#webhook("pull_request", { action: "opened", pull_request: { number, title: pr.title, user: app, head: { sha, ref: body.head } }, sender: app, repository: this.#repoPayload(repo) });
         void this.#ci(repo, number, sha);
         return { status: 201, body: { number, node_id: `PR_${repo.replace("/", "__")}_${number}`, html_url: `http://mock-github/${repo}/pull/${number}`, head: { sha } } };
       }))
@@ -348,12 +357,16 @@ export class MockGitHub {
         if ((this.#options.requiredApprovers ?? []).length > 0) return { status: 405, body: { message: "Repository rule violations found: required reviews and status checks" } };
         const merged = this.#squash(repo, pr);
         this.#record("pull_request.merge", repo, { number: pr.number, sha: merged });
-        void this.#webhook("pull_request", { action: "closed", pull_request: { number: pr.number, merged: true, title: pr.title, body: pr.body }, sender: app, repository: this.#repoPayload(repo) });
+        void this.#webhook("pull_request", { action: "closed", pull_request: { number: pr.number, merged: true, title: pr.title, body: pr.body, user: pr.user }, sender: app, repository: this.#repoPayload(repo) });
         return { status: 200, body: { merged: true, sha: merged } };
       }))
       .on("GET", "/repos/:owner/:repo/issues/:number/comments", write((request, p) => {
         const comments = this.#issue(`${p.owner}/${p.repo}`, Number(p.number)).comments;
-        return { status: 200, body: request.query.get("page") === "1" ? comments.map((c) => ({ id: c.id, body: c.body, user: c.user })) : [] };
+        const at = "2026-01-01T00:00:00Z";
+        return {
+          status: 200,
+          body: request.query.get("page") === "1" ? comments.map((c) => ({ id: c.id, body: c.body, user: c.user, created_at: at, updated_at: c.edited === true ? "2026-01-02T00:00:00Z" : at })) : [],
+        };
       }))
       .on("GET", "/repos/:owner/:repo/issues", write((request, p) => {
         const repo = `${p.owner}/${p.repo}`;
@@ -422,7 +435,7 @@ export class MockGitHub {
         pr.pull_request.requested = [...new Set([...(pr.pull_request.requested ?? []), ...reviewers])];
         for (const reviewer of reviewers) {
           this.#record("pull_request.review_requested", repo, { number: pr.number, reviewer, by: app.login });
-          await this.#webhook("pull_request", { action: "review_requested", requested_reviewer: { login: reviewer }, pull_request: { number: pr.number, title: pr.title, head: { sha: pr.pull_request.head_sha, ref: pr.pull_request.head } }, sender: app, repository: this.#repoPayload(repo) });
+          await this.#webhook("pull_request", { action: "review_requested", requested_reviewer: { login: reviewer }, pull_request: { number: pr.number, title: pr.title, user: pr.user, head: { sha: pr.pull_request.head_sha, ref: pr.pull_request.head } }, sender: app, repository: this.#repoPayload(repo) });
         }
         return { status: 201, body: { number: pr.number } };
       }))
@@ -440,7 +453,7 @@ export class MockGitHub {
         pr.pull_request.reviews = [...(pr.pull_request.reviews ?? []), review];
         pr.pull_request.requested = (pr.pull_request.requested ?? []).filter((r) => r !== app.login);
         this.#record("pull_request.review", repo, { number: pr.number, state, by: app.login, commit: review.commit_id });
-        await this.#webhook("pull_request_review", { action: "submitted", review: { id: review.id, state: state.toLowerCase(), body: review.body, user: app, commit_id: review.commit_id }, pull_request: { number: pr.number, title: pr.title, body: pr.body }, sender: app, repository: this.#repoPayload(repo) });
+        await this.#webhook("pull_request_review", { action: "submitted", review: { id: review.id, state: state.toLowerCase(), body: review.body, user: app, commit_id: review.commit_id }, pull_request: { number: pr.number, title: pr.title, body: pr.body, user: pr.user, head: { sha: pr.pull_request.head_sha, ref: pr.pull_request.head } }, sender: app, repository: this.#repoPayload(repo) });
         await this.#maybeMerge(repo, pr);
         return { status: 200, body: { id: review.id, state } };
       }))
@@ -458,20 +471,25 @@ export class MockGitHub {
         await this.#maybeMerge(repo, pr);
         return { status: 200, body: { data: { enablePullRequestAutoMerge: { pullRequest: { number: pr.number } } } } };
       }))
-      .on("POST", "/repos/:owner/:repo/issues/:number/comments", write((request, p, app) => {
+      .on("POST", "/repos/:owner/:repo/issues/:number/comments", write(async (request, p, app) => {
         const repo = `${p.owner}/${p.repo}`;
         const { body } = request.json<{ body: string }>();
         const comment = { id: this.#nextComment++, body, user: app };
-        this.#issue(repo, Number(p.number)).comments.push(comment);
+        const issue = this.#issue(repo, Number(p.number));
+        issue.comments.push(comment);
         this.#record("issue.comment", repo, { number: Number(p.number), body });
+        // 役割どうしもコメントの通知で互いの動きを知るので、App のコメントも webhook で知らせる。
+        await this.#webhook("issue_comment", { action: "created", issue: this.#issuePayload(repo, issue), comment, sender: app, repository: this.#repoPayload(repo) });
         return { status: 201, body: { id: comment.id } };
       }))
-      .on("POST", "/repos/:owner/:repo/issues", write((request, p, app) => {
+      .on("POST", "/repos/:owner/:repo/issues", write(async (request, p, app) => {
         const repo = `${p.owner}/${p.repo}`;
         const { title, body } = request.json<{ title: string; body: string }>();
         const number = this.#nextNumber(repo);
-        this.#issues.get(repo)!.push({ number, title, body, user: app, labels: [], state: "open", comments: [] });
+        const issue: Issue = { number, title, body, user: app, labels: [], state: "open", comments: [] };
+        this.#issues.get(repo)!.push(issue);
         this.#record("issue.create", repo, { number, title });
+        await this.#webhook("issues", { action: "opened", issue: this.#issuePayload(repo, issue), sender: app, repository: this.#repoPayload(repo) });
         return { status: 201, body: { number, html_url: `http://mock-github/${repo}/issues/${number}` } };
       }))
       .on("GET", "/repos/:owner/:repo/git/ref/heads/:branch", write((_r, p) => ({
@@ -562,12 +580,12 @@ export class MockGitHub {
       response.end();
       // 開いている PR の branch に push されたら、本物の GitHub と同じく PR の head を進め、新しい commit の CI を流す。
       const pushed = /^\/([\w.-]+\/[\w.-]+)\.git\/git-receive-pack$/.exec(url.pathname)?.[1];
-      if (pushed !== undefined) this.#afterPush(pushed);
+      if (pushed !== undefined) this.#afterPush(pushed, caller);
     });
     return true;
   }
 
-  #afterPush(repo: string): void {
+  #afterPush(repo: string, by: User): void {
     for (const pr of this.issues(repo)) {
       if (pr.pull_request === undefined || pr.state !== "open" || pr.pull_request.merged) continue;
       let sha: string;
@@ -578,7 +596,7 @@ export class MockGitHub {
       }
       if (sha === pr.pull_request.head_sha) continue;
       pr.pull_request.head_sha = sha;
-      void this.#webhook("pull_request", { action: "synchronize", pull_request: { number: pr.number, title: pr.title, head: { sha, ref: pr.pull_request.head } }, sender: { login: this.#options.appLogin, type: "Bot" }, repository: this.#repoPayload(repo) });
+      void this.#webhook("pull_request", { action: "synchronize", pull_request: { number: pr.number, title: pr.title, user: pr.user, head: { sha, ref: pr.pull_request.head } }, sender: by, repository: this.#repoPayload(repo) });
       void this.#ci(repo, pr.number, sha);
     }
   }
