@@ -811,7 +811,11 @@ async function runDispatcher(options: { pool: ReturnType<typeof createPool>; sch
   // stuck と失敗の知らせは triage の session にだけ書く。
   const control = controlActivities(directory, "triage");
   const watch = () =>
-    patrol((role) => new SessionOps(dispatcherClient(role)), options.roles, (input) => control.notify({ sessionId: "triage", ...input }), { thresholdMs: Number(process.env.FORMICA_STUCK_SECONDS ?? "900") * 1000 }).catch((error: unknown) =>
+    patrol((role) => new SessionOps(dispatcherClient(role)), options.roles, (input) => control.notify({ sessionId: "triage", ...input }), {
+      thresholdMs: Number(process.env.FORMICA_STUCK_SECONDS ?? "900") * 1000,
+      known: async (role, sessionId) => (await directory.get(sessionId))?.role === role,
+      log: options.log,
+    }).catch((error: unknown) =>
       options.log("patrol failed", { error: String(error) }),
     );
   const published = setInterval(() => void publish().then(syncSchedules).then(watch), 60_000);

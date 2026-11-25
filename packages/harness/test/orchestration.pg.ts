@@ -401,19 +401,25 @@ describe("sessions on Temporal", () => {
     await directory.create({ sessionId: waiting, role: "qa" });
     await directory.setWake(waiting, { active: true });
     await new Dispatcher({ client, roles: ["qa"], claimable: (role) => directory.claimable(role as never, 100, [], "all"), quietMs: 60_000, timeouts: { heartbeatSeconds: 5, retrySeconds: 1 } }).tick();
+    // 役割は自分の namespace に session の workflow を偽って始められる。Aurora に無い session は知らせない。
+    const forged = `qa-forged-${randomUUID()}`;
+    await client("qa").workflow.signalWithStart("sessionWorkflow", { workflowId: workflowIdOf(forged), taskQueue: controlQueueOf("qa"), args: [{ sessionId: forged, role: "qa", timeouts: { heartbeatSeconds: 5, retrySeconds: 1 } }], signal: "work", signalArgs: [] });
     const handle = client("qa").workflow.getHandle(workflowIdOf(waiting));
     const queued = Date.now() + 30_000;
     while (Date.now() < queued && ((await handle.describe()).raw.pendingActivities ?? []).length === 0) await new Promise((r) => setTimeout(r, 100));
     await new Promise((r) => setTimeout(r, 1_500));
     const told = new Map<string, string>();
     const notify = (input: { requestId: string; content: string }) => (told.set(input.requestId, input.content), Promise.resolve());
-    await patrol((role) => new SessionOps(client(role)), ["qa"], notify, { thresholdMs: 1_000 });
+    const known = async (role: string, sessionId: string) => (await directory.get(sessionId))?.role === role;
+    await patrol((role) => new SessionOps(client(role)), ["qa"], notify, { thresholdMs: 1_000, known });
     const stuck = [...told.entries()].find(([id]) => id.startsWith(`patrol:stuck:${waiting}`));
     expect(stuck?.[1]).toContain("waiting for a worker");
+    expect([...told.keys()].some((id) => id.includes(forged))).toBe(false);
     // 二度目の見張りも同じ知らせの ID を使うので、mailbox には一度しか届かない。
     const before = told.size;
-    await patrol((role) => new SessionOps(client(role)), ["qa"], notify, { thresholdMs: 1_000 });
+    await patrol((role) => new SessionOps(client(role)), ["qa"], notify, { thresholdMs: 1_000, known });
     expect(told.size).toBe(before);
     await new SessionOps(client("qa")).stop(waiting, "the test is over");
+    await client("qa").workflow.getHandle(workflowIdOf(forged)).terminate("the test is over");
   }, 60_000);
 });
