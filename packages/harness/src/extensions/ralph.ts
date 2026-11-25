@@ -57,6 +57,16 @@ export function failureSignature(reasons: readonly string[]): string {
     .slice(0, 240);
 }
 
+/**
+ * 確かめを流し、周りの部品や製品が起動しなかったことも、通らなかった確かめとして返す。起動の失敗で hook が投げると、モデルに理由が
+ * 返らず、最後に通った tag にも戻らない。
+ */
+async function verifyAll(env: NonNullable<Awaited<ReturnType<AnyRuntime["env"]>>>, rig: ReturnType<typeof parseRigManifest>, context: Context) {
+  const checks = await runRigChecks(env, rig, context).catch((error: unknown) => [{ name: "services", result: { command: "start the rig's services", exitCode: 1, output: (error as Error).message } }]);
+  const playbook = await runPlaybook(env, rig, context).catch((error: unknown) => [`(launch): the product did not start: ${(error as Error).message}`]);
+  return { checks, playbook };
+}
+
 const GIT = ["git", "-c", "user.name=formica", "-c", "user.email=formica@users.noreply.invalid"].join(" ");
 
 type AnyRuntime = TaskRuntime<unknown, unknown, unknown, object>;
@@ -98,11 +108,12 @@ export function createRalphExtension(options: RalphOptions) {
           const env = await runtime.env(context);
           const rig = await rigOf(runtime, context);
           if (env !== undefined && rig !== undefined) {
-            for (const failure of await runRigChecks(env, rig, context)) {
+            const verified = await verifyAll(env, rig, context);
+            for (const failure of verified.checks) {
               reasons.push(`The ${failure.name} check failed (${failure.result.command}):\n${tail(failure.result.output, 3000)}`);
             }
             // 動くところまで仕上げるのが builder の責務。固定層の動作確認の手順を、起動した製品で通るまで続けさせる。
-            for (const failure of await runPlaybook(env, rig, context)) reasons.push(`The playbook step ${failure}`);
+            for (const failure of verified.playbook) reasons.push(`The playbook step ${failure}`);
           }
           if (await editedSinceReview(runtime, context)) {
             reasons.push("You changed files after the last review. Call review and fix every blocking finding.");
@@ -148,10 +159,11 @@ export function createRalphExtension(options: RalphOptions) {
           }, context);
           return;
         }
+        const verified = await verifyAll(env, rig, context);
         const failures = [
-          ...(await runRigChecks(env, rig, context)),
+          ...verified.checks,
           // 動作確認の手順が通らない作業ツリーは、通ったものとして残さない。
-          ...(await runPlaybook(env, rig, context)).map((reason) => ({ name: "playbook", result: { command: "playbook", exitCode: 1, output: reason } })),
+          ...verified.playbook.map((reason) => ({ name: "playbook", result: { command: "playbook", exitCode: 1, output: reason } })),
         ];
         if (failures.length > 0) {
           // 最後に通った tag か、土台の commit に戻す。次の run は通るビルドから始まる。

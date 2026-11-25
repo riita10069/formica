@@ -137,4 +137,21 @@ describe("ralph extension", () => {
       await h.close();
     }
   });
+
+  it("treats a product that does not start as a failed check, tells the builder why and resets to the last passing commit", async () => {
+    const broken = { ...rig, checks: [{ name: "test", command: "true" }], launch: { command: "sleep 30", ready: "false", timeoutSeconds: 1 }, probes: [{ name: "show", kind: "exec", command: "cat app.txt" }], playbook: [{ name: "shows", probe: "show", expect: { exitCode: 0 } }] };
+    const { h, router, sessionId, base } = await builder(1, broken);
+    try {
+      h.faux.setResponses([write("changed"), review, fauxAssistantMessage("[]"), fauxAssistantMessage("done"), fauxAssistantMessage("done")]);
+      await (await h.root.submit({ type: "input", content: "change it" }, context)).wait(context);
+      await h.root.waitForIdle(context);
+      const { items } = await h.root.entries({ order: "ascending" }, 1000, undefined, context);
+      expect(JSON.stringify(items)).toContain("the product did not start");
+      expect((await h.harness.snapshot(ResultDoc, h.root.id, context))?.value).toMatchObject({ status: "failed", resetTo: base.sha });
+      const { env } = await router.heavy(sessionId);
+      expect(getOrThrow(await env.readTextFile("app.txt", context))).toBe("start\n");
+    } finally {
+      await h.close();
+    }
+  });
 });
