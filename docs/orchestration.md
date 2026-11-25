@@ -24,19 +24,19 @@ session を動かす activity は、Pi Durable の session を開いて仕事が
 | リアルタイムとバッチの優先度を分ける | 人間の Slack の呼びかけと PR のレビューへの返事は priorityKey 1、Issue の実装は 3、評価の再生と覚え書きの整理と Outer の改善は 5 |
 | 人や製品ごとに公平に配る | fairnessKey を、依頼した人か Issue のリポジトリにする。Temporal の matching.enableFairness を固定層の rules で決めた queue に効かせる |
 | LLM と道具ごとの実行数と呼び出しの速さを絞る | LLM の呼び出しは Aurora の上の呼び出しの窓で、モデルごとの TPM と同時の数を固定層の上限に収める。重い sandbox の数は、固定層の sandbox の数で Pod の数を抑えて絞る |
-| 複数の agent を別の worker で並べて動かし、結果をまとめる | 依頼する workflow が子の workflow を並べて始め、全部の結果を待ってまとめる。評価の再生と、判定と QA の並びに使う |
-| agent、ブラウザ、コード実行を別のサービスとしてつなぐ | sandbox の取得と停止、web の proxy の読み込みを、それぞれの task queue の activity にし、権限を持つ別の Deployment の worker が受ける。役割の Pod から sandbox の claim の権限を外せる |
-| task の依存を持つ (A と B のあとに C) | PM が spec に書いた依存の Issue の workflow が終わるまで、builder の workflow は始まりを待つ |
+| 複数の agent を別の worker で並べて動かし、結果をまとめる | task のグラフの workflow が、依存の無い step の session を子の workflow として並べて始め、全部の結果を待ってまとめる |
+| agent、ブラウザ、コード実行を別のサービスとしてつなぐ | コード実行とブラウザは Agent Sandbox の sandbox の Pod で、web の読み込みは web の proxy で、MCP は MCP の proxy で、それぞれ権限を分けた別のサービスとして動く。session をまたぐ制御は、dispatcher の Pod が制御の activity として受ける |
+| task の依存を持つ (A と B のあとに C) | task のグラフの step に after を書き、そこに挙げた step がすべて終わってから始める |
 | 親のキャンセルを子に伝える | 子の workflow は親が閉じたら止める設定で始め、activity はキャンセルを受けたら Pi Durable の session を止めて sandbox を手放す |
-| 外の承認と webhook を待ち、期限が来たら別の処理に分ける | workflow は signal を期限付きで待つ。tenets の PR の人間の承認、CI の結果、judge の判定を待ち、期限が来たら PM に知らせて担当を外す |
-| 定期実行と時刻指定で agent を起こす | Agent の schedules に書いた cron を、コントローラが Temporal の Schedule にする |
+| 外の承認と webhook を待ち、期限が来たら別の処理に分ける | 期限付きの待ちの workflow が settle の signal を待ち、来ないまま期限が来たら、決めた session の mailbox に知らせを書く |
+| 定期実行と時刻指定で agent を起こす | Agent の schedules に書いた cron を、コントローラが ConfigMap に集め、dispatcher が Temporal の Schedule にそろえる |
 | 長く動く道具の worker の生存と進み具合を見る | activity の heartbeat に、動いているツールと経った時間を載せる。heartbeat が途切れれば別の worker に移す |
 | 動いている、落ちた、待っている task を横断で探す | workflow に検索の属性を付ける。役割、リポジトリ、Issue、依頼した人、今の状態 |
 | 履歴からどこで落ちたかを追う | Temporal の event の履歴と、Pi Durable の session の記録を、同じ session の ID で引く |
 | 落ちた workflow を指定した履歴の地点からやり直す | Temporal の reset を、formica の運用の CLI から呼ぶ。session の中は Pi Durable の checkpoint から続ける |
 | 運用者が task を止め、キャンセルし、続ける | workflow への pause と resume の signal と、キャンセル。固定層の停止スイッチは今までどおり役割の外で効く |
 | 多数の実行をまとめてキャンセル、終了、再処理する | 検索の属性で選んだ workflow に、Temporal の batch の操作を掛ける |
-| 多数の workflow を見て、滞留と失敗を見つける | Temporal の metrics の schedule-to-start の遅れと失敗の数を CloudWatch の alarm にし、triage が障害として受ける |
+| 多数の workflow を見て、滞留と失敗を見つける | dispatcher が一分ごとに、配られずに待つ activity、heartbeat の途切れた activity、試し直しの続く activity と、落ちた workflow を探し、triage の mailbox に障害として知らせる。同じ知らせは一度だけ |
 
 スケールは KEDA で、やるべき仕事の量に合わせます。KEDA の trigger は大きい方の値で動くので、上限を trigger で表すことはできません。そこで Aurora の desired_replicas という一つの関数が、仕事の量から決めた Pod の数を上限で抑えてから返し、KEDA の postgresql の trigger はその値をそのまま Pod の数にします。
 

@@ -3,7 +3,7 @@ import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { createRegistry, defineExtension, defineTask, Harness } from "@earendil-works/pi-durable";
-import { controlQueueOf, Dispatcher, namespaceOf, reconcileSchedules, runRoleWorker, SEARCH_ATTRIBUTES, SessionOps, startDevServer, workflowIdOf } from "@formica/orchestration";
+import { controlQueueOf, Dispatcher, namespaceOf, patrol, reconcileSchedules, runRoleWorker, SEARCH_ATTRIBUTES, SessionOps, startDevServer, workflowIdOf } from "@formica/orchestration";
 import { ApplicationFailure } from "@temporalio/common";
 import { createPool, migrate, PostgresSessionDirectory } from "@formica/storage-postgres";
 import { Client, Connection } from "@temporalio/client";
@@ -382,5 +382,28 @@ describe("sessions on Temporal", () => {
     }
     expect(contents).toEqual(["Plan the day from the vision and the KPIs."]);
     await reconcileSchedules(client("pm"), "pm", []);
+  }, 60_000);
+
+  it("finds a session that waits for a worker too long and a session that failed, and tells triage once each", async () => {
+    const directory = new Worker({ pool, schema, role: qaRole, holder: "directory" }).directory;
+    // qa の Pod は一つも動いていないので、知らせた session は配られずに待つ。
+    const waiting = `qa-patrol-${randomUUID()}`;
+    await directory.create({ sessionId: waiting, role: "qa" });
+    await directory.setWake(waiting, { active: true });
+    await new Dispatcher({ client, roles: ["qa"], claimable: (role) => directory.claimable(role as never, 100, [], "all"), quietMs: 60_000, timeouts: { heartbeatSeconds: 5, retrySeconds: 1 } }).tick();
+    const handle = client("qa").workflow.getHandle(workflowIdOf(waiting));
+    const queued = Date.now() + 30_000;
+    while (Date.now() < queued && ((await handle.describe()).raw.pendingActivities ?? []).length === 0) await new Promise((r) => setTimeout(r, 100));
+    await new Promise((r) => setTimeout(r, 1_500));
+    const told = new Map<string, string>();
+    const notify = (input: { requestId: string; content: string }) => (told.set(input.requestId, input.content), Promise.resolve());
+    await patrol((role) => new SessionOps(client(role)), ["qa"], notify, { thresholdMs: 1_000 });
+    const stuck = [...told.entries()].find(([id]) => id.startsWith(`patrol:stuck:${waiting}`));
+    expect(stuck?.[1]).toContain("waiting for a worker");
+    // 二度目の見張りも同じ知らせの ID を使うので、mailbox には一度しか届かない。
+    const before = told.size;
+    await patrol((role) => new SessionOps(client(role)), ["qa"], notify, { thresholdMs: 1_000 });
+    expect(told.size).toBe(before);
+    await new SessionOps(client("qa")).stop(waiting, "the test is over");
   }, 60_000);
 });

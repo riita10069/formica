@@ -162,3 +162,28 @@ export class SessionOps {
     return stuck;
   }
 }
+
+/**
+ * 多数の session を見張る一回。役割ごとに、滞留している session と落ちた session を探し、まだ知らせていないものを triage の
+ * session に障害として知らせる。triage はほかの障害と同じく、調べる Issue を立てる。同じ session の同じ種類の知らせは一度だけ。
+ */
+export async function patrol(
+  ops: (role: string) => SessionOps,
+  roles: readonly string[],
+  notify: (input: { readonly requestId: string; readonly content: string }) => Promise<void>,
+  options: { readonly thresholdMs: number; readonly now?: number },
+): Promise<number> {
+  let sent = 0;
+  for (const role of roles) {
+    const stuck = await ops(role).stuck({ role }, options.thresholdMs, options.now);
+    for (const s of stuck) {
+      await notify({ requestId: `patrol:stuck:${s.sessionId}:${s.reason.split(" ")[0] ?? ""}`, content: `formica's ${role} session ${s.sessionId} is stuck: ${s.reason}. Find out why with ops failures and the Temporal history, and fix the cause.` });
+      sent++;
+    }
+    for (const f of await ops(role).search({ role, status: "Failed" }, 50)) {
+      await notify({ requestId: `patrol:failed:${f.sessionId}`, content: `formica's ${role} session ${f.sessionId} failed. Find where with ops failures, fix the cause, then reset it with ops reset.` });
+      sent++;
+    }
+  }
+  return sent;
+}

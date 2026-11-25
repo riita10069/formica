@@ -768,7 +768,14 @@ async function runDispatcher(options: { pool: ReturnType<typeof createPool>; sch
     }
   };
   await syncSchedules();
-  const published = setInterval(() => void publish().then(syncSchedules), 60_000);
+  // 多数の session を見張り、滞留と落ちを triage に障害として知らせる。同じ知らせは mailbox の ID で一度だけ届く。
+  const { patrol, SessionOps } = await import("@formica/orchestration");
+  const control = controlActivities(directory);
+  const watch = () =>
+    patrol((role) => new SessionOps(dispatcherClient(role)), options.roles, (input) => control.notify({ sessionId: "triage", ...input }), { thresholdMs: Number(process.env.FORMICA_STUCK_SECONDS ?? "900") * 1000 }).catch((error: unknown) =>
+      options.log("patrol failed", { error: String(error) }),
+    );
+  const published = setInterval(() => void publish().then(syncSchedules).then(watch), 60_000);
   options.log("dispatcher started", { roles: options.roles });
   try {
     while (!options.signal.aborted) {
