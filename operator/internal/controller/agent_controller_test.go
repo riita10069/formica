@@ -426,8 +426,8 @@ func TestAgentSchedulesGatherIntoOneConfigMapForTheDispatcher(t *testing.T) {
 	})
 }
 
-// operator に Temporal の接続を渡すと、Agent から Temporal の権限の対応を作る。役割は自分の namespace の worker だけで、
-// dispatcher はすべての役割の namespace の writer。
+// operator に Temporal の接続を渡すと、Agent から Temporal の権限の対応を作る。役割は自分の namespace の writer だけで、
+// dispatcher はすべての役割の namespace の writer、運用者はすべての役割の namespace の admin。
 func TestTemporalPermissionsFollowTheAgents(t *testing.T) {
 	k8s, stop := startEnv(t, true)
 	defer stop()
@@ -457,5 +457,31 @@ func TestTemporalPermissionsFollowTheAgents(t *testing.T) {
 	}
 	if permissions["default/formica-dispatcher"]["formica-judge"] != "writer" || permissions["default/formica-dispatcher"]["formica-builder"] != "writer" {
 		t.Fatalf("dispatcher = %v", permissions["default/formica-dispatcher"])
+	}
+	if ops := permissions["default/formica-ops"]; len(ops) != 2 || ops["formica-builder"] != "admin" || ops["formica-judge"] != "admin" {
+		t.Fatalf("ops = %v", ops)
+	}
+}
+
+// KEDA が無い cluster でも、role の Pod は Temporal に名乗るので、権限の対応は Reconcile のたびに作る。
+func TestTemporalPermissionsWithoutKEDA(t *testing.T) {
+	k8s, stop := startEnv(t, false)
+	defer stop()
+	ctx := context.Background()
+	if err := k8s.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "temporal"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := k8s.Create(ctx, agent("builder", "builder")); err != nil {
+		t.Fatal(err)
+	}
+	reconciler := &AgentReconciler{Client: k8s, Scheme: k8s.Scheme(), Temporal: TemporalConfig{Address: "temporal:7233", NamespacePrefix: "formica", PermissionsNamespace: "temporal"}}
+	// test の manager も同じ Agent を reconcile するので、ぶつかったら試し直す。
+	eventually(t, "a reconcile without KEDA", func() bool {
+		_, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{Namespace: "default", Name: "builder"}})
+		return err == nil
+	})
+	var configMap corev1.ConfigMap
+	if err := k8s.Get(ctx, types.NamespacedName{Namespace: "temporal", Name: temporalPermissionsConfigMap}, &configMap); err != nil {
+		t.Fatalf("no permissions without KEDA: %v", err)
 	}
 }

@@ -170,13 +170,15 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 		return ctrl.Result{}, fmt.Errorf("pod disruption budget: %w", err)
 	}
 
+	// 定期実行と Temporal の権限は、KEDA の有無と関わらない。role の Pod は KEDA が無くても Temporal に名乗るので、
+	// 権限の対応が無ければどの worker も拒まれる。
+	if err := r.reconcileSchedules(ctx, agent.Namespace); err != nil {
+		return ctrl.Result{}, err
+	}
+	if err := r.reconcileTemporalPermissions(ctx, agent.Namespace); err != nil {
+		return ctrl.Result{}, err
+	}
 	if keda {
-		if err := r.reconcileSchedules(ctx, agent.Namespace); err != nil {
-			return ctrl.Result{}, err
-		}
-		if err := r.reconcileTemporalPermissions(ctx, agent.Namespace); err != nil {
-			return ctrl.Result{}, err
-		}
 		if err := r.reconcileScaledObject(ctx, &agent, deployment.Name); err != nil {
 			return ctrl.Result{}, err
 		}
