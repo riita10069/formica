@@ -65,8 +65,34 @@ describe("rig run", () => {
     }
   }, 60_000);
 
+  it("stops a check that hangs at its timeout and a product whose ready never answers at the launch timeout", async () => {
+    const router = new SandboxRouter({ provider: new LocalDaemonProvider(), pool: "node", idleMs: 60_000 });
+    routers.push(router);
+    const { env } = await router.heavy(`rig-${Math.random().toString(36).slice(2)}`);
+    // TCP を受けたまま答えない製品。上限の無い curl はここで戻らない。
+    const hang = parseRigManifest({
+      name: "hang",
+      pool: "node",
+      setup: [],
+      checks: [{ name: "stuck", command: "sleep 30", timeoutSeconds: 1 }],
+      launch: { command: `node -e 'require("net").createServer(() => {}).listen(0, "127.0.0.1")'`, ready: "sleep 30", timeoutSeconds: 2 },
+      probes: [],
+    });
+    try {
+      const started = Date.now();
+      const failed = await runRigChecks(env, hang, context);
+      expect(failed.map((f) => f.result.exitCode)).toEqual([124]);
+      expect(failed[0]?.result.output).toContain("[stopped after 1 seconds]");
+      await expect(launchProduct(env, hang, context)).rejects.toThrow(/did not become ready/);
+      expect(Date.now() - started).toBeLessThan(15_000);
+    } finally {
+      await sh(env, `for p in ${runDir(env)}/*.pid; do kill -TERM -- -$(cat $p) 2>/dev/null || kill $(cat $p) 2>/dev/null; done; true`, context);
+    }
+  }, 30_000);
+
   it("refuses services and env that are not well formed", () => {
     const base = { name: "x", pool: "node", setup: [], checks: [{ name: "t", command: "true" }], probes: [] };
+    expect(() => parseRigManifest({ ...base, checks: [{ name: "t", command: "true", timeoutSeconds: 0 }] })).toThrow(/timeoutSeconds/);
     expect(() => parseRigManifest({ ...base, env: { "bad-name": "x" } })).toThrow(/environment variable/);
     expect(() => parseRigManifest({ ...base, services: [{ name: "db" }] })).toThrow(/needs a command/);
   });

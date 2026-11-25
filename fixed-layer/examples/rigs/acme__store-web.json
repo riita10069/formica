@@ -21,7 +21,7 @@
   ],
   "launch": {
     "command": "npm run migrate && npm start",
-    "ready": "curl -sf http://127.0.0.1:3000/healthz",
+    "ready": "curl -sf -m 2 http://127.0.0.1:3000/healthz",
     "timeoutSeconds": 120
   },
   "probes": [

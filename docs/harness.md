@@ -58,12 +58,12 @@ builder と judge が確かめるのは、コードではなく動いている�
 | setup | 新しい sandbox で一度だけ流す、依存を入れる command |
 | env | 製品と周りの部品に渡す環境変数。sandbox には秘密を入れないので、使い捨ての値だけを書く |
 | services | 製品より先に起動する周りの部品。DB、queue、外部サービスの twin。動いていれば起動し直さない |
-| checks | 単体テストと型検査。周りの部品を起動したうえで流し、すぐに結果を返す |
+| checks | 単体テストと型検査。周りの部品を起動したうえで流し、すぐに結果を返す。一つの確かめは timeoutSeconds で、書かなければ六百秒で止める |
 | launch | 製品を起動する command と、起動し終えたことを確かめる ready。コードが変わるたびに起動し直す |
 | probes | 製品の入り口。CLI は exec で、Web アプリと API は http で、メソッドと本文も送る。ブラウザで動かす試験は exec から流す |
 | playbook | probe で流す端から端までの手順と、あるべき結果 |
 
-builder は作業の途中で verify の道具を何度でも呼び、checks で単体テストの結果を、launch と playbook で製品を周りの部品ごと起動して端から端まで動かした結果を、その場で受け取ります。onYield と afterRun の hook も同じものを流すので、verify が通らないうちは終われず、commit もされません。judge は自分の新しい sandbox で同じ rig から起動し直し、playbook と holdout の scenario の両方で確かめます。
+builder は作業の途中で verify の道具を何度でも呼び、checks で単体テストの結果を、launch と playbook で製品を周りの部品ごと起動して端から端まで動かした結果を、その場で受け取ります。onYield と afterRun の hook も同じものを流すので、verify が通らないうちは終われず、commit もされません。judge は自分の新しい sandbox で同じ rig から起動し直し、playbook と holdout の scenario の両方で確かめます。確かめも ready も probe も sandbox の中で時間の上限を付けて流すので、答えない製品があっても verify と最終確認は落ちとして返り、止まったままにはなりません。
 
 Huntley が挙げた失敗には、次のように手を打ちます。
 

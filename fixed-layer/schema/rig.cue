@@ -17,7 +17,8 @@ package formica
 	pool: string & =~"^[a-z0-9-]+$"
 	setup: [...string]
 	// 確かめは一つ以上要る。Ralph が止めるかどうかを決める材料になる。
-	checks: [{name: string, command: string & !=""}, ...{name: string, command: string & !=""}]
+	// timeoutSeconds を書かなければ、確かめ一つを六百秒で止める。
+	checks: [#Check, ...#Check]
 	// 製品と周りの部品に渡す環境変数。秘密は置かない。
 	env?: [=~"^[A-Z_][A-Z0-9_]*$"]: string
 	// 製品より先に起動する周りの部品。DB、queue、外部サービスの twin など。
@@ -27,6 +28,12 @@ package formica
 	probes: [...#Probe]
 	// 動作確認の手順。builder は起動した製品でこれが通るまで仕上げ、judge も最終確認で流す。
 	playbook?: [...#PlaybookStep]
+}
+
+#Check: {
+	name:            string
+	command:         string & !=""
+	timeoutSeconds?: int & >0 & <=3600
 }
 
 #Launch: {

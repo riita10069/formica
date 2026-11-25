@@ -9,8 +9,8 @@ export interface RigManifest {
   readonly pool: string;
   /** 新しい sandbox で一度だけ流す、toolchain と依存を入れる command。 */
   readonly setup: readonly string[];
-  /** Ralph の onYield と afterRun が流す確かめ。テストと型検査など。 */
-  readonly checks: readonly { readonly name: string; readonly command: string }[];
+  /** Ralph の onYield と afterRun が流す確かめ。テストと型検査など。timeoutSeconds を書かなければ六百秒で止める。 */
+  readonly checks: readonly { readonly name: string; readonly command: string; readonly timeoutSeconds?: number }[];
   /**
    * 製品と、製品が頼る周りの部品に渡す環境変数。秘密は置かない。sandbox には秘密を入れないので、DB のパスワードのような値も、sandbox の
    * 中でだけ使う使い捨ての値にする。
@@ -63,6 +63,10 @@ export function parseRigManifest(value: unknown): RigManifest {
   if (typeof rig.name !== "string" || typeof rig.pool !== "string") throw new Error("rig needs a name and a pool");
   if (!Array.isArray(rig.setup) || !Array.isArray(rig.checks) || !Array.isArray(rig.probes)) {
     throw new Error("rig needs setup, checks and probes");
+  }
+  for (const check of rig.checks) {
+    const t = check.timeoutSeconds;
+    if (t !== undefined && !(Number.isInteger(t) && t > 0 && t <= 3600)) throw new Error(`rig check ${check.name} needs a timeoutSeconds from 1 to 3600`);
   }
   for (const [i, service] of (rig.services ?? []).entries()) {
     if (typeof service.command !== "string" || service.command === "") throw new Error(`rig service ${i} needs a command`);

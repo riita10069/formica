@@ -4,6 +4,9 @@ import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import type { Launch, Probe, RigManifest } from "@formica/core";
 import { runChecks, sh, tail } from "./checks.ts";
 
+/** probe 一回の上限の秒数。probe は動いている製品を一度観察するだけなので、長く待たない。 */
+export const PROBE_TIMEOUT_SECONDS = 30;
+
 const quote = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`;
 
 /** rig の env を command の前に付ける。値は shell の引用をして渡す。 */
@@ -17,7 +20,7 @@ export function withEnv(rig: Pick<RigManifest, "env">, command: string): string 
 export async function runProbe(env: ExecutionEnv, probe: Probe, args: readonly string[], context: Context, rig: Pick<RigManifest, "env"> = {}) {
   if (probe.kind === "exec") {
     const command = probe.command.replace(/\{(\d+)\}/g, (_m, i: string) => quote(args[Number(i)] ?? ""));
-    const result = await sh(env, withEnv(rig, command), context);
+    const result = await sh(env, withEnv(rig, command), context, undefined, PROBE_TIMEOUT_SECONDS);
     return { exitCode: result.exitCode, status: undefined, output: result.output };
   }
   const url = `${probe.baseUrl.replace(/\/$/, "")}${args[0] ?? "/"}`;
@@ -25,7 +28,8 @@ export async function runProbe(env: ExecutionEnv, probe: Probe, args: readonly s
   if (!/^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)$/.test(method)) return { exitCode: 2, status: undefined, output: `unknown HTTP method ${method}` };
   const body = args[2] === undefined ? "" : ` -H 'content-type: application/json' --data-binary ${quote(args[2])}`;
   // 応答の置き場は呼び出しごとに mktemp で作り、並んで走る probe と取り合わない。
-  const result = await sh(env, `out=$(mktemp); curl -s -X ${method}${body} -o "$out" -w '%{http_code}' ${quote(url)}; echo; cat "$out"; rm -f "$out"`, context);
+  // 答えない製品で止まらないよう、curl にも上限を付ける。
+  const result = await sh(env, `out=$(mktemp); curl -s --max-time ${PROBE_TIMEOUT_SECONDS} -X ${method}${body} -o "$out" -w '%{http_code}' ${quote(url)}; echo; cat "$out"; rm -f "$out"`, context, undefined, PROBE_TIMEOUT_SECONDS + 10);
   const [status, ...rest] = result.output.split("\n");
   return { exitCode: result.exitCode, status: Number(status), output: rest.join("\n") };
 }
@@ -53,7 +57,9 @@ async function start(env: ExecutionEnv, rig: RigManifest, launch: Launch, name: 
   await sh(env, `mkdir -p ${dir}; if command -v setsid >/dev/null; then setsid sh -c ${quote(command)} > ${log} 2>&1 < /dev/null & else nohup sh -c ${quote(command)} > ${log} 2>&1 < /dev/null & fi; echo $! > ${pid}`, ctx);
   if (launch.ready === undefined) return;
   const deadline = Date.now() + (launch.timeoutSeconds ?? 60) * 1000;
-  while ((await sh(env, withEnv(rig, launch.ready), ctx)).exitCode !== 0) {
+  // ready の一回ごとにも、残りの時間を上限にする。答えない製品に ready の curl が待ち続けると、launch の上限が効かない。
+  const remaining = () => Math.max(1, (deadline - Date.now()) / 1000);
+  while ((await sh(env, withEnv(rig, launch.ready), ctx, undefined, remaining())).exitCode !== 0) {
     if (Date.now() > deadline) throw new Error(`${name} did not become ready: ${tail((await sh(env, `cat ${log}`, ctx)).output, 1000)}`);
     await new Promise((resolve) => setTimeout(resolve, 200));
   }
