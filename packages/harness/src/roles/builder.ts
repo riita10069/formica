@@ -195,16 +195,24 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
    * 回数を試みの番号にし、改善された harness でやり直すときは数え直す。tenets.md のとおり、閉じた PR の Issue は改善された
    * harness が最初から実装し直すので、前の試みで使い切った予算で止めない。
    */
-  const begin = async (api: ToolExecutionApi, ctx: Context, input: Omit<WorkInput, "spentBefore" | "buildsBefore">) => {
+  /** 作業を始められるかを確かめる。始められなければ、ほかの作業が走っているか予算を越えたかの理由を返す。 */
+  const preflight = async (api: ToolExecutionApi, ctx: Context, repo: string, number: number) => {
     const doc = (await api.snapshot(BuilderDoc, ctx)) ?? { issues: {} };
-    const key = issueKey(input.repo, input.number);
-    if (doc.current !== undefined && (await working(api, doc.current.task, ctx))) return `You are still working on ${doc.current.key}; finish it first.`;
-    const attempt = attemptOf(await identity.github.issueComments(input.repo, input.number), deps.colleagues?.pm);
+    const key = issueKey(repo, number);
+    if (doc.current !== undefined && (await working(api, doc.current.task, ctx))) return { kind: "busy", reason: `You are still working on ${doc.current.key}; finish it first.` } as const;
+    const attempt = attemptOf(await identity.github.issueComments(repo, number), deps.colleagues?.pm);
     const record = attemptRecord(doc.issues[key], attempt);
     let spent = 0;
     for (const task of budgetedTasks(record)) spent += await ownedCost(session.services, task);
     const refusal = overBudget(deps.rules(), { cost: spent, builds: record.builds });
-    if (refusal !== undefined) return `${key} is over its budget: ${refusal}.`;
+    if (refusal !== undefined) return { kind: "over", reason: `${key} is over its budget: ${refusal}.`, key, attempt } as const;
+    return { kind: "ready", key, attempt, record, spent } as const;
+  };
+
+  const begin = async (api: ToolExecutionApi, ctx: Context, input: Omit<WorkInput, "spentBefore" | "buildsBefore">) => {
+    const ready = await preflight(api, ctx, input.repo, input.number);
+    if (ready.kind !== "ready") return ready.reason;
+    const { key, attempt, record, spent } = ready;
     await api.commit(async (tx) => {
       const current = await tx.doc(BuilderDoc);
       const task = await tx.createTask(Work, { ...input, spentBefore: spent, buildsBefore: record.builds }, { ownership: { kind: "conversation" }, conversationId: api.conversationId, background: true });
@@ -240,10 +248,22 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       // 名乗ってから読み直し、同じ時にほかの誰かが名乗っていれば手を引く。
       const assignRefusal = outputRefusal(deps, "builder", "github_assign", args.repo);
       if (assignRefusal !== undefined) return { output: text(assignRefusal), isError: true };
+      // 名乗る前に、始められるかを確かめる。始められない Issue に担当を残すと、ほかの誰も取れず、人間にも誰かが進めていると見える。
+      const ready = await preflight(api, ctx, args.repo, args.number);
+      if (ready.kind === "busy") return { output: text(ready.reason), isError: true };
+      if (ready.kind === "over") {
+        // 予算を越えた Issue は、理由を Issue に書いて手を引く。PM はそれを見て分け直すか諦める。
+        if (outputRefusal(deps, "builder", "github_comment", args.repo) === undefined) await commentOnce(identity.github, args.repo, args.number, `The builder will not take this issue: ${ready.reason}`, `over:${ready.key}:${ready.attempt}`, identity.login);
+        return { output: text(ready.reason), isError: true };
+      }
       const claim = await claimIssue(identity.github, args.repo, args.number, identity.login);
       if (!claim.took) return { output: text(claim.message), isError: true };
       const started = await begin(api, ctx, { repo: args.repo, number: args.number, title: `Implement #${args.number}`, branch: `formica/issue-${args.number}`, from: "main", items: plan });
-      if (started !== undefined) return { output: text(started), isError: true };
+      if (started !== undefined) {
+        // 名乗ったあとで始められなくなったら、担当を外して手を引く。
+        await identity.github.removeAssignees(args.repo, args.number, [identity.login]);
+        return { output: text(started), isError: true };
+      }
       return { output: text(`Took #${args.number} and started on its ${plan.length}-item plan.`) };
     },
   });
