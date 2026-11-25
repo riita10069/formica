@@ -7,7 +7,9 @@ const env = { FORMICA_BROWSER_IDLE_MS: "60000" };
 export default defineConfig({
   test: {
     projects: [
-      { test: { name: "unit", env, include: ["packages/*/test/**/*.test.ts", "tools/**/*.test.ts"] } },
+      // 単体の試験にも、git や mock の GitHub や sandbox の process を起こすものがある。一つなら一秒もかからないが、make check で
+      // 並んで流れると既定の五秒を越えて落ちるので、上限を三十秒にする。止まった試験はそれでも落ちる。
+      { test: { name: "unit", env, testTimeout: 30_000, include: ["packages/*/test/**/*.test.ts", "tools/**/*.test.ts"] } },
       {
         test: {
           name: "conformance",
