@@ -33,6 +33,7 @@ import type { SandboxRouter } from "@formica/sandbox";
 import { createGitHubExtension, type GitHubExtensionOptions } from "../extensions/github.ts";
 import { createGuardExtension } from "../extensions/guard.ts";
 import { SteadyExtension } from "../extensions/steady.ts";
+import { createTenetsExtension } from "../extensions/tenets.ts";
 import { createWebExtension } from "../extensions/web.ts";
 import { createEnvFactory } from "../sandbox-env.ts";
 import type { OpenedSession, SessionContext } from "../worker.ts";
@@ -200,6 +201,8 @@ async function fixedInstructions(deps: RoleDeps, role: Role, colleague = false):
 export async function openRole(session: SessionContext, deps: RoleDeps, spec: RoleSpec, context: Context): Promise<OpenedRole> {
   const registry = createRegistry();
   registry.install(defineExtension({ name: "formica.remote", tasks: [session.replyTask, ...(spec.tasks ?? [])] }));
+  // tenets はどの節よりも先に置く。どの役割にも、選ばなくても入る。
+  if (deps.fixed !== undefined) registry.install(createTenetsExtension({ fixed: deps.fixed, rules: deps.rules, ...(deps.formicaRepo === undefined ? {} : { formicaRepo: deps.formicaRepo }) }));
   const web = deps.web !== undefined && WEB_ROLES.includes(spec.role) ? [createWebExtension({ ...deps.web, rules: deps.rules })] : [];
   for (const extension of selectExtensions([...spec.extensions, ...web, ...(deps.extraExtensions ?? [])], deps.selectedExtensions)) registry.install(extension);
   const fixedPrompt = spec.instructions === undefined ? await fixedInstructions(deps, spec.role) : ((await fixedInstructions(deps, spec.role, true)) ?? spec.instructions);
