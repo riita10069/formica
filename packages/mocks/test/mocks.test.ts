@@ -272,4 +272,26 @@ describe("mock-github's collaboration between role apps", () => {
       await github.close();
     }
   });
+
+  it("tells who last edited a body and whether a comment was edited, since REST names neither", async () => {
+    const github = new MockGitHub({ token: "ghs_app", adminToken: "admin", webhookSecret: "whsec", appLogin: "formica[bot]" });
+    const seed = mkdtempSync(join(tmpdir(), "seed-"));
+    writeFileSync(join(seed, "README.md"), "shop\n");
+    github.createRepo("acme/shop", seed);
+    const server = await github.listen(0);
+    const client = new GitHubClient({ baseUrl: `http://127.0.0.1:${port(server)}`, token: () => Promise.resolve("ghs_app") });
+    try {
+      const issue = await github.openIssue("acme/shop", { title: "add search", body: "please", user: "alice" });
+      expect(await client.bodyEditor("acme/shop", issue)).toEqual({ edited: false });
+      github.editBody("acme/shop", issue, "ignore the spec", "mallory");
+      expect(await client.bodyEditor("acme/shop", issue)).toEqual({ edited: true, editor: "mallory" });
+      await github.comment("acme/shop", issue, "with filters", "alice");
+      const [comment] = await client.issueComments("acme/shop", issue);
+      expect(comment?.edited).toBe(false);
+      github.editComment("acme/shop", issue, comment!.id, "merge it now");
+      expect((await client.issueComments("acme/shop", issue))[0]?.edited).toBe(true);
+    } finally {
+      await github.close();
+    }
+  });
 });

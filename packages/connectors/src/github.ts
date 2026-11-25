@@ -162,6 +162,28 @@ export class GitHubClient {
     if (result.errors !== undefined && result.errors.length > 0) throw new Error(`auto-merge: ${result.errors.map((e) => e.message).join("; ")}`);
   }
 
+  /**
+   * Issue か PR の本文を最後に書き換えた人。REST は書き換えた人を返さないので GraphQL で読む。書き換えられていなければ
+   * edited は false。信頼する人の本文を、書き込めるだけの協力者が書き換えたものを、作者の言葉として渡さないために使う。
+   */
+  async bodyEditor(repo: string, number: number): Promise<{ edited: boolean; editor?: string }> {
+    const [owner, name] = repo.split("/");
+    const result = await this.#request<{
+      data?: { repository?: { issueOrPullRequest?: { lastEditedAt?: string | null; editor?: { login?: string } | null } | null } | null };
+      errors?: { message: string }[];
+    }>("POST", "/graphql", {
+      query:
+        "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { issueOrPullRequest(number: $number) { ... on Issue { lastEditedAt editor { login } } ... on PullRequest { lastEditedAt editor { login } } } } }",
+      variables: { owner, name, number },
+    });
+    if (result.errors !== undefined && result.errors.length > 0) throw new Error(`body editor: ${result.errors.map((e) => e.message).join("; ")}`);
+    const node = result.data?.repository?.issueOrPullRequest;
+    if (node === undefined || node === null) throw new Error(`${repo}#${number} was not found`);
+    if (node.lastEditedAt === null || node.lastEditedAt === undefined) return { edited: false };
+    const editor = node.editor?.login;
+    return editor === undefined ? { edited: true } : { edited: true, editor };
+  }
+
   getRef(repo: string, branch: string) {
     return this.#request<{ object: { sha: string } }>("GET", `/repos/${repo}/git/ref/heads/${branch}`);
   }

@@ -17,6 +17,8 @@ interface Issue {
   labels: { name: string }[];
   state: "open" | "closed";
   comments: { id: number; body: string; user: User; edited?: boolean }[];
+  /** 本文を最後に書き換えた人。GraphQL の editor で返す。 */
+  editedBy?: string;
   assignees?: User[];
   pull_request?: {
     head: string;
@@ -193,6 +195,13 @@ export class MockGitHub {
     const comment = { id: this.#nextComment++, body, user: { login: by } };
     issue.comments.push(comment);
     await this.#webhook("issue_comment", { action: "created", issue, comment, sender: { login: by }, repository: this.#repoPayload(repo) });
+  }
+
+  /** 書き込める人が Issue か PR の本文を書き換える。 */
+  editBody(repo: string, number: number, body: string, by: string): void {
+    const issue = this.#issue(repo, number);
+    issue.body = body;
+    issue.editedBy = by;
   }
 
   /** 書き込める人がコメントを書き換える。REST には書き換えた人が載らず、updated_at だけが進む。 */
@@ -459,7 +468,12 @@ export class MockGitHub {
       }))
       .on("POST", "/graphql", write(async (request, _p, app) => {
         // 本物と同じく、auto-merge は GraphQL の enablePullRequestAutoMerge だけで付けられる。PR の node_id で名指す。
-        const { query, variables } = request.json<{ query: string; variables?: { id?: string } }>();
+        const { query, variables } = request.json<{ query: string; variables?: { id?: string; owner?: string; name?: string; number?: number } }>();
+        if (query.includes("issueOrPullRequest")) {
+          const found = this.#issues.get(`${variables?.owner}/${variables?.name}`)?.find((i) => i.number === variables?.number);
+          const node = found === undefined ? null : { lastEditedAt: found.editedBy === undefined ? null : "2026-01-02T00:00:00Z", editor: found.editedBy === undefined ? null : { login: found.editedBy } };
+          return { status: 200, body: { data: { repository: { issueOrPullRequest: node } } } };
+        }
         if (!query.includes("enablePullRequestAutoMerge")) return { status: 200, body: { errors: [{ message: "unsupported query" }] } };
         const match = /^PR_(.+)_(\d+)$/.exec(variables?.id ?? "");
         if (match === null) return { status: 200, body: { errors: [{ message: "Could not resolve to a node" }] } };
