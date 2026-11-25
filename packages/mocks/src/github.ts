@@ -452,6 +452,17 @@ export class MockGitHub {
           .filter((i) => labels.every((l) => i.labels.some((x) => x.name === l)));
         return { status: 200, body: all.slice((page - 1) * 100, page * 100).map((i) => this.#issuePayload(repo, i)) };
       }))
+      .on("PATCH", "/repos/:owner/:repo/issues/:number", write(async (request, p, app) => {
+        const repo = `${p.owner}/${p.repo}`;
+        const issue = this.#issue(repo, Number(p.number));
+        const { state } = request.json<{ state?: string }>();
+        if (state === "open" && issue.state !== "open" && issue.pull_request === undefined) {
+          issue.state = "open";
+          this.#record("issue.reopen", repo, { number: issue.number, by: app.login });
+          await this.#webhook("issues", { action: "reopened", issue: this.#issuePayload(repo, issue), sender: app, repository: this.#repoPayload(repo) });
+        }
+        return { status: 200, body: this.#issuePayload(repo, issue) };
+      }))
       .on("GET", "/repos/:owner/:repo/issues/:number", write((_r, p) => {
         const repo = `${p.owner}/${p.repo}`;
         return { status: 200, body: this.#issuePayload(repo, this.#issue(repo, Number(p.number))) };

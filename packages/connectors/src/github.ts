@@ -227,6 +227,11 @@ export class GitHubClient {
     throw new Error(`${repo}#${issue} has too many events to check`);
   }
 
+  /** Issue を開き直す。revert された PR の Issue は merge で閉じているので、作り直す前に開く。 */
+  reopenIssue(repo: string, number: number) {
+    return this.#request<unknown>("PATCH", `/repos/${repo}/issues/${number}`, { state: "open" });
+  }
+
   getRef(repo: string, branch: string) {
     return this.#request<{ object: { sha: string } }>("GET", `/repos/${repo}/git/ref/heads/${branch}`);
   }

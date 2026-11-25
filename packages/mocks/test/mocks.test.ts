@@ -274,6 +274,9 @@ describe("mock-github's collaboration between role apps", () => {
       expect((await as("ghs_judge").listReviews("acme/shop", pr.number))[0]?.edited).toBe(true);
       // merge した PR の本文の Closes #N が指す Issue は閉じる。
       expect((await as("ghs_judge").getIssue("acme/shop", issue)).state).toBe("closed");
+      // revert のあとで作り直すため、PM は閉じた Issue を開き直せる。
+      await as("ghs_pm").reopenIssue("acme/shop", issue);
+      expect((await as("ghs_pm").getIssue("acme/shop", issue)).state).toBe("open");
       expect((await as("ghs_judge").listReviews("acme/shop", pr.number)).map((r) => [r.user?.login, r.state])).toEqual([
         ["formica-pm[bot]", "APPROVED"],
         ["formica-judge[bot]", "APPROVED"],
