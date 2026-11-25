@@ -7,6 +7,7 @@ import { snapshotWorktree } from "@formica/sandbox";
 import { sh } from "../checks.ts";
 import { RequestDoc } from "../docs.ts";
 import { CodingExtension } from "../extensions/coding.ts";
+import { TodoExtension } from "../extensions/todo.ts";
 import { createContextExtension } from "../extensions/context.ts";
 import { createReviewExtension } from "../extensions/review.ts";
 import { EvaluationBusy, type Evaluations } from "../loops/evaluation.ts";
@@ -345,6 +346,7 @@ export function metaRole(deps: MetaDeps): RoleRuntime {
           tasks: [Weekly],
           extensions: [
             CodingExtension,
+            TodoExtension,
             ProvisionExtension,
             createReviewExtension(deps.smallModel === undefined ? {} : { model: deps.smallModel }),
             githubExtension(deps, "meta", []),

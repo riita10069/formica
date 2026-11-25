@@ -8,6 +8,7 @@ import { ciConclusion } from "../ci.ts";
 import { createPatrol } from "../colleague.ts";
 import { createDeskTask, working } from "../desk.ts";
 import { CodingExtension } from "../extensions/coding.ts";
+import { TodoExtension } from "../extensions/todo.ts";
 import { createContextExtension } from "../extensions/context.ts";
 import { carriesMark, claimIssue, commentOnce, exposureOfAuthor, pushedByBuilder, LABELS, latestMarked, MARKS, quoteFor, signaledBy } from "../extensions/github.ts";
 import { createLspExtension, type LspServerConfig } from "../extensions/lsp.ts";
@@ -95,6 +96,7 @@ export function builderRole(deps: RoleDeps & { readonly lsp?: readonly LspServer
           defaultMode: "heavy",
           extensions: [
             CodingExtension,
+            TodoExtension,
             ProvisionExtension,
             createLspExtension({ servers: deps.lsp ?? [] }),
             createReviewExtension(smallModel),
