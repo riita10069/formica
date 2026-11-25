@@ -349,9 +349,10 @@ export async function migrateConfigs(client: PoolClient, schema: string, readers
 
 /**
  * 本番の schema の表を、一つの役割の利用者に、その役割の session の行だけで使わせる。Meta が自動で merge できるコードは
- * その役割の process でだけ動くが、同じ利用者で全部の表に書けると、publisher に merge を頼んだり、judge の返事を偽ったり、
- * CI が通った記録を書いたりできる。その役割の session の記録と、依頼した task への決まった鍵の返事だけを許す。
- * 表の持ち主の formica_app は縛られない。表の行の単位の決まりを有効にするので、Outer の改善役の利用者にもすべてを許す。
+ * その役割の process でだけ動くが、同じ利用者で全部の表に書けると、judge の作業の session に偽の返事を書いたり、ほかの役割の
+ * 会話に知らせを装って書いたりできる。その役割の session の記録と、その役割の名前で始まる作業の session を作ることと、
+ * その役割の session への依頼と返事だけを許す。表の持ち主の formica_app は縛られない。表の行の単位の決まりを有効にするので、
+ * Outer の改善役の利用者にもすべてを許す。
  */
 export async function confineRole(client: PoolClient, schema: string, confined: Confined, others: readonly string[] = []): Promise<void> {
   await client.query("BEGIN");
@@ -365,7 +366,8 @@ export async function confineRole(client: PoolClient, schema: string, confined: 
   }
 }
 
-export type Confined = { readonly user: string; readonly role: string; readonly replies: { readonly to: string; readonly keyPrefix: string } };
+/** sessionPrefix は、縛る役割が作ってよい作業の session の名前の頭。ほかの役割の作業の session の名前を先に取らせない。 */
+export type Confined = { readonly user: string; readonly role: string; readonly sessionPrefix: string };
 
 async function confineInTransaction(client: PoolClient, schema: string, confined: Confined, others: readonly string[]): Promise<void> {
   const name = quoteIdent(schema);
@@ -399,26 +401,28 @@ async function confineInTransaction(client: PoolClient, schema: string, confined
   // session の行で書き換えてよいのは、眠りと閉じたかどうかの列だけ。名前や持ち主を書き換えられると、これから作られる judge の
   // session の名前を先に名乗り、その依頼を自分で拾って止められる。
   await client.query(`REVOKE UPDATE ON ${name}.sessions FROM ${who}`);
-  await client.query(`GRANT SELECT ON ${name}.sessions TO ${who}`);
+  await client.query(`GRANT SELECT, INSERT ON ${name}.sessions TO ${who}`);
   await client.query(`GRANT UPDATE (active, wake_at, status) ON ${name}.sessions TO ${who}`);
   await opened("sessions");
   await policy("sessions", "see", `FOR SELECT TO ${who} USING (true)`);
   await policy("sessions", "wake", `FOR UPDATE TO ${who} USING (role = '${role}') WITH CHECK (role = '${role}')`);
+  const sessionPrefix = confined.sessionPrefix.replace(/'/g, "''").replace(/[%_\\]/g, "\\$&");
+  // 作れるのは、この役割の名前で始まり、この役割の session が持つ作業の session だけ。judge や QA の作業の session の名前を先に
+  // 取り、その依頼を自分で拾って偽の返事をすることはできない。
+  await policy(
+    "sessions",
+    "desk",
+    `FOR INSERT TO ${who} WITH CHECK (role = '${role}' AND session_id LIKE '${sessionPrefix}%' AND ${mine("(sessions.owner ->> 'sessionId')")})`,
+  );
   await client.query(`REVOKE UPDATE ON ${name}.mailbox FROM ${who}`);
   await client.query(`GRANT SELECT, INSERT ON ${name}.mailbox TO ${who}`);
   await client.query(`GRANT UPDATE (attempts, last_error, dead_at, acked_at) ON ${name}.mailbox TO ${who}`);
   await opened("mailbox");
   await policy("mailbox", "read", `FOR SELECT TO ${who} USING (${mine("mailbox.session_id")})`);
   await policy("mailbox", "ack", `FOR UPDATE TO ${who} USING (${mine("mailbox.session_id")}) WITH CHECK (${mine("mailbox.session_id")})`);
-  const to = confined.replies.to.replace(/'/g, "''");
-  const prefix = confined.replies.keyPrefix.replace(/'/g, "''").replace(/[%_]/g, "\\$&");
-  // 返事を書けるのは、この役割の session を持つ task への、その session の名前の id の返事だけ。ほかの task への返事を偽ったり、
-  // ほかの役割への依頼や停止の id を先に取って握りつぶしたりできないようにする。
-  await policy(
-    "mailbox",
-    "reply",
-    `FOR INSERT TO ${who} WITH CHECK (EXISTS (SELECT 1 FROM ${name}.sessions s WHERE s.session_id = mailbox.session_id AND s.role = '${to}') AND (mailbox.message::jsonb ->> 'kind') = 'signal' AND (mailbox.message::jsonb ->> 'key') LIKE '${prefix}%' AND EXISTS (SELECT 1 FROM ${name}.sessions b WHERE b.role = '${role}' AND (b.owner ->> 'sessionId') = mailbox.session_id AND (b.owner ->> 'taskId') = (mailbox.message::jsonb ->> 'taskId') AND (mailbox.id LIKE 'reply:' || b.session_id || ':%' OR mailbox.id LIKE 'dead:request:' || b.session_id || ':%')))`,
-  );
+  // 依頼も返事も、この役割の session にだけ書ける。ほかの役割の会話に知らせを装って書いたり、judge の作業の session の返事を
+  // 偽ったりできないようにする。
+  await policy("mailbox", "send", `FOR INSERT TO ${who} WITH CHECK (${mine("mailbox.session_id")})`);
   // 道具の覚え書きは役割をまたいで読む。書けるのは自分の役割の session から出た覚え書きだけにし、ほかの役割の名で書いた
   // 覚え書きを planner に読ませることはできない。ほかの表は使わせない。
   await client.query(`GRANT SELECT, INSERT ON ${name}.memories TO ${who}`);

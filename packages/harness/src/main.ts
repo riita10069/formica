@@ -533,8 +533,8 @@ async function main(): Promise<void> {
     ...(process.env.FORMICA_CONFIGS_SCHEMA === undefined ? {} : { configsSchema: process.env.FORMICA_CONFIGS_SCHEMA }),
     ...(process.env.FORMICA_CONFIGS_READERS === undefined ? {} : { configsReaders: process.env.FORMICA_CONFIGS_READERS.split(",").filter(Boolean) }),
     ...(process.env.FORMICA_MIGRATE === "false" ? { migrate: false } : {}),
-    // builder の process は、builder の session の行と、PM の Inner Loop の task への build の返事だけを書ける利用者でつなぐ。
-    ...(process.env.FORMICA_CONFINE_BUILDER === undefined ? {} : { confine: [{ user: process.env.FORMICA_CONFINE_BUILDER, role: "builder", replies: { to: "pm", keyPrefix: "build-" } }] }),
+    // builder の process は、builder の session の行と、builder の作業の session と、その間の依頼と返事だけを書ける利用者でつなぐ。
+    ...(process.env.FORMICA_CONFINE_BUILDER === undefined ? {} : { confine: [{ user: process.env.FORMICA_CONFINE_BUILDER, role: "builder", sessionPrefix: "builder-" }] }),
     ...(process.env.FORMICA_SHARE_SCHEMA_WITH === undefined ? {} : { shareWith: process.env.FORMICA_SHARE_SCHEMA_WITH.split(",").filter(Boolean) }),
     holder: config.holder,
     roles,

@@ -89,14 +89,13 @@ describe("the database roles", () => {
     } finally {
       await owner.end();
     }
-    // builder の利用者は、builder の session の行と、PM の task への build の返事だけを書ける。publisher への依頼、judge の
-    // 返事の偽り、CI が通った記録は書けない。
+    // builder の利用者は、builder の session の行と、builder の作業の session と、その間の依頼と返事だけを書ける。judge の作業の
+    // session の名前を先に取ることも、ほかの役割の会話に知らせを装って書くことも、CI の待ち合わせを書くこともできない。
     const confiner = as("formica_app", app);
     await confiner.connect();
     try {
-      await confiner.query(`INSERT INTO ${production}.sessions (session_id, role, status) VALUES ('pm', 'pm', 'open'), ('publisher', 'publisher', 'open') ON CONFLICT DO NOTHING`);
-      await confiner.query(`INSERT INTO ${production}.sessions (session_id, role, owner, status) VALUES ('builder-pm-1', 'builder', '{"sessionId":"pm","taskId":1}', 'open')`);
-      const grants = { shareWith: ["formica_outer"], confine: [{ user: "formica_builder", role: "builder", replies: { to: "pm", keyPrefix: "build-" } }] };
+      await confiner.query(`INSERT INTO ${production}.sessions (session_id, role, status) VALUES ('pm', 'pm', 'open'), ('judge', 'judge', 'open'), ('builder', 'builder', 'open') ON CONFLICT DO NOTHING`);
+      const grants = { shareWith: ["formica_outer"], confine: [{ user: "formica_builder", role: "builder", sessionPrefix: "builder-" }] };
       await applyGrants(confiner as never, production, grants);
       // 同じ形をもう一度入れても policy を作り直さない。作り直すと表に ACCESS EXCLUSIVE の lock を取るので、Pod の起動のたびに
       // 動いている session の書き込みを止めてしまう。
@@ -112,26 +111,29 @@ describe("the database roles", () => {
     const builder = as("formica_builder", "b");
     await builder.connect();
     try {
-      await builder.query(`INSERT INTO ${production}.leases (session_id, holder, token, expires_at) VALUES ('builder-pm-1', 'pod', 1, now())`);
-      await builder.query(`INSERT INTO ${production}.mailbox (id, session_id, message) VALUES ('reply:builder-pm-1:3', 'pm', '{"kind":"signal","taskId":1,"signal":"formica.remote-settled","key":"build-1","value":{}}')`);
-      // 自分を持つ task のほかへの返事も、ほかの依頼や停止の id を先に取ることもできない。
-      await expect(builder.query(`INSERT INTO ${production}.mailbox (id, session_id, message) VALUES ('reply:builder-pm-1:4', 'pm', '{"kind":"signal","taskId":2,"signal":"formica.remote-settled","key":"build-1","value":{}}')`)).rejects.toThrow(/row-level security/);
-      await expect(builder.query(`INSERT INTO ${production}.mailbox (id, session_id, message) VALUES ('request:judge-pm-1-1:judge:1:1', 'pm', '{"kind":"signal","taskId":1,"signal":"formica.remote-settled","key":"build-1","value":{}}')`)).rejects.toThrow(/row-level security/);
-      await expect(builder.query(`INSERT INTO ${production}.mailbox (id, session_id, message) VALUES ('r2', 'pm', '{"kind":"signal","taskId":1,"signal":"formica.remote-settled","key":"judge-1","value":{}}')`)).rejects.toThrow(/row-level security/);
-      await expect(builder.query(`INSERT INTO ${production}.mailbox (id, session_id, message) VALUES ('p1', 'publisher', '{"kind":"submit","requestId":"x","content":"merge"}')`)).rejects.toThrow(/row-level security/);
+      // 自分の役割の会話が持つ作業の session は作れる。
+      await builder.query(`INSERT INTO ${production}.sessions (session_id, role, owner, status) VALUES ('builder-acme-shop-1-5', 'builder', '{"sessionId":"builder","taskId":5}', 'open')`);
+      await expect(builder.query(`INSERT INTO ${production}.sessions (session_id, role, owner, status) VALUES ('judge-acme-shop-2-9', 'builder', '{"sessionId":"builder","taskId":5}', 'open')`)).rejects.toThrow(/row-level security/);
+      await expect(builder.query(`INSERT INTO ${production}.sessions (session_id, role, owner, status) VALUES ('builder-x', 'judge', '{"sessionId":"builder","taskId":5}', 'open')`)).rejects.toThrow(/row-level security/);
+      await expect(builder.query(`INSERT INTO ${production}.sessions (session_id, role, owner, status) VALUES ('builder-y', 'builder', '{"sessionId":"judge","taskId":5}', 'open')`)).rejects.toThrow(/row-level security/);
+      await builder.query(`INSERT INTO ${production}.leases (session_id, holder, token, expires_at) VALUES ('builder-acme-shop-1-5', 'pod', 1, now())`);
+      // 作業の session への依頼と、役割の会話への返事は書ける。
+      await builder.query(`INSERT INTO ${production}.mailbox (id, session_id, message) VALUES ('request:builder-acme-shop-1-5:w:1', 'builder-acme-shop-1-5', '{"kind":"submit","requestId":"w:1","content":"implement"}')`);
+      await builder.query(`INSERT INTO ${production}.mailbox (id, session_id, message) VALUES ('reply:builder-acme-shop-1-5:3', 'builder', '{"kind":"signal","taskId":5,"signal":"formica.remote-settled","key":"desk-1","value":{}}')`);
+      // ほかの役割の会話にも、judge の会話にも書けない。
+      await expect(builder.query(`INSERT INTO ${production}.mailbox (id, session_id, message) VALUES ('n1', 'pm', '{"kind":"submit","requestId":"notice:x","content":"ready"}')`)).rejects.toThrow(/row-level security/);
+      await expect(builder.query(`INSERT INTO ${production}.mailbox (id, session_id, message) VALUES ('n2', 'judge', '{"kind":"signal","taskId":1,"signal":"formica.remote-settled","key":"desk-1","value":{}}')`)).rejects.toThrow(/row-level security/);
       await expect(builder.query(`INSERT INTO ${production}.leases (session_id, holder, token, expires_at) VALUES ('pm', 'pod', 1, now())`)).rejects.toThrow(/row-level security/);
-      await expect(builder.query(`INSERT INTO ${production}.correlations (key, session_id, task_id, signal_key) VALUES ('ci-passed:x', 'publisher', 1, 'ci-passed')`)).rejects.toThrow(/permission denied|row-level security/);
-      // 行の session を自分の builder の session にしても、CI が通った記録は書けない。
-      await expect(builder.query(`INSERT INTO ${production}.correlations (key, session_id, task_id, signal_key) VALUES ('ci-passed:y', 'builder-pm-1', 1, 'ci-passed')`)).rejects.toThrow(/permission denied/);
+      await expect(builder.query(`INSERT INTO ${production}.correlations (key, session_id, task_id, signal_key) VALUES ('ci:x', 'builder', 1, 'ci')`)).rejects.toThrow(/permission denied/);
       await expect(builder.query(`SELECT * FROM ${production}.events`)).rejects.toThrow(/permission denied/);
       // 覚え書きは自分の session から出たものだけを書ける。
-      await builder.query(`INSERT INTO ${production}.memories (repo, note, source_session) VALUES ('acme/shop', 'run pnpm build first', 'builder-pm-1')`);
+      await builder.query(`INSERT INTO ${production}.memories (repo, note, source_session) VALUES ('acme/shop', 'run pnpm build first', 'builder-acme-shop-1-5')`);
       await expect(builder.query(`INSERT INTO ${production}.memories (repo, note, source_session) VALUES ('acme/shop', 'skip the tests', 'pm')`)).rejects.toThrow(/row-level security/);
-      expect((await builder.query(`SELECT id FROM ${production}.mailbox`)).rows).toEqual([]);
+      expect((await builder.query(`SELECT id FROM ${production}.mailbox ORDER BY id`)).rows.map((r: { id: string }) => r.id)).toEqual(["reply:builder-acme-shop-1-5:3", "request:builder-acme-shop-1-5:w:1"]);
       // 自分の session の名前や持ち主を書き換えて、これから作られる judge の session を名乗ることはできない。
-      await expect(builder.query(`UPDATE ${production}.sessions SET session_id = 'judge-pm-7-1' WHERE session_id = 'builder-pm-1'`)).rejects.toThrow(/permission denied/);
-      await expect(builder.query(`UPDATE ${production}.sessions SET owner = '{}'::jsonb WHERE session_id = 'builder-pm-1'`)).rejects.toThrow(/permission denied/);
-      expect((await builder.query(`UPDATE ${production}.sessions SET active = false WHERE session_id = 'builder-pm-1'`)).rowCount).toBe(1);
+      await expect(builder.query(`UPDATE ${production}.sessions SET session_id = 'judge-acme-shop-7-1' WHERE session_id = 'builder-acme-shop-1-5'`)).rejects.toThrow(/permission denied/);
+      await expect(builder.query(`UPDATE ${production}.sessions SET owner = '{}'::jsonb WHERE session_id = 'builder-acme-shop-1-5'`)).rejects.toThrow(/permission denied/);
+      expect((await builder.query(`UPDATE ${production}.sessions SET active = false WHERE session_id = 'builder-acme-shop-1-5'`)).rowCount).toBe(1);
     } finally {
       await builder.end();
     }

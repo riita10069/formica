@@ -76,7 +76,7 @@ export interface FormicaOptions {
    * 本番の schema の持ち主が、その役割の session の行だけを使わせる利用者。Meta が自動で merge できるコードが動く builder の
    * process は、この利用者でつなぐ。
    */
-  readonly confine?: readonly { readonly user: string; readonly role: string; readonly replies: { readonly to: string; readonly keyPrefix: string } }[];
+  readonly confine?: readonly { readonly user: string; readonly role: string; readonly sessionPrefix: string }[];
   /** 本番の schema の持ち主が、表を使わせるほかの利用者。Outer の改善役の利用者に session の表を使わせる。 */
   readonly shareWith?: readonly string[];
   /** Agent の YAML で選んだ extension と、足した extension。 */
