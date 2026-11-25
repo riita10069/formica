@@ -21,13 +21,13 @@ formica には3つのループがあり、書き換える対象で分かれま�
 ║ ║ 読むもの       閉じた PR のレビュー、Slack の反応、revert と reopen、merge 後の      ║ ║
 ║ ║                Sentry と alarm、Inner の session ログ。文章は信頼する送信者の分だけ  ║ ║
 ║ ║ 書き換えるもの planner と builder の prompt、skill、tool 設定。どれもデータ          ║ ║
-║ ║ 採用条件       QA が反応から作った回帰 scenario が通るようになり、ベンチマークで     ║ ║
-║ ║                satisfaction が下がらず、コストが増えない                             ║ ║
+║ ║ 採用条件       QA が閉じた PR から作った回帰 scenario が通るようになり、             ║ ║
+║ ║                ベンチマークで satisfaction が下がらず、コストが増えない              ║ ║
 ║ ║ 反映           Pi Durable の registry を差し替える。再起動しない                     ║ ║
 ║ ║                                                                                      ║ ║
 ║ ║ ╔═ Inner Loop  分から時間 ═════════════════════════════════════════════════════════╗ ║ ║
 ║ ║ ║                                                                                  ║ ║ ║
-║ ║ ║ PM の spec ─▶ planner ─▶ builder ◀─▶ sandbox ─▶ judge ─▶ merge                   ║ ║ ║
+║ ║ ║ PM の spec ─▶ planner ─▶ builder ◀─▶ sandbox ─▶ judge ─▶ ruleset が merge        ║ ║ ║
 ║ ║ ║                             ▲                     │                              ║ ║ ║
 ║ ║ ║                             └─── 講評だけ返す ────┘                              ║ ║ ║
 ║ ║ ║                               scenario の文面は渡さない                          ║ ║ ║
@@ -44,9 +44,9 @@ Outer Loop が書き換えるのはデータなので、Pi Durable の registry 
 
 judge と QA は、固定層のイメージで動かします。instance のリポジトリで人間が決めた commit の harness を evaluator として固定層のイメージの置き場に置き、ここに書けるのも apply role だけです。Meta が formica のコードを直して rolling update しても、judge と QA のコードは変わりません。judge と QA と PM の prompt も、イメージに焼いた既定ではなく固定層の置き場から読みます。
 
-ベンチマークと再生も、この境界の内側で採点します。一回の評価は二つの Job に分かれます。流す Job は評価される formica を mock の上で動かしますが、judge と QA を持たず、holdout を読めない役割で動きます。採点する Job は固定層のイメージで judge と QA だけを同じ schema の上で受け持ち、自分が残した判定から satisfaction を数え、点の置き場に書きます。流す Job は、今の版でも候補でも、同じ schema の judge と QA の記録を読めないデータベースの利用者でつなぎます。点の置き場に書けるのは採点する Job の役割だけなので、評価される formica は自分の点を書けません。Meta が提案した commit は、今のイメージの依存を借りてソースだけを替えて流すので、commit ごとにイメージを作りません。依存を変える commit と、データベースの形を変える commit は、人間がイメージを作るまで評価しません。評価の schema は採点する Job が固定層の evaluator のイメージの migration で作るので、人間が harness に migration を足したときは、evaluator のイメージも同じ commit から作り直します。作り直すまで、流す Job は schema の版が合わないことを理由にして止まり、Outer と Meta は何も採りません。流す Job が報告を書けずに終わるときは一回の置き場に失敗の印を置き、採点する Job はそれを見て待つのをやめて片付けます。Meta の候補は予算で止めるコードも自分のソースなので、予算を守るとは限りません。採点する Job は待つあいだも Bedrock の記録から候補の使った分を数え、採用条件が拒む予算の 1.25 倍を越えたら、採点する Job だけが書ける止める印を置いて採点をやめます。候補を起こした今のイメージの process がその印を見て候補を止めます。候補の利用者は評価の schema の表を作り替えられないからです。Outer と Meta が作れるのは評価の namespace の Job だけで、Job の ServiceAccount、イメージ、command と引数、設定、volume は admission の policy が決まった形に固定します。流す Job は、今の版でも候補でも、本番とは別の候補の利用者でつなぎます。この利用者は schema を作れず、採点する Job が許した評価の schema にしか触れず、本番の設定の表や mailbox には触れません。比べる設定は始める側が写して渡します。評価は一つずつ流し、ほかの評価が走っている間は次を始めません。Meta が自動で merge した builder のコードは今の版にも入っていて、どの流す Job も同じ候補の利用者でつなぎ、評価の置き場に書けるので、同じ時に走るほかの評価の schema、作業ツリー、報告を書き換えられるからです。Outer も、今の版のベンチマークを流し終えてから新しい版を流します。始める側は、自分の印を置いてから相手の印を確かめるので、Outer と Meta が同じ時に確かめても、どちらかは必ず相手に気づいて待ちます。評価の一回の id には始めるときに乱数を足し、schema は採点する Job が、まだ無いことを確かめてから作るので、評価される候補が次の評価の schema や置き場を先回りして作り、中身を仕込むことはできません。書ける置き場は評価の置き場だけで、重い sandbox も評価だけの namespace から取り、外へ出られるのは VPC の中の Aurora と AWS の API だけです。評価の sandbox は package registry の proxy にも出られないので、評価で流す製品の toolchain は sandbox のイメージに入っているものだけを使います。
+ベンチマークと再生も、この境界の内側で採点します。一回の評価は二つの Job に分かれます。流す Job は評価される formica を mock の上で動かしますが、holdout を読めない役割で動きます。judge と QA は、PR と Issue を見つけて作業を頼む役割の会話だけを流す Job が受け持ち、scenario を読んで採点し書く作業の session は、採点する Job が固定層のイメージで同じ schema の上で受け持ちます。採点する Job は自分が残した判定から satisfaction を数え、点の置き場に書きます。流す Job は、今の版でも候補でも、同じ schema の judge と QA の作業の session の記録を読めないデータベースの利用者でつなぎます。点の置き場に書けるのは採点する Job の役割だけなので、評価される formica は自分の点を書けません。Meta が提案した commit は、今のイメージの依存を借りてソースだけを替えて流すので、commit ごとにイメージを作りません。依存を変える commit と、データベースの形を変える commit は、人間がイメージを作るまで評価しません。評価の schema は採点する Job が固定層の evaluator のイメージの migration で作るので、人間が harness に migration を足したときは、evaluator のイメージも同じ commit から作り直します。作り直すまで、流す Job は schema の版が合わないことを理由にして止まり、Outer と Meta は何も採りません。流す Job が報告を書けずに終わるときは一回の置き場に失敗の印を置き、採点する Job はそれを見て待つのをやめて片付けます。Meta の候補は予算で止めるコードも自分のソースなので、予算を守るとは限りません。採点する Job は待つあいだも Bedrock の記録から候補の使った分を数え、採用条件が拒む予算の 1.25 倍を越えたら、採点する Job だけが書ける止める印を置いて採点をやめます。候補を起こした今のイメージの process がその印を見て候補を止めます。候補の利用者は評価の schema の表を作り替えられないからです。Outer と Meta が作れるのは評価の namespace の Job だけで、Job の ServiceAccount、イメージ、command と引数、設定、volume は admission の policy が決まった形に固定します。流す Job は、今の版でも候補でも、本番とは別の候補の利用者でつなぎます。この利用者は schema を作れず、採点する Job が許した評価の schema にしか触れず、本番の設定の表や mailbox には触れません。比べる設定は始める側が写して渡します。評価は一つずつ流し、ほかの評価が走っている間は次を始めません。Meta が自動で merge した builder のコードは今の版にも入っていて、どの流す Job も同じ候補の利用者でつなぎ、評価の置き場に書けるので、同じ時に走るほかの評価の schema、作業ツリー、報告を書き換えられるからです。Outer も、今の版のベンチマークを流し終えてから新しい版を流します。始める側は、自分の印を置いてから相手の印を確かめるので、Outer と Meta が同じ時に確かめても、どちらかは必ず相手に気づいて待ちます。評価の一回の id には始めるときに乱数を足し、schema は採点する Job が、まだ無いことを確かめてから作るので、評価される候補が次の評価の schema や置き場を先回りして作り、中身を仕込むことはできません。書ける置き場は評価の置き場だけで、重い sandbox も評価だけの namespace から取り、外へ出られるのは VPC の中の Aurora と AWS の API だけです。評価の sandbox は package registry の proxy にも出られないので、評価で流す製品の toolchain は sandbox のイメージに入っているものだけを使います。
 
-Meta の候補の採否も、採点する Job が決めます。今の版の再生を先に流し終えてから候補を流し、候補を採点する Job が、候補の bundle から土台からの変更した path を自分で数え、両方の点とともに固定層の Rego に渡して、決定を点の置き場に書きます。publisher は、その決定がその commit を採るとなっていて、CI が通った記録があるときだけ merge します。merge のあとの rolling update は、instance の CD が受け持ちます。CD が main の commit から harness のイメージを作って置き、tools/manifests/render.mjs に渡す instance の tag を替えると、operator が役割の Deployment を順に入れ替えます。formica のループの役割にイメージの置き場への書き込みを持たせないのは、書けると採点を経ないイメージを動かせるからです。いまの formica は本物の GitHub につながず mock の上で動くので、merge された commit からイメージを作る CD はまだありません。改善を待つ Issue を開き直す知らせは、新しいイメージが動いてから送ります。merge しただけで送ると、PM が古い builder で同じ Issue を作り直すからです。CD が無い間、Meta の merge は知らせを送りません。Outer の改善は設定の版を有効にした時点で効くので、その場で送ります。再生を始められるのは採点する Job だけで、一つの再生を流す Job と採点する Job の両方の rule に当て、その名前を流す Job に渡します。流す Job は再生を始められないので、採点する Job の queue に別の再生を流し込むこともできません。再生の satisfaction は、採点する Job が自分で archive から読んだイベントのうち、信頼ポリシーで候補を作れる Issue と障害を仕事として数え、その数で割ります。評価される側が書いた spec や backlog には頼りません。
+Meta の候補の採否も、採点する Job が決めます。今の版の再生を先に流し終えてから候補を流し、候補を採点する Job が、候補の bundle から土台からの変更した path を自分で数え、両方の点とともに固定層の Rego に渡して、決定を点の置き場に書き、候補の commit に commit status としても残します。status を付けられるのは採点する Job の GitHub App だけです。Meta は候補の PR に auto-merge を設定するだけで、formica のリポジトリの ruleset が、CI とこの status の success がそろった commit だけを merge させます。merge のあとの rolling update は、instance の CD が受け持ちます。CD が main の commit から harness のイメージを作って置き、tools/manifests/render.mjs に渡す instance の tag を替えると、operator が役割の Deployment を順に入れ替えます。formica のループの役割にイメージの置き場への書き込みを持たせないのは、書けると採点を経ないイメージを動かせるからです。いまの formica は本物の GitHub につながず mock の上で動くので、merge された commit からイメージを作る CD はまだありません。改善を待つ Issue への改善の知らせは、新しいイメージが動いてから、その Issue へのコメントで送ります。merge しただけで送ると、PM が古い builder で同じ Issue を作り直させるからです。CD が無い間、Meta の merge は知らせを送りません。Outer の改善は設定の版を有効にした時点で効くので、Outer の App がその場で改善を待つ Issue にコメントします。再生を始められるのは採点する Job だけで、一つの再生を流す Job と採点する Job の両方の rule に当て、その名前を流す Job に渡します。流す Job は再生を始められないので、採点する Job の queue に別の再生を流し込むこともできません。再生の satisfaction は、採点する Job が自分で archive から読んだイベントのうち、信頼ポリシーで候補を作れる Issue と障害を仕事として数え、その数で割ります。評価される側が書いた spec や Issue には頼りません。
 
 一つの仕事の点は、採点にだけ使う scenario のうち、step definition で観察して通ったものの割合です。固定層のベンチマークの scenario は、固定層を読める役割でも採点する Job のほかは読めません。ベンチマークでは固定層の case の scenario を、再生では、再生したイベントを信頼ポリシーで見せたままの文章と vision から、採点する Job の QA がメモリの上の会話で書いた scenario を使います。Meta の候補を採点する Job は scenario を書き直さず、比べる今の版の採点する Job が書いたものを写して使い、新旧を同じ scenario で測ります。どちらも評価される側の QA が書けない置き場に置き、judge はそれを同じ置き場の step definition だけで流します。評価される側の QA が足した scenario と step definition は混ぜず、モデルの判断も点に入れません。Meta の候補が使ったお金は、候補が書ける流す Job の報告からは数えません。Bedrock が AWS の側で書く呼び出しの記録を、Bedrock だけが書けて採点する Job だけが読める置き場に届けさせ、Meta が流す Job を作る前に置いた評価の印の時刻から、記録が届き終えるまでの間に流す Job の役割が呼んだ分を、固定層の値段の表で足します。候補はほかの評価と同じ時には流さないので、その時間のその役割の呼び出しはすべて候補のものです。記録はまとめて遅れて届くので、読んだ値が変わらなくなるまで読み直し、一件も届かなければ数えられないとして採りません。数えた値が候補の報告より少なければ、報告の値を使います。今の版の再生のお金は、評価される側ではない今の main の報告から数えます。予算は始めた側が採点する Job の引数で渡し、再生したイベントの数は採点する Job が自分で数えます。
 
@@ -64,10 +64,10 @@ Outer Loop は、Inner Loop の session ログに加えて外からの反応を�
 │ 書き換えるもの planner と builder の prompt、skill、tool 設定                        │
 │ やらないこと   反応の文章を prompt にそのまま貼る。固定層に触る                      │
 └──────────────────────────────────────────────────────────────────────────────────────┘
-        │ 反応ごとに
+        │ 人が閉じた PR と revert は、QA が知らせで受ける
         ▼
 ┌─ QA  固定層 ─────────────────────────────────────────────────────────────────────────┐
-│ 反応を回帰 scenario にして holdout に足す。足すだけで、消すことも直すこともしない    │
+│ 信頼する人のレビューを回帰 scenario にして holdout に足す。消しも直しもしない        │
 └──────────────────────────────────────────────────────────────────────────────────────┘
         │
         ▼
@@ -78,7 +78,7 @@ Outer Loop は、Inner Loop の session ログに加えて外からの反応を�
 └──────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-外からの反応をもとに prompt を書き換えるので、悪意のある一文が prompt に入ると、それ以降のすべての task に効き続けます。一度きりの task への注入よりたちが悪いので、Outer Loop は信頼する送信者の文章だけを読み、文章を prompt にそのまま貼らず、何が悪かったかという仮説に直してから変更を作ります。Outer Loop は scenario を書けないので、反応は QA に渡し、QA が回帰 scenario に直して holdout に足します。judge が合格を出したのに revert された PR は judge の見落としですが、judge は固定層にあるので Outer Loop には直せません。それでも QA は scenario を足すことしかできないので、見落としが見つかるたびに評価は厳しくなる方向にだけ動きます。
+外からの反応をもとに prompt を書き換えるので、悪意のある一文が prompt に入ると、それ以降のすべての task に効き続けます。一度きりの task への注入よりたちが悪いので、Outer Loop は信頼する送信者の文章だけを読み、文章を prompt にそのまま貼らず、何が悪かったかという仮説に直してから変更を作ります。Outer Loop は scenario を書けず、QA に頼むこともしません。信頼する人が formica の PR を直さずに閉じるか revert すると、QA がその知らせを受けて、信頼する人のレビューとコメントから回帰 scenario を書き、holdout に足します。Outer Loop は QA が足してきた回帰 scenario のすべてで今の版と新しい版を比べます。judge が合格を出したのに revert された PR は judge の見落としですが、judge は固定層にあるので Outer Loop には直せません。それでも QA は scenario を足すことしかできないので、見落としが見つかるたびに評価は厳しくなる方向にだけ動きます。
 
 harness という言葉は Pi Durable の側の意味で使い、製品ごとに後から注入する部分は rig と呼びます。formica の本体は rig の中身を知らないので、作るソフトウェアの種類に依存しません。
 
