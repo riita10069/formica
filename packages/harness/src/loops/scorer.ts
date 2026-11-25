@@ -266,6 +266,8 @@ async function writeScoringScenarios(
           BACKGROUND_CONTEXT,
         );
         for (let i = 0; i < (options.rounds ?? 100_000) && replies.length === before; i++) {
+          // 止める知らせか期限で、採点用の scenario を待つのもやめる。猶予のうちに後片付けへ進むため。
+          if (options.signal?.aborted === true || (options.deadline !== undefined && Date.now() > options.deadline)) throw new Error("the scorer stopped while QA was writing scoring scenarios");
           opened.harness.resume();
           await new Promise((resolve) => setTimeout(resolve, options.pollMs ?? 10));
         }

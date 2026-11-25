@@ -276,8 +276,10 @@ async function main(): Promise<void> {
       const client = await pool.connect();
       try {
         if (config.command === "score") {
-          // 前の回が残した流す側の sandbox を、この回を始める前に消す。
+          // 前の回が残した流す側と採点する側の sandbox を、この回を始める前に消す。評価は一つずつ流すので、どれも終わった回のもの。
           if (runnerSandboxes !== undefined) await releaseRunnerSandboxes(runnerSandboxes, log);
+          const scorerNamespace = process.env.FORMICA_SCORER_SANDBOX_NAMESPACE;
+          if (runnerSandboxes !== undefined && scorerNamespace !== undefined && scorerNamespace !== "") await releaseRunnerSandboxes(kubeObjects(scorerNamespace), log);
           try {
             await createSchemaExclusively(client, schema);
             // Meta の候補は、候補だけの利用者で、この schema の表にだけ触れる。
@@ -604,6 +606,9 @@ async function failRun(error: unknown): Promise<void> {
   if (process.env.FORMICA_SANDBOX === "agent-sandbox" && runnerNamespace !== undefined && runnerNamespace !== "") {
     await new Promise((resolve) => setTimeout(resolve, STOP_SETTLE_MS));
     await releaseRunnerSandboxes(kubeObjects(runnerNamespace), log);
+    // 採点する側の judge と QA の sandbox も、この process の後片付けに届かなかったので消す。
+    const scorerNamespace = process.env.FORMICA_SCORER_SANDBOX_NAMESPACE;
+    if (scorerNamespace !== undefined && scorerNamespace !== "") await releaseRunnerSandboxes(kubeObjects(scorerNamespace), log);
   }
 }
 

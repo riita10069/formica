@@ -157,6 +157,9 @@ describe("the deploy manifests", () => {
     // 採点する Job が流す側の namespace でできるのは、残った claim を探して消すことだけ。
     const cleanup = find("Role", "formica-evaluation-sandbox-cleanup", "formica-evaluation-sandbox") as unknown as { rules: { resources: string[]; verbs: string[] }[] };
     expect(cleanup.rules).toEqual([{ apiGroups: ["extensions.agents.x-k8s.io"], resources: ["sandboxclaims"], verbs: ["list", "delete"] }]);
+    // 採点する側の namespace でも、前の回が残した claim を探して消せる。
+    const scorerUser = find("Role", "formica-sandbox-user", "formica-scorer-sandbox") as unknown as { rules: { resources: string[]; verbs: string[] }[] };
+    expect(scorerUser.rules.find((r) => r.resources.includes("sandboxclaims"))?.verbs).toContain("list");
     expect(subjects("formica-scorer-sandbox")).toEqual(["formica-evaluation-scorer"]);
     // 本番の judge の sandbox には judge だけが触れ、builder の sandbox には judge も触れない。
     expect(subjects("formica-judge-sandbox")).toEqual(["formica-judge"]);
