@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FormicaEvent } from "@formica/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { DirectoryObjectStore, EventBridgeSqsBus, NatsJetStreamBus, S3ObjectStore, SqsAlarmSource } from "../src/index.ts";
+import { AgentCoreWebSearch, DirectoryObjectStore, EventBridgeSqsBus, HttpFetcher, NatsJetStreamBus, S3ObjectStore, SqsAlarmSource } from "../src/index.ts";
 
 const event = (id: string, occurredAt: string): FormicaEvent => ({
   id,
@@ -230,5 +230,29 @@ describe("SqsAlarmSource", () => {
     const [first] = await new SqsAlarmSource({ sqs, queueUrl: "q" }).receive(0);
     await first!.done();
     expect(sent).toEqual(["ReceiveMessageCommand", "DeleteMessageCommand:r1"]);
+  });
+});
+
+describe("AgentCore web search and the HTTP fetcher", () => {
+  it("searches through InvokeWebSearch with the built-in search, at most 25 results, within the given sites", async () => {
+    const client = fakeClient(() => ({ results: [{ title: "fs", url: "https://nodejs.org/api/fs.html", text: "File system", publishedAt: new Date("2026-01-02T00:00:00Z") }] }));
+    const search = new AgentCoreWebSearch({ region: "ap-northeast-1", client: client as never });
+    const results = await search.search("readFile", { maxResults: 100, domains: ["nodejs.org"] });
+    expect(client.sent[0]).toEqual({ name: "InvokeWebSearchCommand", input: { webSearchId: "web-search.v1", searchQuery: "readFile", maxResults: 25, filters: { domainFilter: { include: ["nodejs.org"] } } } });
+    expect(results).toEqual([{ title: "fs", url: "https://nodejs.org/api/fs.html", text: "File system", publishedAt: "2026-01-02T00:00:00.000Z" }]);
+  });
+
+  it("follows redirects only to allowed sites and returns the text of HTML pages", async () => {
+    const responses: Record<string, Response> = {
+      "https://nodejs.org/old": new Response(null, { status: 301, headers: { location: "/api/fs.html" } }),
+      "https://nodejs.org/api/fs.html": new Response("<title>fs</title><p>Read files.</p>", { headers: { "content-type": "text/html" } }),
+      "https://nodejs.org/out": new Response(null, { status: 302, headers: { location: "https://evil.example/" } }),
+    };
+    const fetcher = new HttpFetcher({
+      check: (url) => (new URL(url).hostname === "nodejs.org" ? undefined : `${url} is not allowed`),
+      fetch: ((url: string) => Promise.resolve(responses[url]!)) as never,
+    });
+    expect(await fetcher.fetch("https://nodejs.org/old")).toEqual({ url: "https://nodejs.org/api/fs.html", title: "fs", text: "Read files." });
+    await expect(fetcher.fetch("https://nodejs.org/out")).rejects.toThrow(/not allowed/);
   });
 });

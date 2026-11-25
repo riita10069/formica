@@ -8,10 +8,19 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
+    "@aws-crypto/sha256-js": "5.2.0",
+    "@aws-sdk/client-bedrock-agentcore": "3.1176.0",
     "@aws-sdk/client-eventbridge": "3.1176.0",
     "@aws-sdk/client-s3": "3.1176.0",
     "@aws-sdk/client-sqs": "3.1176.0",
+    "@aws-sdk/credential-provider-node": "3.972.98",
     "@formica/core": "workspace:*",
-    "nats": "2.29.3"
+    "@smithy/protocol-http": "5.6.2",
+    "@smithy/signature-v4": "5.7.5",
+    "nats": "2.29.3",
+    "ws": "8.23.0"
+  },
+  "devDependencies": {
+    "@types/ws": "8.18.2"
   }
 }
