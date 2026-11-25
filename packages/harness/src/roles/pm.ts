@@ -1,14 +1,16 @@
+import { createHash } from "node:crypto";
 import type { Context } from "@earendil-works/chord/context";
-import { defineDoc, defineExtension, defineTask, defineTool, section, type ToolExecutionApi } from "@earendil-works/pi-durable";
+import { defineDoc, defineExtension, defineTask, defineTool, section } from "@earendil-works/pi-durable";
 import { arr, int, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
-import { CANDIDATE_KINDS, isStopped, parseRigManifest, textOf, type RigManifest } from "@formica/core";
+import { isStopped, textOf } from "@formica/core";
+import { createPatrol } from "../colleague.ts";
 import { createContextExtension } from "../extensions/context.ts";
-import { sendRemote } from "../remote.ts";
+import { commentOnce, LABELS, latestMarked, MARKS } from "../extensions/github.ts";
 import { withRetries } from "../phases.ts";
 import type { RoleRuntime } from "../worker.ts";
-import { BacklogDoc, CandidateDoc, itemRefs, rememberCandidate, repoChangeRefusal, specChangeRefusal, dispatchRefusal, leaksScenarios, renderSpec, summarizeSignals, applyBacklogEntry, statusChangeRefusal, SlackDoc, slackPostFacts, type BacklogItem } from "./backlog.ts";
-import { asSession, openRole, type RoleDeps } from "./common.ts";
-import { createInnerLoopTask } from "./inner-loop.ts";
+import { leaksScenarios, renderSpec, slackPostFacts, SlackDoc, summarizeSignals } from "./backlog.ts";
+import { asSession, githubExtension, openRole, type RoleDeps } from "./common.ts";
+import { issueOfBranch } from "./judge.ts";
 import { nextHour, nextWeekday } from "./schedule.ts";
 
 const text = (value: string) => [{ type: "text" as const, text: value }];
@@ -25,17 +27,24 @@ const PmDoc = defineDoc<{ morning: number; weekly: number }>({
 type Wakeup = { kind: "morning" | "weekly" };
 type WakeState = { phase: "wait" } | { phase: "fire"; at: number };
 
+/** Outer Loop か Harness Improvement Loop が、改善した harness で取り直してよいと書くコメントの印。 */
+export const HARNESS_IMPROVED_MARK = "<!-- formica:harness-improved -->";
+/** PM が、閉じられた PR の Issue を改善を待たせると書くコメントの印。 */
+export const WAITING_MARK = "<!-- formica:waiting-harness -->";
+
 /**
- * PM の役割。人間の代わりに開発を回す常駐の会話で、vision を読んで次に作る機能を決め、triage の候補と一緒に backlog に積み、
- * WIP の上限の中で Inner Loop に渡す。コードは書かず、scenario も読まない。毎朝の計画は sleepUntil で待つ task が起こし、
- * task の完了と triage の候補はどちらも requestId 付きの input として届く。
+ * PM の役割。人間の代わりに開発を回す常駐の会話で、vision と KPI を読んで次に作るものを決め、triage が整えた Issue と自分で立てた
+ * Issue に spec を書き、WIP の上限の中で formica:ready を付けて、planner と QA と builder が自分の番に気づけるようにする。ほかの
+ * 役割に命令はせず、コードは書かず、scenario も読まない。毎朝の計画と週の進捗は sleepUntil で待つ task が起こし、GitHub の動きは
+ * 知らせとして届く。
  */
 export function pmRole(deps: RoleDeps): RoleRuntime {
   return {
     role: "pm",
     async open(session, context: Context) {
+      const identity = deps.identity;
+      if (identity === undefined) throw new Error("PM needs its GitHub App");
       const fixed = deps.fixed;
-      const innerLoop = createInnerLoopTask(deps, session.services);
       const Wake = withRetries(defineTask<Wakeup, WakeState, null>({
         name: "formica.pm-wakeup",
         version: 1,
@@ -48,8 +57,7 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
           },
           fire: async (task, runtime, ctx) => {
             if (task.state.checkpoint.phase !== "fire") return;
-            // Inner Loop が止まっている間は、朝の計画も週の進捗も頼まない。PM の道具は停止スイッチで拒まれるので、頼んでも
-            // モデルが何もできないまま回り、費用だけが掛かる。次の回を待つ。
+            // Inner Loop が止まっている間は、朝の計画も週の進捗も頼まない。道具は停止スイッチで拒まれるので、頼んでも費用だけが掛かる。
             if (isStopped(deps.rules(), "inner")) return void (await runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), ctx));
             const at = task.state.checkpoint.at;
             const root = await runtime.conversation(runtime.conversationId, ctx);
@@ -58,8 +66,8 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
                 type: "input",
                 content:
                   task.input.kind === "morning"
-                    ? "Morning planning: read the vision and KPIs, review the backlog and running tasks, write specs for what comes next, and dispatch within the WIP limit."
-                    : "Weekly progress: post a short summary of what was merged, what is running and what was dropped with slack_post.",
+                    ? "Morning planning: read the vision and KPIs, look at the open issues and pull requests, write specs for what comes next, and mark issues ready within the WIP limit."
+                    : "Weekly progress: post a short summary of what was merged, what is in progress and what was given up with slack_post.",
                 requestId: `${task.input.kind}:${at}`,
               });
               return { status: "running", checkpoint: { phase: "wait" } };
@@ -73,167 +81,109 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
         ...(deps.log === undefined ? {} : { log: deps.log }),
       });
 
-      const rigFor = async (repo: string): Promise<RigManifest> => {
-        const raw = textOf(await fixed?.get(`rigs/${repo.replace("/", "__")}.json`));
-        if (raw === undefined) throw new Error(`No rig for ${repo} in the fixed layer`);
-        return parseRigManifest(JSON.parse(raw));
+      const allowed = (repo: string) => {
+        const rules = deps.rules();
+        if (isStopped(rules, "inner")) return "The Inner Loop is stopped.";
+        if (!rules.allowlist.repos.includes(repo)) return `${repo} is not on the allowlist.`;
+        return undefined;
       };
-
-      const update = (api: ToolExecutionApi, ctx: Context, change: (items: BacklogItem[]) => string): Promise<string> =>
-        api.commit(async (tx) => change((await tx.doc(BacklogDoc, api.conversationId)).items), ctx);
-
-      const backlogAdd = defineTool({
-        name: "backlog_add",
-        description: "Add an item to the backlog: a triage candidate or a feature you chose from the vision.",
-        parameters: obj({
-          key: str({ minLength: 1 }),
-          kind: oneOf(CANDIDATE_KINDS),
-          title: str({ minLength: 1 }),
-          summary: str(),
-          repo: opt(str()),
-        }),
-        execute: async (args, api, ctx) => {
-          // Issue とスレッドは、triage の候補として届いたものだけを使う。モデルは鍵で候補を指すだけ。
-          const refs = itemRefs((await api.snapshot(CandidateDoc, ctx))?.refs[args.key], args.repo);
-          const result = await update(api, ctx, (items) => {
-            if (items.some((i) => i.key === args.key)) return `${args.key} is already in the backlog.`;
-            items.push({
-              key: args.key,
-              kind: args.kind,
-              title: args.title,
-              summary: args.summary,
-              status: "new",
-              touches: [],
-              dependsOn: [],
-              attempts: 0,
-              ...refs,
-            });
-            return `Added ${args.key}.`;
-          });
-          return { output: text(result) };
-        },
-      });
-
-      const backlogUpdate = defineTool({
-        name: "backlog_update",
-        description: "Change an item's status, order dependencies, or drop or re-split a stalled item.",
-        parameters: obj({
-          key: str(),
-          status: opt(oneOf(["new", "spec", "dropped"] as const)),
-          dependsOn: opt(arr(str())),
-          note: opt(str()),
-        }),
-        execute: async (args, api, ctx) => {
-          const result = await update(api, ctx, (items) => {
-            const item = items.find((i) => i.key === args.key);
-            if (item === undefined) return `No item ${args.key}.`;
-            const refusal = args.status === undefined ? undefined : statusChangeRefusal(item, args.status);
-            if (refusal !== undefined) return refusal;
-            if (args.status !== undefined) item.status = args.status;
-            if (args.dependsOn !== undefined) item.dependsOn = [...args.dependsOn];
-            if (args.note !== undefined) item.note = args.note;
-            return `Updated ${args.key}.`;
-          });
-          return { output: text(result) };
-        },
-      });
 
       const writeSpec = defineTool({
         name: "write_spec",
-        description: "Write the spec of a backlog item: user stories, functional requirements and success criteria, plus the paths it touches. Never acceptance scenarios.",
+        description:
+          "Write the spec of an issue as a comment: user stories, functional requirements and success criteria, and the issues it depends on. Never acceptance scenarios. The issue must be triaged, or one you opened.",
         parameters: obj({
-          key: str(),
+          repo: str(),
+          number: int({ minimum: 1 }),
+          title: str({ minLength: 1, maxLength: 200 }),
           userStories: arr(str(), { minItems: 1 }),
           requirements: arr(str(), { minItems: 1 }),
           successCriteria: arr(str(), { minItems: 1 }),
-          touches: arr(str(), { minItems: 1 }),
-          repo: str(),
+          dependsOn: opt(arr(int({ minimum: 1 }))),
         }),
-        execute: async (args, api, ctx) => {
+        execute: async (args) => {
+          const refusal = allowed(args.repo);
+          if (refusal !== undefined) return { output: text(refusal), isError: true };
           const leak = leaksScenarios(args);
           if (leak !== undefined) return { output: text(leak), isError: true };
-          const items = (await api.snapshot(BacklogDoc, api.conversationId, ctx))?.items ?? [];
-          const item = items.find((i) => i.key === args.key);
-          if (item === undefined) return { output: text(`No item ${args.key}.`), isError: true };
-          // spec を書き換えてよいのは、まだ流していない項目だけ。走っている task の spec を上書きすると、QA と planner が別の spec
-          // から作り、触る範囲を変えると重なる task を同時に流せてしまう。
-          const specRefusal = specChangeRefusal(item);
-          if (specRefusal !== undefined) return { output: text(specRefusal), isError: true };
-          // 候補から来た項目の Issue とスレッドは、その候補のリポジトリのもの。別のリポジトリにすると、publisher が関係のない
-          // リポジトリの同じ番号の Issue を閉じ、そこにコメントする。
-          const refusal = repoChangeRefusal(item, args.repo);
-          if (refusal !== undefined) return { output: text(refusal), isError: true };
-          const specKey = `specs/${args.key.replace(/[^\w.-]+/g, "-")}-${item.attempts}.md`;
-          await deps.objects.put(specKey, renderSpec(item.title, args));
-          const result = await update(api, ctx, (list) => {
-            const target = list.find((i) => i.key === args.key)!;
-            const late = specChangeRefusal(target);
-            if (late !== undefined) return late;
-            target.specKey = specKey;
-            target.touches = [...args.touches];
-            target.repo = args.repo;
-            if (target.status === "new") target.status = "spec";
-            return `Wrote ${specKey}.`;
-          });
-          return { output: text(result) };
+          const issue = await identity.github.getIssue(args.repo, args.number);
+          const labels = issue.labels.map((l) => l.name);
+          if (issue.state !== "open" || issue.pull_request !== undefined) return { output: text(`#${args.number} is not an open issue.`), isError: true };
+          // spec を書くのは、triage が受けた Issue か、PM が vision から立てた Issue だけ。信頼しない人の Issue の言葉で仕事を作らない。
+          if (!labels.includes(LABELS.triaged) && issue.user?.login !== identity.login) return { output: text(`#${args.number} is not triaged.`), isError: true };
+          // planner が plan を書いたあとは spec を変えない。plan と scenario が別の spec から作られてしまう。
+          if (labels.includes(LABELS.planned) || labels.includes(LABELS.scenarios)) return { output: text(`#${args.number} is already planned; its spec cannot change now.`), isError: true };
+          const body = [MARKS.spec, renderSpec(args.title, args), ...(args.dependsOn ?? []).map((n) => `Depends on #${n}`)].join("\n");
+          const digest = createHash("sha256").update(body).digest("hex").slice(0, 16);
+          await commentOnce(identity.github, args.repo, args.number, body, `spec:${digest}`, identity.login);
+          return { output: text(`Wrote the spec of #${args.number}. Mark it ready with mark_ready when the WIP limit allows.`) };
         },
       });
 
-      const dispatch = defineTool({
-        name: "dispatch",
-        description: "Hand a specified backlog item to the Inner Loop, within the WIP limit and after what it depends on is merged.",
-        parameters: obj({ key: str() }),
-        execute: async (args, api, ctx) => {
-          const rules = deps.rules();
-          const items = (await api.snapshot(BacklogDoc, api.conversationId, ctx))?.items ?? [];
-          const refusal = dispatchRefusal(items, args.key, { wip: rules.wip.maxRunningTasks, stopped: isStopped(rules, "inner") });
+      const markReady = defineTool({
+        name: "mark_ready",
+        description: "Label an issue that has your spec formica:ready, so the planner, QA and the builder pick it up. Refused beyond the WIP limit.",
+        parameters: obj({ repo: str(), number: int({ minimum: 1 }) }),
+        execute: async (args) => {
+          const refusal = allowed(args.repo);
           if (refusal !== undefined) return { output: text(refusal), isError: true };
-          const item = items.find((i) => i.key === args.key)!;
-          if (item.repo === undefined) return { output: text("The item has no repository; set it in write_spec."), isError: true };
-          if (!rules.allowlist.repos.includes(item.repo)) return { output: text(`${item.repo} is not on the allowlist.`), isError: true };
-          const rig = await rigFor(item.repo);
-          const taskId = await api.commit(async (tx) => {
-            // snapshot で確かめたあとに別の dispatch が先に入っていないよう、書く commit の中でもう一度確かめる。
-            const current = (await tx.doc(BacklogDoc, api.conversationId)).items;
-            const again = dispatchRefusal(current, args.key, { wip: rules.wip.maxRunningTasks, stopped: isStopped(rules, "inner") });
-            if (again !== undefined) return again;
-            const id = await tx.createTask(
-              innerLoop,
-              {
-                key: item.key,
-                kind: item.kind,
-                title: item.title,
-                repo: item.repo!,
-                ...(item.incidents === undefined ? {} : { incidents: [...item.incidents] }),
-                specKey: item.specKey!,
-                rig,
-                attempt: item.attempts + 1,
-                pmConversation: api.conversationId,
-                ...(item.issue === undefined ? {} : { issue: item.issue }),
-                ...(item.thread === undefined ? {} : { thread: item.thread }),
-              },
-              // PM が次の入力に答えられるよう、Inner Loop の task は PM の会話の仕事に数えない。
-              { ownership: { kind: "conversation" }, conversationId: api.conversationId, background: true },
-            );
-            const target = (await tx.doc(BacklogDoc, api.conversationId)).items.find((i) => i.key === args.key)!;
-            target.status = "running";
-            target.taskId = id;
-            target.attempts += 1;
-            return id;
-          }, ctx);
-          if (typeof taskId === "string") return { output: text(taskId), isError: true };
-          return { output: text(`Dispatched ${args.key} as task ${taskId}.`) };
+          if ((await latestMarked(identity.github, args.repo, args.number, identity.login, MARKS.spec)) === undefined) return { output: text(`#${args.number} has no spec of yours.`), isError: true };
+          // WIP は、許されたリポジトリで開いている formica:ready の Issue の数で数える。数えるのは GitHub の記録なので、誰が見ても同じ。
+          let open = 0;
+          for (const repo of deps.rules().allowlist.repos) open += (await identity.github.listIssues(repo, { state: "open", labels: [LABELS.ready] })).filter((i) => i.pull_request === undefined && i.number !== args.number).length;
+          const wip = deps.rules().wip.maxRunningTasks;
+          if (open >= wip) return { output: text(`${open} issues are already ready, the WIP limit is ${wip}. Wait for one to close.`), isError: true };
+          await identity.github.addLabels(args.repo, args.number, [LABELS.ready]);
+          return { output: text(`Marked #${args.number} ready.`) };
+        },
+      });
+
+      const waitForHarness = defineTool({
+        name: "wait_for_harness",
+        description: "When a trusted person closed one of the builder's pull requests without merging or reverted it, label its issue formica:blocked until a harness improvement. eventId is the notification's event.",
+        parameters: obj({ repo: str(), pullRequest: int({ minimum: 1 }), eventId: str() }),
+        execute: async (args) => {
+          const refusal = allowed(args.repo);
+          if (refusal !== undefined) return { output: text(refusal), isError: true };
+          const event = await deps.events?.get(args.eventId);
+          const closing = event !== undefined && ["github.pull_request.closed", "github.pull_request.reverted"].includes(event.type);
+          if (!closing || event.refs.repo !== args.repo || event.refs.pullRequest !== args.pullRequest) return { output: text("That event is not the closing of this pull request."), isError: true };
+          // 人間は失敗した PR を直さずに閉じる。信頼する人が閉じたときだけ、改善を待たせる。stale bot や協力者が閉じても待たせない。
+          if (!deps.policy().isTrusted(event.actor)) return { output: text("Only a trusted person's closing makes an issue wait."), isError: true };
+          const pr = await identity.github.getPullRequest(args.repo, args.pullRequest);
+          const issue = pr.user?.login === deps.colleagues?.builder ? issueOfBranch(pr.head.ref) : undefined;
+          if (issue === undefined) return { output: text(`#${args.pullRequest} is not one of the builder's pull requests.`), isError: true };
+          await identity.github.addLabels(args.repo, issue, [LABELS.blocked]);
+          await commentOnce(identity.github, args.repo, issue, `${WAITING_MARK}\n#${args.pullRequest} was ${event.type.endsWith("reverted") ? "reverted" : "closed without merging"}. This issue waits for a harness improvement and is then implemented again from scratch.`, `waiting:${args.pullRequest}`, identity.login);
+          return { output: text(`#${issue} waits for a harness improvement.`) };
+        },
+      });
+
+      const resume = defineTool({
+        name: "resume_issue",
+        description: "Take formica:blocked off an issue once the Outer Loop or the Harness Improvement Loop said on it that the harness improved, so the builder implements it again.",
+        parameters: obj({ repo: str(), number: int({ minimum: 1 }) }),
+        execute: async (args) => {
+          const refusal = allowed(args.repo);
+          if (refusal !== undefined) return { output: text(refusal), isError: true };
+          const comments = await identity.github.issueComments(args.repo, args.number);
+          const waiting = comments.findLastIndex((c) => c.login === identity.login && c.body.includes(WAITING_MARK));
+          const improvers = [deps.colleagues?.outer, deps.colleagues?.meta].filter((l): l is string => l !== undefined);
+          // 改善の知らせは、待たせると書いたあとに、改善役の App が書いたものだけを数える。
+          const improved = comments.findIndex((c, i) => i > waiting && improvers.includes(c.login) && !c.edited && c.body.includes(HARNESS_IMPROVED_MARK));
+          if (waiting < 0 || improved < 0) return { output: text(`#${args.number} has no harness improvement since it started waiting.`), isError: true };
+          await identity.github.removeLabel(args.repo, args.number, LABELS.blocked);
+          return { output: text(`#${args.number} is unblocked.`) };
         },
       });
 
       const slackPost = defineTool({
         name: "slack_post",
-        description: "Post to an allowlisted Slack channel: the weekly progress, a reply in a thread formica is part of, or a new thread to consult people.",
+        description: "Post to an allowlisted Slack channel: the weekly progress, a reply in a thread you started, or a new thread to consult people.",
         parameters: obj({ channel: str(), text: str({ minLength: 1, maxLength: 4000 }), purpose: oneOf(["progress", "reply", "consultation"] as const), threadTs: opt(str()) }),
         execute: async (args, api, ctx) => {
           const record = (await api.snapshot(SlackDoc, ctx)) ?? { threads: [], lastProgressAt: 0 };
-          const items = (await api.snapshot(BacklogDoc, api.conversationId, ctx))?.items ?? [];
-          const facts = slackPostFacts(record, items, args, api.now());
+          const facts = slackPostFacts(record, [], args, api.now());
           if (typeof facts === "string") return { output: text(facts), isError: true };
           const decision = deps.policy().authorizeOutput({ role: "pm", action: "slack_post", channel: args.channel, ...facts });
           if (!decision.allowed) return { output: text("The trust policy does not allow that post."), isError: true };
@@ -246,24 +196,6 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
             if (facts.weeklyProgress) doc.lastProgressAt = api.now();
           }, ctx);
           return { output: text("Posted.") };
-        },
-      });
-
-      const openIssue = defineTool({
-        name: "open_issue",
-        description: "Open a GitHub issue in an allowlisted repository, as a colleague would, for work that needs humans or other teams.",
-        parameters: obj({ repo: str(), title: str({ minLength: 1 }), body: str() }),
-        execute: async (args, api) => {
-          // Issue を立てるのは publisher で、PM の Pod は GitHub のトークンを持たない。
-          await sendRemote(session.services, api.taskId, {
-            role: "publisher",
-            sessionId: deps.sessions.publisher,
-            requestId: `issue:${api.callId}`,
-            key: `issue-${api.callId}`,
-            content: "Open an issue",
-            data: { op: "issue", repo: args.repo, title: args.title, body: args.body },
-          });
-          return { output: text("Asked the publisher to open the issue.") };
         },
       });
 
@@ -281,6 +213,13 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
       const vision = textOf(await fixed?.get("vision.md")) ?? "";
       const constitution = textOf(await fixed?.get("constitution.md")) ?? "";
       const kpis = deps.rules().kpi.map((k) => `- ${k.name}: target ${k.target} ${k.unit}`).join("\n");
+      const patrol = createPatrol({
+        role: "pm",
+        loop: "inner",
+        rules: deps.rules,
+        prompt: "Patrol: look at the triaged issues without a spec, the ready issues, the open pull requests and the blocked issues of the allowlisted repositories, and do what is yours to do.",
+        ...(deps.log === undefined ? {} : { log: deps.log }),
+      });
       const opened = await openRole(
         session,
         deps,
@@ -288,19 +227,16 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
           role: "pm",
           loop: "inner",
           defaultMode: "light",
-          tasks: [innerLoop, Wake],
+          tasks: [Wake],
           extensions: [
-            defineExtension({
-              name: "formica.pm",
-              tools: [backlogAdd, backlogUpdate, writeSpec, dispatch, slackPost, openIssue, recentSignals],
-            }),
+            githubExtension(deps, "pm", ["comment", "label", "open_issue"]),
+            defineExtension({ name: "formica.pm", tools: [writeSpec, markReady, waitForHarness, resume, slackPost, recentSignals] }),
             defineExtension({
               name: "formica.pm-context",
-              sections: [
-                // 固定層の vision と constitution と KPI を読む。書き換える道具は持たない。
-                section("vision", () => `# Vision\n${vision}\n\n# Constitution\n${constitution}\n\n# KPIs\n${kpis}`),
-              ],
+              // 固定層の vision と constitution と KPI を読む。書き換える道具は持たない。
+              sections: [section("vision", () => `# Vision\n${vision}\n\n# Constitution\n${constitution}\n\n# KPIs\n${kpis}`)],
             }),
+            patrol.extension,
             createContextExtension({ contextWindow: deps.contextWindow ?? 200_000 }),
           ],
           maxTurns: 40,
@@ -315,14 +251,8 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
           doc[kind] = await tx.createTask(Wake, { kind }, { ownership: { kind: "conversation" }, conversationId: opened.root.id, background: true });
         }
       }, context);
-      return asSession(opened, {
-        // 閉じられた PR と revert、harness の改善の知らせは、モデルに任せず backlog に反映する。
-        // 直す対象は製品ではなくファクトリーなので、閉じた PR の Issue は harness が良くなるまで待たせ、良くなったら最初から実装し直す。
-        onEntry: async (tx, conversationId, entry) => {
-          rememberCandidate((await tx.doc(CandidateDoc)).refs, entry);
-          applyBacklogEntry((await tx.doc(BacklogDoc, conversationId as never)).items, entry);
-        },
-      });
+      await patrol.start(opened.harness, opened.root.id, context);
+      return asSession(opened);
     },
   };
 }
