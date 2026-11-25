@@ -13,6 +13,13 @@ export const TOOL_CATALOG: readonly ToolDescriptor[] = [
   { name: "recall", group: "common", location: "harness", readsHoldout: false },
   { name: "retain", group: "common", location: "harness", readsHoldout: false },
   { name: "subagent", group: "common", location: "harness", readsHoldout: false },
+  // GitHub の道具。どの役割も読め、書き込みは役割ごとに道具を持たせたうえで、信頼ポリシーの出力の決まりで確かめる。
+  { name: "github_list_issues", group: "common", location: "harness", readsHoldout: false },
+  { name: "github_read", group: "common", location: "harness", readsHoldout: false },
+  { name: "github_comment", group: "common", location: "harness", readsHoldout: false },
+  { name: "github_label", group: "common", location: "harness", readsHoldout: false },
+  { name: "github_assign_self", group: "common", location: "harness", readsHoldout: false },
+  { name: "github_open_issue", group: "common", location: "harness", readsHoldout: false },
   // コードを書く道具。builder と Meta の改善役が使う。
   { name: "read", group: "coding", location: "sandbox", readsHoldout: false },
   { name: "edit", group: "coding", location: "sandbox", readsHoldout: false },

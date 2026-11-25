@@ -1,0 +1,179 @@
+import { defineExtension, defineTool } from "@earendil-works/pi-durable";
+import { arr, int, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
+import type { Role } from "@formica/core";
+import type { GitHubClient, GitHubIssue } from "@formica/connectors";
+import type { TrustPolicy } from "@formica/policy";
+import { quote } from "@formica/policy";
+
+const text = (value: string) => [{ type: "text" as const, text: value }];
+
+/** 役割が仕事を名乗り、渡し合うためのラベル。どれも形の決まった合図で、役割はこれを見て自分の番を判断する。 */
+export const LABELS = {
+  triaged: "formica:triaged",
+  ready: "formica:ready",
+  planned: "formica:planned",
+  scenarios: "formica:scenarios",
+  blocked: "formica:blocked",
+  gaveUp: "formica:gave-up",
+} as const;
+
+/** 役割ごとに付け外ししてよいラベル。ほかの役割の合図を勝手に立てたり倒したりさせない。 */
+export const LABELS_BY_ROLE: Readonly<Partial<Record<Role, readonly string[]>>> = {
+  triage: [LABELS.triaged],
+  pm: [LABELS.ready, LABELS.blocked, LABELS.gaveUp],
+  planner: [LABELS.planned],
+  qa: [LABELS.scenarios],
+};
+
+/** 書いた人の文章をどう見せるか。信頼する人は本文、formica の役割は引用、それ以外は見せない。 */
+export type Exposure = "body" | "quoted" | "hidden";
+
+export function exposureOfAuthor(policy: Pick<TrustPolicy, "isTrusted">, login: string | undefined, formicaLogins: readonly string[]): Exposure {
+  if (login === undefined || login === "") return "hidden";
+  // 役割のコードは Meta が自動で merge できることがあるので、役割どうしの文章で別の役割を操れないよう、引用として渡す。
+  if (formicaLogins.includes(login)) return "quoted";
+  return policy.isTrusted({ kind: "person", github: login }) ? "body" : "hidden";
+}
+
+function shown(exposure: Exposure, value: string | null | undefined): string {
+  const body = value ?? "";
+  if (body === "") return "";
+  if (exposure === "body") return body;
+  if (exposure === "quoted") return quote(body);
+  return "(hidden: written by someone formica does not trust)";
+}
+
+function issueLine(issue: GitHubIssue, exposure: Exposure): string {
+  const kind = issue.pull_request === undefined ? "issue" : "pr";
+  const labels = issue.labels.map((l) => l.name).join(",") || "-";
+  const assignees = (issue.assignees ?? []).map((a) => a.login).join(",") || "-";
+  const title = exposure === "hidden" ? "(title hidden)" : exposure === "quoted" ? JSON.stringify(issue.title) : issue.title;
+  return `#${issue.number} ${kind} ${issue.state} author=${issue.user?.login ?? "?"} labels=${labels} assignees=${assignees} ${title}`;
+}
+
+export interface GitHubExtensionOptions {
+  readonly role: Role;
+  readonly github: GitHubClient;
+  readonly policy: () => TrustPolicy;
+  /** formica の役割の App の login。書いた文章を引用として渡す。 */
+  readonly formicaLogins: readonly string[];
+  /** この役割の App の login。担当者に名乗るときに使う。 */
+  readonly self: string;
+  /** この役割が使える書き込みの道具。役割ごとに決め、ほかの書き込みは道具ごと持たせない。 */
+  readonly writes?: readonly ("comment" | "label" | "assign" | "open_issue")[];
+}
+
+/**
+ * GitHub の extension。どの役割も、人間の同僚と同じように Issue と PR を読んでプロジェクトの様子を知る。読んだ文章は信頼
+ * ポリシーを通してから渡す。書き込みは役割ごとに決めた道具だけを持たせ、さらに信頼ポリシーの出力の決まりで確かめる。
+ */
+export function createGitHubExtension(options: GitHubExtensionOptions) {
+  const allowed = (action: "github_comment" | "github_label" | "github_assign" | "github_create_issue", repo: string): boolean =>
+    (action === "github_comment"
+      ? options.policy().authorizeOutput({ role: options.role, action, repo, ownPullRequest: true, originIssue: true })
+      : options.policy().authorizeOutput({ role: options.role, action, repo })
+    ).allowed;
+  const exposure = (login: string | undefined) => exposureOfAuthor(options.policy(), login, options.formicaLogins);
+
+  const list = defineTool({
+    name: "github_list_issues",
+    description: "List issues and pull requests of a repository, newest first, with their labels and assignees. Optionally only those carrying every given label.",
+    parameters: obj({ repo: str(), labels: opt(arr(str())), state: opt(oneOf(["open", "closed", "all"] as const)) }),
+    replay: "safe",
+    execute: async (args) => {
+      const issues = await options.github.listIssues(args.repo, { ...(args.state === undefined ? {} : { state: args.state }), ...(args.labels === undefined ? {} : { labels: args.labels }) });
+      return { output: text(issues.map((i) => issueLine(i, exposure(i.user?.login ?? undefined))).join("\n") || "No issues.") };
+    },
+  });
+
+  const read = defineTool({
+    name: "github_read",
+    description: "Read one issue or pull request with its comments, and for a pull request also its reviews, review requests and CI.",
+    parameters: obj({ repo: str(), number: int({ minimum: 1 }) }),
+    replay: "safe",
+    execute: async (args) => {
+      const issue = await options.github.getIssue(args.repo, args.number);
+      const author = exposure(issue.user?.login ?? undefined);
+      const lines = [issueLine(issue, author), shown(author, issue.body)];
+      for (const comment of await options.github.issueComments(args.repo, args.number)) {
+        lines.push(`--- comment by ${comment.login}`, shown(exposure(comment.login), comment.body));
+      }
+      if (issue.pull_request !== undefined) {
+        const pr = await options.github.getPullRequest(args.repo, args.number);
+        lines.push(`head=${pr.head.sha} branch=${pr.head.ref} merged=${String(pr.merged)} auto_merge=${pr.auto_merge === null || pr.auto_merge === undefined ? "off" : "on"} requested=${(pr.requested_reviewers ?? []).map((r) => r.login).join(",") || "-"}`);
+        for (const review of await options.github.listReviews(args.repo, args.number)) {
+          lines.push(`--- review ${review.state} by ${review.user?.login ?? "?"} on ${review.commit_id ?? "?"}`, shown(exposure(review.user?.login ?? undefined), review.body));
+        }
+        const suites = (await options.github.checkSuites(args.repo, pr.head.sha)).check_suites;
+        lines.push(`ci=${suites.map((s) => `${s.app?.slug ?? "?"}:${s.status}:${s.conclusion ?? "-"}`).join(",") || "none"}`);
+      }
+      return { output: text(lines.filter((l) => l !== "").join("\n")) };
+    },
+  });
+
+  const comment = defineTool({
+    name: "github_comment",
+    description: "Comment on an issue or pull request, as a colleague would.",
+    parameters: obj({ repo: str(), number: int({ minimum: 1 }), body: str({ minLength: 1, maxLength: 20_000 }) }),
+    execute: async (args) => {
+      if (!allowed("github_comment", args.repo)) return { output: text(`${options.role} may not comment in ${args.repo}.`), isError: true };
+      await options.github.createIssueComment(args.repo, args.number, args.body);
+      return { output: text("Commented.") };
+    },
+  });
+
+  const label = defineTool({
+    name: "github_label",
+    description: `Add or remove formica's labels on an issue. This role may change only: ${(LABELS_BY_ROLE[options.role] ?? []).join(", ") || "none"}.`,
+    parameters: obj({ repo: str(), number: int({ minimum: 1 }), add: opt(arr(str())), remove: opt(arr(str())) }),
+    execute: async (args) => {
+      if (!allowed("github_label", args.repo)) return { output: text(`${options.role} may not label in ${args.repo}.`), isError: true };
+      const mine = LABELS_BY_ROLE[options.role] ?? [];
+      const asked = [...(args.add ?? []), ...(args.remove ?? [])];
+      const foreign = asked.filter((l) => !mine.includes(l));
+      if (foreign.length > 0) return { output: text(`${options.role} may not change ${foreign.join(", ")}.`), isError: true };
+      if ((args.add ?? []).length > 0) await options.github.addLabels(args.repo, args.number, args.add ?? []);
+      for (const name of args.remove ?? []) await options.github.removeLabel(args.repo, args.number, name);
+      return { output: text("Labels updated.") };
+    },
+  });
+
+  const assign = defineTool({
+    name: "github_assign_self",
+    description: "Take an issue: assign it to yourself, then check that nobody else took it at the same time. Release it with release: true.",
+    parameters: obj({ repo: str(), number: int({ minimum: 1 }), release: opt(oneOf([true, false] as const)) }),
+    execute: async (args) => {
+      if (!allowed("github_assign", args.repo)) return { output: text(`${options.role} may not take issues in ${args.repo}.`), isError: true };
+      if (args.release === true) {
+        await options.github.removeAssignees(args.repo, args.number, [options.self]);
+        return { output: text("Released.") };
+      }
+      const before = (await options.github.getIssue(args.repo, args.number)).assignees ?? [];
+      if (before.some((a) => a.login !== options.self)) return { output: text(`Someone else already took #${args.number}.`), isError: true };
+      await options.github.addAssignees(args.repo, args.number, [options.self]);
+      const after = (await options.github.getIssue(args.repo, args.number)).assignees ?? [];
+      // 同じ時に二人が名乗ったら、どちらも手を引く。名乗りは GitHub に残るので、次の見回りで一人が取り直す。
+      if (after.some((a) => a.login !== options.self)) {
+        await options.github.removeAssignees(args.repo, args.number, [options.self]);
+        return { output: text(`Someone else took #${args.number} at the same time; released it.`), isError: true };
+      }
+      return { output: text(`Took #${args.number}.`) };
+    },
+  });
+
+  const open = defineTool({
+    name: "github_open_issue",
+    description: "Open a new issue, as a colleague would.",
+    parameters: obj({ repo: str(), title: str({ minLength: 1, maxLength: 200 }), body: str({ minLength: 1, maxLength: 20_000 }) }),
+    execute: async (args) => {
+      if (!allowed("github_create_issue", args.repo)) return { output: text(`${options.role} may not open issues in ${args.repo}.`), isError: true };
+      const created = await options.github.createIssue(args.repo, { title: args.title, body: args.body });
+      return { output: text(`Opened #${created.number}.`) };
+    },
+  });
+
+  const writes = new Set<string>(options.writes ?? []);
+  const named = { comment, label, assign, open_issue: open };
+  const tools = [list, read, ...Object.entries(named).filter(([name]) => writes.has(name)).map(([, tool]) => tool)];
+  return defineExtension({ name: "formica.github", tools });
+}
