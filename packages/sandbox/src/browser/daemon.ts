@@ -1,8 +1,8 @@
 // sandbox の中で動き続けるブラウザ。一つの Chromium と一つのページを持ち、操作のあいだもページの状態を保つ。builder と judge は、
 // 起動した製品をこのブラウザで利用者と同じように歩き回り、スクショを撮って確かめる。受け付けは sandbox の中の unix socket だけで、
 // TCP の口は開けない。ページが読み込めるのは sandbox の中の製品と、rig が書いた host だけ。
-// 使い方: node daemon.ts <状態のディレクトリ>。cli.ts が要るときに起動する。
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+// 使い方: node daemon.ts <状態のディレクトリ> [作業ツリー]。cli.ts が要るときに起動する。
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
@@ -177,6 +177,15 @@ async function run(a: BrowserAction): Promise<Omit<BrowserReply, "problems">> {
   // 操作のあとの描き直しを少し待つ。
   await p.waitForLoadState("domcontentloaded").catch(() => undefined);
   return { ok: true, page: await snapshot(p) };
+}
+
+// 作業ツリーが消えたら、使い手の sandbox はもう無い。手元の sandbox は作業ツリーを消して終わるので、使われないまま置いておく
+// 時間を待たずに Chromium ごと止まる。待つと、試験を流すたびに止まらないブラウザが積み重なり、手元の memory を食い尽くす。
+const worktree = process.argv[3];
+if (worktree !== undefined) {
+  setInterval(() => {
+    if (!existsSync(worktree)) void shutdown();
+  }, Number(process.env.FORMICA_BROWSER_WATCH_MS ?? 5_000)).unref();
 }
 
 let idle: NodeJS.Timeout | undefined;

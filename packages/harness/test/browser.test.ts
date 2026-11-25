@@ -46,10 +46,11 @@ http.createServer((q, r) => {
 }).listen(Number(process.env.PORT), "127.0.0.1");
 `;
 
-async function shop(): Promise<{ env: Awaited<ReturnType<SandboxRouter["heavy"]>>["env"]; rig: RigManifest; port: number }> {
+async function shop(): Promise<{ env: Awaited<ReturnType<SandboxRouter["heavy"]>>["env"]; rig: RigManifest; port: number; release: () => Promise<void> }> {
   const router = new SandboxRouter({ provider: new LocalDaemonProvider(), pool: "node", idleMs: 60_000 });
   routers.push(router);
-  const { env } = await router.heavy(`browser-${Math.random().toString(36).slice(2)}`);
+  const key = `browser-${Math.random().toString(36).slice(2)}`;
+  const { env } = await router.heavy(key);
   const port = await freePort();
   await sh(env, `cat > app.js <<'JS'\n${APP}\nJS`, context);
   const rig = parseRigManifest({
@@ -77,7 +78,7 @@ async function shop(): Promise<{ env: Awaited<ReturnType<SandboxRouter["heavy"]>
     ],
     explore: [{ name: "search-feels-right", goal: "A clerk can search by part of a name and read the results", lookFor: ["a result that does not match"] }],
   });
-  return { env, port, rig: { ...rig, assets: { "integration/fixture.json": '{"name":"running shoe"}', "e2e/smoke.sh": "true\n" } } };
+  return { env, port, rig: { ...rig, assets: { "integration/fixture.json": '{"name":"running shoe"}', "e2e/smoke.sh": "true\n" } }, release: () => router.release(key) };
 }
 
 describe("sandbox browser", () => {
@@ -118,4 +119,24 @@ describe("sandbox browser", () => {
       await sh(env, `for p in ${runDir(env)}/*.pid; do kill -TERM -- -$(cat $p) 2>/dev/null || kill $(cat $p) 2>/dev/null; done; true`, context);
     }
   }, 90_000);
+
+  it("stops the browser, Chromium and all, once its sandbox is gone, instead of waiting out the idle time", async () => {
+    process.env.FORMICA_BROWSER_WATCH_MS = "200";
+    try {
+      const { env, rig, release } = await shop();
+      const where = await sh(env, "pwd", context);
+      const worktree = where.output.trim();
+      const opened = await browse(env, { action: "console" }, browserTarget(rig), context);
+      expect(opened.ok).toBe(true);
+      const running = () => execFileSync("sh", ["-c", `pgrep -f "browser/daemon.ts .* ${worktree}$" || true`], { encoding: "utf8" }).trim();
+      expect(running()).not.toBe("");
+      // 手元の sandbox は手放すと作業ツリーを消す。
+      await release();
+      const deadline = Date.now() + 15_000;
+      while (Date.now() < deadline && running() !== "") await new Promise((r) => setTimeout(r, 200));
+      expect(running()).toBe("");
+    } finally {
+      delete process.env.FORMICA_BROWSER_WATCH_MS;
+    }
+  }, 60_000);
 });

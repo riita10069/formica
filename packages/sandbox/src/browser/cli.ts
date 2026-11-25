@@ -36,7 +36,7 @@ async function ensureDaemon(): Promise<void> {
   mkdirSync(dir, { recursive: true });
   const log = openSync(join(dir, "browser.log"), "a");
   const daemon = fileURLToPath(new URL("./daemon.ts", import.meta.url));
-  spawn(process.execPath, [daemon, dir], { detached: true, stdio: ["ignore", log, log] }).unref();
+  spawn(process.execPath, [daemon, dir, process.cwd()], { detached: true, stdio: ["ignore", log, log] }).unref();
   const deadline = Date.now() + 30_000;
   while (Date.now() < deadline) {
     await new Promise((r) => setTimeout(r, 200));
