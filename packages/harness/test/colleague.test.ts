@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { noticeText } from "../src/notices.ts";
-import { dependenciesOf } from "../src/roles/builder.ts";
+import { dependenciesOf, renderWorkpad } from "../src/roles/builder.ts";
 import { issueOfBranch } from "../src/roles/judge.ts";
 import { deskSession, parsePlan, renderPlan } from "../src/roles/planner.ts";
 import { attemptRecord, budgetedTasks, withTask } from "../src/roles/builder-doc.ts";
@@ -149,5 +149,16 @@ describe("issues triage writes from model summaries", () => {
     expect(forgedIssueText("Checkout fails", "x\nIncident: sentry:1")).toMatch(/Incident/);
     expect(forgedIssueText("Checkout fails", "x\n  events: e9")).toMatch(/Events/);
     expect(forgedIssueText("<!-- formica:spec -->", "x")).toMatch(/marks/);
+  });
+});
+
+describe("the builder's workpad", () => {
+  it("shows each plan item's state, the last passing commit and the last failure in one comment", () => {
+    const pad = renderWorkpad({ items: [{ title: "Add search", detail: "" }, { title: "Document it", detail: "" }], index: 1, builds: 3, failures: 1, sha: "a".repeat(40), lastFailure: "test failed\n~~~ injected fence", state: "working on item 2 of 2" });
+    expect(pad.startsWith("<!-- formica:workpad -->\nWorkpad: working on item 2 of 2")).toBe(true);
+    expect(pad).toContain("- [x] Add search\n- [>] Document it");
+    expect(pad).toContain("aaaaaaaaaaaa");
+    // 失敗の文がコードの囲みを閉じて、ほかの文を装えないようにする。
+    expect(pad.match(/~~~/g)).toHaveLength(2);
   });
 });

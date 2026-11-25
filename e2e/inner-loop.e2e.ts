@@ -75,6 +75,10 @@ describe("Inner Loop on the mocks", () => {
       expect(comments.some((c) => c.startsWith(`${MOCK_LOGINS.pm}: <!-- formica:spec -->`))).toBe(true);
       expect(comments.some((c) => c.startsWith(`${MOCK_LOGINS.planner}: <!-- formica:plan -->`))).toBe(true);
       expect(comments.some((c) => c.startsWith(`${MOCK_LOGINS.qa}: <!-- formica:scenarios -->`))).toBe(true);
+      // builder は Issue に一つの workpad を持ち、書き換えて進み具合を残す。
+      const workpads = comments.filter((c) => c.startsWith(`${MOCK_LOGINS.builder}: <!-- formica:workpad -->`));
+      expect(workpads).toHaveLength(1);
+      expect(workpads[0]).toMatch(/- \[x\] /);
       // spec には受け入れ条件が入らず、QA の知らせにも scenario の文面は入らない。
       expect(comments.join("\n")).not.toMatch(/Given|Scenario:|running shoe/);
       // scenario は holdout にだけあり、builder と planner と PM は holdout の道具を一度も呼んでいない。

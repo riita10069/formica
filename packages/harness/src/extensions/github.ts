@@ -31,6 +31,7 @@ export const MARKS = {
   plan: "<!-- formica:plan -->",
   scenarios: "<!-- formica:scenarios -->",
   pushed: "<!-- formica:pushed -->",
+  workpad: "<!-- formica:workpad -->",
 } as const;
 
 /**

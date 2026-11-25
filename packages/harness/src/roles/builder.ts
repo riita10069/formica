@@ -3,6 +3,7 @@ import type { JsonValue } from "@earendil-works/chord/json";
 import { defineExtension, defineTool, type ToolExecutionApi } from "@earendil-works/pi-durable";
 import { int, obj, str } from "@earendil-works/pi-schema";
 import { isStopped, type FixedLayerRules } from "@formica/core";
+import type { GitHubClient } from "@formica/connectors";
 import { quote } from "@formica/policy";
 import { ciConclusion } from "../ci.ts";
 import { createPatrol } from "../colleague.ts";
@@ -48,6 +49,35 @@ export function afterBuild<P extends { builds: number; cost: number; index: numb
   const failures = next.failures + 1;
   if (failures >= MAX_CONSECUTIVE_FAILURES) return { progress: next, replan: `the plan stopped making progress at item ${next.index + 1}` };
   return { progress: { ...next, failures } };
+}
+
+/**
+ * builder の workpad。Issue ごとに一つのコメントを持ち、plan の進み具合、最後に通した commit、最後の失敗を書き続ける。人間も
+ * judge も PM も、同じ Issue の上で作業の今を見られる。OpenAI Symphony の workpad に倣い、書き換えるので通知は増えない。
+ * 失敗の文は builder の sandbox の確かめの出力で、コードの囲みに入れる。
+ */
+export function renderWorkpad(input: { readonly items: readonly PlanItem[]; readonly index: number; readonly builds: number; readonly failures: number; readonly sha?: string; readonly lastFailure?: string; readonly state: string }): string {
+  const mark = (i: number) => (i < input.index ? "[x]" : i === input.index ? "[>]" : "[ ]");
+  const lines = [
+    MARKS.workpad,
+    `Workpad: ${input.state}`,
+    "",
+    ...input.items.map((item, i) => `- ${mark(i)} ${item.title.replace(/\s+/g, " ").slice(0, 200)}`),
+    "",
+    `Builder runs on this attempt: ${input.builds}. Consecutive failures: ${input.failures}.`,
+    ...(input.sha === undefined ? [] : [`Last commit that passed the rig's checks and playbook: ${input.sha.slice(0, 12)}.`]),
+  ];
+  if (input.lastFailure !== undefined && input.lastFailure.trim() !== "") {
+    lines.push("", "Last failure:", "~~~text", input.lastFailure.replace(/~~~/g, "---").slice(-1500), "~~~");
+  }
+  return lines.join("\n");
+}
+
+/** 自分の workpad のコメントを書き換え、無ければ作る。書き換えは通知を出さないので、ほかの役割を起こさない。 */
+async function upsertWorkpad(github: GitHubClient, login: string, repo: string, number: number, body: string): Promise<void> {
+  const own = (await github.issueComments(repo, number)).filter((c) => c.login === login && c.body.startsWith(MARKS.workpad)).at(-1);
+  if (own === undefined) await github.createIssueComment(repo, number, body);
+  else if (own.body !== body) await github.updateIssueComment(repo, own.id, body);
 }
 
 /**
@@ -141,9 +171,17 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
         progress = { ...progress, base: await fetchBranch(identity.git, deps.objects, input.repo, input.from, "builder") };
       } else {
         if (reply.timedOut) return { done: `The builder run on ${input.repo}#${input.number} did not finish in time; release the issue or try again.` };
-        const step = afterBuild(progress, reply.reply?.result ?? {});
-        if (step.replan !== undefined) return { done: `Stopped working on ${input.repo}#${input.number}: ${step.replan}. Release the issue so the PM can split it.` };
+        const result = reply.reply?.result ?? {};
+        const step = afterBuild(progress, result);
+        const failure = result.status === "done" ? undefined : typeof result.reason === "string" ? result.reason : "the run did not finish the item";
+        const pad = (state: string, p: WorkMemo) =>
+          upsertWorkpad(identity.github, identity.login, input.repo, input.number, renderWorkpad({ items: input.items, index: p.index, builds: input.buildsBefore + p.builds, failures: p.failures, ...(p.last === undefined ? {} : { sha: p.last.sha }), ...(failure === undefined ? {} : { lastFailure: failure }), state }));
+        if (step.replan !== undefined) {
+          await pad(`stopped, ${step.replan}`, step.progress);
+          return { done: `Stopped working on ${input.repo}#${input.number}: ${step.replan}. Release the issue so the PM can split it.` };
+        }
         progress = step.progress;
+        await pad(progress.index < input.items.length ? `working on item ${progress.index + 1} of ${input.items.length}` : "all items pass the rig's checks and playbook; opening the pull request", progress);
       }
       const cost = input.spentBefore + (await ownedCost(session.services, taskId));
       const refusal = overBudget(deps.rules(), { cost, builds: input.buildsBefore + progress.builds });
