@@ -8,6 +8,16 @@ metadata:
   namespace: formica
 automountServiceAccountToken: false
 ---
+# 運用者が harness の ops で session を探し、止め、やり直すときに名乗る ServiceAccount。どの Pod も使わない。運用者は
+# kubectl create token formica-ops --audience formica-temporal で短い token を作り、それで Temporal に名乗る。Temporal では
+# すべての役割の namespace の writer で、admin ではない。token を作れるのは cluster の管理者だけ。
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: formica-ops
+  namespace: formica
+automountServiceAccountToken: false
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:

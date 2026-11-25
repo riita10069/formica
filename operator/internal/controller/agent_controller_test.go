@@ -427,7 +427,7 @@ func TestAgentSchedulesGatherIntoOneConfigMapForTheDispatcher(t *testing.T) {
 }
 
 // operator に Temporal の接続を渡すと、Agent から Temporal の権限の対応を作る。役割は自分の namespace の writer だけで、
-// dispatcher はすべての役割の namespace の writer、運用者はすべての役割の namespace の admin。
+// dispatcher と運用者はすべての役割の namespace の writer で、admin は誰にも与えない。
 func TestTemporalPermissionsFollowTheAgents(t *testing.T) {
 	k8s, stop := startEnv(t, true)
 	defer stop()
@@ -458,7 +458,7 @@ func TestTemporalPermissionsFollowTheAgents(t *testing.T) {
 	if permissions["default/formica-dispatcher"]["formica-judge"] != "writer" || permissions["default/formica-dispatcher"]["formica-builder"] != "writer" {
 		t.Fatalf("dispatcher = %v", permissions["default/formica-dispatcher"])
 	}
-	if ops := permissions["default/formica-ops"]; len(ops) != 2 || ops["formica-builder"] != "admin" || ops["formica-judge"] != "admin" {
+	if ops := permissions["default/formica-ops"]; len(ops) != 2 || ops["formica-builder"] != "writer" || ops["formica-judge"] != "writer" {
 		t.Fatalf("ops = %v", ops)
 	}
 }

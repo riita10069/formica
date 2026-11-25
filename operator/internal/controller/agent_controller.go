@@ -320,7 +320,8 @@ func (r *AgentReconciler) reconcileScaledObject(ctx context.Context, agent *form
 const temporalPermissionsConfigMap = "formica-temporal-permissions"
 
 // reconcileTemporalPermissions は、Agent から Temporal の権限の対応を作る。役割の ServiceAccount は自分の役割の namespace の
-// writer、dispatcher はすべての役割の namespace の writer、運用者の ServiceAccount はすべての役割の namespace の admin。
+// writer、dispatcher と運用者の ServiceAccount はすべての役割の namespace の writer。運用者の操作 (探す、止める、続ける、
+// まとめて操作する、やり直す) はどれも namespace の writer で足りるので、admin は誰にも与えない。
 // Temporal の既定の authorizer は権限を大小で比べ、activity の poll と worker の heartbeat に writer を求めるので、役割にも
 // 自分の namespace の writer を与える。ほかの役割の namespace には何も与えない。Agent を足せば、その役割の namespace と権限も Agent の YAML から決まる。
 func (r *AgentReconciler) reconcileTemporalPermissions(ctx context.Context, namespace string) error {
@@ -333,7 +334,6 @@ func (r *AgentReconciler) reconcileTemporalPermissions(ctx context.Context, name
 	}
 	permissions := map[string]map[string]string{}
 	all := map[string]string{}
-	admin := map[string]string{}
 	for _, agent := range agents.Items {
 		if !agent.DeletionTimestamp.IsZero() {
 			continue
@@ -341,10 +341,9 @@ func (r *AgentReconciler) reconcileTemporalPermissions(ctx context.Context, name
 		temporalNamespace := r.Temporal.NamespacePrefix + "-" + agent.Spec.Role
 		permissions[namespace+"/"+serviceAccountName(&agent)] = map[string]string{temporalNamespace: "writer"}
 		all[temporalNamespace] = "writer"
-		admin[temporalNamespace] = "admin"
 	}
 	permissions[namespace+"/formica-dispatcher"] = all
-	permissions[namespace+"/formica-ops"] = admin
+	permissions[namespace+"/formica-ops"] = all
 	data, err := json.Marshal(permissions)
 	if err != nil {
 		return err

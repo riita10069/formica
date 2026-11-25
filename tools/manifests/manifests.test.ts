@@ -259,6 +259,14 @@ describe("the deploy manifests", () => {
     }
   });
 
+  it("declare the operators' identity for Temporal as a ServiceAccount no pod uses", () => {
+    const ops = find("ServiceAccount", "formica-ops", "formica") as { automountServiceAccountToken?: boolean };
+    expect(ops.automountServiceAccountToken).toBe(false);
+    for (const d of all.filter((x) => x.kind === "Deployment")) {
+      expect((d.spec as { template: { spec: { serviceAccountName?: string } } }).template.spec.serviceAccountName, d.metadata?.name).not.toBe("formica-ops");
+    }
+  });
+
   it("run two dispatchers, so a node going away does not stop every session's workflow", () => {
     const dispatcher = find("Deployment", "formica-dispatcher", "formica") as { spec: { replicas: number } };
     expect(dispatcher.spec.replicas).toBe(2);
