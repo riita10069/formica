@@ -47,4 +47,27 @@ describe("tenets", () => {
     expect(colleague).toContain("Other tenet.");
     expect(colleague).toContain("propose it in a GitHub issue");
   });
+
+  it("reach a long-lived conversation when a human changes them in the fixed layer", async () => {
+    const fixed = new MemoryObjectStore();
+    await fixed.put("tenets.md", "First version.");
+    let now = 0;
+    const h = await harnessWith({ extensions: [createTenetsExtension({ fixed, rules: () => exampleRules, now: () => now })] });
+    try {
+      const seen: string[] = [];
+      const answer = (ctx: { messages: unknown[] }) => {
+        seen.push(JSON.stringify(ctx.messages));
+        return fauxAssistantMessage("done");
+      };
+      h.faux.setResponses([answer, answer]);
+      await (await h.root.submit({ type: "input", content: "go" }, context)).wait(context);
+      await fixed.put("tenets.md", "Second version.");
+      now += 61_000;
+      await (await h.root.submit({ type: "input", content: "again" }, context)).wait(context);
+      expect(seen[0]).toContain("First version.");
+      expect(seen[1]).toContain("Second version.");
+    } finally {
+      await h.close();
+    }
+  });
 });

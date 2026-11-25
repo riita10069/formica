@@ -23,23 +23,30 @@ export interface TenetsOptions {
 /**
  * tenets の extension。どの役割の会話にも、system prompt の最初の節として、formica の tenets と、作業している製品の tenets を入れる。
  * tenets は人間だけが固定層で書き、どの役割の指示よりも優先する。作業の session は依頼のリポジトリの tenets を、リポジトリを持たない
- * 役割の会話は allowlist のすべての製品の tenets を読む。一度描いたら同じ文を返し、prompt cache を保つ。固定層を人間が書き換えたら、
- * 次に開く会話から新しい文になる。
+ * 役割の会話は allowlist のすべての製品の tenets を読む。固定層は一分ごとに読み直し、人間が tenets を書き換えたり製品を足したり
+ * すれば、何か月も続く常駐の会話にも次の request から届く。文が変わらなければ同じ文を返すので、prompt cache は保たれる。
  */
-export function createTenetsExtension(options: TenetsOptions) {
+export function createTenetsExtension(options: TenetsOptions & { readonly now?: () => number }) {
+  const cache = new Map<string, { at: number; text: string | undefined }>();
+  const read = async (key: string): Promise<string | undefined> => {
+    const now = (options.now ?? Date.now)();
+    const hit = cache.get(key);
+    if (hit !== undefined && now - hit.at < 60_000) return hit.text;
+    const text = textOf(await options.fixed.get(key))?.trim();
+    cache.set(key, { at: now, text });
+    return text;
+  };
   return defineExtension({
     name: "formica.tenets",
     sections: [
       section("tenets", async (input, context) => {
-        const shown = input.shown.tenets;
-        if (shown !== undefined) return shown;
-        const own = textOf(await options.fixed.get("tenets.md"))?.trim();
+        const own = await read("tenets.md");
         const repo = (await input.read.snapshot(RequestDoc, input.conversationId, context))?.data.repo;
         const repos = typeof repo === "string" && repo !== "" ? [repo] : options.rules().allowlist.repos;
         const products: string[] = [];
         for (const r of repos) {
           if (r === options.formicaRepo) continue;
-          const text = textOf(await options.fixed.get(productTenetsKey(r)))?.trim();
+          const text = await read(productTenetsKey(r));
           if (text !== undefined && text !== "") products.push(`## The tenets of ${r}\n\n${cut(text)}`);
         }
         if (own === undefined && products.length === 0) return undefined;
