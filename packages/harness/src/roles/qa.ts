@@ -9,7 +9,7 @@ import { isStopped, textOf, type ObjectStore } from "@formica/core";
 import { createPatrol } from "../colleague.ts";
 import { createDeskTask, working } from "../desk.ts";
 import { RequestDoc, ResultDoc } from "../docs.ts";
-import { commentOnce, exposureOfAuthor, LABELS, latestMarked, MARKS } from "../extensions/github.ts";
+import { commentOnce, exposureOfAuthor, LABELS, latestMarked, MARKS, signaledBy } from "../extensions/github.ts";
 import { taskPrefix } from "../holdout.ts";
 import type { RoleRuntime } from "../worker.ts";
 import { asSession, assertOutput, githubExtension, issueKey, openRole, rigFor, type RoleDeps } from "./common.ts";
@@ -240,6 +240,7 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       const issue = await identity.github.getIssue(args.repo, args.number);
       const labels = issue.labels.map((l) => l.name);
       if (issue.state !== "open" || !labels.includes(LABELS.ready)) return { output: text(`#${args.number} is not an open ${LABELS.ready} issue.`), isError: true };
+      if (!(await signaledBy(identity.github, args.repo, args.number, LABELS.ready, deps.colleagues?.pm))) return { output: text(`${LABELS.ready} on #${args.number} was not set by the PM.`), isError: true };
       if (labels.includes(LABELS.scenarios)) return { output: text(`#${args.number} already has scenarios.`), isError: true };
       const spec = await latestMarked(identity.github, args.repo, args.number, deps.colleagues?.pm, MARKS.spec);
       if (spec === undefined) return { output: text(`#${args.number} has no spec from the PM yet.`), isError: true };

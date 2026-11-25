@@ -5,7 +5,7 @@ import { arr, int, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import { isStopped, textOf } from "@formica/core";
 import { createPatrol } from "../colleague.ts";
 import { createContextExtension } from "../extensions/context.ts";
-import { commentOnce, LABELS, latestMarked, MARKS } from "../extensions/github.ts";
+import { commentOnce, LABELS, latestMarked, MARKS, signaledBy } from "../extensions/github.ts";
 import { withRetries } from "../phases.ts";
 import type { RoleRuntime } from "../worker.ts";
 import { leaksScenarios, renderSpec, slackPostFacts, SlackDoc, summarizeSignals } from "./spec.ts";
@@ -121,7 +121,9 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
           const labels = issue.labels.map((l) => l.name);
           if (issue.state !== "open" || issue.pull_request !== undefined) return { output: text(`#${args.number} is not an open issue.`), isError: true };
           // spec を書くのは、triage が受けた Issue か、PM が vision から立てた Issue だけ。信頼しない人の Issue の言葉で仕事を作らない。
-          if (!labels.includes(LABELS.triaged) && issue.user?.login !== identity.login) return { output: text(`#${args.number} is not triaged.`), isError: true };
+          // 合図のラベルは triage の App が付けたものだけを数える。Issue に書き込める人なら誰でもラベルを付けられる。
+          const triaged = labels.includes(LABELS.triaged) && (await signaledBy(identity.github, args.repo, args.number, LABELS.triaged, deps.colleagues?.triage));
+          if (!triaged && issue.user?.login !== identity.login) return { output: text(`#${args.number} is not triaged by formica's triage.`), isError: true };
           // planner が plan を書いたあとは spec を変えない。plan と scenario が別の spec から作られてしまう。
           if (labels.includes(LABELS.planned) || labels.includes(LABELS.scenarios)) return { output: text(`#${args.number} is already planned; its spec cannot change now.`), isError: true };
           const body = [MARKS.spec, renderSpec(args.title, args), ...(args.dependsOn ?? []).map((n) => `Depends on #${n}`)].join("\n");

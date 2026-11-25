@@ -42,6 +42,14 @@ export async function latestMarked(github: Pick<GitHubClient, "issueComments">, 
 }
 
 /**
+ * 合図のラベルを、決まった役割の App が付けたか。ラベルは Issue に書き込める人なら誰でも付けられるので、ラベルがあるだけでは
+ * その役割の合図とみなさない。
+ */
+export async function signaledBy(github: Pick<GitHubClient, "labelers">, repo: string, number: number, label: string, login: string | undefined): Promise<boolean> {
+  return login !== undefined && (await github.labelers(repo, number))[label] === login;
+}
+
+/**
  * まだ書いていなければコメントする。task がやり直されても同じコメントを二度書かないよう、本文に once の印を入れ、自分の App が
  * もう書いていれば書かない。
  */

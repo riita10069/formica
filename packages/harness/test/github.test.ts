@@ -9,7 +9,7 @@ import { loadPolicyFiles, TrustPolicy } from "@formica/policy";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { exampleRules } from "../../core/test/rules.ts";
 import { TOOL_CATALOG } from "../src/catalog.ts";
-import { createGitHubExtension, exposureOfAuthor, LABELS } from "../src/extensions/github.ts";
+import { createGitHubExtension, exposureOfAuthor, LABELS, signaledBy } from "../src/extensions/github.ts";
 
 const port = (server: Server) => (server.address() as { port: number }).port;
 let github: MockGitHub;
@@ -87,5 +87,16 @@ describe("the GitHub tools every role reads the project with", () => {
     const other = extension("builder", "ghs_pm", "formica-pm[bot]", ["assign"]);
     expect((await other.call("github_assign_self", { repo: "acme/shop", number: issue })).text).toContain("Someone else already took");
     expect(github.issues("acme/shop").find((i) => i.number === issue)?.labels.map((l) => l.name)).toEqual([LABELS.ready]);
+  });
+
+  it("counts a signal label only when the role meant to give it set it", async () => {
+    const issue = await github.openIssue("acme/shop", { title: "Refunds", body: "Refund orders.", user: "alice" });
+    const client = new GitHubClient({ baseUrl: base, token: () => Promise.resolve("ghs_pm") });
+    // Issue に書き込める人なら誰でもラベルを付けられる。triage の App が付けたのでなければ、triage の合図とみなさない。
+    await github.label("acme/shop", issue, LABELS.triaged, "mallory");
+    expect(await signaledBy(client, "acme/shop", issue, LABELS.triaged, "formica-triage[bot]")).toBe(false);
+    await client.addLabels("acme/shop", issue, [LABELS.ready]);
+    expect(await signaledBy(client, "acme/shop", issue, LABELS.ready, "formica-pm[bot]")).toBe(true);
+    expect(await signaledBy(client, "acme/shop", issue, LABELS.ready, undefined)).toBe(false);
   });
 });

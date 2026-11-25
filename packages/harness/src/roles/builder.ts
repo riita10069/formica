@@ -8,7 +8,7 @@ import { createPatrol } from "../colleague.ts";
 import { createDeskTask, working } from "../desk.ts";
 import { CodingExtension } from "../extensions/coding.ts";
 import { createContextExtension } from "../extensions/context.ts";
-import { exposureOfAuthor, LABELS, latestMarked, MARKS, quoteFor } from "../extensions/github.ts";
+import { exposureOfAuthor, LABELS, latestMarked, MARKS, quoteFor, signaledBy } from "../extensions/github.ts";
 import { createLspExtension, type LspServerConfig } from "../extensions/lsp.ts";
 import { createMemoryExtension } from "../extensions/memory.ts";
 import { createRalphExtension } from "../extensions/ralph.ts";
@@ -215,6 +215,10 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       if (issue.state !== "open" || issue.pull_request !== undefined) return { output: text(`#${args.number} is not an open issue.`), isError: true };
       if (!labels.includes(LABELS.planned) || !labels.includes(LABELS.scenarios)) return { output: text(`#${args.number} needs both ${LABELS.planned} and ${LABELS.scenarios}.`), isError: true };
       if (labels.includes(LABELS.blocked) || labels.includes(LABELS.gaveUp)) return { output: text(`#${args.number} is blocked or given up.`), isError: true };
+      // plan と scenario の合図は、planner と QA の App が付けたものだけを数える。
+      const planned = await signaledBy(identity.github, args.repo, args.number, LABELS.planned, deps.colleagues?.planner);
+      const scenarios = await signaledBy(identity.github, args.repo, args.number, LABELS.scenarios, deps.colleagues?.qa);
+      if (!planned || !scenarios) return { output: text(`The labels on #${args.number} were not set by the planner and QA.`), isError: true };
       const spec = await latestMarked(identity.github, args.repo, args.number, deps.colleagues?.pm, MARKS.spec);
       const plan = parsePlan(await latestMarked(identity.github, args.repo, args.number, deps.colleagues?.planner, MARKS.plan));
       if (spec === undefined || plan === undefined) return { output: text(`#${args.number} has no spec from the PM or no plan from the planner.`), isError: true };

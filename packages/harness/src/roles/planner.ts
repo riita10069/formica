@@ -8,7 +8,7 @@ import { createDeskTask, working } from "../desk.ts";
 import { ResultDoc } from "../docs.ts";
 import { findTool, grepTool, readTool } from "../extensions/coding.ts";
 import { createContextExtension } from "../extensions/context.ts";
-import { commentOnce, LABELS, latestMarked, MARKS } from "../extensions/github.ts";
+import { commentOnce, LABELS, latestMarked, MARKS, signaledBy } from "../extensions/github.ts";
 import { fetchBranch } from "../git-remote.ts";
 import type { RoleRuntime } from "../worker.ts";
 import { asSession, assertOutput, githubExtension, openRole, type RoleDeps } from "./common.ts";
@@ -117,6 +117,7 @@ export function plannerRole(deps: RoleDeps): RoleRuntime {
           const issue = await identity.github.getIssue(args.repo, args.number);
           const labels = issue.labels.map((l) => l.name);
           if (issue.state !== "open" || !labels.includes(LABELS.ready)) return { output: text(`#${args.number} is not an open ${LABELS.ready} issue.`), isError: true };
+          if (!(await signaledBy(identity.github, args.repo, args.number, LABELS.ready, deps.colleagues?.pm))) return { output: text(`${LABELS.ready} on #${args.number} was not set by the PM.`), isError: true };
           if (labels.includes(LABELS.planned)) return { output: text(`#${args.number} already has a plan.`), isError: true };
           // spec は PM の App が書いた印の付いたコメントだけを読む。ほかの人が spec を名乗って書いても、plan のもとにしない。
           const spec = await latestMarked(identity.github, args.repo, args.number, deps.colleagues?.pm, MARKS.spec);
