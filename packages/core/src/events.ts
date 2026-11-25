@@ -38,6 +38,12 @@ export interface EventRefs {
   readonly sentryIssue?: string;
   readonly alarm?: string;
   readonly mailbox?: string;
+  /** Issue と PR を立てた人の login。役割は自分の PR の動きだけを知らせとして受ける。 */
+  readonly author?: string;
+  /** レビューを頼まれた人の login。judge は自分が頼まれた PR だけを知らせとして受ける。 */
+  readonly reviewer?: string;
+  /** PR と check suite の branch。builder は formica/ の branch の CI だけを知らせとして受ける。 */
+  readonly branch?: string;
   /** check suite を出した GitHub App の slug。 */
   readonly ciApp?: string;
   /** 同じ障害を指すイベントに共通するキー。Sentry の fingerprint や alarm の名前から作る。 */

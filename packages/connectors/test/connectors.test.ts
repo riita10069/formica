@@ -84,6 +84,32 @@ describe("normalizers", () => {
     expect(event).toMatchObject({ type: "github.check_suite.success", actor: { kind: "system" }, refs: { pullRequest: 4, commit: "abc" } });
   });
 
+  it("keeps who wrote a pull request, whose review was asked and which branch it is on, so each role hears only of its own work", () => {
+    const requested = normalizeGitHub(
+      "pull_request",
+      "d4",
+      {
+        action: "review_requested",
+        sender: { login: "formica-builder[bot]" },
+        requested_reviewer: { login: "formica-judge[bot]" },
+        pull_request: { number: 5, user: { login: "formica-builder[bot]" }, head: { sha: "abc", ref: "formica/issue-3" } },
+        repository: { full_name: "acme/shop" },
+      },
+      now,
+    );
+    expect(requested).toMatchObject({
+      type: "github.pull_request.review_requested",
+      refs: { pullRequest: 5, author: "formica-builder[bot]", reviewer: "formica-judge[bot]", branch: "formica/issue-3", commit: "abc" },
+    });
+    const suite = normalizeGitHub(
+      "check_suite",
+      "d5",
+      { action: "completed", check_suite: { conclusion: "failure", head_sha: "abc", head_branch: "formica/issue-3", app: { slug: "github-actions" } }, repository: { full_name: "acme/shop" } },
+      now,
+    );
+    expect(suite?.refs.branch).toBe("formica/issue-3");
+  });
+
   it("drops bot messages from Slack and keeps threads", () => {
     expect(normalizeSlack("e1", { type: "message", bot_id: "B1", text: "x", channel: "C", ts: "1" }, now)).toBeUndefined();
     expect(normalizeSlack("e2", { type: "message", user: "U1", text: "x", channel: "C", ts: "2", thread_ts: "1" }, now)).toMatchObject({

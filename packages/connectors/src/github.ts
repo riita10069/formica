@@ -212,7 +212,10 @@ export function normalizeGitHub(name: string, delivery: string, payload: Record<
   const sender = payload.sender as User | undefined;
   const base = { id: `github:${delivery}`, source: "github" as const, occurredAt: now };
   const issue = payload.issue as { number: number; labels?: { name: string }[]; user?: User; pull_request?: unknown } | undefined;
-  const pr = payload.pull_request as { number: number; merged?: boolean; user?: User; head?: { sha: string } } | undefined;
+  const pr = payload.pull_request as { number: number; merged?: boolean; user?: User; head?: { sha: string; ref?: string } } | undefined;
+  // 役割は、人間が通知の設定で絞るのと同じく、自分の PR と自分が頼まれたレビューの動きだけを知らせとして受ける。
+  const author = (issue?.user ?? pr?.user)?.login;
+  const authored = author === undefined ? {} : { author };
   switch (name) {
     case "issues": {
       if (issue === undefined || !["opened", "labeled", "reopened", "edited", "closed"].includes(action ?? "")) return undefined;
@@ -223,7 +226,7 @@ export function normalizeGitHub(name: string, delivery: string, payload: Record<
         // ラベルは付けた人の名で信頼を判断するので、付けた人を actor にし、ラベルにも残す。Issue の作者を actor にすると、
         // 信頼しない人が信頼する人の Issue にラベルを付けただけで、作者の信頼で本文が渡る。
         actor: actorOf(sender ?? issue.user),
-        refs: { ...(repo === undefined ? {} : { repo }), issue: issue.number },
+        refs: { ...(repo === undefined ? {} : { repo }), issue: issue.number, ...authored },
         ...(action === "labeled" && labelName !== undefined ? { labels: [{ name: labelName, by: actorOf(sender) }] } : {}),
       };
     }
@@ -236,11 +239,12 @@ export function normalizeGitHub(name: string, delivery: string, payload: Record<
         refs: {
           ...(repo === undefined ? {} : { repo }),
           ...(issue.pull_request === undefined ? { issue: issue.number } : { pullRequest: issue.number }),
+          ...authored,
         },
       };
     }
     case "pull_request": {
-      if (pr === undefined || !["closed", "reopened", "opened", "synchronize"].includes(action ?? "")) return undefined;
+      if (pr === undefined || !["closed", "reopened", "opened", "synchronize", "review_requested"].includes(action ?? "")) return undefined;
       const title = (pr as { title?: string }).title ?? "";
       const body = (pr as { body?: string | null }).body ?? "";
       // revert の PR は、元の PR を指す反応として扱う。GitHub の Revert ボタンは本文に "Reverts owner/repo#N" と書く。
@@ -256,11 +260,19 @@ export function normalizeGitHub(name: string, delivery: string, payload: Record<
         };
       }
       const kind = action === "closed" ? (pr.merged === true ? "merged" : "closed") : action;
+      const reviewer = action === "review_requested" ? (payload.requested_reviewer as User | undefined)?.login : undefined;
       return {
         ...base,
         type: `github.pull_request.${kind}`,
         actor: actorOf(sender),
-        refs: { ...(repo === undefined ? {} : { repo }), pullRequest: pr.number, ...(pr.head?.sha === undefined ? {} : { commit: pr.head.sha }) },
+        refs: {
+          ...(repo === undefined ? {} : { repo }),
+          pullRequest: pr.number,
+          ...(pr.head?.sha === undefined ? {} : { commit: pr.head.sha }),
+          ...(pr.head?.ref === undefined ? {} : { branch: pr.head.ref }),
+          ...authored,
+          ...(reviewer === undefined ? {} : { reviewer }),
+        },
       };
     }
     case "pull_request_review": {
@@ -270,11 +282,11 @@ export function normalizeGitHub(name: string, delivery: string, payload: Record<
         ...base,
         type: `github.pull_request_review.${review?.state ?? "commented"}`,
         actor: actorOf(sender),
-        refs: { ...(repo === undefined ? {} : { repo }), pullRequest: pr.number },
+        refs: { ...(repo === undefined ? {} : { repo }), pullRequest: pr.number, ...authored },
       };
     }
     case "check_suite": {
-      const suite = payload.check_suite as { conclusion?: string; head_sha?: string; pull_requests?: { number: number }[]; app?: { slug?: string } } | undefined;
+      const suite = payload.check_suite as { conclusion?: string; head_sha?: string; head_branch?: string | null; pull_requests?: { number: number }[]; app?: { slug?: string } } | undefined;
       if (suite === undefined || action !== "completed") return undefined;
       const number = suite.pull_requests?.[0]?.number;
       return {
@@ -285,6 +297,7 @@ export function normalizeGitHub(name: string, delivery: string, payload: Record<
           ...(repo === undefined ? {} : { repo }),
           ...(number === undefined ? {} : { pullRequest: number }),
           ...(suite.head_sha === undefined ? {} : { commit: suite.head_sha }),
+          ...(typeof suite.head_branch === "string" ? { branch: suite.head_branch } : {}),
           // どの App の check suite かを残す。CI として数えるのは固定層が決めた App だけ。
           ...(suite.app?.slug === undefined ? {} : { ciApp: suite.app.slug }),
         },
