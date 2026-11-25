@@ -36,6 +36,13 @@ jobs:
       - name: tenets
         # judge が最終確認で読む tenets は、formica の docs/tenets.md と同じものを置く。
         run: diff formica/docs/tenets.md .formica/tenets.md
+      # 本物のモデルで prompt を確かめる。Bedrock を呼ぶことだけを許した role を OIDC で引き受ける。固定層にも AWS のほかの
+      # 資源にも書けない role にする。
+      - uses: aws-actions/configure-aws-credentials@a03048d87541d1d9fcf2ecf528a4a65ba9bd7838 # v5.0.0
+        if: github.event_name == 'pull_request'
+        with:
+          role-to-assume: ${{ vars.PROMPT_EVAL_ROLE }}
+          aws-region: ${{ vars.AWS_REGION }}
       - name: prompts against a real model
         if: github.event_name == 'pull_request'
         run: cd .formica/promptfoo && npx promptfoo@0.121.0 eval -c promptfooconfig.yaml
