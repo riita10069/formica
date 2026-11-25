@@ -113,4 +113,28 @@ describe("ralph extension", () => {
       await h.close();
     }
   });
+
+  it("lets the builder run the checks and the end-to-end playbook whenever it wants, with the failures in the answer", async () => {
+    const playbook = { ...rig, probes: [{ name: "show", kind: "exec", command: "cat app.txt" }], playbook: [{ name: "says-right", probe: "show", expect: { exitCode: 0, contains: "right" } }] };
+    const { h } = await builder(5, playbook);
+    const verify = fauxAssistantMessage(fauxToolCall("verify", {}), { stopReason: "toolUse" });
+    try {
+      h.faux.setResponses([verify, write("right"), verify, review, fauxAssistantMessage("[]"), fauxAssistantMessage("done")]);
+      await (await h.root.submit({ type: "input", content: "make app.txt say right" }, context)).wait(context);
+      await h.root.waitForIdle(context);
+      const { items } = await h.root.entries({ order: "ascending" }, 1000, undefined, context);
+      const results = items
+        .map((e) => e.model?.[0] as { role?: string; toolName?: string; isError?: boolean; content?: { text?: string }[] } | undefined)
+        .filter((m) => m?.role === "toolResult" && m.toolName === "verify")
+        .map((m) => ({ isError: m!.isError === true, text: (m!.content ?? []).map((c) => c.text ?? "").join("") }));
+      expect(results[0]).toMatchObject({ isError: true });
+      expect(results[0]!.text).toContain("The test check failed");
+      expect(results[0]!.text).toContain("The playbook step says-right");
+      expect(results[1]).toMatchObject({ isError: false });
+      expect(results[1]!.text).toContain("Checks passed: test.");
+      expect(results[1]!.text).toContain("Playbook passed: says-right.");
+    } finally {
+      await h.close();
+    }
+  });
 });

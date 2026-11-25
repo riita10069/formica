@@ -31,6 +31,7 @@ export const TOOL_CATALOG: readonly ToolDescriptor[] = [
   { name: "find", group: "coding", location: "sandbox", readsHoldout: false },
   { name: "bash", group: "coding", location: "sandbox", readsHoldout: false },
   { name: "todo", group: "coding", location: "harness", readsHoldout: false },
+  { name: "verify", group: "coding", location: "sandbox", readsHoldout: false },
   { name: "provision", group: "coding", location: "harness", readsHoldout: false },
   { name: "lsp_definition", group: "coding", location: "sandbox", readsHoldout: false },
   { name: "lsp_references", group: "coding", location: "sandbox", readsHoldout: false },

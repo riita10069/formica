@@ -3,6 +3,7 @@ import {
   defineDoc,
   defineExtension,
   defineTask,
+  defineTool,
   GenerationTask,
   hook,
   hookTask,
@@ -11,9 +12,10 @@ import {
   type YieldDecision,
 } from "@earendil-works/pi-durable";
 import { parseRigManifest, type ObjectStore } from "@formica/core";
+import { obj, oneOf, opt } from "@earendil-works/pi-schema";
 import { snapshotWorktree } from "@formica/sandbox";
-import { runChecks, sh, tail } from "../checks.ts";
-import { runPlaybook } from "../rig-run.ts";
+import { sh, tail } from "../checks.ts";
+import { runPlaybook, runRigChecks } from "../rig-run.ts";
 import { RequestDoc, ResultDoc, WorktreeDoc } from "../docs.ts";
 import { conversationCost } from "../usage.ts";
 
@@ -96,7 +98,7 @@ export function createRalphExtension(options: RalphOptions) {
           const env = await runtime.env(context);
           const rig = await rigOf(runtime, context);
           if (env !== undefined && rig !== undefined) {
-            for (const failure of await runChecks(env, rig.checks, context)) {
+            for (const failure of await runRigChecks(env, rig, context)) {
               reasons.push(`The ${failure.name} check failed (${failure.result.command}):\n${tail(failure.result.output, 3000)}`);
             }
             // 動くところまで仕上げるのが builder の責務。固定層の動作確認の手順を、起動した製品で通るまで続けさせる。
@@ -147,7 +149,7 @@ export function createRalphExtension(options: RalphOptions) {
           return;
         }
         const failures = [
-          ...(await runChecks(env, rig.checks, context)),
+          ...(await runRigChecks(env, rig, context)),
           // 動作確認の手順が通らない作業ツリーは、通ったものとして残さない。
           ...(await runPlaybook(env, rig, context)).map((reason) => ({ name: "playbook", result: { command: "playbook", exitCode: 1, output: reason } })),
         ];
@@ -202,8 +204,41 @@ export function createRalphExtension(options: RalphOptions) {
     abort: (_task, runtime, context) => runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), context),
   });
 
+  // 終わる前を待たずに、いつでも確かめと動作確認を流せる道具。単体テストで瞬時に、起動した製品で端から端まで、どちらの答えも
+  // 作業の途中で受け取らせる。onYield と afterRun が流すものと同じなので、ここで通れば終わるときにも通る。
+  const verify = defineTool({
+    name: "verify",
+    description:
+      "Run the rig's checks (unit tests, type checks) in your sandbox, then restart the product with its services and run the fixed layer's end-to-end playbook against it. Returns what failed, with output. Call it after each meaningful change instead of guessing; you are done only when it passes.",
+    parameters: obj({ only: opt(oneOf(["checks", "playbook"])) }),
+    execute: async (args, api, context) => {
+      const env = api.env;
+      const data = (await api.snapshot(RequestDoc, api.conversationId, context))?.data ?? {};
+      if (env === undefined || data.rig === undefined) return { output: [{ type: "text" as const, text: "No sandbox or rig for this conversation." }], isError: true };
+      const rig = parseRigManifest(data.rig);
+      const lines: string[] = [];
+      if (args.only !== "playbook") {
+        const failures = await runRigChecks(env, rig, context);
+        lines.push(failures.length === 0 ? `Checks passed: ${rig.checks.map((c) => c.name).join(", ")}.` : failures.map((f) => `The ${f.name} check failed (${f.result.command}):\n${tail(f.result.output, 3000)}`).join("\n\n"));
+      }
+      if (args.only !== "checks") {
+        const steps = rig.playbook ?? [];
+        let failures: string[];
+        try {
+          failures = await runPlaybook(env, rig, context);
+        } catch (error) {
+          failures = [`the product did not start: ${(error as Error).message}`];
+        }
+        lines.push(steps.length === 0 ? "The rig has no playbook." : failures.length === 0 ? `Playbook passed: ${steps.map((s) => s.name).join(", ")}.` : failures.map((f) => `The playbook step ${f}`).join("\n\n"));
+      }
+      const failed = lines.some((l) => !/^(Checks passed|Playbook passed|The rig has no playbook)/.test(l));
+      return { output: [{ type: "text" as const, text: lines.join("\n\n") }], isError: failed };
+    },
+  });
+
   return defineExtension({
     name: "formica.ralph",
+    tools: [verify],
     tasks: [Check, Commit],
     hooks: [
       hook(GenerationTask, {
