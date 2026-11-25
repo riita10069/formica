@@ -115,7 +115,10 @@ export const quoteFor = (exposure: Exposure, body: string): string => shown(expo
 
 function issueLine(issue: GitHubIssue, title: { readonly exposure: Exposure; readonly renamedByOther: boolean } | undefined): string {
   const kind = issue.pull_request === undefined ? "issue" : "pr";
-  const labels = issue.labels.map((l) => l.name).join(",") || "-";
+  // ラベルの名前は書き込める人なら誰でも作れるので、formica の合図のラベルだけを名前で出し、ほかは数だけにする。
+  const signals = issue.labels.map((l) => l.name).filter((n) => n.startsWith("formica:"));
+  const others = issue.labels.length - signals.length;
+  const labels = [...signals, ...(others > 0 ? [`${others} other label(s)`] : [])].join(",") || "-";
   const assignees = (issue.assignees ?? []).map((a) => a.login).join(",") || "-";
   const shownTitle =
     title === undefined
@@ -179,7 +182,9 @@ export function createGitHubExtension(options: GitHubExtensionOptions) {
       }
       if (issue.pull_request !== undefined) {
         const pr = await options.github.getPullRequest(args.repo, args.number);
-        lines.push(`head=${pr.head.sha} branch=${pr.head.ref} merged=${String(pr.merged)} auto_merge=${pr.auto_merge === null || pr.auto_merge === undefined ? "off" : "on"} requested=${(pr.requested_reviewers ?? []).map((r) => r.login).join(",") || "-"}`);
+        // branch の名前も書き込める人なら誰でも付けられるので、formica の形のときだけ出す。
+        const branch = /^formica\/[\w.-]+$/.test(pr.head.ref) ? pr.head.ref : "(not a formica branch)";
+        lines.push(`head=${pr.head.sha} branch=${branch} merged=${String(pr.merged)} auto_merge=${pr.auto_merge === null || pr.auto_merge === undefined ? "off" : "on"} requested=${(pr.requested_reviewers ?? []).map((r) => r.login).join(",") || "-"}`);
         for (const review of await options.github.listReviews(args.repo, args.number)) {
           lines.push(`--- review ${review.state} by ${review.user?.login ?? "?"} on ${review.commit_id ?? "?"}`, shown(exposure(review.user?.login ?? undefined), review.body, review.edited === true));
         }
