@@ -18,12 +18,12 @@ MCP は Managed Agents の vault と proxy の形に合わせます。認証情�
 
 長い context には、billion-context の圧縮の核である acp-kernel を使います。billion-context は、モデルが自分で compress と decompress を呼び、使い終わった範囲を要約に畳む仕組みで、畳んだ範囲は後から元に戻せます。billion-context 本体はエージェントとモデルの間に入る proxy で、Anthropic と OpenAI の通信を書き換える作りです。README に Bedrock の記述は見当たらないので、formica は proxy を使わず、依存のない acp-kernel を extension に組み込みます。Pi Durable の beforeRequest hook で畳んだ範囲を要約に置き換え、元の発言は storage に残るので、decompress は Aurora から読み戻します。Pi Durable の compaction と二重に圧縮しないよう、compaction は context があふれそうなときの最後の手段にだけ使います。acp-kernel と billion-context は、どちらも LICENSE が MIT です。
 
-常駐する triage と PM は、一本の会話を何か月も続けるので acp-kernel で畳み続けます。task ごとに動く builder は、次に書く Ralph の形で、一件ごとに新しい context から始めます。
+どの役割も一本の会話を何か月も続けるので acp-kernel で畳み続けます。builder は、Issue を一つ引き受けるたびに、次に書く Ralph の形で、一件ごとに新しい context から始めます。
 
-Ralph は Geoffrey Huntley が 2025-07-14 に書いた手法で、いちばん素朴な形は while :; do cat PROMPT.md | claude-code ; done という bash のループです。毎回新しい context で同じ prompt を読ませ、状態は fix_plan.md や AGENT.md や git に置き、一回のループでは一番大事な一件だけを片付けます。formica ではこのループを Pi Durable の durable task として作ります。
+Ralph は Geoffrey Huntley が 2025-07-14 に書いた手法で、いちばん素朴な形は while :; do cat PROMPT.md | claude-code ; done という bash のループです。毎回新しい context で同じ prompt を読ませ、状態は fix_plan.md や AGENT.md や git に置き、一回のループでは一番大事な一件だけを片付けます。formica ではこのループを、builder が自分の会話の中で動かす Pi Durable の durable task として作ります。ほかの役割から呼ばれて始まるのではなく、builder が GitHub で Issue を引き受けたときに自分で始めます。
 
 ```
-┌─ Inner Loop の task  Pi Durable の durable task ─────────────────────────────────────┐
+┌─ builder の Ralph の task  Pi Durable の durable task ───────────────────────────────┐
 │                                                                                     │
 │ plan の document から次の一件を取る ◀─────────────────────────────────────┐         │
 │      │                                                                    │         │
@@ -37,14 +37,14 @@ Ralph は Geoffrey Huntley が 2025-07-14 に書いた手法で、いちばん�
 │ afterRun の hook  テストが通れば commit して tag を打ち、plan を更新 ─────┘         │
 │      │ plan が空になった                                                            │
 │      ▼                                                                              │
-│ judge  閾値を超えたら merge。届かなければ講評を plan に足して上に戻る               │
+│ PR を出して judge にレビューを頼む。changes requested なら講評を plan に足して戻る │
 │                                                                                     │
 └──────────────────────────────────────────────────────────────────────────────────────┘
-  止める条件は task の予算と回数の上限だけ。超えたら task を PM に戻す
-  何回続けても plan が進まなければ、PM が plan を作り直すか task を分け直す
+  止める条件は task の予算と回数の上限だけ。超えたら Issue の担当を外し、理由を Issue に書く
+  何回続けても plan が進まなければ、Issue にそう書いて planner と PM が見直せるようにする
 ```
 
-止めるかどうかはモデルに決めさせません。builder が終わったと答えても、onYield の hook がテスト、型検査、plan の残りを確かめ、残っていれば continue で run に戻します。afterRun の hook は編集のあとにテストを流し、通ったら commit して tag を打ちます。最後に止めるのは judge の satisfaction で、閾値に届かなければ講評が plan に足され、ループが続きます。
+止めるかどうかはモデルに決めさせません。builder が終わったと答えても、onYield の hook がテスト、型検査、plan の残りを確かめ、残っていれば continue で run に戻します。afterRun の hook は編集のあとにテストを流し、通ったら commit して tag を打ちます。最後に止めるのは judge のレビューで、judge が PR に changes requested を付けると、builder はその講評を plan に足してループを続けます。
 
 Huntley が挙げた失敗には、次のように手を打ちます。
 
@@ -54,11 +54,11 @@ Huntley が挙げた失敗には、次のように手を打ちます。
 | 仮置きの実装で済ませる | review の子の会話と judge が見つけ、plan に戻す |
 | コンパイルエラーの大量の出力で context が埋まる | ツールの出力を切り詰め、使い終わった範囲は compress で畳む |
 | 起きたらビルドが壊れている | 最後に通った tag に戻してからやり直す |
-| plan が古くなって迷走する | 何回続けても進まなければ、PM が plan を作り直すか task を分け直す |
+| plan が古くなって迷走する | 何回続けても進まなければ、Issue にそう書いて担当を外し、planner と PM が Issue を見て plan を作り直すか分け直す |
 | プロセスが落ちる、モデルの呼び出しが失敗する | Pi Durable の resume と retry に任せる。afterFailedRun を continue にして、失敗した run の後ろに入力が溜まったままにしない |
 
 止まらない仕組みは、止まらないままお金を使い続ける仕組みでもあります。task ごとの予算と回数の上限を固定層に置き、超えたら task を PM に戻します。
 
-本番の task が使ったお金は、task が持つ session の Pi Durable の usage の記録から足します。builder の session の記録は builder の process が書き、その process では Meta が自動で merge できるコードが動くので、この値は builder の申告です。builder のコードが少なく書けば、task の予算では止まりません。それでも止まらずに使い続けないのは、PM が自分で数える builder の run の回数と judge に頼んだ回数の上限があり、PM はこれを builder の記録に頼らずに持つからです。一回の run も、PM は返事を六時間までしか待たず、来なければ配下の session を止めて戻します。builder のコードを変える候補は、Meta の評価で Bedrock が AWS の側で書いた呼び出しの記録から費用を数えられ、予算の 1.25 倍を越えて使えば採られません。今の版より多く使っても、同じ予算の中で satisfaction を上げれば採られます。本番の task ごとの費用を AWS の側の記録で数えるには、呼び出しの記録を task に結び付ける印を builder の手の届かないところで付ける必要があり、記録には prompt の本文も入るので PM に読ませる範囲も広がります。そのため今は、task の予算は協調する builder のための目安とし、使いすぎを止める上限は回数で持つことにしています。
+本番の task が使ったお金は、builder の session の Pi Durable の usage の記録から足します。builder の session の記録は builder の process が書き、その process では Meta が自動で merge できるコードが動くので、この値は builder の申告です。builder のコードが少なく書けば、task の予算では止まりません。それでも止まらずに使い続けないのは、使いすぎを止める上限を、builder の書けない GitHub の記録と、builder の外の process で持つからです。judge は同じ PR に付けたレビューの回数を GitHub から数え、上限を越えた PR は approve せずに閉じます。PM は担当が付いたまま決まった時間進まない Issue を見つけ、担当を外して理由を書きます。builder の worker は、担当を外された Issue の run を止めます。builder のコードを変える候補は、Meta の評価で Bedrock が AWS の側で書いた呼び出しの記録から費用を数えられ、予算の 1.25 倍を越えて使えば採られません。今の版より多く使っても、同じ予算の中で satisfaction を上げれば採られます。本番の task ごとの費用を AWS の側の記録で数えるには、呼び出しの記録を task に結び付ける印を builder の手の届かないところで付ける必要があり、記録には prompt の本文も入るので PM に読ませる範囲も広がります。そのため今は、task の予算は協調する builder のための目安とし、使いすぎを止める上限は回数と時間で持つことにしています。
 
 Huntley は、Ralph が悪いことをするたびに指示を足して調整すると書いています。原文は "Each time Ralph does something bad, Ralph gets tuned - like a guitar." です。formica では、この調整を Outer Loop が自動で行います。
