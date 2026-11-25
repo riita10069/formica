@@ -17,7 +17,7 @@ import { TOOL_CATALOG } from "./catalog.ts";
 import { flag, parseAgentConfig, parseProcessConfig, parseServeConfig, parseStoreLocation, type ProcessConfig, type StoreLocation } from "./config.ts";
 import { OpaAdoption } from "./loops/adoption.ts";
 import { BedrockInvocationLogMeter, meteredCost, parsePrices } from "./loops/usage-meter.ts";
-import { checkSchemaVersion, markRunFailed, readRunReport, watchStopMark } from "./loops/run-marks.ts";
+import { checkSchemaVersion, clearRun, markRunFailed, readRunReport, watchStopMark } from "./loops/run-marks.ts";
 import { releaseRunnerSandboxes } from "./loops/sandbox-cleanup.ts";
 import { runBenchmark, runReplay } from "./loops/benchmark.ts";
 import { readSession } from "./loops/costs.ts";
@@ -392,7 +392,7 @@ async function main(): Promise<void> {
         await objects.put(`evaluations/scores/${id}/report.json`, JSON.stringify(finished));
         // 流す Job の置き場は、評価される側が読み書きできる。採点が済んだら作業ツリーの bundle ごと消し、あとで流れる Meta の
         // 候補が今の版の成果を自分の置き場に写して、自分の点として採点させられないようにする。
-        for (const key of await run.list("")) await run.remove(key);
+        await clearRun(run);
         await objects.put(`evaluations/scores/${id}/score.json`, JSON.stringify(score));
         if (flag(argv, "adopt") === "outer") {
           // Outer の候補の版の採否も、この固定層のイメージの Job が決める。

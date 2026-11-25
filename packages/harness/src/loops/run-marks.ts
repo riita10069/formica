@@ -52,3 +52,12 @@ export async function checkSchemaVersion(client: { query<R>(sql: string): Promis
     throw new Error(`The evaluation schema is at migration ${String(made.rows[0]?.version)}, but this harness expects ${expected}; build the evaluator image from the same commit as the harness`);
   }
 }
+
+/**
+ * 採点が済んだ一回の置き場を消す。あとで流れる Meta の候補が今の版の成果を写して自分の点にできないよう、作業ツリーの bundle も
+ * 報告も消す。止める印だけは残す。消すと、まだ動いている候補を止める見張りが印を見られず、報告のあとも使い続けさせてしまう。
+ */
+export async function clearRun(run: ObjectStore): Promise<void> {
+  if (run.remove === undefined) throw new Error("this store cannot remove the run's objects");
+  for (const key of await run.list("")) if (key !== "stop.json") await run.remove(key);
+}
