@@ -163,7 +163,17 @@ export function metaRole(deps: MetaDeps): RoleRuntime {
           ask: async (task, runtime, ctx) => {
             if (task.state.checkpoint.phase !== "ask") return;
             const at = task.state.checkpoint.at;
+            // 土台を取るあいだに止められたら、改善の会話を始めない。
+            if (isStopped(deps.rules(), "meta") || isStopped(deps.rules(), "inner")) return void (await runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), ctx));
             const base = (await readRemote(runtime, `base-${at}`, ctx))?.result;
+            // 土台が取れなかった週は、会話を回しても propose_change が土台を知らないとして拒まれ、費用がまるごと無駄になる。理由を
+            // 残して次の週を待つ。
+            if (typeof base?.sha !== "string" || !/^[0-9a-f]{40}$/.test(base.sha)) {
+              return void (await runtime.commit(async (tx) => {
+                (await tx.doc(MetaDoc)).decisions.push({ at, sha: "", allow: false, reasons: ["the base of formica could not be fetched, so no improvement was asked for"] });
+                return { status: "running", checkpoint: { phase: "wait" } };
+              }, ctx));
+            }
             const rig = textOf(await deps.fixed?.get("rigs/formica.json"));
             const root = await runtime.conversation(runtime.conversationId, ctx);
             const startCost = await sessionTotal(ctx);
@@ -176,7 +186,7 @@ export function metaRole(deps: MetaDeps): RoleRuntime {
                 notify: { taskId: task.id, key: `week-${at}` },
               });
               const data = (await tx.doc(RequestDoc, runtime.conversationId)).data;
-              data.base = base as never;
+              data.base = base;
               if (rig !== undefined) data.rig = parseRigManifest(JSON.parse(rig)) as never;
               return { status: "sleeping", signals: [SubmissionSettled.key(`week-${at}`)], checkpoint: { phase: "publish", at } };
             }, ctx);

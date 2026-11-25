@@ -1,3 +1,4 @@
+import type { JsonValue } from "@earendil-works/chord/json";
 import { readdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
@@ -27,7 +28,7 @@ const policies = async () => {
   return out;
 };
 
-async function runWeek(path: string, sneak?: string, move?: string, stopOnPublish = false, oldFails = false, ci = "success") {
+async function runWeek(path: string, sneak?: string, move?: string, stopOnPublish = false, oldFails = false, ci = "success", baseFails = false) {
   let stopped = false;
   const files = await loadPolicyFiles();
   const policy = TrustPolicy.load({ policies: files.examplePolicies, schema: files.schema, rules: exampleRules, tools: TOOL_CATALOG });
@@ -52,7 +53,8 @@ async function runWeek(path: string, sneak?: string, move?: string, stopOnPublis
         if (stopOnPublish && data.op === "publish") stopped = true;
         const result: Record<string, string | number | boolean> = data.op === "base" ? { sha: base.sha, bundleKey: base.bundleKey } : data.op === "publish" ? { pr: 7, ci, merged: false } : { merged: true };
         const replyTo = message.replyTo;
-        setTimeout(() => void relay.deliver?.({ kind: "signal", taskId: replyTo.taskId, signal: RemoteSettled.name, key: replyTo.key, value: { status: "done", result } }), 5);
+        const value: JsonValue = baseFails && data.op === "base" ? { status: "unanswered", reason: "clone failed" } : { status: "done", result };
+        setTimeout(() => void relay.deliver?.({ kind: "signal", taskId: replyTo.taskId, signal: RemoteSettled.name, key: replyTo.key, value }), 5);
       }
       return Promise.resolve();
     },
@@ -169,6 +171,14 @@ describe("Harness Improvement Loop", () => {
     expect(order.filter((o) => o.startsWith("start"))).toEqual([]);
     expect(publisherRequests.map((r) => r.op)).toEqual(["base", "publish", "comment"]);
     expect(doc?.decisions[0]).toMatchObject({ allow: false, reasons: [expect.stringContaining("CI did not pass")] });
+  });
+
+  it("asks for no improvement in a week whose base of formica could not be fetched", async () => {
+    const { publisherRequests, order, doc } = await runWeek("packages/a.ts", undefined, undefined, false, false, "success", true);
+    expect(publisherRequests.map((r) => r.op)).toEqual(["base"]);
+    expect(order).toEqual([]);
+    expect(doc?.changes).toEqual([]);
+    expect(doc?.decisions[0]).toMatchObject({ allow: false, reasons: [expect.stringContaining("base of formica")] });
   });
 
   it("does not replay the candidate when the replay of the current formica failed", async () => {
