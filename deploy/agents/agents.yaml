@@ -72,6 +72,7 @@ spec:
     provider: amazon-bedrock
     modelId: global.anthropic.claude-opus-5-5
   extensions:
+    - web
     - context
   replicas:
     min: 1
@@ -83,6 +84,9 @@ spec:
     limits:
       memory: 1Gi
   env:
+    # web_search と web_fetch は AgentCore を使う。Web Search のあるリージョン。
+    - name: FORMICA_AGENTCORE_REGION
+      value: ${AWS_REGION}
     - name: FORMICA_CONFIGS_SCHEMA
       value: formica_configs
     - name: FORMICA_SHARE_SCHEMA_WITH
@@ -173,6 +177,7 @@ spec:
     provider: amazon-bedrock
     modelId: global.anthropic.claude-opus-5-5
   extensions:
+    - web
     - context
   replicas:
     min: 0
@@ -184,6 +189,9 @@ spec:
     limits:
       memory: 1Gi
   env:
+    # web_search と web_fetch は AgentCore を使う。Web Search のあるリージョン。
+    - name: FORMICA_AGENTCORE_REGION
+      value: ${AWS_REGION}
     - name: FORMICA_CONFIGS_SCHEMA
       value: formica_configs
     - name: FORMICA_SHARE_SCHEMA_WITH
@@ -222,6 +230,7 @@ spec:
     provider: amazon-bedrock
     modelId: global.anthropic.claude-opus-5-5
   extensions:
+    - web
     - coding
     - lsp
     - subagent
@@ -252,6 +261,9 @@ spec:
     limits:
       memory: 1Gi
   env:
+    # web_search と web_fetch は AgentCore を使う。Web Search のあるリージョン。
+    - name: FORMICA_AGENTCORE_REGION
+      value: ${AWS_REGION}
     - name: FORMICA_CONFIGS_SCHEMA
       value: formica_configs
     - name: FORMICA_MIGRATE
@@ -348,6 +360,7 @@ spec:
     provider: amazon-bedrock
     modelId: global.anthropic.claude-opus-5-5
   extensions:
+    - web
     - context
   replicas:
     min: 0
@@ -359,6 +372,9 @@ spec:
     limits:
       memory: 1Gi
   env:
+    # web_search と web_fetch は AgentCore を使う。Web Search のあるリージョン。
+    - name: FORMICA_AGENTCORE_REGION
+      value: ${AWS_REGION}
     - name: FORMICA_CONFIGS_SCHEMA
       value: formica_configs
     - name: FORMICA_CONFIGS_READERS
@@ -409,6 +425,7 @@ spec:
     provider: amazon-bedrock
     modelId: global.anthropic.claude-opus-5-5
   extensions:
+    - web
     - coding
     - review
     - context
@@ -426,6 +443,9 @@ spec:
     limits:
       memory: 1Gi
   env:
+    # web_search と web_fetch は AgentCore を使う。Web Search のあるリージョン。
+    - name: FORMICA_AGENTCORE_REGION
+      value: ${AWS_REGION}
     - name: FORMICA_CONFIGS_SCHEMA
       value: formica_configs
     - name: FORMICA_SHARE_SCHEMA_WITH
