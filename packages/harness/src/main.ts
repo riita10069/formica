@@ -11,7 +11,7 @@ import { checkFixedLayer } from "./fixed-check.ts";
 import { AgentCoreBrowserFetcher, AgentCoreWebSearch, DirectoryObjectStore, EventBridgeSqsBus, NatsJetStreamBus, S3ObjectStore, SqsAlarmSource } from "@formica/adapters";
 import { AlarmQueuePoller, Connector, GitHubClient, OutlookDeltaPoller, SlackClient, SlackSocketMode, slackBody, startWebhookServer } from "@formica/connectors";
 import { FileSecretSource, parseFixedLayerRules, PrefixedObjectStore, textOf, type Bus, type FormicaEvent, type FixedLayerRules, type ObjectStore, type Role } from "@formica/core";
-import { loadPolicyFiles, TrustPolicy, type ToolDescriptor } from "@formica/policy";
+import { loadPolicySchema, TrustPolicy, type ToolDescriptor } from "@formica/policy";
 import { AgentSandboxProvider, kubeObjects, LocalDaemonProvider, ScopedSandboxProvider, type SandboxProvider } from "@formica/sandbox";
 import { createPool, createSchemaExclusively, dropEvaluationSchema, grantCandidate, PostgresConfigRegistry, waitForSchema } from "@formica/storage-postgres";
 import { TOOL_CATALOG } from "./catalog.ts";
@@ -45,7 +45,7 @@ function store(location: StoreLocation): ObjectStore {
  * 読み直しに失敗したときは前の値を使い続け、壊れた固定層で権限が緩むことはない。
  */
 async function fixedLayer(fixed: ObjectStore, tools: readonly ToolDescriptor[]) {
-  const { schema } = await loadPolicyFiles();
+  const schema = await loadPolicySchema();
   let rules: FixedLayerRules | undefined;
   let policy: TrustPolicy | undefined;
   const load = async () => {

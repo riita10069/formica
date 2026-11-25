@@ -1,5 +1,5 @@
 import { parseFixedLayerRules, parseRigManifest, textOf, type ObjectStore } from "@formica/core";
-import { loadPolicyFiles, TrustPolicy } from "@formica/policy";
+import { loadPolicySchema, TrustPolicy } from "@formica/policy";
 import { TOOL_CATALOG } from "./catalog.ts";
 import { productTenetsKey } from "./extensions/tenets.ts";
 import { FIXED_PROMPT_ROLES } from "./roles/common.ts";
@@ -26,7 +26,7 @@ export async function checkFixedLayer(fixed: ObjectStore, options: { readonly fo
   const policies = await required("policy/trust.cedar");
   if (rules !== undefined && policies !== undefined) {
     try {
-      TrustPolicy.load({ policies, schema: (await loadPolicyFiles()).schema, rules, tools: TOOL_CATALOG });
+      TrustPolicy.load({ policies, schema: await loadPolicySchema(), rules, tools: TOOL_CATALOG });
     } catch (error) {
       problems.push(`policy/trust.cedar: ${(error as Error).message}`);
     }
