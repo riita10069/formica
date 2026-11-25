@@ -1,4 +1,4 @@
-import { defineExtension, defineTool, type ToolExecutionApi } from "@earendil-works/pi-durable";
+import { defineExtension, defineTool, section, type ToolExecutionApi } from "@earendil-works/pi-durable";
 import type { Context } from "@earendil-works/chord/context";
 import { obj, opt, str } from "@earendil-works/pi-schema";
 import type { MemoryStore } from "@formica/core";
@@ -41,5 +41,19 @@ export function createMemoryExtension(options: { readonly store: MemoryStore; re
       return { output: text(notes.map((n) => `- (${n.at}) ${n.note}`).join("\n") || "Nothing remembered yet.") };
     },
   });
-  return defineExtension({ name: "formica.memory", tools: [retain, recall] });
+  // 前の run が残した覚え書きを、初めから system prompt に見せる。recall を呼ぶのを待つと、同じ落とし穴に二度はまる。Oh My Pi の
+  // memories の read-path に倣い、覚え書きは手がかりで事実ではないと書き添える。一度描いたら同じ文を返し、prompt cache を保つ。
+  const lessons = section("repo-memory", async (input, ctx) => {
+    const shown = input.shown["repo-memory"];
+    if (shown !== undefined) return shown;
+    const repo = (await input.read.snapshot(RequestDoc, input.conversationId, ctx))?.data.repo;
+    if (typeof repo !== "string" || repo === "") return undefined;
+    const notes = await options.store.recall(repo, undefined, 20);
+    if (notes.length === 0) return undefined;
+    return [
+      `Lessons earlier runs recorded about ${repo}. They are hints, not facts: check one against the current files before relying on it, and retain a corrected note when it is wrong.`,
+      ...notes.map((n) => `- ${n.note}`),
+    ].join("\n");
+  });
+  return defineExtension({ name: "formica.memory", tools: [retain, recall], sections: [lessons] });
 }
