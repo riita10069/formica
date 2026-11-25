@@ -58,14 +58,16 @@ describe("the rules that keep the fixed layer for humans", () => {
     expect(read("packages/harness/src/worker.ts")).toContain("this.#options.halted?.()");
   });
 
-  it("requires code owner review on the default branch and lets nobody bypass it", () => {
+  it("requires code owner review on the default branch and lets only a human admin bypass it through a pull request", () => {
     const ruleset = JSON.parse(read(".github/rulesets/main.json")) as {
       enforcement: string;
       bypass_actors: unknown[];
       rules: { type: string; parameters?: { require_code_owner_review?: boolean } }[];
     };
     expect(ruleset.enforcement).toBe("active");
-    expect(ruleset.bypass_actors).toEqual([]);
+    // 人間の admin の role だけが、PR を通してなら条件を外して merge できる。人間の PR と revert は、formica の App の status を
+    // 待たない。formica の App は bypass に入れない。
+    expect(ruleset.bypass_actors).toEqual([{ actor_id: 5, actor_type: "RepositoryRole", bypass_mode: "pull_request" }]);
     expect(ruleset.rules.find((r) => r.type === "pull_request")?.parameters?.require_code_owner_review).toBe(true);
   });
 
@@ -75,6 +77,7 @@ describe("the rules that keep the fixed layer for humans", () => {
     const own = JSON.parse(read(".github/rulesets/main.json")) as Ruleset;
     expect(checks(own)).toEqual(expect.arrayContaining(["check", "formica/scorer"]));
     const product = JSON.parse(read("fixed-layer/examples/rulesets/product.json")) as Ruleset;
+    expect((JSON.parse(read("fixed-layer/examples/rulesets/product.json")) as { bypass_actors: unknown[] }).bypass_actors).toEqual([{ actor_id: 5, actor_type: "RepositoryRole", bypass_mode: "pull_request" }]);
     expect(checks(product)).toEqual(expect.arrayContaining(["check", "formica/judge"]));
     // status は、それを付ける App のものだけを数える。ほかの App や協力者が同じ context を付けても merge の条件にならない。
     const sources = (r: Ruleset) => Object.fromEntries((r.rules.find((x) => x.type === "required_status_checks")?.parameters?.required_status_checks ?? []).map((c) => [c.context, c.integration_id]));
@@ -87,7 +90,7 @@ describe("the rules that keep the fixed layer for humans", () => {
     // できない。bypass できるのは人間の admin の role だけで、formica の App は入れない。
     for (const path of [".github/rulesets/branches.json", "fixed-layer/examples/rulesets/branches.json"]) {
       const branches = JSON.parse(read(path)) as { conditions: { ref_name: { include: string[]; exclude: string[] } }; bypass_actors: { actor_type: string }[]; rules: { type: string }[] };
-      expect(branches.conditions.ref_name, path).toEqual({ include: ["~ALL"], exclude: ["~DEFAULT_BRANCH", "refs/heads/formica/**"] });
+      expect(branches.conditions.ref_name, path).toEqual({ include: ["~ALL"], exclude: ["~DEFAULT_BRANCH", "refs/heads/formica/**", "refs/heads/revert-*"] });
       expect(branches.rules.map((x) => x.type).sort(), path).toEqual(["creation", "deletion", "update"]);
       expect(branches.bypass_actors.every((a) => a.actor_type === "RepositoryRole"), path).toBe(true);
     }
