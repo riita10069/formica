@@ -7,9 +7,12 @@ export interface RoleWorkerOptions {
   readonly address: string;
   readonly namespace: string;
   readonly role: string;
-  readonly activities: { drive(input: DriveInput): Promise<DriveResult> };
+  /** 渡せば activity を受ける。役割の Pod は activity だけを受ける。 */
+  readonly activities?: { drive(input: DriveInput): Promise<DriveResult> };
+  /** true なら workflow を進める。常に動く dispatcher の Pod が受け、役割の Pod が 0 でも workflow を進めて activity を積む。 */
+  readonly workflows?: boolean;
   /** 一つの Pod が同時に動かす session の数。Agent の capacity から決める。 */
-  readonly capacity: number;
+  readonly capacity?: number;
   /** 止めるときに、動いている activity が session を閉じ終えるのを待つ時間。 */
   readonly shutdownGraceMs?: number;
   /** 接続のたびに読む、projected ServiceAccount の token。Temporal の server の ClaimMapper が確かめる。 */
@@ -19,7 +22,10 @@ export interface RoleWorkerOptions {
   readonly beforeShutdown?: () => Promise<void>;
 }
 
-/** 役割の session を動かす activity と、session の workflow を受け持つ worker。task queue は役割ごとに一つ。 */
+/**
+ * 役割の task queue の worker。役割の Pod は session を動かす activity だけを受け、session の workflow は dispatcher の Pod が進める。
+ * task queue は役割ごとに一つ。
+ */
 export async function runRoleWorker(options: RoleWorkerOptions): Promise<void> {
   const connection = await NativeConnection.connect({
     address: options.address,
@@ -30,10 +36,10 @@ export async function runRoleWorker(options: RoleWorkerOptions): Promise<void> {
       connection,
       namespace: options.namespace,
       taskQueue: taskQueueOf(options.role),
-      workflowsPath: fileURLToPath(new URL("./workflows.ts", import.meta.url)),
-      activities: options.activities,
+      ...(options.workflows === true ? { workflowsPath: fileURLToPath(new URL("./workflows.ts", import.meta.url)) } : {}),
+      ...(options.activities === undefined ? {} : { activities: options.activities }),
       // 空きが無ければ poll しないので、Temporal は空きのある worker にだけ配る。
-      maxConcurrentActivityTaskExecutions: options.capacity,
+      ...(options.capacity === undefined ? {} : { maxConcurrentActivityTaskExecutions: options.capacity }),
       shutdownGraceTime: options.shutdownGraceMs ?? 60_000,
     });
     const stop = () => {

@@ -676,7 +676,7 @@ async function main(): Promise<void> {
  */
 async function runDispatcher(options: { pool: ReturnType<typeof createPool>; schema: string; roles: readonly string[]; address: string; namespacePrefix?: string; tokenFile?: string; signal: AbortSignal; log: typeof log }): Promise<void> {
   const { Client, Connection } = await import("@temporalio/client");
-  const { Dispatcher, namespaceOf } = await import("@formica/orchestration");
+  const { Dispatcher, namespaceOf, runRoleWorker } = await import("@formica/orchestration");
   const { PostgresSessionDirectory, MAILBOX_CHANNEL } = await import("@formica/storage-postgres");
   const token = () => (options.tokenFile === undefined ? undefined : readFileSync(options.tokenFile, "utf8").trim());
   const first = token();
@@ -705,6 +705,10 @@ async function runDispatcher(options: { pool: ReturnType<typeof createPool>; sch
     const next = token();
     if (next !== undefined) connection.setApiKey(next);
   }, 5 * 60_000);
+  // session の workflow は dispatcher の Pod が進める。役割の Pod が 0 でも workflow は進み、activity を役割の task queue に積む。
+  const workflowWorkers = options.roles.map((role) =>
+    runRoleWorker({ address: options.address, namespace: namespaceOf(role, options.namespacePrefix), role, workflows: true, signal: options.signal, ...(options.tokenFile === undefined ? {} : { token: () => token()! }) }),
+  );
   options.log("dispatcher started", { roles: options.roles });
   try {
     while (!options.signal.aborted) {
@@ -721,6 +725,7 @@ async function runDispatcher(options: { pool: ReturnType<typeof createPool>; sch
   } finally {
     clearInterval(refresh);
     listener.release();
+    await Promise.all(workflowWorkers);
     await connection.close();
   }
 }

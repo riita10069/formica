@@ -14,6 +14,8 @@ const pool = createPool({ connectionString: inject("pgUrl"), max: 30 });
 const schema = "formica_orchestration_test";
 let server: Awaited<ReturnType<typeof startDevServer>>;
 let connection: Connection;
+const stopWorkflows = new AbortController();
+const workflowPods: Promise<void>[] = [];
 const clients = new Map<string, Client>();
 const client = (role: string) => {
   let c = clients.get(role);
@@ -33,8 +35,12 @@ beforeAll(async () => {
   }
   server = await startDevServer(["pm", "planner"]);
   connection = await Connection.connect({ address: server.address });
+  // session の workflow は、本番の dispatcher の Pod と同じく、役割の Pod とは別の worker が進める。
+  for (const role of ["pm", "planner"]) workflowPods.push(runRoleWorker({ address: server.address, namespace: namespaceOf(role), role, workflows: true, signal: stopWorkflows.signal }));
 }, 120_000);
 afterAll(async () => {
+  stopWorkflows.abort();
+  await Promise.all(workflowPods);
   await connection?.close();
   await server?.stop();
   await pool.end();
@@ -171,6 +177,84 @@ describe("sessions on Temporal", () => {
     } finally {
       await first.stop().catch(() => undefined);
       await second?.stop();
+    }
+  }, 120_000);
+
+  it("drives a realtime session before batch work that was queued first, when a pod has one free slot", async () => {
+    const directory = new Worker({ pool, schema, role: plannerRole, holder: "directory" }).directory;
+    const batch = [`replay-${randomUUID()}`, `replay-${randomUUID()}`];
+    for (const id of batch) await directory.create({ sessionId: id, role: "planner" });
+    await directory.create({ sessionId: "planner", role: "planner" });
+    for (const id of [...batch, "planner"]) await directory.setWake(id, { active: true });
+    const dispatcher = new Dispatcher({ client, roles: ["planner"], claimable: (role) => directory.claimable(role as never, 100, [], "all"), quietMs: 60_000, timeouts: { heartbeatSeconds: 5, retrySeconds: 1 } });
+    // 先に batch を積み、そのあとで人間との協働の session を積む。Pod は一つで、空きは一つだけ。
+    await dispatcher.tick();
+    // 三つの activity が役割の task queue に積まれるまで待ってから、役割の Pod を立てる。
+    const deadlineQueued = Date.now() + 30_000;
+    for (;;) {
+      let queued = 0;
+      for (const id of [...batch, "planner"]) queued += ((await client("planner").workflow.getHandle(workflowIdOf(id)).describe()).raw.pendingActivities ?? []).length;
+      if (queued === 3) break;
+      if (Date.now() > deadlineQueued) throw new Error("the activities were not queued");
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    const order: string[] = [];
+    const worker = new Worker({ pool, schema, role: plannerRole, holder: "planner-one-slot", idleGraceMs: 0, pollMs: 50 });
+    const drive = driveActivities(worker);
+    const stop = new AbortController();
+    const running = runRoleWorker({
+      address: server.address,
+      namespace: namespaceOf("planner"),
+      role: "planner",
+      activities: { drive: (input) => (order.push(input.sessionId), drive.drive(input)) },
+      capacity: 1,
+      shutdownGraceMs: 5_000,
+      signal: stop.signal,
+      beforeShutdown: () => worker.stop(),
+    });
+    try {
+      const deadline = Date.now() + 60_000;
+      while (order.length < 3 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));
+      expect(order[0]).toBe("planner");
+      expect(order.slice(1).sort()).toEqual([...batch].sort());
+    } finally {
+      stop.abort();
+      await running;
+    }
+  }, 120_000);
+
+  it("shares a role's pods fairly between repositories, so one repository's backlog does not starve another's", async () => {
+    const directory = new Worker({ pool, schema, role: plannerRole, holder: "directory" }).directory;
+    const busy = [1, 2, 3, 4].map((n) => `planner-acme-shop-${n}-${randomUUID().slice(0, 4).replace(/[a-f]/g, "1")}`);
+    const quiet = `planner-acme-store-web-9-${randomUUID().slice(0, 4).replace(/[a-f]/g, "2")}`;
+    const ids = [...busy, quiet];
+    for (const id of ids) {
+      await directory.create({ sessionId: id, role: "planner" });
+      await directory.setWake(id, { active: true });
+    }
+    const dispatcher = new Dispatcher({ client, roles: ["planner"], claimable: (role) => directory.claimable(role as never, 100, [], "all"), quietMs: 60_000, timeouts: { heartbeatSeconds: 5, retrySeconds: 1 } });
+    await dispatcher.tick();
+    const deadlineQueued = Date.now() + 30_000;
+    for (;;) {
+      let queued = 0;
+      for (const id of ids) queued += ((await client("planner").workflow.getHandle(workflowIdOf(id)).describe()).raw.pendingActivities ?? []).length;
+      if (queued === ids.length) break;
+      if (Date.now() > deadlineQueued) throw new Error("the activities were not queued");
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    const order: string[] = [];
+    const worker = new Worker({ pool, schema, role: plannerRole, holder: "planner-fair", idleGraceMs: 0, pollMs: 50 });
+    const drive = driveActivities(worker);
+    const stop = new AbortController();
+    const running = runRoleWorker({ address: server.address, namespace: namespaceOf("planner"), role: "planner", activities: { drive: (input) => (order.push(input.sessionId), drive.drive(input)) }, capacity: 1, shutdownGraceMs: 5_000, signal: stop.signal, beforeShutdown: () => worker.stop() });
+    try {
+      const deadline = Date.now() + 60_000;
+      while (order.length < ids.length && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));
+      // 一つのリポジトリの四つが先に積まれていても、もう一つのリポジトリの session は二番目までに配られる。
+      expect(order.indexOf(quiet)).toBeLessThanOrEqual(1);
+    } finally {
+      stop.abort();
+      await running;
     }
   }, 120_000);
 });
