@@ -87,24 +87,17 @@ describe("outputs", () => {
     expect([may("pm", "github_label"), may("qa", "github_label"), may("builder", "github_label"), may("judge", "github_label")]).toEqual([true, true, false, false]);
     for (const role of ["triage", "pm", "planner", "qa", "builder", "judge"] as const) expect(may(role, "github_merge_pr"), role).toBe(false);
     expect(policy.authorizeOutput({ role: "builder", action: "github_push", repo: "acme/other" }).allowed).toBe(false);
-    expect(policy.authorizeOutput({ role: "publisher", action: "github_push", repo: "acme/shop" }).allowed).toBe(true);
-    expect(policy.authorizeOutput({ role: "publisher", action: "github_merge_pr", repo: "acme/shop" }).allowed).toBe(true);
-    expect(policy.authorizeOutput({ role: "publisher", action: "github_push", repo: "acme/other" }).allowed).toBe(false);
+    // どの役割も merge できない。publisher の役割はもう無く、GitHub への書き込みを一つの役割にまとめない。
+    expect(policy.authorizeOutput({ role: "publisher", action: "github_push", repo: "acme/shop" }).allowed).toBe(false);
+    expect(policy.authorizeOutput({ role: "publisher", action: "github_merge_pr", repo: "acme/shop" }).allowed).toBe(false);
   });
 
-  it("lets the publisher open issues like a human colleague would", () => {
-    expect(policy.authorizeOutput({ role: "publisher", action: "github_create_issue", repo: "acme/shop" }).allowed).toBe(
-      true,
-    );
-  });
-
-  it("comments only on its own pull requests and their origin issues", () => {
-    const comment = (ownPullRequest: boolean, originIssue: boolean) =>
-      policy.authorizeOutput({ role: "publisher", action: "github_comment", repo: "acme/shop", ownPullRequest, originIssue })
-        .allowed;
-    expect(comment(true, false)).toBe(true);
-    expect(comment(false, true)).toBe(true);
-    expect(comment(false, false)).toBe(false);
+  it("lets the roles that keep the project going comment, and keeps the judge to its reviews", () => {
+    const comment = (role: "triage" | "pm" | "planner" | "qa" | "builder" | "judge" | "outer" | "meta", repo = "acme/shop") =>
+      policy.authorizeOutput({ role, action: "github_comment", repo, ownPullRequest: false, originIssue: false }).allowed;
+    for (const role of ["triage", "pm", "planner", "qa", "builder", "outer", "meta"] as const) expect(comment(role), role).toBe(true);
+    expect(comment("judge")).toBe(false);
+    expect(comment("pm", "acme/other")).toBe(false);
   });
 
   it("posts to Slack only in allowlisted channels and only where formica takes part", () => {

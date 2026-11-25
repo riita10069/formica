@@ -138,37 +138,7 @@ forbid (
 )
 when { context.stopped };
 
-// GitHub には allowlist のリポジトリにだけ書く。push と PR の操作は publisher だけ。
-@id("publisher-pushes-and-merges")
-permit (
-  principal == Formica::Role::"publisher",
-  action in [
-    Formica::Action::"github_push",
-    Formica::Action::"github_create_pr",
-    Formica::Action::"github_merge_pr"
-  ],
-  resource
-)
-when { resource.allowlisted };
-
-// 人間と同じように Issue を立てる。立てるのは publisher で、ほかの役割は publisher に頼む。
-@id("publisher-creates-issues")
-permit (
-  principal == Formica::Role::"publisher",
-  action == Formica::Action::"github_create_issue",
-  resource
-)
-when { resource.allowlisted };
-
-// コメントは自分の PR と元の Issue にだけ書く。
-@id("publisher-comments-own-threads")
-permit (
-  principal == Formica::Role::"publisher",
-  action == Formica::Action::"github_comment",
-  resource
-)
-when { resource.allowlisted && (context.ownPullRequest || context.originIssue) };
-
+// GitHub には allowlist のリポジトリにだけ書く。
 // 役割は人間の同僚と同じく、GitHub の上で自分の仕事を名乗って進める。書けることは役割ごとに絞り、merge はどの役割にも
 // 許さない。merge は branch の ruleset が求める CI と judge の approve がそろったときに GitHub が行う。
 @id("builder-pushes-and-opens-pull-requests")
@@ -211,6 +181,7 @@ permit (
 )
 when { resource.allowlisted };
 
+// Outer の改善役は、改善を待つ Issue に改善したことを書く。PM はそれを見て待ちを外す。
 @id("roles-comment-on-issues-and-pull-requests")
 permit (
   principal,
@@ -218,7 +189,7 @@ permit (
   resource
 )
 when {
-  [Formica::Role::"triage", Formica::Role::"pm", Formica::Role::"planner", Formica::Role::"qa", Formica::Role::"builder", Formica::Role::"meta"].contains(principal) &&
+  [Formica::Role::"triage", Formica::Role::"pm", Formica::Role::"planner", Formica::Role::"qa", Formica::Role::"builder", Formica::Role::"outer", Formica::Role::"meta"].contains(principal) &&
   resource.allowlisted
 };
 
