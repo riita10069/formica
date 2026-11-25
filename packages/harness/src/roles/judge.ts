@@ -490,12 +490,35 @@ export const NEEDS_HUMAN_MARK = "<!-- formica:needs-human -->";
  * 受け入れたときのチェックリストと根拠と、どの決まりに照らしたかを変更ごとに残す形に倣う。固定層が人間の承認を求めるパスに
  * 触る PR は、確かめが通っても approve せず、記録だけを残して人間の Code Owner に回す。judge の確かめが通ったことは status で示す。
  */
+/**
+ * 前回の講評と今回の講評を比べ、前回の項目のうち直ったものと、まだ落ちているものと、新しく落ちたものに分ける。builder と Outer が、
+ * 進んだのか同じところで止まっているのかを読めるようにする。Fabro が不合格のたびに残す振り返りと、Devin が前回の所見を引き継いで
+ * 直ったかを確かめる仕組みに倣う。項目は講評の「- 」で始まる行で、scenario の文面は入っていない。
+ */
+export function compareCritiques(previous: string | undefined, current: string): string | undefined {
+  if (previous === undefined) return undefined;
+  const items = (text: string) => new Set(text.split("\n").filter((l) => l.startsWith("- ")).map((l) => l.trim()));
+  const before = items(previous);
+  const now = items(current);
+  if (before.size === 0) return undefined;
+  const fixed = [...before].filter((l) => !now.has(l));
+  const still = [...before].filter((l) => now.has(l));
+  const added = [...now].filter((l) => !before.has(l));
+  return [
+    "Since the last review:",
+    ...(fixed.length === 0 ? ["- nothing from the last review was fixed"] : fixed.map((l) => `- fixed: ${l.slice(2)}`)),
+    ...still.map((l) => `- still failing: ${l.slice(2)}`),
+    ...added.map((l) => `- new: ${l.slice(2)}`),
+  ].join("\n");
+}
+
 export function reviewDecision(
   result: Readonly<Record<string, JsonValue | undefined>>,
   rules: FixedLayerRules,
   repo: string,
   files: readonly string[],
   sha: string,
+  previousCritique?: string,
 ): { readonly event: "APPROVE" | "REQUEST_CHANGES" | "COMMENT"; readonly body: string; readonly status: "success" | "failure"; readonly summary: string } {
   const verdict = finalVerdict(result, rules.judge.threshold);
   // 製品の tenets のファイルに触る変更は、固定層の設定にかかわらず人間が決める。
@@ -506,7 +529,10 @@ export function reviewDecision(
     verdict.summary,
     `Changed files: ${files.length}.`,
   ];
-  if (!verdict.passed) return { event: "REQUEST_CHANGES", body: [CHANGES_MARK, ...record, "", verdict.critique].join("\n"), status: "failure", summary: verdict.summary };
+  if (!verdict.passed) {
+    const progress = compareCritiques(previousCritique, verdict.critique);
+    return { event: "REQUEST_CHANGES", body: [CHANGES_MARK, ...record, "", verdict.critique, ...(progress === undefined ? [] : ["", progress])].join("\n"), status: "failure", summary: verdict.summary };
+  }
   if (human.length > 0) {
     return {
       event: "COMMENT",
@@ -621,12 +647,15 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       if (isStopped(deps.rules(), "inner")) return { done: `The Inner Loop is stopped; the review of #${input.number} was not submitted.` };
       const sha = typeof memo === "string" ? memo : input.sha;
       // やり直しで同じ commit に二つ目のレビューを出さない。
-      const reviewed = (await identity.github.listReviews(input.repo, input.number)).some(
+      const reviews = await identity.github.listReviews(input.repo, input.number);
+      const reviewed = reviews.some(
         (r) => r.user?.login === identity.login && r.commit_id === sha && (r.state !== "COMMENTED" || (r.body ?? "").startsWith(NEEDS_HUMAN_MARK)),
       );
       if (reviewed) return { done: `Already reviewed ${sha.slice(0, 12)} of #${input.number}.` };
       const satisfaction = Number(result.satisfaction ?? 0);
-      const decision = reviewDecision(result, deps.rules(), input.repo, await identity.github.pullRequestFiles(input.repo, input.number), sha);
+      // 前回の講評は、judge が印を付けて書いた最後の changes requested。取り下げられても本文と印は残る。
+      const previous = reviews.filter((r) => r.user?.login === identity.login && (r.body ?? "").startsWith(CHANGES_MARK)).at(-1)?.body;
+      const decision = reviewDecision(result, deps.rules(), input.repo, await identity.github.pullRequestFiles(input.repo, input.number), sha, previous);
       assertOutput(deps, "judge", "github_review", input.repo);
       await identity.github.createReview(input.repo, input.number, { event: decision.event, body: decision.body, commitId: sha });
       // approve は書き込める人なら誰でも付けられるので、製品のリポジトリの ruleset は、judge の App だけが付けられる status を

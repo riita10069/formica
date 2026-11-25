@@ -4,7 +4,7 @@ import { dependenciesOf, renderVerified, renderWorkpad } from "../src/roles/buil
 import { issueOfBranch } from "../src/roles/judge.ts";
 import { deskSession, parsePlan, renderPlan } from "../src/roles/planner.ts";
 import { attemptRecord, budgetedTasks, withTask } from "../src/roles/builder-doc.ts";
-import { finalVerdict, NEEDS_HUMAN_MARK, reviewDecision } from "../src/roles/judge.ts";
+import { compareCritiques, finalVerdict, NEEDS_HUMAN_MARK, reviewDecision } from "../src/roles/judge.ts";
 import { exampleRules } from "../../core/test/rules.ts";
 import { triageDecision } from "../src/roles/triage.ts";
 import { attemptOf, HARNESS_IMPROVED_MARK, improvedSinceWaiting, WAITING_MARK } from "../src/roles/pm.ts";
@@ -190,5 +190,16 @@ describe("the builder's evidence on the pull request", () => {
     expect(text).toContain("- unit: `npm test`");
     expect(text).toContain("Services started: postgres.");
     expect(text).toContain('- adds (api): expected HTTP 201, output contains "shoe"');
+  });
+});
+
+describe("the judge's progress report", () => {
+  it("tells what the last review asked that is now fixed, still failing, or new", () => {
+    const last = "Satisfaction 0.50\n\n- the test check failed\n- the playbook step lists-products failed";
+    const now = "- the playbook step lists-products failed\n- It adds a channel for agents to talk directly.";
+    expect(compareCritiques(last, now)).toBe(["Since the last review:", "- fixed: the test check failed", "- still failing: the playbook step lists-products failed", "- new: It adds a channel for agents to talk directly."].join("\n"));
+    expect(compareCritiques(undefined, now)).toBeUndefined();
+    const body = reviewDecision({ total: 1, satisfaction: 1, checksPassed: false, checksFailed: ["the test check failed"], tenets: "upheld" }, exampleRules, "acme/shop", [], "c".repeat(40), last).body;
+    expect(body).toContain("- still failing: the test check failed");
   });
 });
