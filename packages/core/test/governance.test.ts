@@ -68,4 +68,20 @@ describe("the rules that keep the fixed layer for humans", () => {
     expect(ruleset.bypass_actors).toEqual([]);
     expect(ruleset.rules.find((r) => r.type === "pull_request")?.parameters?.require_code_owner_review).toBe(true);
   });
+
+  it("lets GitHub merge formica's own pull requests only with CI and the scorer's status, and products' only with CI and an approval", () => {
+    type Ruleset = { rules: { type: string; parameters?: { required_status_checks?: { context: string }[]; required_approving_review_count?: number; dismiss_stale_reviews_on_push?: boolean } }[] };
+    const checks = (r: Ruleset) => (r.rules.find((x) => x.type === "required_status_checks")?.parameters?.required_status_checks ?? []).map((c) => c.context);
+    const own = JSON.parse(read(".github/rulesets/main.json")) as Ruleset;
+    expect(checks(own)).toEqual(expect.arrayContaining(["check", "formica/scorer"]));
+    const product = JSON.parse(read("fixed-layer/examples/rulesets/product.json")) as Ruleset;
+    expect(checks(product)).toContain("check");
+    const review = product.rules.find((x) => x.type === "pull_request")?.parameters;
+    expect(review?.required_approving_review_count).toBeGreaterThanOrEqual(1);
+    expect(review?.dismiss_stale_reviews_on_push).toBe(true);
+    // mock の GitHub も、同じ条件で merge する。
+    const mocks = read("deploy/mocks/mocks.yaml");
+    expect(mocks).toContain('FORMICA_MOCK_REQUIRED_APPROVERS, value: "${NAME}-judge[bot]"');
+    expect(mocks).toContain('FORMICA_MOCK_REQUIRED_STATUSES, value: "${FORMICA_REPO}=formica/scorer"');
+  });
 });
