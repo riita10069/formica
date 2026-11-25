@@ -193,7 +193,8 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
           // planner が plan を書いたあとは spec を変えない。plan と scenario が別の spec から作られてしまう。
           // planner が確かな plan を立てられないと戻した Issue は、足りない情報を足した spec に書き直せる。それ以外は、plan が
           // 立ったあとに spec を変えない。
-          const clarifying = labels.includes(LABELS.lowConfidence);
+          // 合図は planner の App が付けたものだけを数える。Issue に書き込める人なら誰でもラベルを付けられる。
+          const clarifying = labels.includes(LABELS.lowConfidence) && (await signaledBy(identity.github, args.repo, args.number, LABELS.lowConfidence, deps.colleagues?.planner));
           if (!clarifying && (labels.includes(LABELS.planned) || labels.includes(LABELS.scenarios))) return { output: text(`#${args.number} is already planned; its spec cannot change now.`), isError: true };
           const body = [MARKS.spec, renderSpec(args.title, args), ...(args.dependsOn ?? []).map((n) => `Depends on #${n}`)].join("\n");
           const digest = createHash("sha256").update(body).digest("hex").slice(0, 16);

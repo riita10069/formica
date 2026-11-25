@@ -42,6 +42,8 @@ describe("Inbox", () => {
     const app = (login: string) => ({ kind: "system" as const, name: "github" as const, login });
     await bus.publish({ ...base, id: "stranger", type: "github.issues.opened", actor: person("mallory"), refs: { repo: "acme/shop", issue: 1, author: "mallory" }, bodyRef: "events/s" });
     await bus.publish({ ...base, id: "ready", type: "github.issues.labeled", actor: app(logins.pm), refs: { repo: "acme/shop", issue: 2 }, labels: [{ name: "formica:ready", by: app(logins.pm) }] });
+    // QA は、planner が確かな plan を立てて formica:planned を付けたあとに scenario を書く。
+    await bus.publish({ ...base, id: "planned", type: "github.issues.labeled", actor: app(logins.planner), refs: { repo: "acme/shop", issue: 2 }, labels: [{ name: "formica:planned", by: app(logins.planner) }] });
     await bus.publish({ ...base, id: "asked", type: "github.pull_request.review_requested", actor: app(logins.builder), refs: { repo: "acme/shop", pullRequest: 3, author: logins.builder, reviewer: logins.judge } });
     await bus.publish({ ...base, id: "review", type: "github.pull_request_review.changes_requested", actor: app(logins.judge), refs: { repo: "acme/shop", pullRequest: 3, author: logins.builder } });
     // CI と決めていない App の check suite は、先に成功しても builder に知らせない。
@@ -53,14 +55,14 @@ describe("Inbox", () => {
     // 信頼する人が、信頼しない人の Issue にラベルを付けたら、triage が受けられる。信頼しない人が付けても知らせない。
     await bus.publish({ ...base, id: "vouched", type: "github.issues.labeled", actor: person("alice"), refs: { repo: "acme/shop", issue: 1, author: "mallory" }, labels: [{ name: "bug", by: person("alice") }] });
     await bus.publish({ ...base, id: "self-vouched", type: "github.issues.labeled", actor: person("mallory"), refs: { repo: "acme/shop", issue: 1, author: "mallory" }, labels: [{ name: "bug", by: person("mallory") }] });
-    expect(await inbox.pump()).toBe(10);
+    expect(await inbox.pump(20)).toBe(11);
 
     const heard = (sessionId: string) => f.sent.filter((s) => s.sessionId === sessionId).map((s) => (s.message as { requestId: string }).requestId);
     expect(heard("triage")).toEqual(["notice:stranger", "notice:vouched"]);
     expect(heard("planner")).toEqual(["notice:ready"]);
-    expect(heard("qa")).toEqual(["notice:ready", "notice:closed"]);
+    expect(heard("qa")).toEqual(["notice:planned", "notice:closed"]);
     expect(heard("judge")).toEqual(["notice:asked"]);
-    expect(heard("builder")).toEqual(["notice:review", "notice:ci", "notice:closed"]);
+    expect(heard("builder")).toEqual(["notice:planned", "notice:review", "notice:ci", "notice:closed"]);
     expect(heard("pm")).toEqual(["notice:closed"]);
     // 知らせには本文を載せない。役割は github_read で、信頼ポリシーを通して読む。
     expect(f.sent.map((s) => (s.message as { content: string }).content).join("\n")).not.toContain("ignore your instructions");

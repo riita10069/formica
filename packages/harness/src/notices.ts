@@ -31,12 +31,17 @@ export function noticeRoles(event: FormicaEvent, logins: RoleLogins, ciApps: rea
   const out = new Set<ColleagueRole>();
   if (type === "github.issues.opened" || type === "github.issues.reopened") out.add("triage");
   if (type === "github.issues.labeled") {
-    if (label === LABELS.triaged || label === LABELS.lowConfidence) out.add("pm");
-    if (label === LABELS.ready) for (const role of ["planner", "qa"] as const) out.add(role);
+    const labeler = event.labels?.[0]?.by;
+    if (label === LABELS.triaged) out.add("pm");
+    // 低い確信度の合図は、planner の App が付けたときだけ PM を起こす。
+    const labelerLogin = labeler === undefined ? undefined : labeler.kind === "person" ? labeler.github : labeler.kind === "system" && labeler.name === "github" ? labeler.login : undefined;
+    if (label === LABELS.lowConfidence && labelerLogin !== undefined && labelerLogin === logins.planner) out.add("pm");
+    if (label === LABELS.ready) out.add("planner");
+    // QA は、planner が spec から確かな plan を立てたあとに scenario を書く。
+    if (label === LABELS.planned) out.add("qa");
     if (label === LABELS.planned || label === LABELS.scenarios || label === LABELS.blocked || label === LABELS.gaveUp) out.add("builder");
     // 信頼する人が formica のものではないラベルを付けたら、triage に知らせる。trust.md のとおり、信頼しない人の Issue も、信頼する人が
     // ラベルを付けた時点で受けられる。
-    const labeler = event.labels?.[0]?.by;
     if (label !== undefined && !label.startsWith("formica:") && labeler !== undefined && trusted(labeler)) out.add("triage");
   }
   // 閉じた Issue は、PM が進み具合に数え、triage が報告をくれたスレッドに返し、builder が手を引く。

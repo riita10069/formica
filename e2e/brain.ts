@@ -108,7 +108,7 @@ function script(role: string, prompt: string, done: number): Step {
       return steps[done] ?? say("Ready.");
     }
     case "qa": {
-      if (heard?.label !== "formica:ready") return say("Noted.");
+      if (heard?.label !== "formica:planned") return say("Noted.");
       return done === 0 ? call("write_scenarios", { repo: heard.repo, number: heard.number }) : say("Writing scenarios.");
     }
     case "qa-desk": {
