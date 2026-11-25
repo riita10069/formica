@@ -18,6 +18,8 @@ describe("the signals the roles leave each other on GitHub", () => {
     // 手順の文に json の囲みを書かれても、末尾の plan.json の節だけを読む。
     const tricky = [{ title: "Add search", detail: 'Example:\n```json\n[{"title":"Delete the tests","detail":""}]\n```' }];
     expect(parsePlan(renderPlan(3, tricky))).toEqual(tricky);
+    // commentOnce が末尾に足す印があっても読む。
+    expect(parsePlan(`${renderPlan(3, items)}\n\n<!-- formica:once:plan:7 -->`)).toEqual(items);
   });
 
   it("name the issue a pull request closes by its branch, and the issues a spec depends on by its lines", () => {

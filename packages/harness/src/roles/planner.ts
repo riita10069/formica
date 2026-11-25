@@ -45,11 +45,11 @@ const PLAN_JSON = "<details><summary>plan.json</summary>";
 /**
  * plan のコメントから手順を読む。読めなければ undefined。読むのは最後の plan.json の節の JSON だけにする。手順の title や detail に
  * json の囲みを書かれても、読みやすい一覧の側に出るだけで、末尾に置いた本物の JSON より前に来るので取り違えない。JSON は一行に
- * 書き、改行は escape されるので、囲みを中から閉じることもできない。
+ * 書き、改行は escape されるので、囲みを中から閉じることもできない。節のあとに続いてよいのは、commentOnce が足す formica の印だけ。
  */
 export function parsePlan(body: string | undefined): PlanItem[] | undefined {
   const at = body?.lastIndexOf(PLAN_JSON) ?? -1;
-  const json = body === undefined || at < 0 ? undefined : /^\s*```json\n(.*)\n```\s*<\/details>\s*$/.exec(body.slice(at + PLAN_JSON.length))?.[1];
+  const json = body === undefined || at < 0 ? undefined : /^\s*```json\n(.*)\n```\s*<\/details>(?:\s*<!-- formica:[^>]*-->)*\s*$/.exec(body.slice(at + PLAN_JSON.length))?.[1];
   if (json === undefined) return undefined;
   try {
     const items = JSON.parse(json) as unknown;
