@@ -25,7 +25,7 @@ func TestEachRoleGetsOnlyItsOwnNamespace(t *testing.T) {
 	}
 	m := &tokenClaimMapper{reviewer: fakeReviewer{"b": "formica/formica-builder", "d": "formica/formica-dispatcher", "x": ""}, permissions: func() Permissions { return permissions }, cache: map[string]cached{}, now: time.Now}
 	builder, err := m.GetClaims(&authorization.AuthInfo{AuthToken: "Bearer b"})
-	if err != nil || builder.Subject != "formica/formica-builder" || len(builder.Namespaces) != 1 || builder.Namespaces["formica-builder"] != authorization.RoleWorker {
+	if err != nil || builder.Subject != "formica/formica-builder" || len(builder.Namespaces) != 1 || builder.Namespaces["formica-builder"] != authorization.RoleWorker|authorization.RoleReader {
 		t.Fatalf("builder = %+v, %v", builder, err)
 	}
 	if _, ok := builder.Namespaces["formica-judge"]; ok {
