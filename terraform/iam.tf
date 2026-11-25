@@ -24,12 +24,20 @@ locals {
     Action   = ["s3:GetObject", "s3:ListBucket"]
     Resource = [local.bucket_arn["objects"], "${local.bucket_arn["objects"]}/*"]
   }
+  # builder が書けるのは、自分の作業ツリーの bundle と、自分の App で取った土台の bundle だけ。
   builder_bundles = {
     Effect   = "Allow"
     Action   = "s3:PutObject"
-    Resource = "${local.bucket_arn["objects"]}/bundles/builder-*"
+    Resource = ["${local.bucket_arn["objects"]}/bundles/builder-*", "${local.bucket_arn["objects"]}/bases/builder/*"]
   }
-  # builder が読むのは、前の build の作業ツリーと、publisher が取った土台の bundle だけ。イベントの本文の置き場も読めると、
+  # judge が書けるのは、自分の App で取った PR の head の bundle だけ。置き場を役割で分けるので、builder が judge の採点する
+  # bundle を先に置くことはできない。
+  judge_bases = {
+    Effect   = "Allow"
+    Action   = "s3:PutObject"
+    Resource = "${local.bucket_arn["objects"]}/bases/judge/*"
+  }
+  # builder が読むのは、前の build の作業ツリーと、役割が取った土台の bundle だけ。イベントの本文の置き場も読めると、
   # 自動で merge された builder のコードが、信頼ポリシーを通らない送り手の文章を直接読める。
   builder_read = {
     Effect   = "Allow"
@@ -108,11 +116,11 @@ locals {
     planner = { service_account = "formica-planner", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw] }
     # builder の process では Meta が自動で merge できるコードが動く。objects は読めるが、書けるのは自分の作業ツリーの bundle だけ。
     builder = { service_account = "formica-builder", statements = [local.bedrock, local.kms_use, local.read_fixed, local.builder_read, local.builder_bundles] }
-    # triage と judge は objects を読むだけで書かない。書けると、採点する Job が読む候補の bundle や plan を書き換えられる。
-    judge     = { service_account = "formica-judge", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_read, local.read_holdout] }
-    publisher = { service_account = "formica-publisher", statements = [local.kms_use, local.read_fixed, local.objects_rw] }
-    outer     = { service_account = "formica-outer", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw] }
-    meta      = { service_account = "formica-meta", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw] }
+    # triage は objects を読むだけで書かない。書けると、採点する Job が読む候補の bundle や plan を書き換えられる。
+    # judge が書けるのは、自分で取った PR の head の bundle だけ。
+    judge = { service_account = "formica-judge", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_read, local.read_holdout, local.judge_bases] }
+    outer = { service_account = "formica-outer", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw] }
+    meta  = { service_account = "formica-meta", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw] }
     connector = {
       service_account = "formica-connector"
       statements = [local.kms_use, local.objects_rw,

@@ -246,9 +246,9 @@ run "only_the_connector_writes_event_bodies" {
   assert {
     condition = alltrue([
       for st in jsondecode(aws_iam_role_policy.pod["builder"].policy).Statement :
-      !contains(flatten([st.Action]), "s3:PutObject") || flatten([st.Resource]) == ["${aws_s3_bucket.this["objects"].arn}/bundles/builder-*"]
+      !contains(flatten([st.Action]), "s3:PutObject") || flatten([st.Resource]) == ["${aws_s3_bucket.this["objects"].arn}/bundles/builder-*", "${aws_s3_bucket.this["objects"].arn}/bases/builder/*"]
     ])
-    error_message = "the builder may write only the bundles of its own work trees"
+    error_message = "the builder may write only the bundles of its own work trees and of the bases it fetched itself"
   }
   assert {
     condition = anytrue([
@@ -361,15 +361,15 @@ run "only_bedrock_writes_and_only_the_scorer_reads_what_candidates_spent" {
   assert {
     condition = alltrue(flatten([
       for role in ["triage", "judge"] : [
-        for st in jsondecode(aws_iam_role_policy.pod[role].policy).Statement : !contains(flatten([st.Action]), "s3:PutObject") || alltrue([for r in flatten([st.Resource]) : !startswith(r, aws_s3_bucket.this["objects"].arn)])
+        for st in jsondecode(aws_iam_role_policy.pod[role].policy).Statement : !contains(flatten([st.Action]), "s3:PutObject") || alltrue([for r in flatten([st.Resource]) : !startswith(r, aws_s3_bucket.this["objects"].arn) || (role == "judge" && r == "${aws_s3_bucket.this["objects"].arn}/bases/judge/*")])
       ]
     ]))
-    error_message = "triage and the judge only read the objects bucket"
+    error_message = "triage only reads the objects bucket, and the judge writes only the pull request heads it fetched itself"
   }
   assert {
     condition = alltrue([
       for st in jsondecode(aws_iam_role_policy.pod["builder"].policy).Statement : alltrue([
-        for r in flatten([st.Resource]) : !startswith(r, aws_s3_bucket.this["objects"].arn) || contains(["${aws_s3_bucket.this["objects"].arn}/bundles/builder-*", "${aws_s3_bucket.this["objects"].arn}/bases/*"], r)
+        for r in flatten([st.Resource]) : !startswith(r, aws_s3_bucket.this["objects"].arn) || contains(["${aws_s3_bucket.this["objects"].arn}/bundles/builder-*", "${aws_s3_bucket.this["objects"].arn}/bases/*", "${aws_s3_bucket.this["objects"].arn}/bases/builder/*"], r)
       ])
     ])
     error_message = "the builder reads and writes only its work trees and the bases, never the event bodies"
@@ -521,8 +521,15 @@ run "the_sandbox_gets_no_aws_identity" {
     error_message = "the sandbox service account must not have Pod Identity"
   }
   assert {
-    condition     = alltrue([for st in jsondecode(aws_iam_role_policy.pod["publisher"].policy).Statement : !contains(flatten([st.Action]), "bedrock:InvokeModel")])
-    error_message = "the publisher has no model and does not call Bedrock"
+    condition     = !contains(keys(aws_iam_role_policy.pod), "publisher")
+    error_message = "no role pushes and merges for the others; each role writes to GitHub with its own App"
+  }
+  # builder は自分の取った土台にしか書けず、judge が採点する PR の head の bundle を先に置けない。
+  assert {
+    condition = alltrue([
+      for st in jsondecode(aws_iam_role_policy.pod["builder"].policy).Statement : !contains(flatten([st.Action]), "s3:PutObject") || !contains(flatten([st.Resource]), "${aws_s3_bucket.this["objects"].arn}/bases/judge/*")
+    ])
+    error_message = "the builder must not write the bundles the judge scores"
   }
 }
 
