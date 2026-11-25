@@ -10,7 +10,7 @@
 | QA と judge と triage と PM の prompt。judge と QA は、作業の session の prompt と、仕事を見つける役割の会話の prompt の両方 | Markdown と YAML | Promptfoo | prompt を変えたときに instance の CI で、judge の採点が既知の合否と一致するかを確かめる |
 | 評価のルーブリック | YAML と Python | Promptfoo、Inspect AI | judge の scorer として使う |
 | rig | YAML と Dockerfile | Inspect AI、Finch | manifest を CUE の schema で検証し、イメージを作る。動作確認の手順の playbook も rig に置き、builder は起動した製品でそれが通るまで仕上げ、judge は最終確認で流し直す |
-| tenets | Markdown | なし | judge が最終確認で、変更が tenets を守っているかを読む。formica のリポジトリの docs/tenets.md と同じものを置く |
+| tenets | Markdown | なし | formica の tenets は tenets.md に、formica のリポジトリの docs/tenets.md と同じものを置く。formica が開発する製品の tenets は tenets/<owner>__<repo>.md に置き、allowlist の製品には必ず書く。どの役割も system prompt の最初の節で読み、役割の指示、spec、plan、レビューより優先する。judge は最終確認で、変更が製品の tenets と formica の tenets を守っているかを読む。ループは書き換えられず、変えるのは人間の承認を経た instance の PR だけで、エージェントは Issue で提案するだけにする。製品のリポジトリの中の tenets.md に触る PR は、judge が approve せず人間の Code Owner に回す |
 | ベンチマーク | JSON と Gherkin | formica の採点する Job、Inspect AI | Outer と Meta の採用を決めるときに採点する Job で流し、Inspect AI で case ごとの点を並べる |
 | scenario | Gherkin | Cucumber、Playwright | judge が読み、rig の probe で確かめる。step definition も holdout に入れる |
 | 変更の管理 | Git | CODEOWNERS、Rulesets | 固定層の変更にだけ人間のレビューを求める |

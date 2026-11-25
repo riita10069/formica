@@ -1,6 +1,7 @@
 import { parseFixedLayerRules, parseRigManifest, textOf, type ObjectStore } from "@formica/core";
 import { loadPolicyFiles, TrustPolicy } from "@formica/policy";
 import { TOOL_CATALOG } from "./catalog.ts";
+import { productTenetsKey } from "./extensions/tenets.ts";
 import { FIXED_PROMPT_ROLES } from "./roles/common.ts";
 
 /**
@@ -32,6 +33,12 @@ export async function checkFixedLayer(fixed: ObjectStore, options: { readonly fo
   for (const doc of ["vision.md", "constitution.md", "tenets.md", "adoption/outer.rego", "adoption/meta.rego", "prices.json"]) await required(doc);
   for (const role of FIXED_PROMPT_ROLES) await required(`prompts/${role}.md`);
   for (const role of ["judge", "qa"]) await required(`prompts/${role}-colleague.md`);
+  // formica が開発する製品には、必ず tenets がある。どの役割もそれを最優先に守るので、書かれていない製品では仕事を始めさせない。
+  for (const repo of rules?.allowlist.repos ?? []) {
+    if (repo === options.formicaRepo) continue;
+    const tenets = await text(productTenetsKey(repo));
+    if (tenets === undefined || tenets.trim() === "") problems.push(`${productTenetsKey(repo)} is missing; every product formica builds needs its tenets`);
+  }
   for (const repo of rules?.allowlist.repos ?? []) {
     // formica 自身のリポジトリの rig は、Meta の改善役が読む rigs/formica.json に置く。
     const key = repo === options.formicaRepo ? "rigs/formica.json" : `rigs/${repo.replace("/", "__")}.json`;

@@ -6,7 +6,8 @@ formica を動かす人間が持つ private なリポジトリの形です。固
 .formica/
   vision.md                  PM が読む。何を作り、何を作らないか
   constitution.md            PM と planner と judge が読む基本原則
-  tenets.md                  judge が最終確認で読む信条。formica の docs/tenets.md と同じもの
+  tenets.md                  formica の信条。formica の docs/tenets.md と同じもの。どの役割も最初に読む
+  tenets/<owner>__<repo>.md  formica が開発する製品ごとの信条。allowlist の製品には必ず書く。どの役割も役割の指示より先に守る
   rules.cue                  KPI、予算、WIP、allowlist、人間の承認が要るパス、web で読んでよいサイト。CI が rules.json に書き出す
   prices.json                モデルの単価。予算の計算に使う
   policy/trust.cedar         信頼ポリシー。役割ごとの道具と、誰の依頼を受けるか
@@ -21,6 +22,8 @@ formica を動かす人間が持つ private なリポジトリの形です。固
   CODEOWNERS                 .formica/ の変更は人間の Code Owner の承認を要る
   workflows/fixed-layer.yml  検証して、main に入ったら apply role で S3 に置く
 ```
+
+tenets はどの役割の system prompt にも最初の節として入り、役割の指示、spec、plan、レビューより優先します。どのループも固定層に書けないので、tenets を変えられるのは、CODEOWNERS で人間の承認を求めた instance のリポジトリの PR だけです。エージェントは変えたほうがよいと考えたら Issue で提案するだけで、変わったものとして動きません。製品のリポジトリの中の tenets.md に触る PR も、judge は approve せず人間の Code Owner に回します。
 
 `benchmark/scenarios/` は holdout です。固定層の bucket の policy が、採点する Job のほかには読ませません。
 

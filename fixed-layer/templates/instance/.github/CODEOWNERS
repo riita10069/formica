@@ -1,3 +1,6 @@
 # 固定層はどのループも書き換えられない。変更は人間の Code Owner だけが承認する。
 /.formica/ @<owner>/formica-maintainers
 /.github/ @<owner>/formica-maintainers
+# tenets は最も重い決まりなので、固定層の管理者に加えて、製品の持ち主の承認も求める。
+/.formica/tenets.md @<owner>/formica-maintainers
+/.formica/tenets/ @<owner>/formica-maintainers @<owner>/product-owners
