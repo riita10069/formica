@@ -27,7 +27,7 @@ export type ReplayTarget =
 
 /** 採点する Job が書いた Meta の候補の採否。 */
 export interface MetaDecision {
-  /** 決定の置き場。publisher はここを照らしてから merge する。 */
+  /** 決定の置き場。採点する Job は、同じ決定を候補の commit の status にも残す。 */
   readonly key: string;
   readonly sha: string;
   readonly allow: boolean;

@@ -21,7 +21,7 @@ async function run(env: ExecutionEnv, argv: readonly string[], cwd: string, cont
 
 /**
  * commit の SHA の形だけを通す。sandbox の中の git の出力は builder のコードが変えられるので、そのまま置き場の key や
- * path や publisher の git の引数に使うと、別の置き場を書き換えたり、git に option を渡したりできる。
+ * path や push する git の引数に使うと、別の置き場を書き換えたり、git に option を渡したりできる。
  */
 export function commitSha(value: string): string {
   const sha = value.trim();

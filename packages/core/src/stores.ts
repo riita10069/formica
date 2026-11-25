@@ -17,7 +17,7 @@ export interface ReactionStore {
   since(at: string, limit: number, offset?: number, until?: string): Promise<readonly FormicaEvent[]>;
 }
 
-/** 外の出来事を待っている task。CI の結果は、PR を待っている publisher の task に signal で届ける。 */
+/** 外の出来事を待っている task。CI の結果は、commit の CI を待つ task に signal で届ける。 */
 export interface CorrelationStore {
   expect(key: string, target: { readonly sessionId: string; readonly taskId: number; readonly signalKey: string }): Promise<void>;
   find(key: string): Promise<{ sessionId: string; taskId: number; signalKey: string } | undefined>;

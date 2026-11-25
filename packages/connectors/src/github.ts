@@ -2,7 +2,7 @@ import type { Actor, FormicaEvent } from "@formica/core";
 
 /**
  * GitHub の REST API のうち formica が使う範囲。base URL を変えれば mock-github にも本物にもつながり、
- * connector と publisher のコードは変わらない。トークンは publisher の Pod にだけつながる Secret から読む。
+ * connector と役割のコードは変わらない。トークンは、役割ごとの Pod にだけつながる、その役割の App の Secret から読む。
  */
 export class GitHubClient {
   readonly #baseUrl: string;

@@ -177,7 +177,7 @@ export async function abortOwnedSessions(services: SessionServices, taskId: numb
 
 /**
  * task が持つ session のすべての会話が使ったお金。task の予算には、task が依頼した planner、QA、builder、judge、
- * publisher の session を数える。review や subagent の子の会話も、その session の中にあるので入る。
+ * session を数える。review や subagent の子の会話も、その session の中にあるので入る。
  */
 export async function ownedCost(services: SessionServices, taskId: number): Promise<number> {
   if (services.sessionCost === undefined) return 0;
