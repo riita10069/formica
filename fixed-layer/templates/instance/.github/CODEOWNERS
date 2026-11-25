@@ -1,0 +1,3 @@
+# 固定層はどのループも書き換えられない。変更は人間の Code Owner だけが承認する。
+/.formica/ @<owner>/formica-maintainers
+/.github/ @<owner>/formica-maintainers

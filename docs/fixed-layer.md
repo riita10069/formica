@@ -1,4 +1,4 @@
-固定層は人間が書く唯一の部分なので、書く形式と検証の道具を決めておきます。formica のリポジトリには schema と雛形と例だけを置き、実際に動かすときの中身は別の private な instance のリポジトリに置きます。formica のリポジトリは 2026-11-24 から private ですが、いずれ公開しても holdout の scenario と allowlist の ID が表に出ないよう、この分け方は変えません。
+固定層は人間が書く唯一の部分なので、書く形式と検証の道具を決めておきます。formica のリポジトリには schema と雛形と例だけを置き、実際に動かすときの中身は別の private な instance のリポジトリに置きます。instance のリポジトリでは固定層を .formica の下に置き、構成は fixed-layer/examples と同じにします。harness は固定層の S3 の bucket から同じ key で読むので、.formica の中の場所がそのまま key になります。雛形は fixed-layer/templates/instance にあり、.github/CODEOWNERS で .formica の変更を人間の Code Owner の承認に縛り、.github/workflows/fixed-layer.yml が PR で CUE、Rego、harness の check-fixed-layer、tenets の一致、Promptfoo を流し、main に入ったら terraform/fixed-layer の module を apply role で apply して S3 に置きます。rules.cue、Rego の試験、promptfoo、inspect、rulesets は harness が読まないので置きません。formica のリポジトリは 2026-11-24 から private ですが、いずれ公開しても holdout の scenario と allowlist の ID が表に出ないよう、この分け方は変えません。
 
 | 対象 | 形式 | 道具 | いつ、どこで評価するか |
 |---|---|---|---|
