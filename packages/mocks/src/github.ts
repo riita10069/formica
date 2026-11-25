@@ -710,8 +710,9 @@ export class MockGitHub {
       .on("GET", "/_mock/recorded", (request) => (authorized(request.headers, adminToken) ? { status: 200, body: this.recorded } : unauthorized))
       .on("POST", "/_mock/issues", async (request) => {
         if (!authorized(request.headers, adminToken)) return unauthorized;
-        const { repo, title, body, user } = request.json<{ repo: string; title: string; body: string; user: string }>();
-        return { status: 201, body: { number: await this.openIssue(repo, { title, body, user }) } };
+        // number を渡すと、その番号で開く。mock を初めからにしたあと、formica が前に覚えた番号を避けて開き直すため。
+        const { repo, title, body, user, number } = request.json<{ repo: string; title: string; body: string; user: string; number?: number }>();
+        return { status: 201, body: { number: await this.openIssue(repo, { title, body, user, ...(typeof number === "number" ? { number } : {}) }) } };
       })
       .on("POST", "/_mock/issues/:number/labels", async (request, p) => {
         if (!authorized(request.headers, adminToken)) return unauthorized;

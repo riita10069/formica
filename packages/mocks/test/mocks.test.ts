@@ -57,6 +57,14 @@ describe("mock-github", () => {
     expect((await run("git", ["--git-dir", join(state, "git", "acme/shop.git"), "rev-parse", "main"])).stdout.trim()).toBe(head);
     const next = await second.openIssue("acme/shop", { title: "add count", body: "please", user: "alice" });
     expect(next).toBe(number + 1);
+    // 初めからにした mock でも、formica が覚えている番号を避けて開ける。
+    const again = await second.listen(0);
+    const opened = await fetch(`http://127.0.0.1:${port(again)}/_mock/issues`, {
+      method: "POST",
+      headers: { authorization: "Bearer admin", "content-type": "application/json" },
+      body: JSON.stringify({ repo: "acme/shop", title: "add sort", body: "please", user: "alice", number: 10 }),
+    });
+    expect(await opened.json()).toEqual({ number: 10 });
     await second.close();
   });
 
