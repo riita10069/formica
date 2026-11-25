@@ -300,7 +300,7 @@ export function normalizeGitHub(name: string, delivery: string, payload: Record<
   const authored = author === undefined ? {} : { author };
   switch (name) {
     case "issues": {
-      if (issue === undefined || !["opened", "labeled", "reopened", "edited", "closed"].includes(action ?? "")) return undefined;
+      if (issue === undefined || !["opened", "labeled", "unlabeled", "reopened", "edited", "closed"].includes(action ?? "")) return undefined;
       const labelName = (payload.label as { name?: string } | undefined)?.name;
       return {
         ...base,
@@ -309,7 +309,7 @@ export function normalizeGitHub(name: string, delivery: string, payload: Record<
         // 信頼しない人が信頼する人の Issue にラベルを付けただけで、作者の信頼で本文が渡る。
         actor: actorOf(sender ?? issue.user),
         refs: { ...(repo === undefined ? {} : { repo }), issue: issue.number, ...authored },
-        ...(action === "labeled" && labelName !== undefined ? { labels: [{ name: labelName, by: actorOf(sender) }] } : {}),
+        ...((action === "labeled" || action === "unlabeled") && labelName !== undefined ? { labels: [{ name: labelName, by: actorOf(sender) }] } : {}),
       };
     }
     case "issue_comment": {
