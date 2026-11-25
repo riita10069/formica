@@ -13,6 +13,7 @@ import { commentOnce, exposureOfAuthor, LABELS, latestMarked, MARKS, signaledBy 
 import { taskPrefix } from "../holdout.ts";
 import type { RoleRuntime } from "../worker.ts";
 import { asSession, assertOutput, githubExtension, issueKey, openRole, rigFor, type RoleDeps } from "./common.ts";
+import { issueOfBranch } from "./judge.ts";
 import { deskSession } from "./planner.ts";
 
 /** Gherkin を読み、Feature と Scenario の名前を返す。読めなければ投げる。 */
@@ -270,6 +271,9 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       const closing = event !== undefined && ["github.pull_request.closed", "github.pull_request.reverted"].includes(event.type);
       if (!closing || event.refs.repo !== args.repo || event.refs.pullRequest !== args.pullRequest) return { output: text("That event is not the closing of this pull request."), isError: true };
       if (!deps.policy().isTrusted(event.actor)) return { output: text("Only a trusted person's closing becomes a regression."), isError: true };
+      // 回帰にするのは formica の builder の PR だけ。信頼する人が自分の PR を閉じても、formica の見落としではない。
+      const pr = await identity.github.getPullRequest(args.repo, args.pullRequest);
+      if (pr.user?.login !== deps.colleagues?.builder || issueOfBranch(pr.head.ref) === undefined) return { output: text(`#${args.pullRequest} is not one of the builder's pull requests.`), isError: true };
       if ((await latestMarked(identity.github, args.repo, args.pullRequest, identity.login, MARKS.scenarios)) !== undefined) return { output: text(`#${args.pullRequest} already has regression scenarios.`), isError: true };
       const formica = Object.values(deps.colleagues ?? {}).filter((l): l is string => typeof l === "string");
       const trusted = (login: string | undefined) => exposureOfAuthor(deps.policy(), login, formica) === "body";
