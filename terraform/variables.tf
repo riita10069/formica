@@ -32,24 +32,6 @@ variable "kubernetes_version" {
   }
 }
 
-variable "system_instance_types" {
-  description = "harness と operator を動かす node の instance type。"
-  type        = list(string)
-  default     = ["m7i.large"]
-}
-
-variable "sandbox_instance_types" {
-  description = "重い sandbox を動かす node の instance type。Nitro Sandbox に対応したものに限る。"
-  type        = list(string)
-  default     = ["m8i.2xlarge"]
-}
-
-variable "sandbox_max_nodes" {
-  description = "重い sandbox の node の上限。使わないときは 0 まで縮める。"
-  type        = number
-  default     = 10
-}
-
 variable "aurora_max_capacity" {
   description = "Aurora Serverless v2 の上限の ACU。"
   type        = number

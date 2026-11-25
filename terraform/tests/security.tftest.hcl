@@ -46,12 +46,6 @@ mock_provider "aws" {
   mock_resource "aws_apigatewayv2_api" {
     defaults = { execution_arn = "arn:aws:execute-api:ap-northeast-1:000000000000:formica", api_endpoint = "https://formica.execute-api.ap-northeast-1.amazonaws.com" }
   }
-  mock_resource "aws_eks_node_group" {
-    defaults = { resources = [{ autoscaling_groups = [{ name = "formica-sandbox" }], remote_access_security_group_id = "" }] }
-  }
-  mock_resource "aws_launch_template" {
-    defaults = { id = "lt-0123456789abcdef0", latest_version = 1 }
-  }
   mock_resource "aws_rds_cluster" {
     defaults = { master_user_secret = [{ secret_arn = "arn:aws:secretsmanager:ap-northeast-1:000000000000:secret:rds-formica", kms_key_id = "", secret_status = "active" }] }
   }
@@ -570,28 +564,16 @@ run "webhooks_appear_only_when_asked_for" {
   }
 }
 
-run "network_policies_are_enforced_and_nodes_hide_imds" {
+run "nodes_come_from_auto_mode_and_the_node_role_cannot_rewire_the_vpc" {
   command = apply
 
   assert {
-    condition     = jsondecode(aws_eks_addon.vpc_cni.configuration_values).enableNetworkPolicy == "true"
-    error_message = "the VPC CNI must enforce NetworkPolicy, or the sandbox egress rules do nothing"
+    condition     = aws_eks_cluster.this.compute_config[0].enabled && toset(aws_eks_cluster.this.compute_config[0].node_pools) == toset(["general-purpose", "system"]) && aws_eks_cluster.this.storage_config[0].block_storage[0].enabled
+    error_message = "EKS Auto Mode provides every node, the Nitro Sandbox runtime class and block storage"
   }
   assert {
-    condition     = alltrue([for t in aws_launch_template.node : t.metadata_options[0].http_tokens == "required" && t.metadata_options[0].http_put_response_hop_limit == 1])
-    error_message = "nodes require IMDSv2 with a hop limit of 1 so pods cannot take the node role"
-  }
-  assert {
-    condition     = alltrue([for g in aws_eks_node_group.sandbox : g.launch_template[0].id == aws_launch_template.node["sandbox"].id]) && aws_eks_node_group.system.launch_template[0].id == aws_launch_template.node["system"].id
-    error_message = "every node group uses the hardened launch template"
-  }
-  assert {
-    condition     = !contains([for a in aws_iam_role_policy_attachment.node : a.policy_arn], "arn:aws:iam::aws:policy/AmazonEKS_CNI_Policy") && one([for p in aws_eks_addon.vpc_cni.pod_identity_association : p.service_account]) == "aws-node"
-    error_message = "the node role, which a sandbox guest may reach through IMDS, must not be able to rewire the VPC; aws-node gets the CNI policy through Pod Identity"
-  }
-  assert {
-    condition     = contains(keys(aws_eks_addon.before_nodes), "eks-pod-identity-agent") && !contains(keys(aws_eks_addon.this), "eks-pod-identity-agent")
-    error_message = "the Pod Identity agent and VPC CNI must come before the node groups, since aws-node takes its CNI permissions through Pod Identity"
+    condition     = !contains([for a in aws_iam_role_policy_attachment.node : a.policy_arn], "arn:aws:iam::aws:policy/AmazonEKS_CNI_Policy") && contains([for a in aws_iam_role_policy_attachment.node : a.policy_arn], "arn:aws:iam::aws:policy/AmazonEKSWorkerNodeMinimalPolicy")
+    error_message = "the node role, which a sandbox guest may reach through IMDS, must not be able to rewire the VPC"
   }
 }
 
@@ -611,9 +593,10 @@ run "replays_stay_out_of_the_live_inbox" {
 run "unused_capacity_scales_to_zero" {
   command = apply
 
+  # Auto Mode の Karpenter は、Pod の無い node を手放す。sandbox の node も、要る間だけ出る。
   assert {
-    condition     = alltrue([for g in aws_eks_node_group.sandbox : g.scaling_config[0].min_size == 0]) && alltrue([for g in aws_eks_node_group.sandbox : length(g.subnet_ids) == 1]) && length(aws_eks_node_group.sandbox) == length(aws_subnet.private)
-    error_message = "the heavy sandbox nodes must be able to scale to zero"
+    condition     = aws_eks_cluster.this.compute_config[0].enabled
+    error_message = "nodes must come and go with the Pods through Auto Mode"
   }
   assert {
     condition     = aws_rds_cluster.this.serverlessv2_scaling_configuration[0].min_capacity == 0
