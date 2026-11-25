@@ -4,6 +4,7 @@ import { dependenciesOf } from "../src/roles/builder.ts";
 import { issueOfBranch } from "../src/roles/judge.ts";
 import { deskSession, parsePlan, renderPlan } from "../src/roles/planner.ts";
 import { attemptRecord, budgetedTasks, withTask } from "../src/roles/builder-doc.ts";
+import { finalVerdict } from "../src/roles/judge.ts";
 import { triageDecision } from "../src/roles/triage.ts";
 import { attemptOf, HARNESS_IMPROVED_MARK, improvedSinceWaiting, WAITING_MARK } from "../src/roles/pm.ts";
 
@@ -87,5 +88,18 @@ describe("the signals the roles leave each other on GitHub", () => {
     expect(triageDecision(policy, { ...issue, number: 10 }, "fix", labeled("alice"), "x")).toMatch(/Neither the author/);
     // 信頼する人が立てた Issue は、要約なしで受ける。
     expect(triageDecision(policy, { ...issue, author: "alice" }, "feature", undefined, undefined)).toEqual({});
+  });
+
+  it("let the judge approve only when the scenarios pass, nothing is broken and the tenets are upheld", () => {
+    const good = { total: 2, satisfaction: 1, checksPassed: true, checksFailed: [], tenets: "upheld", tenetsReasons: [] };
+    expect(finalVerdict(good, 0.9).passed).toBe(true);
+    // どれか一つでも欠ければ、approve しない。記録が無いときも通らない側に倒れる。
+    const low = finalVerdict({ ...good, satisfaction: 0.5, critique: "- the search probe did not observe what the scenario expects" }, 0.9);
+    expect([low.passed, low.critique.includes("search probe")]).toEqual([false, true]);
+    expect(finalVerdict({ ...good, checksPassed: false, checksFailed: ["the test check failed"] }, 0.9)).toMatchObject({ passed: false, critique: "- the test check failed" });
+    const broken = finalVerdict({ ...good, tenets: "broken", tenetsReasons: ["It adds a channel for agents to talk to each other directly."] }, 0.9);
+    expect([broken.passed, broken.critique.includes("talk to each other")]).toEqual([false, true]);
+    const unreviewed = finalVerdict({ total: 2, satisfaction: 1 }, 0.9);
+    expect([unreviewed.passed, unreviewed.critique.includes("not reviewed against the tenets")]).toEqual([false, true]);
   });
 });

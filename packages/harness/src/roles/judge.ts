@@ -6,10 +6,11 @@ import { IdGenerator } from "@cucumber/messages";
 import type { JsonValue } from "@earendil-works/chord/json";
 import { defineDoc, defineExtension, defineTool, type ToolExecutionApi } from "@earendil-works/pi-durable";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
-import { arr, bool, int, obj, opt, str } from "@earendil-works/pi-schema";
+import { arr, bool, int, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import { isStopped, parseRigManifest, textOf, type ObjectStore, type RigManifest } from "@formica/core";
-import { tail } from "../checks.ts";
-import { launchProduct, runProbe } from "../rig-run.ts";
+import { runChecks, tail } from "../checks.ts";
+import { findTool, grepTool, readTool } from "../extensions/coding.ts";
+import { launchProduct, runPlaybook, runProbe } from "../rig-run.ts";
 
 export { launchProduct, runProbe };
 import { createPatrol } from "../colleague.ts";
@@ -266,6 +267,7 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
           const satisfied = scenarios.filter((s) => verdicts[s.name]?.satisfied === true).length;
           const satisfaction = total === 0 ? 0 : satisfied / total;
           result.value = {
+            ...result.value,
             total,
             satisfied,
             satisfaction,
@@ -318,6 +320,42 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
           return {
             output: [{ type: "text", text: scenarios.map((s) => `Scenario: ${s.name}\n${s.steps.map((t) => `  ${t}`).join("\n")}`).join("\n\n") || "No scenarios." }],
           };
+        },
+      });
+
+      const finalChecks = defineTool({
+        name: "run_final_checks",
+        description: "Run the rig's checks and the fixed layer's playbook on the pull request's head in this fresh sandbox, to see that nothing is broken.",
+        parameters: obj({}),
+        execute: async (_args, api, ctx) => {
+          if (api.env === undefined) return { output: [{ type: "text", text: "No sandbox" }], isError: true };
+          const { rig } = await load(api, ctx);
+          // 結果は builder が出した報告ではなく、judge が自分の sandbox で流して決める。
+          const checks = (await runChecks(api.env, rig.checks, ctx)).map((f) => `the ${f.name} check failed`);
+          const playbook = (await runPlaybook(api.env, rig, ctx)).map((f) => `the playbook step ${f.split(" ")[0] ?? "?"} failed`);
+          const failures = [...checks, ...playbook];
+          await api.commit(async (tx) => {
+            const result = await tx.doc(ResultDoc, api.conversationId);
+            result.value = { ...result.value, checksPassed: failures.length === 0, checksFailed: failures };
+          }, ctx);
+          return { output: [{ type: "text", text: failures.length === 0 ? "Every check and playbook step passed." : failures.join("\n") }] };
+        },
+      });
+
+      const recordReview = defineTool({
+        name: "record_review",
+        description: "Record whether the change upholds formica's tenets and the product's constitution, with the reasons. Read the changed files first.",
+        parameters: obj({ tenets: oneOf(["upheld", "broken"] as const), reasons: arr(str({ minLength: 1, maxLength: 1000 }), { maxItems: 10 }) }),
+        execute: async (args, api, ctx) => {
+          const loaded = await load(api, ctx);
+          const expected = [...loaded.steps.flatMap((s) => (s.expect?.contains === undefined ? [] : [s.expect.contains])), ...stepValues(loaded.scenarios, loaded.steps)];
+          // 理由は builder への講評に載るので、scenario の文面と値を取り除いてから残す。
+          const reasons = args.reasons.map((r) => scrub(r, loaded.scenarios, expected));
+          await api.commit(async (tx) => {
+            const result = await tx.doc(ResultDoc, api.conversationId);
+            result.value = { ...result.value, tenets: args.tenets, tenetsReasons: reasons };
+          }, ctx);
+          return { output: [{ type: "text", text: "Recorded." }] };
         },
       });
 
@@ -389,7 +427,7 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
           role: "judge",
           loop: "inner",
           defaultMode: "heavy",
-          extensions: [defineExtension({ name: "formica.judge", tools: [readScenarios, runScenarios, probeTool, recordVerdict] })],
+          extensions: [defineExtension({ name: "formica.judge", tools: [readScenarios, runScenarios, probeTool, recordVerdict, finalChecks, recordReview, readTool, grepTool, findTool] })],
           maxTurns: 80,
         },
         context,
@@ -412,6 +450,46 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
 export function issueOfBranch(branch: string): number | undefined {
   const match = /^formica\/issue-(\d+)$/.exec(branch);
   return match === null ? undefined : Number(match[1]);
+}
+
+/**
+ * judge の最終確認の判定。approve するのは、holdout の scenario の satisfaction が固定層の閾値に届き、judge が自分の sandbox で流した
+ * rig の確かめと動作確認の手順がすべて通り、変更が tenets と constitution を守っていると judge が記録したときだけ。どれも作業の
+ * session が記録したもので、記録が無ければ通らない側に倒れる。
+ */
+export function finalVerdict(result: Readonly<Record<string, JsonValue | undefined>>, threshold: number): { readonly passed: boolean; readonly summary: string; readonly critique: string } {
+  const satisfaction = Number(result.satisfaction ?? 0);
+  const scenarios = Number(result.total ?? 0);
+  const checks = result.checksPassed === true;
+  const tenets = result.tenets === "upheld";
+  const passed = scenarios > 0 && satisfaction >= threshold && checks && tenets;
+  const summary = [
+    `Satisfaction ${satisfaction.toFixed(2)} on ${scenarios} acceptance scenario(s); the threshold is ${threshold}.`,
+    `Checks and playbook: ${checks ? "passed" : "not passed"}.`,
+    `Tenets and constitution: ${tenets ? "upheld" : result.tenets === "broken" ? "broken" : "not reviewed"}.`,
+  ].join(" ");
+  const lines: string[] = [];
+  if (scenarios === 0 || satisfaction < threshold) lines.push(typeof result.critique === "string" && result.critique !== "" ? result.critique : "The build did not satisfy the acceptance scenarios.");
+  if (!checks) lines.push(...(Array.isArray(result.checksFailed) ? result.checksFailed.map((f) => `- ${typeof f === "string" ? f : "a check failed"}`) : ["- the checks and the playbook were not run"]));
+  if (!tenets) lines.push(...(Array.isArray(result.tenetsReasons) && result.tenetsReasons.length > 0 ? result.tenetsReasons.map((r) => `- ${typeof r === "string" ? r : "a tenet was broken"}`) : ["- the change was not reviewed against the tenets"]));
+  return { passed, summary, critique: lines.join("\n") };
+}
+
+/** 作業の session への依頼。固定層の tenets と constitution と、PR が変えたファイルを渡し、最終確認の手順を頼む。 */
+async function reviewRequest(deps: RoleDeps, identity: NonNullable<RoleDeps["identity"]>, repo: string, number: number): Promise<string> {
+  const tenets = textOf(await deps.fixed?.get("tenets.md")) ?? "";
+  const constitution = textOf(await deps.fixed?.get("constitution.md")) ?? "";
+  const files = await identity.github.pullRequestFiles(repo, number);
+  return [
+    "Evaluate this build against the scenarios, then make the final check.",
+    "Run run_final_checks to see that nothing is broken. Read the changed files and record with record_review whether the change upholds the tenets and the constitution below.",
+    "",
+    `# Changed files\n${files.map((f) => `- ${f}`).join("\n") || "- none"}`,
+    "",
+    `# Tenets\n${tenets}`,
+    "",
+    `# Constitution\n${constitution}`,
+  ].join("\n");
 }
 
 /** judge の判定を残す commit status の context。製品のリポジトリの ruleset は、judge の App の success を merge の条件にする。 */
@@ -479,7 +557,7 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
         return {
           ask: {
             sessionId: deskSession("judge", input.repo, input.number, taskId),
-            content: "Evaluate this build against the scenarios.",
+            content: await reviewRequest(deps, identity, input.repo, input.number),
             data: { rig: rig as unknown as JsonValue, base: head as unknown as JsonValue, scenarioPrefix: taskPrefix(input.repo, issueKey(input.repo, input.issue)), incidents },
           },
           memo: head.sha,
@@ -492,10 +570,10 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       // やり直しで同じ commit に二つ目のレビューを出さない。
       if ((await identity.github.listReviews(input.repo, input.number)).some((r) => r.user?.login === identity.login && r.commit_id === sha && r.state !== "COMMENTED")) return { done: `Already reviewed ${sha.slice(0, 12)} of #${input.number}.` };
       const satisfaction = Number(result.satisfaction ?? 0);
-      const scenarios = Number(result.total ?? 0);
-      const passed = scenarios > 0 && satisfaction >= deps.rules().judge.threshold;
-      const summary = `Satisfaction ${satisfaction.toFixed(2)} on ${scenarios} acceptance scenario(s); the threshold is ${deps.rules().judge.threshold}.`;
-      const critique = typeof result.critique === "string" && result.critique !== "" ? result.critique : "The build did not satisfy the acceptance scenarios.";
+      const verdict = finalVerdict(result, deps.rules().judge.threshold);
+      const passed = verdict.passed;
+      const summary = verdict.summary;
+      const critique = verdict.critique;
       assertOutput(deps, "judge", "github_review", input.repo);
       await identity.github.createReview(input.repo, input.number, { event: passed ? "APPROVE" : "REQUEST_CHANGES", body: passed ? summary : `${summary}\n\n${critique}`, commitId: sha });
       // approve は書き込める人なら誰でも付けられるので、製品のリポジトリの ruleset は、judge の App だけが付けられる status を
