@@ -7,7 +7,7 @@ import { promisify } from "node:util";
 import { GitHubClient } from "@formica/connectors";
 import { MockGitHub } from "@formica/mocks";
 import { describe, expect, it } from "vitest";
-import { judgeRounds } from "../src/roles/judge.ts";
+import { CHANGES_MARK, judgeRounds } from "../src/roles/judge.ts";
 import { WAITING_MARK } from "../src/roles/pm.ts";
 
 const run = promisify(execFile);
@@ -43,6 +43,10 @@ describe("the judge's limit on review rounds", () => {
       const second = await as("ghs_builder").createPullRequest("acme/shop", { title: "Search", head: branch, base: "main", body: `Closes #${issue}` });
       await changes(second.number, second.head.sha);
       expect(await judgeRounds(judge, logins, "acme/shop", issue, branch)).toBe(2);
+      // builder がレビューを取り下げても、judge の印の付いた講評は数える。印の無い取り下げは数えない。
+      const marked = await as("ghs_judge").createReview("acme/shop", second.number, { event: "REQUEST_CHANGES", body: `${CHANGES_MARK}\nno`, commitId: second.head.sha });
+      github.dismissReview("acme/shop", second.number, marked.id);
+      expect(await judgeRounds(judge, logins, "acme/shop", issue, branch)).toBe(3);
       // 人が PR を閉じ、PM が改善を待たせたあとは、新しい試みとして数え直す。
       await as("ghs_pm").createIssueComment("acme/shop", issue, `${WAITING_MARK}\n#${second.number} was closed without merging.`);
       expect(await judgeRounds(judge, logins, "acme/shop", issue, branch)).toBe(0);

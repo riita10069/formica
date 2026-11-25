@@ -29,7 +29,7 @@ interface Issue {
     base: string;
     merged: boolean;
     head_sha: string;
-    reviews?: { id: number; user: User; state: "APPROVED" | "CHANGES_REQUESTED" | "COMMENTED"; body: string; commit_id: string; editedBy?: string }[];
+    reviews?: { id: number; user: User; state: "APPROVED" | "CHANGES_REQUESTED" | "COMMENTED" | "DISMISSED"; body: string; commit_id: string; editedBy?: string }[];
     requested?: string[];
     autoMerge?: boolean;
     ciPassed?: string;
@@ -242,6 +242,13 @@ export class MockGitHub {
     if (review === undefined) throw new Error(`no review ${id}`);
     review.body = body;
     review.editedBy = by;
+  }
+
+  /** 書き込める人が PR のレビューを取り下げる。本文は残り、state だけが DISMISSED になる。 */
+  dismissReview(repo: string, number: number, id: number): void {
+    const review = this.#issue(repo, number).pull_request?.reviews?.find((r) => r.id === id);
+    if (review === undefined) throw new Error(`no review ${id}`);
+    review.state = "DISMISSED";
   }
 
   /** 書き込める人がコメントを書き換える。REST には書き換えた人が載らず、updated_at だけが進む。 */

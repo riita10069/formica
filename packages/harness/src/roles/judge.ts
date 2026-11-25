@@ -475,6 +475,12 @@ export function finalVerdict(result: Readonly<Record<string, JsonValue | undefin
   return { passed, summary, critique: lines.join("\n") };
 }
 
+/**
+ * judge が changes requested にしたレビューの印。書き込める協力者や builder の App はレビューを取り下げられ、取り下げると state は
+ * DISMISSED になるが、本文は残り、書いた judge のほかは書き換えられない。講評の回数は state ではなくこの印で数える。
+ */
+export const CHANGES_MARK = "<!-- formica:changes-requested -->";
+
 /** 人間の Code Owner に回したレビューの印。同じ commit に二度書かないために見る。 */
 export const NEEDS_HUMAN_MARK = "<!-- formica:needs-human -->";
 
@@ -498,7 +504,7 @@ export function reviewDecision(
     verdict.summary,
     `Changed files: ${files.length}.`,
   ];
-  if (!verdict.passed) return { event: "REQUEST_CHANGES", body: [...record, "", verdict.critique].join("\n"), status: "failure", summary: verdict.summary };
+  if (!verdict.passed) return { event: "REQUEST_CHANGES", body: [CHANGES_MARK, ...record, "", verdict.critique].join("\n"), status: "failure", summary: verdict.summary };
   if (human.length > 0) {
     return {
       event: "COMMENT",
@@ -543,7 +549,10 @@ export async function judgeRounds(identity: NonNullable<RoleDeps["identity"]>, c
   let rounds = 0;
   for (const pr of await identity.github.listPullRequests(repo, `${owner}:${branch}`, "all")) {
     if (pr.user?.login !== colleagues?.builder || pr.number <= since) continue;
-    rounds += (await identity.github.listReviews(repo, pr.number)).filter((r) => r.user?.login === identity.login && r.state === "CHANGES_REQUESTED").length;
+    // 取り下げられた講評も数える。数えるのは judge が書いた印の付いたレビューで、取り下げても印は残る。
+    rounds += (await identity.github.listReviews(repo, pr.number)).filter(
+      (r) => r.user?.login === identity.login && (r.state === "CHANGES_REQUESTED" || (r.state === "DISMISSED" && (r.body ?? "").startsWith(CHANGES_MARK))),
+    ).length;
   }
   return rounds;
 }
