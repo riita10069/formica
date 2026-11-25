@@ -283,6 +283,17 @@ export class MockGitHub {
     const merged = this.#squash(repo, pr);
     this.#record("pull_request.merge", repo, { number: pr.number, sha: merged });
     await this.#webhook("pull_request", { action: "closed", pull_request: { number: pr.number, merged: true, title: pr.title, body: pr.body, user: pr.user }, sender: { login: "github-merge-queue[bot]", type: "Bot" }, repository: this.#repoPayload(repo) });
+    await this.#closeLinked(repo, pr, { login: "github-merge-queue[bot]", type: "Bot" });
+  }
+
+  /** 本物と同じく、merge した PR の本文の Closes #N が指す Issue を閉じる。 */
+  async #closeLinked(repo: string, pr: Issue, by: User): Promise<void> {
+    for (const match of pr.body.matchAll(/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?) #(\d+)\b/gi)) {
+      const issue = this.#issues.get(repo)?.find((i) => i.number === Number(match[1]) && i.pull_request === undefined);
+      if (issue === undefined || issue.state !== "open") continue;
+      issue.state = "closed";
+      await this.#webhook("issues", { action: "closed", issue: this.#issuePayload(repo, issue), sender: by, repository: this.#repoPayload(repo) });
+    }
   }
 
   #issuePayload(repo: string, issue: Issue) {
@@ -375,7 +386,7 @@ export class MockGitHub {
         if ((this.#options.requiredApprovers ?? []).length > 0) return { status: 405, body: { message: "Repository rule violations found: required reviews and status checks" } };
         const merged = this.#squash(repo, pr);
         this.#record("pull_request.merge", repo, { number: pr.number, sha: merged });
-        void this.#webhook("pull_request", { action: "closed", pull_request: { number: pr.number, merged: true, title: pr.title, body: pr.body, user: pr.user }, sender: app, repository: this.#repoPayload(repo) });
+        void this.#webhook("pull_request", { action: "closed", pull_request: { number: pr.number, merged: true, title: pr.title, body: pr.body, user: pr.user }, sender: app, repository: this.#repoPayload(repo) }).then(() => this.#closeLinked(repo, pr, app));
         return { status: 200, body: { merged: true, sha: merged } };
       }))
       .on("GET", "/repos/:owner/:repo/issues/:number/comments", write((request, p) => {
