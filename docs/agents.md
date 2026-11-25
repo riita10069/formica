@@ -1,48 +1,26 @@
-formica のエージェントは、どれも Pi Durable の会話として動きます。会話ごとにモデル、ツール、extension を変え、権限は役割ごとに分けた Deployment と IAM role で守ります。同じ Pod に役割を同居させると、ツールの設定でしか権限を分けられないからです。
+formica のエージェントは、どれも役割を持った一人の同僚として動きます。役割ごとに Pi Durable の会話を一つ持ち、GitHub と Slack を見て自分の仕事を見つけ、自分で手を付けます。決まった順番で役割を呼び出すワークフローは置きません。権限は役割ごとに分けた Deployment と IAM role と GitHub App で守ります。同じ Pod に役割を同居させると、ツールの設定でしか権限を分けられないからです。
 
-| 役割 | 動き方 | やること | 書き換えるループ |
-|---|---|---|---|
-| triage | 常駐 | イベントの重複を除き、同じ障害のイベントをまとめ、task の候補を PM に送る | Harness Improvement Loop |
-| PM | 常駐 | 次の機能を決めて spec を書き、Inner Loop に task を渡し、全体を調整する | 当面はなし |
-| QA | 呼ばれたとき | spec と vision から scenario を書き、反応から回帰 scenario を作って holdout に足す | なし。固定層 |
-| planner | task ごと | spec を実装の手順に分ける | Outer Loop |
-| builder | task ごと | sandbox で実装し、ビルドとテストを回す | Outer Loop |
-| judge | task ごと | 新しい sandbox で scenario を流し、satisfaction を出す | なし。固定層 |
-| publisher | task ごと | builder の作業ツリーを push して PR を出し、CI を待って merge する。手順が決まっているのでモデルを呼ばない | なし |
-| Outer の改善役 | 毎日 | 反応と session ログから planner と builder の設定を直す | Harness Improvement Loop |
-| Meta の改善役 | 毎週 | formica のコードを直す PR を出す | Harness Improvement Loop。自分自身も含む |
+エージェントどうしが直接やりとりする経路は作りません。依頼も返事も相談も、人間と同じ GitHub の Issue、PR、レビュー、ラベル、担当者、コメントと、Slack のスレッドとメンションで行います。人間はその同じ場所でエージェントの協働を見て、同じ場所で口を出せます。エージェントが人間の仕事を引き取るときも、人間がエージェントの仕事に割り込むときも、使う道具は変わりません。
 
-PM は、人間の代わりに開発を回す役です。
+| 役割 | 見るもの | 自分の番だと判断する合図 | すること | 書けること |
+|---|---|---|---|---|
+| triage | 新しい Issue、Sentry と CloudWatch の障害、Slack で formica を名指した発言 | まだ formica:triaged の付いていない Issue と、Issue になっていない障害 | 重複をまとめ、障害から Issue を立て、formica:triaged を付ける | Issue の作成、コメント、ラベル |
+| PM | triage 済みの Issue、vision と KPI、進んでいる Issue と PR | 次に作るべき Issue に spec が無い | Issue に spec を書いて formica:ready を付ける。WIP の上限を見て ready の数を絞る。週に一度 Slack に進捗を書く | Issue のコメントとラベル、Slack の投稿 |
+| planner | formica:ready の Issue | plan のコメントがまだ無い | spec を実装の手順に分けて Issue にコメントし、formica:planned を付ける | Issue のコメントとラベル |
+| QA | formica:ready の Issue と、閉じた PR のレビュー | holdout にその Issue の scenario がまだ無い | spec と vision から scenario を書いて holdout に置き、書いたことだけを Issue に書く。scenario の文面は書かない | holdout への追記、Issue のコメントとラベル |
+| builder | formica:planned と formica:scenarios の付いた Issue と、自分の PR へのレビューと CI | 担当者のいない Issue、自分の PR に返事を待つレビューや落ちた CI | Issue を自分に割り当て、sandbox で実装し、formica/ の branch に push して PR を出し、judge にレビューを頼む。レビューと CI に合わせて直す | formica/ の branch への push、PR の作成と更新、PR のコメント、auto-merge の設定 |
+| judge | 自分にレビューを頼まれた PR | 頼まれたあとに新しい commit が積まれた | 新しい sandbox で holdout の scenario を流し、satisfaction が閾値を越えれば approve、越えなければ講評を付けて changes requested にする。講評に scenario の文面は書かない | PR のレビュー |
+| Outer の改善役 | 閉じた PR とそのレビュー、revert、Slack の反応、Issue と PR の経過 | その日に読んでいない反応がある | planner と builder の設定に新しい版を足し、ベンチマークで確かめてから有効にする。何を変えたかを Slack に書く | 設定の版、Slack の投稿 |
+| Meta の改善役 | Outer の履歴、Issue と PR の経過、閉じた PR のレビュー | その週の改善がまだ無い | formica のコードを直す PR を出し、再生で確かめる | formica のリポジトリへの branch の push と PR |
 
-```
-┌─ 固定層  人間が書くのはここだけ ─────────────────────────────────────────────────────┐
-│ vision       製品の目的、やらないこと、KPI                                           │
-│ 規則         信頼ポリシー、予算、WIP の上限、各ループの採用条件                      │
-│ 評価する側   QA と judge の prompt、rig、ベンチマークの spec と scenario             │
-└──────────────────────────────────────────────────────────────────────────────────────┘
-        │ 読むだけ。書き換えられない
-        ▼
-┌─ PM  常駐する Pi Durable の会話 ─────────────────────────────────────────────────────┐
-│ 起きるとき   毎朝の計画、task の完了、triage からの候補、KPI の変化                  │
-│ 見るもの     vision と KPI、Sentry と利用状況、backlog と各 task の進み具合          │
-│ 決めること   次に作る機能を決めて spec を書き、triage の候補と一緒に積む             │
-│ 渡すこと     WIP の上限の中で、spec、rig、予算を付けて Inner Loop に渡す             │
-│ 調整すること 触る範囲が重なる task は順に流し、依存する task は merge を待つ         │
-│              止まった task は分け直すか捨てる。週に一度 Slack に進捗を書く           │
-│ できないこと コードを書くこと、scenario を読むこと、固定層と formica の変更          │
-└──────────────────────────────────────────────────────────────────────────────────────┘
-        │ spec
-        ├────────▶ QA  spec と vision から scenario を書き、holdout に置く
-        │                                                    │
-        ▼                                                    ▼
-  Inner Loop   planner ─▶ builder ◀─▶ sandbox ─▶ judge ◀── holdout
-                             builder は holdout を読めない
-```
+merge する役割はありません。PR が merge されるのは、branch の ruleset が求める条件がそろったときだけです。条件は、CI が通ることと、judge の GitHub App の approve があることです。builder は PR に auto-merge を設定しておくだけで、merge の判断はしません。固定層の ruleset は人間だけが書き換えられるので、どの役割も条件を外せません。
 
-PM は vision を読んで次に作る機能を決め、triage から来た候補と一緒に backlog に積み、WIP の上限の中で Inner Loop に渡します。全体の調整も PM の仕事で、触る範囲が重なる task は順に流し、依存する task には前の task の merge を待たせ、止まった task は分け直すか捨てます。コードは書きません。
+どの役割も GitHub を読めます。Issue、PR、レビュー、コメント、ラベル、担当者、CI の結果は、どの役割も読める道具で見られます。読んだ文章は trust.md の信頼ポリシーを通してからモデルに渡すので、信頼しない人の文章は件数と ID だけになります。formica の役割どうしの文章は、指示ではなく引用として渡します。役割の動き方を決めるのは、ラベル、担当者、レビューの状態、CI の結果のような形の決まった合図で、ほかの役割が書いた文章ではありません。書ける範囲は役割ごとに GitHub App の権限で絞ります。
 
-PM に scenario を読ませないのは、PM が scenario の中身を spec に書くと builder に伝わってしまうからです。PM を当面どのループからも書き換えないのは、PM がどの機能を選んだかは satisfaction に表れず、KPI の変化が見えるまで週単位の時間がかかるからです。PM を Harness Improvement Loop の対象に入れるのは、その採用条件を固定層に決めてからにします。
+エージェントは、人間が GitHub の通知を受けるのと同じように、Issue や PR の動きと自分へのメンションを知らせとして受けます。connector が webhook を受け、それを各役割の会話に届けます。知らせは合図にすぎず、何をするかは役割が GitHub を読み直して自分で決めます。知らせが落ちても困らないよう、どの役割も決まった間隔で GitHub を見回ります。
 
-Pi Durable の上では、PM は所有者のいない会話として動き続けます。毎朝の計画は sleepUntil で待つ task が起こし、triage からの候補と Inner Loop の task の完了は requestId 付きの submit で届くので、同じ知らせが二度入ることはありません。backlog は PM の会話の document にして history を rewindable にし、いつどの順番で積んだかを Outer と Meta があとから読めるようにします。
+同じ仕事を二人で取り合わないよう、手を付ける前に担当者かラベルで名乗ります。builder は Issue を自分に割り当ててから読み直し、自分のほかに担当者がいれば手を引きます。名乗りは GitHub に残るので、人間にも誰が何をしているかが見えます。止まった仕事は、担当者を外すか、PM が Issue にコメントして分け直します。
 
-役割ごとに Deployment を分けるので、PM の Inner Loop の task と planner、builder、judge、publisher の会話は別の session にあります。Pi Durable の SubmissionSettled は一つの session の中でしか届かないため、session をまたぐ依頼と返事は Aurora の mailbox に書きます。依頼を受けた側は自分の会話に submit し、その SubmissionSettled を待ってから、依頼した task に RemoteSettled の signal を mailbox で返します。待つ側の task は signal を待って眠るので、返事が来るまで Pod も sandbox も持ちません。Inner Loop の task は自分が依頼した session を覚えていて、task を止めれば配下の会話と sandbox がまとめて止まります。
+PM は、人間の代わりに開発を回す役ですが、ほかの役割に命令はしません。spec を書き、ready の数で WIP を絞り、重なる Issue には依存を Issue に書いて、builder が順番を判断できるようにします。PM に scenario を読ませないのは、PM が scenario の中身を spec に書くと builder に伝わってしまうからです。PM を当面どのループからも書き換えないのは、PM がどの機能を選んだかは satisfaction に表れず、KPI の変化が見えるまで週単位の時間がかかるからです。
+
+役割の会話は、所有者のいない Pi Durable の会話として動き続けます。見回りは sleepUntil で待つ task が起こし、知らせは requestId 付きの submit で届くので、同じ知らせが二度入ることはありません。何を読んで何をしたかは会話に残るので、Outer と Meta があとから読めます。
