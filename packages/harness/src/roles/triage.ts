@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { Context } from "@earendil-works/chord/context";
 import { defineDoc, defineExtension, defineTool } from "@earendil-works/pi-durable";
 import { arr, int, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
-import { CANDIDATE_KINDS, isStopped, textOf, type FormicaEvent, type TaskCandidate } from "@formica/core";
+import { CANDIDATE_KINDS, isStopped, looksLikeSecret, textOf, type FormicaEvent, type TaskCandidate } from "@formica/core";
 import { viewForAgent, type TrustPolicy } from "@formica/policy";
 import { createPatrol } from "../colleague.ts";
 import { createContextExtension } from "../extensions/context.ts";
@@ -218,6 +218,60 @@ export function triageRole(deps: RoleDeps): RoleRuntime {
         },
       });
 
+      // formica 自身の不具合は、利用者が出会った形で formica のリポジトリに Issue を立てる。直すのは Harness Improvement Loop と
+      // formica の開発者で、製品のリポジトリには立てない。同じ不具合は一つの Issue にまとめる。
+      const reportBug = defineTool({
+        name: "report_formica_bug",
+        description:
+          "Report a bug in formica itself, not in the product, as an issue in formica's repository, written from the point of view of the person who ran into it: what they saw, what they expected, how it happened, and who it affects. Use it when a tool answers with a <harness> error, when the patrol tells you a formica session is stuck or failed, or when a role says formica's sandbox or harness broke. Never paste secrets or tokens.",
+        parameters: obj({
+          title: str({ minLength: 8, maxLength: 120 }),
+          observed: str({ minLength: 10, maxLength: 2000 }),
+          expected: str({ minLength: 10, maxLength: 1000 }),
+          steps: arr(str({ minLength: 3, maxLength: 400 }), { minItems: 1, maxItems: 12 }),
+          impact: str({ minLength: 10, maxLength: 600 }),
+          evidence: opt(str({ maxLength: 3000 })),
+        }),
+        execute: async (args) => {
+          const repo = deps.formicaRepo;
+          if (repo === undefined) return { output: text("formica's repository is not set, so formica bugs cannot be reported."), isError: true };
+          const refusal = allowed(repo);
+          if (refusal !== undefined) return { output: text(refusal), isError: true };
+          const forged = forgedIssueText(args.title, [args.observed, args.expected, ...args.steps, args.impact, args.evidence ?? ""].join("\n"));
+          if (forged !== undefined) return { output: text(forged), isError: true };
+          const secret = [args.observed, args.evidence ?? ""].find((t) => looksLikeSecret(t));
+          if (secret !== undefined) return { output: text("The report looks like it holds a secret or a token; remove it and report again."), isError: true };
+          // 題を正規化した指紋で、同じ不具合の Issue を一つに保つ。開いていれば、また起きたことだけを書き足す。
+          const fingerprint = createHash("sha256").update(args.title.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()).digest("hex").slice(0, 16);
+          const body = [
+            "### What I saw",
+            args.observed,
+            "",
+            "### What I expected",
+            args.expected,
+            "",
+            "### How it happened",
+            ...args.steps.map((step, i) => `${i + 1}. ${step}`),
+            "",
+            "### Who it affects",
+            args.impact,
+            ...(args.evidence === undefined || args.evidence === "" ? [] : ["", "### Evidence", "```", args.evidence.slice(0, 3000), "```"]),
+            "",
+            `<!-- formica:bug ${fingerprint} -->`,
+          ].join("\n");
+          const open = await identity.github.listIssues(repo, { state: "open", labels: ["formica:bug"] }).catch(() => []);
+          const known = open.find((issue) => (issue.body ?? "").includes(`formica:bug ${fingerprint}`));
+          if (known !== undefined) {
+            await commentOnce(identity.github, repo, known.number, `This happened again:\n\n${args.observed}`, `again:${createHash("sha256").update(args.observed).digest("hex").slice(0, 16)}`, identity.login);
+            return { output: text(`Noted on ${repo}#${known.number}, which is open for the same bug.`) };
+          }
+          const created = await openIssueOnce(identity.github, repo, { title: args.title, body }, `formica-bug:${fingerprint}`, identity.login);
+          await identity.github.addLabels(repo, created.number, ["formica:bug"]).catch(() => undefined);
+          await label(repo, created.number, "fix");
+          return { output: text(`Opened ${repo}#${created.number} for the formica bug.`) };
+        },
+      });
+
       const fromThread = defineTool({
         name: "open_issue_from_thread",
         description: "Open an issue for what a trusted person asked of formica in a Slack thread, label it formica:triaged, and remember the thread so you can report back when the issue closes.",
@@ -305,7 +359,7 @@ export function triageRole(deps: RoleDeps): RoleRuntime {
           defaultMode: "light",
           extensions: [
             githubExtension(deps, "triage", ["comment"]),
-            defineExtension({ name: "formica.triage", tools: [markTriaged, readNotification, openIncident, fromThread, reply, report] }),
+            defineExtension({ name: "formica.triage", tools: [markTriaged, readNotification, openIncident, reportBug, fromThread, reply, report] }),
             patrol.extension,
             createContextExtension({ contextWindow: deps.contextWindow ?? 200_000 }),
           ],

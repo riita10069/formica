@@ -1,0 +1,99 @@
+import { mkdtempSync, writeFileSync } from "node:fs";
+import type { Server } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
+import { createModels } from "@earendil-works/pi-ai/models";
+import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import { MemoryStorage } from "@earendil-works/pi-durable";
+import { DirectoryObjectStore } from "@formica/adapters";
+import { GitHubClient } from "@formica/connectors";
+import { MemoryObjectStore } from "@formica/core";
+import { MockGitHub } from "@formica/mocks";
+import { loadPolicyFiles, TrustPolicy } from "@formica/policy";
+import { LocalDaemonProvider, SandboxRouter } from "@formica/sandbox";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { exampleRules } from "../../core/test/rules.ts";
+import { TOOL_CATALOG } from "../src/catalog.ts";
+import { createRemoteReplyTask } from "../src/remote.ts";
+import type { RoleDeps } from "../src/roles/common.ts";
+import { triageRole } from "../src/roles/triage.ts";
+
+let github: MockGitHub;
+let server: Server;
+let base = "";
+beforeAll(async () => {
+  github = new MockGitHub({ token: "ghs_app", adminToken: "admin", webhookSecret: "whsec", appLogin: "formica[bot]", apps: { ghs_triage: "formica-triage[bot]" } });
+  const seed = mkdtempSync(join(tmpdir(), "seed-"));
+  writeFileSync(join(seed, "README.md"), "formica\n");
+  github.createRepo("acme/formica", seed);
+  github.createRepo("acme/shop", seed);
+  server = await github.listen(0);
+  base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+});
+afterAll(() => github.close());
+
+describe("triage and formica's own bugs", () => {
+  it("reports a bug in formica to formica's repository as the person who ran into it saw it, once per bug, and never with a secret", async () => {
+    const files = await loadPolicyFiles();
+    // formica 自身のリポジトリは、Meta が直すのと同じく allowlist に載る。製品の作業とは別の Issue として立てる。
+    const rules = { ...exampleRules, allowlist: { ...exampleRules.allowlist, repos: [...exampleRules.allowlist.repos, "acme/formica"] } };
+    const policy = TrustPolicy.load({ policies: files.examplePolicies, schema: files.schema, rules, tools: TOOL_CATALOG });
+    const faux = fauxProvider({ provider: "faux-triage-bug" });
+    const models = createModels();
+    models.setProvider(faux.provider);
+    const router = new SandboxRouter({ provider: new LocalDaemonProvider(), pool: "node", idleMs: 1000 });
+    const store = { put: () => Promise.resolve(), get: () => Promise.resolve(undefined), record: () => Promise.resolve(), since: () => Promise.resolve([]), expect: () => Promise.resolve(), find: () => Promise.resolve(undefined) };
+    const deps: RoleDeps = {
+      models,
+      model: { provider: "faux-triage-bug", modelId: faux.getModel().id },
+      rules: () => rules,
+      policy: () => policy,
+      objects: new MemoryObjectStore(),
+      fixed: new DirectoryObjectStore(fileURLToPath(new URL("../../../fixed-layer/examples/", import.meta.url))),
+      router,
+      configs: { active: () => Promise.resolve(undefined), history: () => Promise.resolve([]) } as never,
+      events: store,
+      formicaRepo: "acme/formica",
+      identity: { login: "formica-triage[bot]", github: new GitHubClient({ baseUrl: base, token: () => Promise.resolve("ghs_triage") }), git: { baseUrl: base, token: () => Promise.resolve("ghs_triage") } },
+    };
+    const directory = { create: () => Promise.resolve(), send: () => Promise.resolve() } as never;
+    const services = { sessionId: "triage", directory };
+    const opened = await triageRole(deps).open({ sessionId: "triage", storage: new MemoryStorage() as never, services, replyTask: createRemoteReplyTask(services), onWake: () => undefined }, context);
+    const root = await opened.harness.root(context);
+    const report = {
+      title: "A builder session is stuck waiting for a worker",
+      observed: "Issue acme/shop#5 stayed assigned to the builder for 20 minutes and nothing happened on it.",
+      expected: "The builder starts working on an assigned issue within a few minutes.",
+      steps: ["Open an issue on acme/shop", "Let the PM write the spec and the planner plan it", "Watch the builder take it"],
+      impact: "Every product issue waits; nobody gets a pull request.",
+      evidence: "patrol: formica's builder session builder-acme-shop-5-1 is stuck: waiting for a worker for 1200 s",
+    };
+    try {
+      faux.setResponses([
+        fauxAssistantMessage(fauxToolCall("report_formica_bug", report), { stopReason: "toolUse" }),
+        // 同じ不具合をもう一度知らせても、Issue は増やさず、また起きたことを書き足す。
+        fauxAssistantMessage(fauxToolCall("report_formica_bug", { ...report, observed: "It happened again on acme/shop#6." }), { stopReason: "toolUse" }),
+        // 秘密に見えるものは書かせない。
+        fauxAssistantMessage(fauxToolCall("report_formica_bug", { ...report, title: "The harness printed a credential in its error", evidence: "token=ghp_abcdefghijklmnopqrstuvwxyz0123456789" }), { stopReason: "toolUse" }),
+        fauxAssistantMessage("Reported."),
+      ]);
+      await (await root.submit({ type: "input", content: "The patrol says a builder session is stuck." }, context)).wait(context);
+      const formica = github.issues("acme/formica");
+      expect(formica).toHaveLength(1);
+      expect(formica[0]!.title).toBe(report.title);
+      expect(formica[0]!.body).toContain("### What I saw");
+      expect(formica[0]!.body).toContain("### Who it affects");
+      expect(formica[0]!.labels.map((l) => l.name)).toContain("formica:bug");
+      expect(formica[0]!.comments.map((c) => c.body).join("\n")).toContain("It happened again on acme/shop#6.");
+      // 製品のリポジトリには立てない。
+      expect(github.issues("acme/shop")).toHaveLength(0);
+      const { items } = await root.entries({ order: "ascending" }, 500, undefined, context);
+      expect(JSON.stringify(items)).toContain("looks like it holds a secret");
+    } finally {
+      await opened.harness.close(context);
+      await router.close(context);
+    }
+  });
+});
