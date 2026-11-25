@@ -63,7 +63,7 @@ step "採否の Rego"
 opa test fixed-layer/examples/adoption
 
 step "Dockerfile の hadolint"
-hadolint images/*/Dockerfile
+hadolint images/*/Dockerfile fixed-layer/templates/instance/sandbox/Dockerfile
 
 step "Promptfoo の評価を偽物の provider で流す"
 npx -y promptfoo@0.126.0 eval -c fixed-layer/examples/promptfoo/promptfooconfig.offline.yaml --no-cache --no-share --no-write

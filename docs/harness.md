@@ -50,6 +50,21 @@ Ralph は Geoffrey Huntley が 2025-07-14 に書いた手法で、いちばん�
 
 止めるかどうかはモデルに決めさせません。builder が終わったと答えても、onYield の hook がテストと型検査に加えて、起動した製品で固定層の rig の動作確認の手順を流し、残っていれば continue で run に戻します。afterRun の hook は編集のあとに同じ確かめを流し、動作確認の手順まで通ったら commit して tag を打ちます。builder の責務は、テストが通るところではなく、実際に動くものを仕上げるところまでです。最後に止めるのは judge の最終確認で、judge が PR に changes requested を付けると、builder はその講評を plan に足してループを続けます。
 
+builder と judge が確かめるのは、コードではなく動いている製品です。sandbox の中身は製品ごとに固定層の rig で注入し、formica の本体は作るものの種類を知りません。rig が決めるのは次のとおりです。
+
+| rig の欄 | 何に使うか |
+|---|---|
+| pool | sandbox を取る雛形の名前。製品の toolchain、ブラウザ、DB のような部品を入れたイメージを、instance が SandboxTemplate と SandboxWarmPool で用意する |
+| setup | 新しい sandbox で一度だけ流す、依存を入れる command |
+| env | 製品と周りの部品に渡す環境変数。sandbox には秘密を入れないので、使い捨ての値だけを書く |
+| services | 製品より先に起動する周りの部品。DB、queue、外部サービスの twin。動いていれば起動し直さない |
+| checks | 単体テストと型検査。周りの部品を起動したうえで流し、すぐに結果を返す |
+| launch | 製品を起動する command と、起動し終えたことを確かめる ready。コードが変わるたびに起動し直す |
+| probes | 製品の入り口。CLI は exec で、Web アプリと API は http で、メソッドと本文も送る。ブラウザで動かす試験は exec から流す |
+| playbook | probe で流す端から端までの手順と、あるべき結果 |
+
+builder は作業の途中で verify の道具を何度でも呼び、checks で単体テストの結果を、launch と playbook で製品を周りの部品ごと起動して端から端まで動かした結果を、その場で受け取ります。onYield と afterRun の hook も同じものを流すので、verify が通らないうちは終われず、commit もされません。judge は自分の新しい sandbox で同じ rig から起動し直し、playbook と holdout の scenario の両方で確かめます。
+
 Huntley が挙げた失敗には、次のように手を打ちます。
 
 | Ralph で起きること | formica の対策 |

@@ -12,18 +12,23 @@ formica を動かす人間が持つ private なリポジトリの形です。固
   prices.json                モデルの単価。予算の計算に使う
   policy/trust.cedar         信頼ポリシー。役割ごとの道具と、誰の依頼を受けるか
   prompts/                   triage、pm、qa、qa-colleague、judge、judge-colleague の prompt
-  rigs/<owner>__<repo>.json  製品ごとの確かめと、builder と judge が流す動作確認の手順 (playbook)
+  rigs/<owner>__<repo>.json  製品ごとの sandbox の中身。pool、env、services、checks、launch、probes、playbook
   adoption/                  Outer と Meta の採用条件の Rego と、その試験
   benchmark/                 採用を決めるベンチマークの case、製品の雛形、採点の scenario
   promptfoo/                 prompt を変えたときに流す評価
   inspect/                   ベンチマークの点を並べて見る Inspect AI の task
   rulesets/                  製品のリポジトリに入れる GitHub の ruleset
+sandbox/
+  Dockerfile                 製品ごとの sandbox のイメージ。formica の sandbox のイメージを土台にし、DB やブラウザを足す
+deploy/instance.json         formica の manifest に渡す instance の設定。pools に製品ごとの sandbox のイメージを書く
 .github/
   CODEOWNERS                 .formica/ の変更は人間の Code Owner の承認を要る
   workflows/fixed-layer.yml  検証して、main に入ったら apply role で S3 に置く
 ```
 
 tenets はどの役割の system prompt にも最初の節として入り、役割の指示、spec、plan、レビューより優先します。どのループも固定層に書けないので、tenets を変えられるのは、CODEOWNERS で人間の承認を求めた instance のリポジトリの PR だけです。エージェントは変えたほうがよいと考えたら Issue で提案するだけで、変わったものとして動きません。製品のリポジトリの中の tenets.md に触る PR も、judge は approve せず人間の Code Owner に回します。
+
+builder と judge は、コードを読むのではなく、本物の環境で動かして確かめます。そのための sandbox の中身は、製品ごとに rig で注入します。checks には sandbox の中ですぐに流れる単体テストと型検査を、services には製品が頼る DB や外部サービスの twin を、launch と probes と playbook には製品を利用者と同じ入り口から端から端まで動かす手順を書きます。Web アプリなら HTTP の probe とブラウザの試験を、API なら HTTP の probe を、CLI なら exec の probe を使います。toolchain や DB やブラウザが要る製品は、sandbox/Dockerfile のように formica の sandbox のイメージから製品用のイメージを作り、deploy/instance.json の pools に `"web": "<image>:<tag>"` と書きます。formica の render.mjs が、builder、judge、採点、評価のすべての sandbox の namespace に、formica の雛形を写して同じ名前の pool を足すので、rig の pool に名前を書けば選べます。例は fixed-layer/examples/rigs/acme__store-web.json です。
 
 `benchmark/scenarios/` は holdout です。固定層の bucket の policy が、採点する Job のほかには読ませません。
 

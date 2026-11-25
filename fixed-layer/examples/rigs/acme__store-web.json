@@ -1,0 +1,37 @@
+{
+  "name": "store-web",
+  "pool": "web",
+  "setup": ["npm ci"],
+  "env": {
+    "PORT": "3000",
+    "DATABASE_URL": "postgresql://store:store@127.0.0.1:5432/store",
+    "PGDATA": "/workspace/.pgdata"
+  },
+  "services": [
+    {
+      "name": "postgres",
+      "command": "[ -d \"$PGDATA\" ] || (initdb -U store --auth=trust \"$PGDATA\" >/dev/null && echo \"listen_addresses = '127.0.0.1'\" >> \"$PGDATA/postgresql.conf\"); postgres -D \"$PGDATA\" -k /tmp",
+      "ready": "pg_isready -h 127.0.0.1 -U store && (psql -h 127.0.0.1 -U store -lqt | cut -d'|' -f1 | grep -qw store || createdb -h 127.0.0.1 -U store store)",
+      "timeoutSeconds": 60
+    }
+  ],
+  "checks": [
+    { "name": "types", "command": "npx tsc --noEmit" },
+    { "name": "unit", "command": "npm test -- --run" }
+  ],
+  "launch": {
+    "command": "npm run migrate && npm start",
+    "ready": "curl -sf http://127.0.0.1:3000/healthz",
+    "timeoutSeconds": 120
+  },
+  "probes": [
+    { "name": "api", "kind": "http", "baseUrl": "http://127.0.0.1:3000" },
+    { "name": "browser", "kind": "exec", "command": "npx playwright test --reporter=line {0}" }
+  ],
+  "playbook": [
+    { "name": "health", "probe": "api", "args": ["/healthz"], "expect": { "status": 200 } },
+    { "name": "adds-a-product", "probe": "api", "args": ["/api/products", "POST", "{\"name\":\"running shoe\",\"price\":8900}"], "expect": { "status": 201, "contains": "running shoe" } },
+    { "name": "lists-the-product", "probe": "api", "args": ["/api/products"], "expect": { "status": 200, "contains": "running shoe" } },
+    { "name": "clerk-finds-it-in-the-browser", "probe": "browser", "args": ["e2e/search.spec.ts"], "expect": { "exitCode": 0, "contains": "passed" } }
+  ]
+}
