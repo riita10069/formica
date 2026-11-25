@@ -218,6 +218,12 @@ describe("the Meta candidate's database user", () => {
       await expect(candidate.query(`UPDATE ${ours}.sessions SET role = 'judge' WHERE session_id = 'builder-2'`)).rejects.toThrow(/permission denied/);
       await expect(candidate.query(`SELECT * FROM ${others}.mailbox`)).rejects.toThrow(/permission denied/);
       await expect(candidate.query(`CREATE SCHEMA formica_eval_planted`)).rejects.toThrow(/permission denied/);
+      // PR を見つけて採点を頼む judge の役割の会話は、評価される側が動かすので、候補が lease を取って書ける。
+      await candidate.query(`INSERT INTO ${ours}.sessions (session_id, role, status) VALUES ('judge', 'judge', 'open')`);
+      await candidate.query(`INSERT INTO ${ours}.leases (session_id, holder, token, expires_at) VALUES ('judge', 'x', 1, now())`);
+      await candidate.query(`INSERT INTO ${ours}.mailbox (id, session_id, message) VALUES ('notice', 'judge', '{}')`);
+      expect((await candidate.query(`SELECT id FROM ${ours}.mailbox WHERE session_id = 'judge'`)).rows).toEqual([{ id: "notice" }]);
+      await expect(candidate.query(`UPDATE ${ours}.sessions SET session_id = 'judge-3' WHERE session_id = 'judge'`)).rejects.toThrow(/permission denied/);
       // 見えない judge の session も、lease の無い読み取り専用なら空の session として開ける。費用を数えるだけで落ちない。
       const hidden = await PostgresStorage.open({ pool: candidate as never, schema: ours, sessionId: "judge-1" });
       expect(hidden.sessionId).toBe("judge-1");

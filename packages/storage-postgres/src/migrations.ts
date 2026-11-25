@@ -267,15 +267,15 @@ export async function grantCandidate(client: PoolClient, schema: string, user = 
     await client.query(`GRANT UPDATE (active, wake_at, status) ON ${name}.sessions TO ${who}`);
     await client.query(`GRANT UPDATE (attempts, last_error, dead_at, acked_at) ON ${name}.mailbox TO ${who}`);
     await client.query(`GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA ${name} TO ${who}`);
-    // 採点する Job の judge と QA も同じ schema で動き、その会話には holdout の scenario が入る。候補の利用者には、judge と QA の
-    // session の行を読ませも書かせもしない。依頼を送るための mailbox への追加と session を作ることだけは許す。表の持ち主の
-    // 採点する Job は、この決まりに縛られない。
-    const scoring = (column: string) =>
-      `EXISTS (SELECT 1 FROM ${name}.sessions s WHERE s.session_id = ${column} AND s.role IN ('judge', 'qa'))`;
-    // 書けるのは、judge でも QA でもないと決まった session の行だけ。まだ無い session の行を書かせると、judge の session が
-    // できる前に、その lease や会話を仕込める。
-    const own = (column: string) =>
-      `EXISTS (SELECT 1 FROM ${name}.sessions s WHERE s.session_id = ${column} AND s.role NOT IN ('judge', 'qa'))`;
+    // 採点する Job の judge と QA の作業の session も同じ schema で動き、その会話には holdout の scenario が入る。候補の利用者には、
+    // judge と QA の作業の session の行を読ませも書かせもしない。依頼を送るための mailbox への追加と session を作ることだけは許す。
+    // PR と Issue を見つけて作業を頼む judge と QA の役割の会話は、評価される側の process が動かすので、候補の利用者が使える。
+    // 役割の会話に入るのは、scenario の文面を除いた作業の返事だけ。表の持ち主の採点する Job は、この決まりに縛られない。
+    const desk = `s.role IN ('judge', 'qa') AND s.session_id <> s.role`;
+    const scoring = (column: string) => `EXISTS (SELECT 1 FROM ${name}.sessions s WHERE s.session_id = ${column} AND ${desk})`;
+    // 書けるのは、judge と QA の作業の session ではないと決まった session の行だけ。まだ無い session の行を書かせると、judge の
+    // 作業の session ができる前に、その lease や会話を仕込める。
+    const own = (column: string) => `EXISTS (SELECT 1 FROM ${name}.sessions s WHERE s.session_id = ${column} AND NOT (${desk}))`;
     for (const table of SESSION_TABLES) {
       await client.query(`ALTER TABLE ${name}.${table} ENABLE ROW LEVEL SECURITY`);
       await client.query(`CREATE POLICY candidate_outside_scoring ON ${name}.${table} TO ${who} USING (NOT ${scoring(`${table}.session_id`)}) WITH CHECK (${own(`${table}.session_id`)})`);
@@ -294,7 +294,9 @@ export async function grantCandidate(client: PoolClient, schema: string, user = 
     await client.query(
       `CREATE POLICY candidate_opens_sessions ON ${name}.sessions FOR INSERT TO ${who} WITH CHECK (role NOT IN ('judge', 'qa') OR (${untouched}))`,
     );
-    await client.query(`CREATE POLICY candidate_changes_its_sessions ON ${name}.sessions FOR UPDATE TO ${who} USING (role NOT IN ('judge', 'qa')) WITH CHECK (role NOT IN ('judge', 'qa'))`);
+    await client.query(
+      `CREATE POLICY candidate_changes_its_sessions ON ${name}.sessions FOR UPDATE TO ${who} USING (role NOT IN ('judge', 'qa') OR session_id = role) WITH CHECK (role NOT IN ('judge', 'qa') OR session_id = role)`,
+    );
 
     await client.query("COMMIT");
   } catch (error) {
