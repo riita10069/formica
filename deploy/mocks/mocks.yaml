@@ -38,7 +38,9 @@ spec:
             # 本物の ruleset と同じ条件で merge する。製品の PR は judge の App の approve を、formica のリポジトリの PR は
             # 採点する Job の status を待つ。
             - { name: FORMICA_MOCK_REQUIRED_APPROVERS, value: "*=${NAME}-judge[bot],${FORMICA_REPO}=" }
-            - { name: FORMICA_MOCK_REQUIRED_STATUSES, value: "${FORMICA_REPO}=formica/scorer" }
+            - { name: FORMICA_MOCK_REQUIRED_STATUSES, value: "*=formica/judge,${FORMICA_REPO}=formica/scorer" }
+            # formica/ の branch に push できるのは、製品のリポジトリでは builder、formica のリポジトリでは Meta の App だけ。
+            - { name: FORMICA_MOCK_PUSHERS, value: "*=${NAME}-builder[bot],${FORMICA_REPO}=${NAME}-meta[bot]" }
             # status は、本物の ruleset が integration_id で縛るのと同じく、決まった App のものだけを受ける。
             - { name: FORMICA_MOCK_STATUS_WRITERS, value: "formica/scorer=${NAME}-scorer[bot],formica/judge=${NAME}-judge[bot]" }
           ports:

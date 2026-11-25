@@ -69,7 +69,7 @@ export interface MockGitHubOptions {
    */
   readonly statusWriters?: Readonly<Record<string, string>>;
   /** formica/ の branch に push してよい App の login。本物の ruleset が builder と Meta の App だけを bypass に入れるのと同じ。無ければどの App でもよい。 */
-  readonly pushers?: readonly string[];
+  readonly pushers?: readonly string[] | Readonly<Record<string, readonly string[]>>;
 }
 
 const git = (cwd: string, ...args: string[]) =>
@@ -112,7 +112,7 @@ export class MockGitHub {
     // ときの merge だけ。REMOTE_USER は smart HTTP で来た push にだけ付くので、mock 自身の merge は止めない。
     writeFileSync(
       join(bare, "hooks", "pre-receive"),
-      `#!/bin/sh\n[ -z "$REMOTE_USER" ] && exit 0\n${this.#options.pushers === undefined ? "" : `case " ${this.#options.pushers.join(" ")} " in *" $REMOTE_USER "*) ;; *) echo "$REMOTE_USER may not push to formica/ branches; refused by the ruleset" >&2; exit 1 ;; esac\n`}while read -r old new ref; do\n  case "$ref" in refs/heads/formica/*) ;; *) echo "push to $ref is refused by the ruleset" >&2; exit 1 ;; esac\ndone\n`,
+      `#!/bin/sh\n[ -z "$REMOTE_USER" ] && exit 0\n${this.#pushers(repo) === undefined ? "" : `case " ${(this.#pushers(repo) ?? []).join(" ")} " in *" $REMOTE_USER "*) ;; *) echo "$REMOTE_USER may not push to formica/ branches; refused by the ruleset" >&2; exit 1 ;; esac\n`}while read -r old new ref; do\n  case "$ref" in refs/heads/formica/*) ;; *) echo "push to $ref is refused by the ruleset" >&2; exit 1 ;; esac\ndone\n`,
       { mode: 0o755 },
     );
     const work = mkdtempSync(join(tmpdir(), "mock-seed-"));
@@ -295,6 +295,14 @@ export class MockGitHub {
     }
   }
 
+  /** リポジトリごとの、formica/ の branch に push してよい App。配列ならすべてのリポジトリに、表ならその行か * の行に従う。 */
+  #pushers(repo: string): readonly string[] | undefined {
+    const pushers = this.#options.pushers;
+    if (pushers === undefined || Array.isArray(pushers)) return pushers as readonly string[] | undefined;
+    const table = pushers as Readonly<Record<string, readonly string[]>>;
+    return table[repo] ?? table["*"];
+  }
+
   /**
    * リポジトリごとの、approve が要る login。配列ならすべてのリポジトリに、表ならそのリポジトリの行に、無ければ * の行に従う。
    * formica のリポジトリは judge ではなく採点する Job の status を待つので、表で空にできる。
@@ -319,7 +327,8 @@ export class MockGitHub {
     const pull = pr.pull_request;
     if (pull === undefined || pr.state !== "open" || pull.merged || pull.autoMerge !== true) return;
     if (pull.ciPassed !== pull.head_sha) return;
-    for (const context of this.#options.requiredStatuses?.[repo] ?? []) {
+    const statuses = this.#options.requiredStatuses;
+    for (const context of statuses?.[repo] ?? statuses?.["*"] ?? []) {
       if (this.#statuses.get(`${repo}@${pull.head_sha}`)?.[context] !== "success") return;
     }
     for (const login of this.#approvers(repo)) {
@@ -430,7 +439,7 @@ export class MockGitHub {
         if (pr.pull_request === undefined || pr.state !== "open") return { status: 405, body: { message: "Pull Request is not mergeable" } };
         if (sha !== undefined && sha !== pr.pull_request.head_sha) return { status: 409, body: { message: "Head branch was modified" } };
         // ruleset があれば、条件がそろうまで merge を拒む。本物の GitHub と同じく、App が直接 merge して条件を飛ばせない。
-        if (this.#approvers(repo).length > 0 || (this.#options.requiredStatuses?.[repo] ?? []).length > 0) return { status: 405, body: { message: "Repository rule violations found: required reviews and status checks" } };
+        if (this.#approvers(repo).length > 0 || (this.#options.requiredStatuses?.[repo] ?? this.#options.requiredStatuses?.["*"] ?? []).length > 0) return { status: 405, body: { message: "Repository rule violations found: required reviews and status checks" } };
         const merged = this.#squash(repo, pr);
         this.#record("pull_request.merge", repo, { number: pr.number, sha: merged });
         void this.#webhook("pull_request", { action: "closed", pull_request: { number: pr.number, merged: true, title: pr.title, body: pr.body, user: pr.user }, sender: app, repository: this.#repoPayload(repo) }).then(() => this.#closeLinked(repo, pr, app));

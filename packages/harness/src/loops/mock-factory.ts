@@ -112,7 +112,7 @@ export class MockFactory {
       // 製品のリポジトリの ruleset と同じく、judge の App が付ける status も merge の条件にし、ほかの App には付けさせない。
       requiredStatuses: Object.fromEntries(options.repos.map((r) => [r.name, ["formica/judge"]])),
       statusWriters: { "formica/judge": MOCK_LOGINS.judge },
-      pushers: [MOCK_LOGINS.builder, MOCK_LOGINS.meta],
+      pushers: { "*": [MOCK_LOGINS.builder], "acme/formica": [MOCK_LOGINS.meta] },
     });
     for (const repo of options.repos) github.createRepo(repo.name, repo.dir);
     const githubServer = await github.listen(0);

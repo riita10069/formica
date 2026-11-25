@@ -93,6 +93,8 @@ async function runMock(name: string, secrets: FileSecretSource, host: string, po
       // approve はリポジトリごとで、* はほかのすべて。formica のリポジトリは空にして、judge の approve を待たせない。
       requiredApprovers: parseRequiredStatuses(process.env.FORMICA_MOCK_REQUIRED_APPROVERS ?? "", true),
       requiredStatuses: parseRequiredStatuses(process.env.FORMICA_MOCK_REQUIRED_STATUSES ?? ""),
+      // formica/ の branch に push してよい App。製品のリポジトリは builder、formica のリポジトリは Meta の App だけ。
+      ...(process.env.FORMICA_MOCK_PUSHERS === undefined ? {} : { pushers: parseRequiredStatuses(process.env.FORMICA_MOCK_PUSHERS) }),
       statusWriters: Object.fromEntries(Object.entries(parseRequiredStatuses(process.env.FORMICA_MOCK_STATUS_WRITERS ?? "")).map(([context, logins]) => [context, logins[0]!])),
       ...(process.env.FORMICA_WEBHOOK_URL === undefined ? {} : { webhookUrl: `${process.env.FORMICA_WEBHOOK_URL}/webhooks/github` }),
     });
