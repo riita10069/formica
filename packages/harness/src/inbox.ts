@@ -100,7 +100,9 @@ export class Inbox {
       this.#options.policy().isTrusted(event.actor)
     ) {
       const owner = await correlations.find(prKey(repo, pullRequest));
-      if (owner !== undefined) {
+      // 改善待ちにするのは、PM の Inner Loop の task の PR だけ。Meta の PR を閉じた知らせを Meta の会話に入れると、週の予定の外で
+      // 重い sandbox を持つ改善の run が始まる。Meta は閉じた PR を反応として読む。
+      if (owner !== undefined && owner.sessionId === this.#options.pmSessionId) {
         // 人間は失敗した PR を直さずに閉じる。PM はその Issue を、改善された harness でもう一度実装する。
         await directory.send(`closed:${event.id}`, owner.sessionId, {
           kind: "submit",
