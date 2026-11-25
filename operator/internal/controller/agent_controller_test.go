@@ -85,14 +85,15 @@ func agent(name, role string) *formicav1alpha1.Agent {
 	return &formicav1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default"},
 		Spec: formicav1alpha1.AgentSpec{
-			Role:        role,
-			Model:       formicav1alpha1.ModelRef{Provider: "amazon-bedrock", ModelID: "anthropic.claude"},
-			Image:       "formica:1",
-			Extensions:  []string{"coding", "ralph"},
-			Replicas:    formicav1alpha1.ReplicaSpec{Min: 0, Max: 4},
-			SecretNames: []string{"formica-database"},
-			Env:         []corev1.EnvVar{{Name: "FORMICA_OBJECTS", Value: "s3://objects"}},
-			Sandbox:     &formicav1alpha1.SandboxSpec{Pool: "node"},
+			Role:          role,
+			Model:         formicav1alpha1.ModelRef{Provider: "amazon-bedrock", ModelID: "anthropic.claude"},
+			Image:         "formica:1",
+			Extensions:    []string{"coding", "ralph"},
+			ThinkingLevel: "high",
+			Replicas:      formicav1alpha1.ReplicaSpec{Min: 0, Max: 4},
+			SecretNames:   []string{"formica-database"},
+			Env:           []corev1.EnvVar{{Name: "FORMICA_OBJECTS", Value: "s3://objects"}},
+			Sandbox:       &formicav1alpha1.SandboxSpec{Pool: "node"},
 		},
 	}
 }
@@ -129,7 +130,7 @@ func TestAgentBecomesAHarnessDeployment(t *testing.T) {
 		return k8s.Get(ctx, types.NamespacedName{Namespace: "default", Name: "formica-agent-builder"}, &config) == nil
 	})
 	var parsed map[string]any
-	if err := json.Unmarshal([]byte(config.Data["agent.json"]), &parsed); err != nil || parsed["role"] != "builder" {
+	if err := json.Unmarshal([]byte(config.Data["agent.json"]), &parsed); err != nil || parsed["role"] != "builder" || parsed["thinkingLevel"] != "high" {
 		t.Fatalf("agent.json = %s", config.Data["agent.json"])
 	}
 

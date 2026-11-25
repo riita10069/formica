@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { ROLES, type Role } from "@formica/core";
 import type { LspServerConfig } from "./extensions/lsp.ts";
 import type { McpServerConfig } from "./extensions/mcp.ts";
@@ -12,16 +13,22 @@ export interface AgentConfig {
   readonly model: { readonly provider: string; readonly modelId: string };
   readonly smallModel?: { readonly provider: string; readonly modelId: string };
   readonly contextWindow?: number;
+  /** 考える深さ。省けば役割の既定。 */
+  readonly thinkingLevel?: ModelThinkingLevel;
   readonly extensions?: readonly string[];
   readonly lsp?: readonly LspServerConfig[];
   readonly mcp?: readonly McpServerConfig[];
   readonly sandbox?: { readonly pool: string; readonly idleSeconds?: number };
 }
 
+/** Pi の考える深さ。Agent の CRD の enum と同じ。 */
+export const THINKING_LEVELS: readonly ModelThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+
 export function parseAgentConfig(text: string): AgentConfig {
   const value = JSON.parse(text) as Partial<AgentConfig>;
   if (value.role === undefined || !(ROLES as readonly string[]).includes(value.role)) throw new Error(`agent config has an unknown role: ${String(value.role)}`);
   if (value.model?.provider === undefined || value.model.modelId === undefined) throw new Error("agent config needs a model");
+  if (value.thinkingLevel !== undefined && !THINKING_LEVELS.includes(value.thinkingLevel)) throw new Error(`agent config has an unknown thinkingLevel: ${String(value.thinkingLevel)}`);
   return value as AgentConfig;
 }
 

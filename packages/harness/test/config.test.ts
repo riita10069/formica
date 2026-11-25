@@ -71,6 +71,8 @@ describe("process config", () => {
     const agent = parseAgentConfig(JSON.stringify({ role: "builder", model: { provider: "amazon-bedrock", modelId: "anthropic.claude" }, extensions: ["coding", "ralph"] }));
     expect(agent.extensions).toEqual(["coding", "ralph"]);
     expect(() => parseAgentConfig(JSON.stringify({ role: "root", model: { provider: "x", modelId: "y" } }))).toThrow(/unknown role/);
+    expect(parseAgentConfig(JSON.stringify({ role: "pm", model: { provider: "x", modelId: "y" }, thinkingLevel: "low" })).thinkingLevel).toBe("low");
+    expect(() => parseAgentConfig(JSON.stringify({ role: "pm", model: { provider: "x", modelId: "y" }, thinkingLevel: "deep" }))).toThrow(/thinkingLevel/);
     expect(flag(["benchmark", "--out", "evaluations/x.json"], "out")).toBe("evaluations/x.json");
   });
 });

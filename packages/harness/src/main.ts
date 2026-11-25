@@ -581,6 +581,7 @@ async function main(): Promise<void> {
     ...(agent.extensions === undefined ? {} : { selectedExtensions: agent.extensions }),
     ...(mcp === undefined ? {} : { extraExtensions: [mcp.extension] }),
     ...(agent.contextWindow === undefined ? {} : { contextWindow: agent.contextWindow }),
+    ...(agent.thinkingLevel === undefined ? {} : { thinkingLevel: agent.thinkingLevel }),
     ...(config.jobs === undefined || config.formicaRepo === undefined
       ? {}
       : {

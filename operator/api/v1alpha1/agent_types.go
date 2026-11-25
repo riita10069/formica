@@ -82,7 +82,11 @@ type AgentSpec struct {
 	Sandbox *SandboxSpec `json:"sandbox,omitempty"`
 	// +optional
 	// +kubebuilder:validation:Minimum=8192
-	ContextWindow *int32      `json:"contextWindow,omitempty"`
+	ContextWindow *int32 `json:"contextWindow,omitempty"`
+	// 考える深さ。省けば harness が役割ごとの既定を使う。Pi Durable の既定の off のままにはしない。
+	// +optional
+	// +kubebuilder:validation:Enum=off;minimal;low;medium;high;xhigh;max
+	ThinkingLevel string      `json:"thinkingLevel,omitempty"`
 	Replicas      ReplicaSpec `json:"replicas"`
 	// +optional
 	Resources corev1.ResourceRequirements `json:"resources,omitempty"`

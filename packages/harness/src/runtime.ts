@@ -90,6 +90,8 @@ export interface FormicaOptions {
   readonly selectedExtensions?: readonly string[];
   readonly extraExtensions?: RoleDeps["extraExtensions"];
   readonly contextWindow?: number;
+  /** 考える深さ。省けば役割の既定。 */
+  readonly thinkingLevel?: RoleDeps["thinkingLevel"];
   /** Outer Loop と Harness Improvement Loop の採用条件と、ベンチマークと再生の Job。 */
   /** Outer と Meta の改善役が使う評価の Job。採否は評価の Job が決めるので、ループは採否の道具を持たない。 */
   readonly loops?: { readonly evaluations: Evaluations; readonly formicaRepo: string };
@@ -217,6 +219,7 @@ export async function startFormica(options: FormicaOptions): Promise<Formica> {
     ...(options.selectedExtensions === undefined ? {} : { selectedExtensions: options.selectedExtensions }),
     ...(options.extraExtensions === undefined ? {} : { extraExtensions: options.extraExtensions }),
     ...(options.contextWindow === undefined ? {} : { contextWindow: options.contextWindow }),
+    ...(options.thinkingLevel === undefined ? {} : { thinkingLevel: options.thinkingLevel }),
     ...(options.now === undefined ? {} : { now: options.now }),
     ...(options.log === undefined ? {} : { log: options.log }),
   };

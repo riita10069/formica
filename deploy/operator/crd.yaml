@@ -426,6 +426,17 @@ spec:
                 - modelId
                 - provider
                 type: object
+              thinkingLevel:
+                description: 考える深さ。省けば harness が役割ごとの既定を使う。Pi Durable の既定の off のままにはしない。
+                enum:
+                - "off"
+                - minimal
+                - low
+                - medium
+                - high
+                - xhigh
+                - max
+                type: string
             required:
             - image
             - model
