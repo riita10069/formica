@@ -12,7 +12,7 @@ allowlist にない人の Issue も、allowlist の人がラベルを付けた�
 
 | 出力先 | formica がしてよいこと |
 |---|---|
-| GitHub | allowlist のリポジトリへの branch の push、PR の作成と merge、Issue の作成、自分の PR と元の Issue へのコメント |
+| GitHub | allowlist のリポジトリで、役割ごとの GitHub App の権限の範囲の操作。formica/ の branch への push、PR の作成と更新とレビュー、Issue の作成とコメントとラベルと担当者。merge は branch の ruleset の条件がそろったときに GitHub が行い、どの役割も直接 merge しない |
 | Slack | allowlist のチャンネルで、formica が関わったスレッドへの返信、相談のためのスレッドの作成、週に一度の進捗 |
 | Outlook | 読むだけで、送らない |
 | Sentry と CloudWatch | 読むだけ |
@@ -22,13 +22,16 @@ allowlist にない人の Issue も、allowlist の人がラベルを付けた�
 | 持ち主 | 持つ権限 |
 |---|---|
 | sandbox の Pod | なし。Pod Identity も ServiceAccount のトークンも持たない。egress は package registry の proxy だけ。proxy の名前を引く DNS は、VPC の DNS Firewall が決めた名前にしか答えない。評価の sandbox は DNS にも出ない |
-| planner と builder | Bedrock の呼び出し |
-| judge | Bedrock の呼び出しと holdout の読み取り |
-| QA | Bedrock の呼び出しと holdout への追記。上書きと削除はできない |
-| publisher | GitHub への push、PR の操作、Issue の作成。トークンは Secrets Manager にあり、harness 側のツールだけが使う |
-| triage と PM | Bedrock の呼び出し、backlog の書き込み、Slack への投稿 |
+| どの役割も | Bedrock の呼び出しと、自分の GitHub App での GitHub の読み取り。トークンは Secrets Manager にあり、harness 側のツールだけが使う |
+| planner | Issue のコメントとラベル |
+| builder | formica/ の branch への push、PR の作成と更新、PR のコメント、Issue の担当者 |
+| judge | holdout の読み取りと PR のレビュー |
+| QA | holdout への追記と Issue のコメントとラベル。holdout の上書きと削除はできない |
+| triage と PM | Issue の作成とコメントとラベルと担当者、Slack への投稿 |
 | Outer の改善役 | planner と builder の設定に新しい版を足す |
 | Meta の改善役 | formica のリポジトリへの PR |
 | Terraform の apply role | 固定層への書き込み。どのループの role も assume できない |
 
-builder は sandbox の中で作業しますが、push はしません。publisher が sandbox から git bundle を受け取り、harness 側で push します。GitHub のトークンが sandbox に入ることはありません。
+builder は sandbox の中で作業しますが、sandbox からは push しません。builder の harness 側の道具が sandbox から git bundle を受け取り、builder の GitHub App のトークンで push します。GitHub のトークンが sandbox に入ることはありません。builder の App が push できる branch は ruleset で formica/ の下に限り、main には誰の App も push できません。
+
+formica の役割どうしが GitHub と Slack に書いた文章は、信頼する人の言葉としては扱いません。役割のコードは Meta が自動で merge できることがあり、書いた文章で別の役割を操れてしまうからです。役割どうしの文章は引用として渡し、役割を動かす合図はラベル、担当者、レビューの状態、CI の結果に限ります。
