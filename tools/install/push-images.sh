@@ -13,7 +13,8 @@ login() { aws ecr get-login-password --region "${region}" | sudo finch login --u
 login
 for name in harness sandbox operator temporal-server; do
   image=$(jq -r ".images.value[\"${name}\"]" "${outputs}")
-  sudo finch build -q -t "${image}:${tag}" -f "images/${name}/Dockerfile" .
+  # GOPROXY を決めた手元では、Go の module もその取り方で取る。
+  sudo finch build -q ${GOPROXY:+--build-arg GOPROXY="${GOPROXY}"} -t "${image}:${tag}" -f "images/${name}/Dockerfile" .
   sudo finch push -q "${image}:${tag}"
 done
 # evaluator は harness と同じ commit から作る。push だけを apply role で行う。
