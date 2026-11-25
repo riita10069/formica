@@ -10,7 +10,7 @@ import { arr, bool, int, obj, oneOf, opt, str } from "@earendil-works/pi-schema"
 import { isStopped, needsHumanReview, parseRigManifest, textOf, type FixedLayerRules, type ObjectStore, type RigManifest } from "@formica/core";
 import { tail } from "../checks.ts";
 import { findTool, grepTool, readTool } from "../extensions/coding.ts";
-import { launchProduct, runPlaybook, runProbe, runRigChecks } from "../rig-run.ts";
+import { launchProduct, runProbe, verifyRig } from "../rig-run.ts";
 
 export { launchProduct, runProbe };
 import { createPatrol } from "../colleague.ts";
@@ -332,8 +332,10 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
           if (api.env === undefined) return { output: [{ type: "text", text: "No sandbox" }], isError: true };
           const { rig } = await load(api, ctx);
           // 結果は builder が出した報告ではなく、judge が自分の sandbox で流して決める。
-          const checks = (await runRigChecks(api.env, rig, ctx)).map((f) => `the ${f.name} check failed`);
-          const playbook = (await runPlaybook(api.env, rig, ctx)).map((f) => `the playbook step ${f.split(" ")[0] ?? "?"} failed`);
+          // 製品が起動しなかったことも落ちとして書き、その理由を builder と Outer に届く講評に残す。
+          const verified = await verifyRig(api.env, rig, ctx);
+          const checks = verified.checks.map((f) => (f.name === "services" ? `the rig's services did not start: ${tail(f.result.output, 300)}` : `the ${f.name} check failed`));
+          const playbook = verified.playbook.map((f) => (f.startsWith("(launch)") ? tail(f, 400) : `the playbook step ${f.split(" ")[0] ?? "?"} failed`));
           const failures = [...checks, ...playbook];
           await api.commit(async (tx) => {
             const result = await tx.doc(ResultDoc, api.conversationId);

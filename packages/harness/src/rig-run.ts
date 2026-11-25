@@ -109,3 +109,15 @@ export async function runPlaybook(env: ExecutionEnv, rig: RigManifest, context: 
   }
   return failures;
 }
+
+/**
+ * 確かめと動作確認の手順を流し、周りの部品や製品が起動しなかったことも、通らなかった確かめとして返す。起動の失敗で投げると、
+ * 理由がモデルにも講評にも届かない。builder の verify と hook、judge の最終確認が同じものを使う。
+ */
+export async function verifyRig(env: ExecutionEnv, rig: RigManifest, context: Context) {
+  const checks = await runRigChecks(env, rig, context).catch((error: unknown) => [
+    { name: "services", result: { command: "start the rig's services", exitCode: 1, output: (error as Error).message } },
+  ]);
+  const playbook = await runPlaybook(env, rig, context).catch((error: unknown) => [`(launch): the product did not start: ${(error as Error).message}`]);
+  return { checks, playbook };
+}

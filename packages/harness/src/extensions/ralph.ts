@@ -15,7 +15,7 @@ import { parseRigManifest, type ObjectStore } from "@formica/core";
 import { obj, oneOf, opt } from "@earendil-works/pi-schema";
 import { snapshotWorktree } from "@formica/sandbox";
 import { sh, tail } from "../checks.ts";
-import { runPlaybook, runRigChecks } from "../rig-run.ts";
+import { runPlaybook, runRigChecks, verifyRig } from "../rig-run.ts";
 import { RequestDoc, ResultDoc, WorktreeDoc } from "../docs.ts";
 import { conversationCost } from "../usage.ts";
 
@@ -55,16 +55,6 @@ export function failureSignature(reasons: readonly string[]): string {
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, 240);
-}
-
-/**
- * 確かめを流し、周りの部品や製品が起動しなかったことも、通らなかった確かめとして返す。起動の失敗で hook が投げると、モデルに理由が
- * 返らず、最後に通った tag にも戻らない。
- */
-async function verifyAll(env: NonNullable<Awaited<ReturnType<AnyRuntime["env"]>>>, rig: ReturnType<typeof parseRigManifest>, context: Context) {
-  const checks = await runRigChecks(env, rig, context).catch((error: unknown) => [{ name: "services", result: { command: "start the rig's services", exitCode: 1, output: (error as Error).message } }]);
-  const playbook = await runPlaybook(env, rig, context).catch((error: unknown) => [`(launch): the product did not start: ${(error as Error).message}`]);
-  return { checks, playbook };
 }
 
 const GIT = ["git", "-c", "user.name=formica", "-c", "user.email=formica@users.noreply.invalid"].join(" ");
@@ -108,7 +98,7 @@ export function createRalphExtension(options: RalphOptions) {
           const env = await runtime.env(context);
           const rig = await rigOf(runtime, context);
           if (env !== undefined && rig !== undefined) {
-            const verified = await verifyAll(env, rig, context);
+            const verified = await verifyRig(env, rig, context);
             for (const failure of verified.checks) {
               reasons.push(`The ${failure.name} check failed (${failure.result.command}):\n${tail(failure.result.output, 3000)}`);
             }
@@ -159,7 +149,7 @@ export function createRalphExtension(options: RalphOptions) {
           }, context);
           return;
         }
-        const verified = await verifyAll(env, rig, context);
+        const verified = await verifyRig(env, rig, context);
         const failures = [
           ...verified.checks,
           // 動作確認の手順が通らない作業ツリーは、通ったものとして残さない。
@@ -230,7 +220,9 @@ export function createRalphExtension(options: RalphOptions) {
       const rig = parseRigManifest(data.rig);
       const lines: string[] = [];
       if (args.only !== "playbook") {
-        const failures = await runRigChecks(env, rig, context);
+        const failures = await runRigChecks(env, rig, context).catch((error: unknown) => [
+          { name: "services", result: { command: "start the rig's services", exitCode: 1, output: (error as Error).message } },
+        ]);
         lines.push(failures.length === 0 ? `Checks passed: ${rig.checks.map((c) => c.name).join(", ")}.` : failures.map((f) => `The ${f.name} check failed (${f.result.command}):\n${tail(f.result.output, 3000)}`).join("\n\n"));
       }
       if (args.only !== "checks") {

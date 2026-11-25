@@ -4,7 +4,7 @@ import { parseRigManifest, type RigManifest } from "@formica/core";
 import { LocalDaemonProvider, SandboxRouter } from "@formica/sandbox";
 import { afterEach, describe, expect, it } from "vitest";
 import { sh } from "../src/checks.ts";
-import { launchProduct, runDir, runPlaybook, runRigChecks } from "../src/rig-run.ts";
+import { launchProduct, runDir, runPlaybook, runRigChecks, verifyRig } from "../src/rig-run.ts";
 
 const routers: SandboxRouter[] = [];
 afterEach(async () => {
@@ -88,6 +88,22 @@ describe("rig run", () => {
     } finally {
       await sh(env, `for p in ${runDir(env)}/*.pid; do kill -TERM -- -$(cat $p) 2>/dev/null || kill $(cat $p) 2>/dev/null; done; true`, context);
     }
+  }, 30_000);
+
+  it("reports a product or a service that does not start as a failed check, with the reason, instead of throwing", async () => {
+    const router = new SandboxRouter({ provider: new LocalDaemonProvider(), pool: "node", idleMs: 60_000 });
+    routers.push(router);
+    const { env } = await router.heavy(`rig-${Math.random().toString(36).slice(2)}`);
+    const base = { name: "broken", pool: "node", setup: [], checks: [{ name: "t", command: "true" }], probes: [{ name: "p", kind: "exec", command: "true" }] };
+    const product = parseRigManifest({ ...base, launch: { command: "echo cannot bind port >&2; exit 1", ready: "false", timeoutSeconds: 1 }, playbook: [{ name: "s", probe: "p", expect: { exitCode: 0 } }] });
+    const launched = await verifyRig(env, product, context);
+    expect(launched.checks).toEqual([]);
+    expect(launched.playbook).toHaveLength(1);
+    expect(launched.playbook[0]).toMatch(/^\(launch\): the product did not start: .*cannot bind port/s);
+    const service = parseRigManifest({ ...base, services: [{ name: "db", command: "exit 1", ready: "false", timeoutSeconds: 1 }] });
+    const started = await verifyRig(env, service, context);
+    expect(started.checks.map((c) => c.name)).toEqual(["services"]);
+    expect(started.checks[0]?.result.output).toContain("service-db did not become ready");
   }, 30_000);
 
   it("refuses services and env that are not well formed", () => {
