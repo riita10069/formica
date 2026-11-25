@@ -440,6 +440,9 @@ export function issueOfBranch(branch: string): number | undefined {
   return match === null ? undefined : Number(match[1]);
 }
 
+/** judge の判定を残す commit status の context。製品のリポジトリの ruleset は、judge の App の success を merge の条件にする。 */
+export const JUDGE_STATUS = "formica/judge";
+
 /** 講評の回数の上限で諦めたことを書いたレビューの印。 */
 const LIMIT_MARK = "<!-- formica:judge-limit -->";
 
@@ -501,6 +504,9 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       const critique = typeof result.critique === "string" && result.critique !== "" ? result.critique : "The build did not satisfy the acceptance scenarios.";
       assertOutput(deps, "judge", "github_review", input.repo);
       await identity.github.createReview(input.repo, input.number, { event: passed ? "APPROVE" : "REQUEST_CHANGES", body: passed ? summary : `${summary}\n\n${critique}`, commitId: sha });
+      // approve は書き込める人なら誰でも付けられるので、製品のリポジトリの ruleset は、judge の App だけが付けられる status を
+      // merge の条件にする。
+      await identity.github.createStatus(input.repo, sha, { state: passed ? "success" : "failure", context: JUDGE_STATUS, description: summary });
       return { done: `${passed ? "Approved" : "Requested changes on"} ${input.repo}#${input.number} at ${sha.slice(0, 12)} (satisfaction ${satisfaction.toFixed(2)}).` };
     },
     ...(deps.log === undefined ? {} : { log: deps.log }),
