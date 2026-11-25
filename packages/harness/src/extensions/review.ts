@@ -13,8 +13,9 @@ export interface Finding {
   readonly fix?: string;
 }
 
-const REVIEW_INSTRUCTIONS = `You review the current changes in the working tree (use git diff and read).
-Report only real problems: bugs, unfinished placeholder code, missing tests, broken builds, security issues.
+const REVIEW_INSTRUCTIONS = `You review the current changes in the working tree. Run git diff, then read each modified file in full around the changes.
+Report only issues that meet all of these: provable impact on a specific code path, a discrete fix, clearly unintended, and introduced by this diff rather than already there.
+Check that callers of changed functions still match, that no stub or TODO stands in for required behavior, that no test was deleted, skipped or weakened, and that tests cover the changed behavior. Do not edit files or run builds.
 Answer with a JSON array only. Each item: {"priority":"P0|P1|P2|P3","confidence":0..1,"file":"...","line":N,"problem":"...","fix":"..."}.
 P0 breaks the product, P1 is a bug, P2 should be fixed, P3 is minor. Answer [] when there is nothing to fix.`;
 
@@ -52,7 +53,7 @@ export function createReviewExtension(options: { readonly model?: ModelRef } = {
         `Review the changes${args.focus === undefined ? "" : ` with a focus on: ${args.focus}`}.`,
         {
           instructions: REVIEW_INSTRUCTIONS,
-          withoutExtensions: ["formica.subagent", "formica.review", "formica.ralph"],
+          withoutExtensions: ["formica.subagent", "formica.review", "formica.ralph", "formica.todo", "formica.config"],
           ...(options.model === undefined ? {} : { model: options.model }),
         },
         context,

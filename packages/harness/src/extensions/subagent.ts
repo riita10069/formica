@@ -71,7 +71,7 @@ export function createSubagentExtension(options: { readonly model?: ModelRef } =
   const subagent = defineTool({
     name: "subagent",
     description:
-      "Delegate a self-contained research or summarizing task to a child conversation and get its answer back, keeping this context free.",
+      "Delegate a self-contained investigation to a child conversation that starts with none of your context, and get its answer back, keeping this context free. Write a full brief: the goal, where to look, what you already ruled out, and the exact answer you need. Call it several times in one response for independent questions. Do not delegate a lookup you could do in two calls.",
     parameters: obj({ task: str({ minLength: 1 }) }),
     replay: "safe",
     execute: async (args, api, context) => {
@@ -79,8 +79,9 @@ export function createSubagentExtension(options: { readonly model?: ModelRef } =
         api,
         args.task,
         {
-          instructions: "You are a focused helper. Answer the task concisely with the facts the caller needs.",
-          withoutExtensions: ["formica.subagent", "formica.review", "formica.ralph"],
+          instructions:
+            "You are a focused helper. Keep calling tools until you can answer; never end on a plan or a question. Answer concisely with the facts and file:line references the caller needs, and mark anything you did not verify.",
+          withoutExtensions: ["formica.subagent", "formica.review", "formica.ralph", "formica.todo", "formica.config"],
           ...(options.model === undefined ? {} : { model: options.model }),
         },
         context,
