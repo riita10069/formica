@@ -19,11 +19,11 @@ session を動かす activity は、Pi Durable の session を開いて仕事が
 | session を複数の worker に自動で分ける | session ごとの activity を役割の task queue に出し、Temporal がその queue を poll する worker に配る |
 | 落ちた worker の session を別の worker に移す | activity の heartbeat が途切れたら Temporal が別の worker に配り直し、その worker が storage から resume する |
 | 同じ session の実行の所有者を一つに保つ | workflow の ID を session の ID にし、activity は一度に一つ。storage の lease の token が古い書き込みを拒む |
-| 大量の実行の要求を永続のキューで受ける | Temporal の task queue。Temporal の永続化は Aurora PostgreSQL に置く |
+| 大量の実行の要求を永続のキューで受ける | Temporal の task queue。Temporal の永続化は Aurora PostgreSQL に置く。session の workflow は dispatcher の Pod が進め、役割の Pod は activity だけを受ける |
 | worker の処理能力に応じて配る | worker が同時に受ける activity の数を、Agent の capacity と Pod の CPU とメモリから決める。空きの無い worker は poll しない |
 | リアルタイムとバッチの優先度を分ける | 人間の Slack の呼びかけと PR のレビューへの返事は priorityKey 1、Issue の実装は 3、評価の再生と覚え書きの整理と Outer の改善は 5 |
 | 人や製品ごとに公平に配る | fairnessKey を、依頼した人か Issue のリポジトリにする。Temporal の matching.enableFairness を固定層の rules で決めた queue に効かせる |
-| LLM と道具ごとの実行数と呼び出しの速さを絞る | LLM の呼び出しは Aurora の上の token の窓で、モデルごとの TPM と同時数を固定層の上限に収める。重い sandbox は sandbox の task queue の activity で取り、その queue の同時数で数を絞る |
+| LLM と道具ごとの実行数と呼び出しの速さを絞る | LLM の呼び出しは Aurora の上の呼び出しの窓で、モデルごとの TPM と同時の数を固定層の上限に収める。重い sandbox の数は、固定層の sandbox の数で Pod の数を抑えて絞る |
 | 複数の agent を別の worker で並べて動かし、結果をまとめる | 依頼する workflow が子の workflow を並べて始め、全部の結果を待ってまとめる。評価の再生と、判定と QA の並びに使う |
 | agent、ブラウザ、コード実行を別のサービスとしてつなぐ | sandbox の取得と停止、web の proxy の読み込みを、それぞれの task queue の activity にし、権限を持つ別の Deployment の worker が受ける。役割の Pod から sandbox の claim の権限を外せる |
 | task の依存を持つ (A と B のあとに C) | PM が spec に書いた依存の Issue の workflow が終わるまで、builder の workflow は始まりを待つ |
@@ -38,20 +38,22 @@ session を動かす activity は、Pi Durable の session を開いて仕事が
 | 多数の実行をまとめてキャンセル、終了、再処理する | 検索の属性で選んだ workflow に、Temporal の batch の操作を掛ける |
 | 多数の workflow を見て、滞留と失敗を見つける | Temporal の metrics の schedule-to-start の遅れと失敗の数を CloudWatch の alarm にし、triage が障害として受ける |
 
-スケールは KEDA で、やるべき仕事の量に合わせます。増やす合図と、保つ合図と、増やしすぎない上限を分けて持ちます。
+スケールは KEDA で、やるべき仕事の量に合わせます。KEDA の trigger は大きい方の値で動くので、上限を trigger で表すことはできません。そこで Aurora の desired_replicas という一つの関数が、仕事の量から決めた Pod の数を上限で抑えてから返し、KEDA の postgresql の trigger はその値をそのまま Pod の数にします。
 
 | 指標 | 用途 | 取り方 |
 |---|---|---|
-| 未処理の session の数 | 追加の worker が要るかを決める | 役割の task queue の滞留。KEDA の temporal の trigger で、targetQueueSize を Pod の同時数にする |
-| 動いている agent の数 | worker の負荷を見積もり、動いている間は縮めない | worker が Aurora に書く heartbeat の、動いている activity の数。KEDA の postgresql の trigger で、Pod の同時数で割る |
-| LLM の同時の呼び出しの数 | API の rate limit を守る | LLM の呼び出しの記録。token の窓が同時数を絞り、コントローラが上限の計算に使う |
-| 動いている道具の数 | sandbox の容量を守る | heartbeat の、使っている重い sandbox の数。sandbox を使う役割の上限の計算に使う |
-| キューの滞留の時間 | 利用者の待ち時間を見る | schedule-to-start の遅れ。決めた時間を越えたら alarm にする |
-| Aurora の接続の数 | DB の限界を見る | pg_stat_activity の数と max_connections。上限の計算に使う |
+| 未処理の session の数 | 追加の worker が要るかを決める | 仕事があり、どの worker も lease を持っていない session。Temporal の task queue に積まれている activity と同じもの |
+| 動いている agent の数 | worker の負荷を見積もり、動いている間は縮めない | lease を持って動いている session の数と、worker が十五秒ごとに書く heartbeat |
+| LLM の同時の呼び出しの数 | API の rate limit を守る | LLM の呼び出しの記録。呼び出しの窓が同時の数を絞る |
+| 動いている道具の数 | sandbox の容量を守る | heartbeat の、使っている重い sandbox とツール呼び出しの数 |
+| キューの滞留の時間 | 利用者の待ち時間を見る | Temporal の schedule-to-start の遅れ。決めた時間を越えたら alarm にする |
+| Aurora の接続の数 | DB の限界を見る | pg_stat_activity の数と max_connections |
 
-KEDA の trigger は大きい方の値で動くので、上限は trigger では表せません。そこで formica のコントローラが一分ごとに ScaledObject の maxReplicaCount を計算し直します。上限は、Agent の replicas.max、Bedrock の TPM の quota を一つの Pod が使う TPM で割った数、Aurora の接続の残りを一つの Pod の接続の数で割った数、sandbox の容量を一つの Pod が使う sandbox の数で割った数の、いちばん小さいものです。一つの Pod が使う TPM は、heartbeat と LLM の呼び出しの記録から直近の値を取り、まだ記録が無ければ固定層の見積もりを使います。上限の計算は見積もりなので、実際の呼び出しは token の窓が TPM の quota を越えないよう待たせます。増やしても TPM が足りずに待つだけの Pod には、お金を払いません。
+Pod の数は、未処理の session と動いている session を Agent の capacity で割った数です。これを三つの上限で抑えます。Bedrock の TPM の quota からほかの役割が直近の一分に使った分を引き、一つの Pod が使う TPM で割った数。Aurora の max_connections のうち formica に回す割合から今の接続を引き、一つの Pod の接続の数で割った数。sandbox を使う役割では、固定層の sandbox の数から使っている数を引き、capacity で割った数。一つの Pod が使う TPM は、その役割の直近の十分の記録から取り、まだ記録が無ければ固定層の見積もりを使います。上限は増やすときだけに効き、動いている session を持つ Pod を上限のために減らすことはしません。
 
-縮めるときは、持っている session を引き継いでから止めます。KEDA が Pod を減らすと、その Pod は SIGTERM を受けて新しい activity の poll をやめ、動いている activity にキャンセルを送ります。activity は Pi Durable の session を、今のモデル呼び出しかツール呼び出しが終わったところで閉じ、lease を手放し、キャンセルとして終わります。Temporal はすぐに別の worker に配り直し、その worker が storage から続けます。役割の Pod の terminationGracePeriodSeconds は、その役割のツール呼び出しの上限より長くとり、builder と judge は十五分にします。減らす速さは一分に一つまでにし、五分続けて仕事が少ないときだけ減らします。仕事が無い役割は、動いている activity も滞留も無くなってから五分で 0 になります。
+上限の計算は見積もりなので、実際の呼び出しは呼び出しの窓が守ります。LLM を呼ぶ前に、モデルごとの advisory lock の中で、直近の一分の token と動いている呼び出しの数が固定層の上限に収まるかを確かめ、収まらなければ間を空けて待ちます。答えが来たら、本当に使った token で記録を直します。増やしても TPM が足りずに待つだけの Pod には、お金を払いません。
+
+縮めるときは、持っている session を引き継いでから止めます。KEDA が Pod を減らすと、その Pod は SIGTERM を受けて新しい activity の poll をやめ、動いている activity にキャンセルを送ります。activity は Pi Durable の session を、今のモデル呼び出しかツール呼び出しが終わったところで閉じ、lease を手放し、キャンセルとして終わります。Temporal はすぐに別の worker に配り直し、その worker が storage から続けます。役割の Pod の terminationGracePeriodSeconds は、その役割のツール呼び出しの上限より長くとり、builder と judge は十五分にします。減らす速さは一分に一つまでにし、五分続けて仕事が少ないときだけ減らします。増やすときは三十秒に四つまで速く増やします。仕事が無い役割は、動いている session も未処理の session も無くなってから五分で 0 になります。session の workflow は常に動く dispatcher の Pod が進めるので、役割の Pod が 0 でも仕事の知らせは失われず、activity が役割の task queue に積まれて待ちます。
 
 Temporal の本体は Helm の chart で cluster の中に置き、永続化と検索の store は Aurora の別の database に置きます。frontend は ClusterIP の Service だけで外には開けず、NetworkPolicy で formica の worker とコントローラと KEDA の Pod だけを通します。sandbox の Pod からは届きません。Temporal の namespace、検索の属性、dynamic config は、ほかの manifest と同じく YAML で置きます。
 
