@@ -20,14 +20,18 @@ import type { LspServerConfig } from "./extensions/lsp.ts";
 import { Inbox } from "./inbox.ts";
 import { readSession } from "./loops/costs.ts";
 import type { Evaluations } from "./loops/evaluation.ts";
-import { BacklogDoc } from "./roles/backlog.ts";
-import { digestSession, INNER_LOG_ROLES } from "./loops/inner-log.ts";
+import { COLLEAGUE_ROLES, colleagueSession } from "./colleague.ts";
+import { LABELS } from "./extensions/github.ts";
+import { digestSession } from "./loops/inner-log.ts";
+import type { RoleLogins } from "./notices.ts";
+import { BuilderDoc } from "./roles/builder.ts";
+import { PlannerDoc } from "./roles/planner.ts";
 import type { InnerResult } from "./roles/outer.ts";
 import type { RoleDeps } from "./roles/common.ts";
 import { Worker, type RoleRuntime } from "./worker.ts";
 
-/** 常駐する session の ID。PM と triage と、Issue を立てるための publisher は一つずつ。 */
-export const WELL_KNOWN_SESSIONS = { pm: "pm", triage: "triage", publisher: "publisher" } as const;
+/** 常駐する session の ID。GitHub で協働する役割は、どれも一つの会話を持つ。 */
+export const WELL_KNOWN_SESSIONS: Readonly<Record<(typeof COLLEAGUE_ROLES)[number], string>> = Object.fromEntries(COLLEAGUE_ROLES.map((role) => [role, colleagueSession(role)])) as never;
 
 /** 改善のループの session。どちらも一つの会話で、毎日と毎週の task を持つ。 */
 export const LOOP_SESSIONS = { outer: "outer", meta: "meta" } as const;
@@ -55,6 +59,12 @@ export interface FormicaOptions {
   readonly sandboxIdleMs?: number;
   readonly github?: GitHubClient;
   readonly git?: RoleDeps["git"];
+  /** 役割ごとの GitHub App。役割はこの名で GitHub を読み書きする。本番では process は一つの役割だけを持つ。 */
+  readonly identities?: Readonly<Partial<Record<Role, NonNullable<RoleDeps["identity"]>>>>;
+  /** 役割ごとに、役割の会話と作業の session のどちらを受け持つか。評価の Job で、judge と QA を二つの process に分ける。 */
+  readonly scopes?: Readonly<Partial<Record<Role, "all" | "colleague" | "desks">>>;
+  /** 役割ごとの GitHub App の login。知らせる先を決め、同僚の文章を引用として渡す。 */
+  readonly logins?: RoleLogins;
   readonly slack?: SlackClient;
   /** triage の役割の process がバスを読み、inbox を回す。 */
   readonly bus?: Bus;
@@ -124,7 +134,7 @@ async function runtimeFor(
     case "judge":
       return (await import("./roles/judge.ts")).judgeRole(deps);
     case "publisher":
-      return (await import("./roles/publisher.ts")).publisherRole(deps);
+      throw new Error("the publisher role was removed; each role writes to GitHub with its own App");
     case "outer":
       if (loops === undefined) throw new Error("outer needs the adoption policy and the evaluation jobs");
       return (await import("./roles/outer.ts")).outerRole({ ...deps, ...loops });
@@ -150,26 +160,39 @@ export async function startFormica(options: FormicaOptions): Promise<Formica> {
   for (const [role, sessionId] of Object.entries(LOOP_SESSIONS)) {
     if (options.roles.includes(role as Role)) await directory.create({ sessionId, role: role as Role });
   }
-  // Inner Loop の結果は PM の backlog から、PM の session に書かずに読む。
-  const innerResults = () =>
-    readSession(options.pool, options.schema, WELL_KNOWN_SESSIONS.pm, async (harness) => {
-      const root = await harness.root(BACKGROUND_CONTEXT);
-      const items = (await harness.snapshot(BacklogDoc, root.id, BACKGROUND_CONTEXT))?.items ?? [];
-      return items.map((i) => ({ key: i.key, status: i.status, attempts: i.attempts, ...(i.note === undefined ? {} : { note: i.note }) }));
-    });
-  // Inner Loop の一つの task の session ログ。PM の backlog から task を引き、その task が持つ planner と builder の session を読む。
-  const innerSession = async (key: string): Promise<string> => {
-    const taskId = await readSession(options.pool, options.schema, WELL_KNOWN_SESSIONS.pm, async (harness) => {
-      const root = await harness.root(BACKGROUND_CONTEXT);
-      return ((await harness.snapshot(BacklogDoc, root.id, BACKGROUND_CONTEXT))?.items ?? []).find((i) => i.key === key)?.taskId;
-    });
-    if (taskId === undefined) return `No Inner Loop task for ${key}.`;
-    const lines: string[] = [];
-    for (const owned of await directory.ownedBy({ sessionId: WELL_KNOWN_SESSIONS.pm, taskId })) {
-      if (!INNER_LOG_ROLES.includes(owned.role)) continue;
-      lines.push(`## ${owned.role} ${owned.sessionId}`, ...(await readSession(options.pool, options.schema, owned.sessionId, (harness) => digestSession(harness))));
+  const builderDoc = () =>
+    readSession(options.pool, options.schema, WELL_KNOWN_SESSIONS.builder, async (harness) => (await harness.snapshot(BuilderDoc, BACKGROUND_CONTEXT)) ?? { issues: {} });
+  // Inner Loop の結果は GitHub の Issue から読む。ラベルと状態が、どの役割にも人間にも同じに見える進み具合になる。
+  const innerResults = async () => {
+    const github = (options.identities?.outer ?? options.identities?.meta)?.github;
+    if (github === undefined) return [];
+    const tried = (await builderDoc()).issues;
+    const formica = new Set<string>(Object.values(LABELS));
+    const results: { key: string; status: string; attempts: number; note?: string }[] = [];
+    for (const repo of options.rules().allowlist.repos) {
+      for (const issue of await github.listIssues(repo, { state: "all" })) {
+        const labels = issue.labels.map((l) => l.name).filter((l) => formica.has(l));
+        if (issue.pull_request !== undefined || labels.length === 0) continue;
+        const key = `${repo}#${issue.number}`;
+        const status = issue.state === "closed" ? "closed" : labels.includes(LABELS.gaveUp) ? "gave-up" : labels.includes(LABELS.blocked) ? "waiting-harness" : (issue.assignees ?? []).length > 0 ? "in-progress" : (labels.at(-1) ?? "open");
+        results.push({ key, status, attempts: tried[key]?.tasks.length ?? 0, note: `labels ${labels.join(", ")}` });
+      }
     }
-    return lines.length === 0 ? `Task ${taskId} of ${key} has no planner or builder session yet.` : lines.join("\n");
+    return results;
+  };
+  // Inner Loop の一つの Issue の session ログ。planner と builder の会話の記録から、その Issue の作業の session を引いて読む。
+  const innerSession = async (key: string): Promise<string> => {
+    const tasks: { owner: string; taskId: number }[] = [];
+    const planning = await readSession(options.pool, options.schema, WELL_KNOWN_SESSIONS.planner, async (harness) => (await harness.snapshot(PlannerDoc, BACKGROUND_CONTEXT))?.planning[key]);
+    if (planning !== undefined) tasks.push({ owner: WELL_KNOWN_SESSIONS.planner, taskId: planning });
+    for (const taskId of (await builderDoc()).issues[key]?.tasks ?? []) tasks.push({ owner: WELL_KNOWN_SESSIONS.builder, taskId });
+    const lines: string[] = [];
+    for (const task of tasks) {
+      for (const owned of await directory.ownedBy({ sessionId: task.owner, taskId: task.taskId })) {
+        lines.push(`## ${owned.role} ${owned.sessionId}`, ...(await readSession(options.pool, options.schema, owned.sessionId, (harness) => digestSession(harness))));
+      }
+    }
+    return lines.length === 0 ? `${key} has no planner or builder session yet.` : lines.join("\n");
   };
   const events = new PostgresEventStore(options.pool, options.schema);
   const router = new SandboxRouter({
@@ -189,7 +212,6 @@ export async function startFormica(options: FormicaOptions): Promise<Formica> {
     configs: options.configs ?? new PostgresConfigRegistry(options.pool, options.configsSchema ?? options.schema),
     memory: new PostgresMemoryStore(options.pool, options.schema),
     events,
-    sessions: WELL_KNOWN_SESSIONS,
     ...(options.holdout === undefined ? {} : { holdout: options.holdout }),
     ...(options.verdicts === undefined ? {} : { verdicts: options.verdicts }),
     ...(options.formicaRepo === undefined ? {} : { formicaRepo: options.formicaRepo }),
@@ -197,6 +219,7 @@ export async function startFormica(options: FormicaOptions): Promise<Formica> {
     ...(options.fixed === undefined ? {} : { fixed: options.fixed }),
     ...(options.github === undefined ? {} : { github: options.github }),
     ...(options.git === undefined ? {} : { git: options.git }),
+    ...(options.logins === undefined ? {} : { colleagues: options.logins }),
     ...(options.slack === undefined ? {} : { slack: options.slack }),
     ...(options.selectedExtensions === undefined ? {} : { selectedExtensions: options.selectedExtensions }),
     ...(options.extraExtensions === undefined ? {} : { extraExtensions: options.extraExtensions }),
@@ -211,8 +234,9 @@ export async function startFormica(options: FormicaOptions): Promise<Formica> {
       new Worker({
         pool: options.pool,
         schema: options.schema,
-        role: await runtimeFor(role, deps, options.lsp, options.loops === undefined ? undefined : { ...options.loops, innerResults, innerSession }),
+        role: await runtimeFor(role, { ...deps, ...(options.identities?.[role] === undefined ? {} : { identity: options.identities[role] }) }, options.lsp, options.loops === undefined ? undefined : { ...options.loops, innerResults, innerSession }),
         holder: `${options.holder}/${role}`,
+        ...(options.scopes?.[role] === undefined ? {} : { scope: options.scopes[role] }),
         // builder の役割のコードは Meta が自動で merge できるので、guard を入れるかどうかもそのコードが決める。停止スイッチは
         // 役割の外の worker でも確かめ、入っていれば builder の session を開かず、走っている run も手放して止める。
         // triage も止める。guard がツールを拒むだけだと、止めている間に届いたイベントは候補にならないまま ack されて消える。
@@ -239,6 +263,7 @@ export async function startFormica(options: FormicaOptions): Promise<Formica> {
           triageSessionId: WELL_KNOWN_SESSIONS.triage,
           pmSessionId: WELL_KNOWN_SESSIONS.pm,
           ciApps: () => options.rules().ci.apps,
+          logins: () => options.logins ?? {},
           kpis: () => options.rules().kpi,
           ...(options.log === undefined ? {} : { log: options.log }),
         })

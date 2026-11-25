@@ -43,7 +43,6 @@ describe("roles", () => {
       configs: { active: () => Promise.resolve(undefined), history: () => Promise.resolve([]) } as never,
       memory: { retain: () => Promise.resolve(), recall: () => Promise.resolve([]) },
       events: store,
-      sessions: { pm: "pm", triage: "triage", publisher: "publisher" },
     };
     const loops = {
       evaluations: {} as never,

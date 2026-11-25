@@ -79,8 +79,6 @@ export interface RoleDeps {
   /** 同僚の役割の App の login。書いた文章を引用として渡し、judge にレビューを頼むときに名指す。 */
   readonly colleagues?: Readonly<Partial<Record<Role, string>>>;
   readonly slack?: SlackClient;
-  /** よく使う session。PM と triage は常駐するので、ID を決めておく。 */
-  readonly sessions: { readonly pm: string; readonly triage: string; readonly publisher: string };
   /** Agent の YAML で足した extension。MCP の道具など。 */
   readonly extraExtensions?: readonly Extension[];
   /**

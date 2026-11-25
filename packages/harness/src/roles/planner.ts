@@ -52,7 +52,7 @@ export function parsePlan(body: string | undefined): PlanItem[] | undefined {
   }
 }
 
-const PlannerDoc = defineDoc<{ planning: Record<string, number> }>({
+export const PlannerDoc = defineDoc<{ planning: Record<string, number> }>({
   kind: "formica.planner",
   version: 1,
   scope: "session",

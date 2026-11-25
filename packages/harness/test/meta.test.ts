@@ -107,7 +107,6 @@ async function runWeek(path: string, sneak?: string, move?: string, stopOnPublis
     objects,
     router,
     configs: { active: () => Promise.resolve(undefined), history: () => Promise.resolve([]) } as never,
-    sessions: { pm: "pm", triage: "triage", publisher: "publisher" },
     evaluations,
     innerResults: () => Promise.resolve([]),
     formicaRepo: "acme/formica",

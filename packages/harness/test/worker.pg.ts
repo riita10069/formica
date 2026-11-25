@@ -189,7 +189,6 @@ describe("Worker", () => {
       configs: { active: () => Promise.resolve(undefined), history: () => Promise.resolve([]) } as never,
       memory: { retain: () => Promise.resolve(), recall: () => Promise.resolve([]) },
       events: none,
-      sessions: { pm: "pm", triage: "triage", publisher: "publisher" },
     };
     const pmSession = `pm-${randomUUID()}`;
     const builderSession = `builder-${randomUUID()}`;

@@ -59,7 +59,7 @@ export function overBudget(rules: FixedLayerRules, spent: { readonly cost: numbe
 }
 
 /** builder が受け持つ Issue と、その Issue に使った回数とお金。上限は Issue のすべての作業を合わせて数える。 */
-const BuilderDoc = defineDoc<{ current?: { key: string; task: number }; issues: Record<string, { builds: number; tasks: number[] }> }>({
+export const BuilderDoc = defineDoc<{ current?: { key: string; task: number }; issues: Record<string, { builds: number; tasks: number[] }> }>({
   kind: "formica.builder",
   version: 1,
   scope: "session",
