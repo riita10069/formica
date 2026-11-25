@@ -19,6 +19,9 @@ RUN if [ "${TARGETARCH}" = "arm64" ]; then arch=arm64; else arch=x64; fi \
   && install -m 0755 "/tmp/pi-env-bin/pi-env-linux-${arch}/pi-env" /usr/local/bin/sandboxd \
   && rm -rf /tmp/pi-env-bin \
   && useradd --uid 10001 --create-home --home-dir /home/sandbox sandbox \
+  # 作業領域の EBS は root の持ち物で、fsGroup で書ける。git はほかの人の持ち物のリポジトリを断るので、この sandbox の中では許す。
+  # sandbox は一つの利用者だけが使い、ほかの人のリポジトリは置かない。
+  && git config --system --add safe.directory '*' \
   && mkdir -p /workspace && chown 10001:10001 /workspace
 # builder の lsp の extension が openProcess で動かす言語サーバー。Agent の YAML の lsp の command と同じものを、版を固定して入れる。
 RUN npm install --global --no-fund --no-audit typescript-language-server@6.1.0 typescript@6.0.3 \

@@ -45,4 +45,8 @@ describe("the image builds", () => {
     const bin = new URL("packages/sandbox/node_modules/@earendil-works/pi-env/bin/", root);
     for (const arch of ["x64", "arm64"]) expect(existsSync(new URL(`pi-env-linux-${arch}`, bin)), arch).toBe(true);
   });
+
+  it("let git work in the sandbox's workspace, which belongs to root on the EBS volume and is written through fsGroup", () => {
+    expect(readFileSync(new URL("images/sandbox/Dockerfile", root), "utf8")).toContain("git config --system --add safe.directory '*'");
+  });
 });
