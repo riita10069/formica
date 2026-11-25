@@ -31,7 +31,9 @@ const policies = async () => {
 
 async function runWeek(path: string, sneak?: string, move?: string, stopOnPublish = false, oldFails = false, ci: "success" | "failure" = "success", baseFails = false) {
   const files = await loadPolicyFiles();
-  const policy = TrustPolicy.load({ policies: files.examplePolicies, schema: files.schema, rules: exampleRules, tools: TOOL_CATALOG });
+  // Meta が PR を出す formica 自身のリポジトリも、allowlist に載せる。載っていなければ、信頼ポリシーが push を拒む。
+  const rules = { ...exampleRules, allowlist: { ...exampleRules.allowlist, repos: [...exampleRules.allowlist.repos, "acme/formica"] } };
+  const policy = TrustPolicy.load({ policies: files.examplePolicies, schema: files.schema, rules, tools: TOOL_CATALOG });
   // 日曜 12 時。meta は土曜の 18 時に動く。
   const clock = new FakeClock(Date.UTC(2026, 10, 22, 12, 0, 0));
   const objects = new MemoryObjectStore();
@@ -106,7 +108,7 @@ async function runWeek(path: string, sneak?: string, move?: string, stopOnPublis
   const role = metaRole({
     models,
     model: { provider: "faux-meta", modelId: faux.getModel().id },
-    rules: () => (stopped() ? { ...exampleRules, stop: { ...exampleRules.stop, meta: true } } : exampleRules),
+    rules: () => (stopped() ? { ...rules, stop: { ...rules.stop, meta: true } } : rules),
     policy: () => policy,
     objects,
     router,
