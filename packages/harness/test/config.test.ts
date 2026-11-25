@@ -51,6 +51,7 @@ describe("process config", () => {
   it("reads which commit statuses the mock GitHub's ruleset waits for", () => {
     expect(parseRequiredStatuses("acme/formica=formica/scorer, acme/formica=check")).toEqual({ "acme/formica": ["formica/scorer", "check"] });
     expect(() => parseRequiredStatuses("acme/formica")).toThrow(/bad entry/);
+    expect(parseRequiredStatuses("*=formica-judge[bot],acme/formica=", true)).toEqual({ "*": ["formica-judge[bot]"], "acme/formica": [] });
   });
 
   it("refuses missing settings and unknown commands", () => {

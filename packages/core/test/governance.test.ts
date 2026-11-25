@@ -81,7 +81,8 @@ describe("the rules that keep the fixed layer for humans", () => {
     expect(review?.dismiss_stale_reviews_on_push).toBe(true);
     // mock の GitHub も、同じ条件で merge する。
     const mocks = read("deploy/mocks/mocks.yaml");
-    expect(mocks).toContain('FORMICA_MOCK_REQUIRED_APPROVERS, value: "${NAME}-judge[bot]"');
+    expect(mocks).toContain('FORMICA_MOCK_REQUIRED_APPROVERS, value: "*=${NAME}-judge[bot],${FORMICA_REPO}="');
+    expect(mocks).toContain("formica/scorer=${NAME}-scorer[bot]");
     expect(mocks).toContain('FORMICA_MOCK_REQUIRED_STATUSES, value: "${FORMICA_REPO}=formica/scorer"');
   });
 });

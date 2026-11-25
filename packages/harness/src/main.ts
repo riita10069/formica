@@ -90,8 +90,10 @@ async function runMock(name: string, secrets: FileSecretSource, host: string, po
       // 役割ごとの App のトークンと login。本物と同じく、どの役割が書いたかを login で返す。
       apps: JSON.parse((await secret("github-apps")) || "{}") as Record<string, string>,
       // 本物の ruleset と同じく、製品の PR は judge の approve を、formica のリポジトリの PR は採点する Job の status を待つ。
-      requiredApprovers: (process.env.FORMICA_MOCK_REQUIRED_APPROVERS ?? "").split(",").filter((s) => s !== ""),
+      // approve はリポジトリごとで、* はほかのすべて。formica のリポジトリは空にして、judge の approve を待たせない。
+      requiredApprovers: parseRequiredStatuses(process.env.FORMICA_MOCK_REQUIRED_APPROVERS ?? "", true),
       requiredStatuses: parseRequiredStatuses(process.env.FORMICA_MOCK_REQUIRED_STATUSES ?? ""),
+      statusWriters: Object.fromEntries(Object.entries(parseRequiredStatuses(process.env.FORMICA_MOCK_STATUS_WRITERS ?? "")).map(([context, logins]) => [context, logins[0]!])),
       ...(process.env.FORMICA_WEBHOOK_URL === undefined ? {} : { webhookUrl: `${process.env.FORMICA_WEBHOOK_URL}/webhooks/github` }),
     });
     for (const seed of (process.env.FORMICA_MOCK_REPOS ?? "").split(",").filter((s) => s !== "")) {
