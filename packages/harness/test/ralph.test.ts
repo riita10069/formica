@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { sh } from "../src/checks.ts";
 import { RequestDoc, ResultDoc, SandboxDoc, WorktreeDoc } from "../src/docs.ts";
 import { CodingExtension } from "../src/extensions/coding.ts";
-import { createRalphExtension } from "../src/extensions/ralph.ts";
+import { createRalphExtension, failureSignature, SAME_FAILURE_LIMIT } from "../src/extensions/ralph.ts";
 import { createReviewExtension } from "../src/extensions/review.ts";
 import { createEnvFactory } from "../src/sandbox-env.ts";
 import { fauxAssistantMessage, fauxToolCall, harnessWith } from "./helpers.ts";
@@ -96,5 +96,21 @@ describe("ralph extension", () => {
       await h.close();
     }
   });
-});
 
+  it("gives up on a failure that keeps coming back the same, and asks for a different approach the second time", async () => {
+    expect(failureSignature(["test failed at 12:01 in run 7f3a9c2e"])).toBe(failureSignature(["test failed at 13:44 in run 0b1c2d3e4f"]));
+    const { h } = await builder(10);
+    try {
+      h.faux.setResponses([write("wrong"), ...Array.from({ length: SAME_FAILURE_LIMIT }, () => fauxAssistantMessage("done")), fauxAssistantMessage("unused")]);
+      await (await h.root.submit({ type: "input", content: "make app.txt say right" }, context)).wait(context);
+      await h.root.waitForIdle(context);
+      // 同じ形の失敗が三度目になったら、上限の十回を待たずに戻すのをやめる。
+      expect(h.faux.getPendingResponseCount()).toBe(1);
+      const { items } = await h.root.entries({ order: "ascending" }, 1000, undefined, context);
+      expect(JSON.stringify(items)).toContain("This is the same failure as last time");
+      expect((await h.harness.snapshot(ResultDoc, h.root.id, context))?.value).toMatchObject({ status: "failed" });
+    } finally {
+      await h.close();
+    }
+  });
+});

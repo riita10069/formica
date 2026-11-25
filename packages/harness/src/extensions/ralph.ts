@@ -17,8 +17,11 @@ import { runPlaybook } from "../rig-run.ts";
 import { RequestDoc, ResultDoc, WorktreeDoc } from "../docs.ts";
 import { conversationCost } from "../usage.ts";
 
-/** Ralph の数え。continues は今の run で onYield が戻した回数、tags はこれまでに打った tag の数。 */
-export const RalphDoc = defineDoc<{ continues: number; tags: number }>({
+/**
+ * Ralph の数え。continues は今の run で onYield が戻した回数、tags はこれまでに打った tag の数。signature は最後に戻したときの
+ * 失敗の形で、repeats はそれが続いた回数。
+ */
+export const RalphDoc = defineDoc<{ continues: number; tags: number; signature?: string; repeats?: number }>({
   kind: "formica.ralph",
   version: 1,
   scope: "conversation",
@@ -33,6 +36,23 @@ export interface RalphOptions {
   readonly sessionId: string;
   /** 一つの run で onYield が戻す上限。止める条件をモデルに決めさせないが、無限にも回さない。 */
   readonly maxContinues: number;
+}
+
+/** 同じ形の失敗がこの回数続いたら、直せていないと見て戻すのをやめる。Fabro の失敗の signature の回路遮断と同じ 3 回。 */
+export const SAME_FAILURE_LIMIT = 3;
+
+/**
+ * 失敗の文から、毎回変わる数字や hash や時刻を落とした形。同じ原因で落ち続けているかを、細かな出力の違いに惑わされずに見分ける。
+ * Fabro の failure signature に倣い、16 進の並びと数字を置き換え、空白をまとめ、240 字で切る。
+ */
+export function failureSignature(reasons: readonly string[]): string {
+  return reasons
+    .join("\n")
+    .replace(/\b[0-9a-f]{7,}\b/gi, "<hex>")
+    .replace(/\d+/g, "<n>")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 240);
 }
 
 const GIT = ["git", "-c", "user.name=formica", "-c", "user.email=formica@users.noreply.invalid"].join(" ");
@@ -86,11 +106,20 @@ export function createRalphExtension(options: RalphOptions) {
             reasons.push("You changed files after the last review. Call review and fix every blocking finding.");
           }
         }
+        const signature = reasons.length === 0 ? "" : failureSignature(reasons);
+        const repeats = signature !== "" && signature === counts.signature ? (counts.repeats ?? 1) + 1 : 1;
         await runtime.commit(async (tx) => {
           const doc = await tx.doc(RalphDoc, runtime.conversationId);
-          if (reasons.length > 0) doc.continues++;
-          const decision: YieldDecision =
-            reasons.length > 0 ? { continue: `You are not done yet.\n\n${reasons.join("\n\n")}\n\nFix these, then finish.` } : {};
+          doc.signature = signature;
+          doc.repeats = repeats;
+          let decision: YieldDecision = {};
+          if (reasons.length > 0 && repeats < SAME_FAILURE_LIMIT) {
+            doc.continues++;
+            // 二度目の同じ失敗では、同じ直し方を繰り返さないよう、やり方を変えることを求める。
+            const again = repeats === 2 ? "\n\nThis is the same failure as last time. Your last fix did not work: re-read the error, check your assumption with another tool, and take a different approach." : "";
+            decision = { continue: `You are not done yet.\n\n${reasons.join("\n\n")}${again}\n\nFix these, then finish.` };
+          }
+          // 同じ形の失敗が続けば、戻すのをやめて run を終える。afterRun が最後に通った tag に戻し、失敗を結果に残す。
           return { status: "terminal", outcome: { status: "completed", result: decision } };
         }, context);
       },
