@@ -1,6 +1,6 @@
-import type { Message } from "@earendil-works/pi-ai";
 import { defineDoc, defineExtension, defineTool, GenerationTask, hook } from "@earendil-works/pi-durable";
 import { arr, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
+import { nudgeStreak, NUDGE_TOTAL_LIMIT } from "./steady.ts";
 
 type Status = "open" | "doing" | "done" | "dropped";
 type Item = { id: number; text: string; status: Status; reason: string | null };
@@ -97,17 +97,9 @@ export const TodoExtension = defineExtension({
         const items = (await api.snapshot(TodoDoc, api.conversationId, context))?.items ?? [];
         const left = open(items);
         if (left.length === 0) return undefined;
-        // 戻した回数は、run の初めの入力にたどり着くまで、戻したときの文を数える。
-        const { items: entries } = await api.entries({ order: "descending" }, 200, undefined, context);
-        let nudged = 0;
-        for (const entry of entries) {
-          const message = (entry as { model?: Message[] }).model?.[0];
-          if (message?.role !== "user") continue;
-          const said = typeof message.content === "string" ? message.content : message.content.map((p) => ("text" in p ? p.text : "")).join("");
-          if (!said.startsWith(TODO_NUDGE)) break;
-          nudged++;
-        }
-        if (nudged >= TODO_NUDGE_LIMIT) return undefined;
+        // steady の戻しと合わせて数える。別々に数えると、互いの数えを毎回やり直させて止まらなくなる。
+        const streak = await nudgeStreak(api, context, TODO_NUDGE);
+        if (streak.own >= TODO_NUDGE_LIMIT || streak.total >= NUDGE_TOTAL_LIMIT) return undefined;
         return { continue: `${TODO_NUDGE}\n${renderTodo(left)}\nFinish them, or drop the ones that no longer apply with a reason, before you answer.` };
       },
     }),

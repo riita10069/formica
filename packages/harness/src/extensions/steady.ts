@@ -98,18 +98,28 @@ export function promisedMore(answer: AssistantMessage): boolean {
   return PROMISE.test(said.split("\n").filter((l) => l.trim() !== "").at(-1) ?? "");
 }
 
-/** この run で、もう何回戻したか。run の初めの入力にたどり着くまで、戻したときの文を数える。 */
-async function nudgesThisRun(api: HookApi, context: Context): Promise<number> {
+/** formica の extension が run に戻すときの文の頭。steady と todo の戻しは、どれもこれで始める。 */
+export const NUDGE_PREFIX = "[formica]";
+/** steady と todo の戻しを合わせて、一つの run で続けて戻す上限。互いの数えを毎回やり直させて、止まらなくなるのを防ぐ。 */
+export const NUDGE_TOTAL_LIMIT = 4;
+
+/**
+ * この run で、formica の extension が続けて戻した回数。新しい順に user の発言を見て、formica の戻しの文が続くあいだを数える。
+ * own はそのうち prefix で始まるもの、total は extension をまたいだ数。
+ */
+export async function nudgeStreak(api: Pick<HookApi, "entries">, context: Context, prefix: string): Promise<{ readonly own: number; readonly total: number }> {
   const { items } = await api.entries({ order: "descending" }, 200, undefined, context);
-  let count = 0;
+  let own = 0;
+  let total = 0;
   for (const entry of items) {
     const message = (entry as { model?: Message[] }).model?.[0];
     if (message?.role !== "user") continue;
     const said = typeof message.content === "string" ? message.content : (message.content as Part[]).map((p) => p.text ?? "").join("");
-    if (!said.startsWith(STOP_NUDGE)) break;
-    count++;
+    if (!said.startsWith(NUDGE_PREFIX)) break;
+    total++;
+    if (said.startsWith(prefix)) own++;
   }
-  return count;
+  return { own, total };
 }
 
 /** 最後のツールの結果に注意書きを足した messages。この request にだけ付け、記録は変えない。 */
@@ -159,7 +169,8 @@ export const SteadyExtension = defineExtension({
       // 次の作業を予告したまま止まった答えは、run の中で戻す。Oh My Pi の unexpected-stop の戻し方に倣い、回数を絞る。
       onYield: async (answer, api, context) => {
         if (!promisedMore(answer)) return undefined;
-        if ((await nudgesThisRun(api, context)) >= STOP_NUDGE_LIMIT) return undefined;
+        const streak = await nudgeStreak(api, context, STOP_NUDGE);
+        if (streak.own >= STOP_NUDGE_LIMIT || streak.total >= NUDGE_TOTAL_LIMIT) return undefined;
         return { continue: STOP_NUDGE };
       },
     }),
