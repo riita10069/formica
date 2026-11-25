@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import type { Context } from "@earendil-works/chord/context";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
-import type { Launch, Probe, RigManifest } from "@formica/core";
+import type { BrowserStep, Launch, Probe, RigManifest } from "@formica/core";
+import { browserTarget, installPlaybook, runBrowserProbe } from "./browser-run.ts";
 import { runChecks, sh, tail } from "./checks.ts";
 
 /** probe 一回の上限の秒数。probe は動いている製品を一度観察するだけなので、長く待たない。 */
@@ -9,19 +10,49 @@ export const PROBE_TIMEOUT_SECONDS = 30;
 
 const quote = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`;
 
-/** rig の env を command の前に付ける。値は shell の引用をして渡す。 */
-export function withEnv(rig: Pick<RigManifest, "env">, command: string): string {
-  const env = Object.entries(rig.env ?? {});
+/**
+ * rig の env を command の前に付ける。値は shell の引用をして渡す。playbook を渡すと、固定層の playbook の file を置いた場所を
+ * FORMICA_PLAYBOOK として渡し、確かめや probe の script が使えるようにする。
+ */
+export function withEnv(rig: Pick<RigManifest, "env">, command: string, playbook?: string): string {
+  const env = [...Object.entries(rig.env ?? {}), ...(playbook === undefined ? [] : [["FORMICA_PLAYBOOK", playbook] as const])];
   if (env.length === 0) return command;
   return `${env.map(([key, value]) => `export ${key}=${quote(value)}`).join("; ")}; ${command}`;
 }
 
-/** rig の probe を一回動かす。exec は引数を引用して埋め、http は sandbox の中の curl で、args の [path, method, body] を送る。 */
-export async function runProbe(env: ExecutionEnv, probe: Probe, args: readonly string[], context: Context, rig: Pick<RigManifest, "env"> = {}) {
+/** 固定層の playbook の file を置く sandbox の中の場所。作業ツリーの外に置き、commit に混ぜない。 */
+export const playbookDir = (env: Pick<ExecutionEnv, "cwd">): string => `${runDir(env)}/playbook`;
+
+/** probe の一回の結果。browser の probe は、操作のあいだに出た誤りの数と、撮ったスクショも返す。 */
+export interface ProbeResult {
+  readonly exitCode: number;
+  readonly status: number | undefined;
+  readonly output: string;
+  readonly problems?: number;
+  readonly screenshot?: string;
+}
+
+/**
+ * rig の probe を一回動かす。exec は引数を引用して埋め、http は sandbox の中の curl で、args の [path, method, body] を送る。
+ * browser は sandbox の中のブラウザで args の [path] を開き、actions を順に流す。
+ */
+export async function runProbe(
+  env: ExecutionEnv,
+  probe: Probe,
+  args: readonly string[],
+  context: Context,
+  rig: Pick<RigManifest, "env"> & Partial<Pick<RigManifest, "probes">> = {},
+  browser: { readonly actions?: readonly BrowserStep[]; readonly screenshot?: string } = {},
+): Promise<ProbeResult> {
   if (probe.kind === "exec") {
     const command = probe.command.replace(/\{(\d+)\}/g, (_m, i: string) => quote(args[Number(i)] ?? ""));
-    const result = await sh(env, withEnv(rig, command), context, undefined, PROBE_TIMEOUT_SECONDS);
+    const result = await sh(env, withEnv(rig, command, playbookDir(env)), context, undefined, PROBE_TIMEOUT_SECONDS);
     return { exitCode: result.exitCode, status: undefined, output: result.output };
+  }
+  if (probe.kind === "browser") {
+    const target = browserTarget({ probes: rig.probes ?? [probe] }, probe.baseUrl);
+    const seen = await runBrowserProbe(env, target, args[0] ?? "/", browser.actions ?? [], context, browser.screenshot);
+    return { exitCode: seen.exitCode, status: undefined, output: seen.output, problems: seen.problems, ...(seen.screenshot === undefined ? {} : { screenshot: seen.screenshot }) };
   }
   const url = `${probe.baseUrl.replace(/\/$/, "")}${args[0] ?? "/"}`;
   const method = (args[1] ?? "GET").toUpperCase();
@@ -53,13 +84,13 @@ async function start(env: ExecutionEnv, rig: RigManifest, launch: Launch, name: 
   if (alive) await sh(env, `kill -TERM -- -"$(cat ${pid})" 2>/dev/null || kill -TERM "$(cat ${pid})" 2>/dev/null; for i in $(seq 50); do kill -0 "$(cat ${pid})" 2>/dev/null || break; sleep 0.1; done; kill -KILL -- -"$(cat ${pid})" 2>/dev/null; true`, ctx);
   // 新しい process group で起動し、止めるときに子の process もまとめて止める。background の job は group の先頭ではないので、setsid は
   // fork せずに exec し、$! がそのまま新しい group の番号になる。mkdir は background に回さず、pid を書く前に済ませる。
-  const command = withEnv(rig, launch.command);
+  const command = withEnv(rig, launch.command, playbookDir(env));
   await sh(env, `mkdir -p ${dir}; if command -v setsid >/dev/null; then setsid sh -c ${quote(command)} > ${log} 2>&1 < /dev/null & else nohup sh -c ${quote(command)} > ${log} 2>&1 < /dev/null & fi; echo $! > ${pid}`, ctx);
   if (launch.ready === undefined) return;
   const deadline = Date.now() + (launch.timeoutSeconds ?? 60) * 1000;
   // ready の一回ごとにも、残りの時間を上限にする。答えない製品に ready の curl が待ち続けると、launch の上限が効かない。
   const remaining = () => Math.max(1, (deadline - Date.now()) / 1000);
-  while ((await sh(env, withEnv(rig, launch.ready), ctx, undefined, remaining())).exitCode !== 0) {
+  while ((await sh(env, withEnv(rig, launch.ready, playbookDir(env)), ctx, undefined, remaining())).exitCode !== 0) {
     if (Date.now() > deadline) throw new Error(`${name} did not become ready: ${tail((await sh(env, `cat ${log}`, ctx)).output, 1000)}`);
     await new Promise((resolve) => setTimeout(resolve, 200));
   }
@@ -74,15 +105,39 @@ export async function launchProduct(env: ExecutionEnv, rig: RigManifest, ctx: Co
   if (rig.launch !== undefined) await start(env, rig, rig.launch, "product", true, ctx);
 }
 
-/** 周りの部品だけを起動する。確かめの command が DB のような部品につなぐ結合テストも、本物と同じ形で流れる。 */
+/** 周りの部品と製品を、動いていなければ起動する。restart なら製品は今のコードで起動し直す。ブラウザで歩き回る前に使う。 */
+export async function startProduct(env: ExecutionEnv, rig: RigManifest, restart: boolean, ctx: Context): Promise<void> {
+  await startServices(env, rig, ctx);
+  if (rig.launch !== undefined) await start(env, rig, rig.launch, "product", restart, ctx);
+}
+
+/**
+ * 周りの部品だけを起動する。確かめの command が DB のような部品につなぐ結合テストも、本物と同じ形で流れる。その前に、固定層の
+ * playbook の file を置き直す。
+ */
 export async function startServices(env: ExecutionEnv, rig: RigManifest, ctx: Context): Promise<void> {
+  await installPlaybook(env, rig, playbookDir(env), ctx);
   for (const [i, service] of (rig.services ?? []).entries()) await start(env, rig, service, `service-${service.name ?? String(i)}`, false, ctx);
 }
 
-/** rig の確かめを、周りの部品を起動したうえで、rig の env を付けて流す。 */
+/**
+ * rig の確かめを、rig の env を付けて流す。単体テストは周りの部品を待たずに先に流し、すぐに結果を返す。結合テストは周りの部品を
+ * 起動してから流す。単体テストが落ちていれば、結合テストは流さない。
+ */
 export async function runRigChecks(env: ExecutionEnv, rig: RigManifest, ctx: Context) {
+  const command = (c: RigManifest["checks"][number]) => ({ ...c, command: withEnv(rig, c.command, playbookDir(env)) });
+  const unit = rig.checks.filter((c) => c.level !== "integration");
+  const integration = rig.checks.filter((c) => c.level === "integration");
+  await installPlaybook(env, rig, playbookDir(env), ctx);
+  // 単体テストだけの rig でも、周りの部品は今までどおり先に起動する。単体テストの command が部品を使う rig が、すでにあるため。
+  if (integration.length === 0) {
+    await startServices(env, rig, ctx);
+    return runChecks(env, unit.map(command), ctx);
+  }
+  const failed = await runChecks(env, unit.map(command), ctx);
+  if (failed.length > 0) return failed;
   await startServices(env, rig, ctx);
-  return runChecks(env, rig.checks.map((c) => ({ ...c, command: withEnv(rig, c.command) })), ctx);
+  return runChecks(env, integration.map(command), ctx);
 }
 
 /**
@@ -90,24 +145,34 @@ export async function runRigChecks(env: ExecutionEnv, rig: RigManifest, ctx: Con
  * judge は最終確認で、同じ手順を流す。
  */
 export async function runPlaybook(env: ExecutionEnv, rig: RigManifest, context: Context): Promise<string[]> {
+  return (await runPlaybookWithEvidence(env, rig, context)).failures;
+}
+
+/** 動作確認の手順を流し、通らなかった手順の理由と、browser の手順が撮ったスクショを返す。スクショは PR と講評の証拠になる。 */
+export async function runPlaybookWithEvidence(env: ExecutionEnv, rig: RigManifest, context: Context): Promise<{ failures: string[]; screenshots: { step: string; path: string }[] }> {
   const steps = rig.playbook ?? [];
-  if (steps.length === 0) return [];
+  if (steps.length === 0) return { failures: [], screenshots: [] };
   await launchProduct(env, rig, context);
   const failures: string[] = [];
+  const screenshots: { step: string; path: string }[] = [];
   for (const step of steps) {
     const probe = rig.probes.find((p) => p.name === step.probe);
     if (probe === undefined) {
       failures.push(`${step.name}: the rig has no probe ${step.probe}`);
       continue;
     }
-    const seen = await runProbe(env, probe, step.args ?? [], context, rig);
+    const seen = await runProbe(env, probe, step.args ?? [], context, rig, { ...(step.actions === undefined ? {} : { actions: step.actions }), ...(step.screenshot === undefined ? {} : { screenshot: step.screenshot }) });
+    if (seen.screenshot !== undefined) screenshots.push({ step: step.name, path: seen.screenshot });
     const reasons: string[] = [];
-    if (step.expect.exitCode !== undefined && seen.exitCode !== step.expect.exitCode) reasons.push(`exit code ${seen.exitCode}, expected ${step.expect.exitCode}`);
+    // browser の操作が途中で落ちたら、期待する終了コードを書いていなくても落ちとする。
+    const exitExpected = step.expect.exitCode ?? (probe.kind === "browser" ? 0 : undefined);
+    if (exitExpected !== undefined && seen.exitCode !== exitExpected) reasons.push(`exit code ${seen.exitCode}, expected ${exitExpected}`);
     if (step.expect.status !== undefined && seen.status !== step.expect.status) reasons.push(`status ${String(seen.status)}, expected ${step.expect.status}`);
     if (step.expect.contains !== undefined && !seen.output.includes(step.expect.contains)) reasons.push(`the output does not contain ${JSON.stringify(step.expect.contains)}`);
+    if (step.expect.noConsoleErrors === true && (seen.problems ?? 0) > 0) reasons.push(`the page reported ${seen.problems} error(s) in the console or the network`);
     if (reasons.length > 0) failures.push(`${step.name} (${step.probe}): ${reasons.join("; ")}\n${tail(seen.output, 1500)}`);
   }
-  return failures;
+  return { failures, screenshots };
 }
 
 /**

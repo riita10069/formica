@@ -298,12 +298,30 @@ export function githubExtension(deps: RoleDeps, role: Role, writes: GitHubExtens
  * どの役割も tenets を最優先に守るので、守るものが書かれていない製品で仕事を進めない。
  */
 export async function rigFor(deps: Pick<RoleDeps, "fixed">, repo: string): Promise<RigManifest> {
-  const raw = textOf(await deps.fixed?.get(`rigs/${repo.replace("/", "__")}.json`));
-  if (raw === undefined) throw new Error(`No rig for ${repo} in the fixed layer`);
   const tenets = textOf(await deps.fixed?.get(productTenetsKey(repo)));
   if (tenets === undefined || tenets.trim() === "") throw new Error(`No tenets for ${repo} in the fixed layer; a human writes ${productTenetsKey(repo)} first`);
-  return parseRigManifest(JSON.parse(raw));
+  return loadRig(deps.fixed, repo);
 }
+
+/**
+ * 固定層から製品の rig を読み、playbook の file も読んで、sandbox に置けるよう rig に持たせる。builder も judge もこれで読むので、
+ * judge は自分の新しい sandbox に、固定層の中身をそのまま置き直す。無い file は、書き手の誤りとして止める。
+ */
+export async function loadRig(fixed: ObjectStore | undefined, repo: string): Promise<RigManifest> {
+  const raw = textOf(await fixed?.get(`rigs/${repo.replace("/", "__")}.json`));
+  if (raw === undefined) throw new Error(`No rig for ${repo} in the fixed layer`);
+  const rig = parseRigManifest(JSON.parse(raw));
+  const assets: Record<string, string> = {};
+  for (const file of rig.files ?? []) {
+    const text = textOf(await fixed?.get(playbookKey(repo, file)));
+    if (text === undefined) throw new Error(`The rig for ${repo} names ${file}, but the fixed layer has no ${playbookKey(repo, file)}`);
+    assets[file] = text;
+  }
+  return Object.keys(assets).length === 0 ? rig : { ...rig, assets };
+}
+
+/** 製品の playbook の file を固定層に置く場所。rig や tenets と同じく owner__repo の名前にする。 */
+export const playbookKey = (repo: string, file: string): string => `playbooks/${repo.replace("/", "__")}/${file}`;
 
 /** Issue の鍵。holdout の置き場と、作業の重なりを見分けるのに使う。 */
 export const issueKey = (repo: string, number: number): string => `${repo}#${number}`;

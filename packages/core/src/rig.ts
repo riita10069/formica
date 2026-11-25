@@ -9,8 +9,24 @@ export interface RigManifest {
   readonly pool: string;
   /** 新しい sandbox で一度だけ流す、toolchain と依存を入れる command。 */
   readonly setup: readonly string[];
-  /** Ralph の onYield と afterRun が流す確かめ。テストと型検査など。timeoutSeconds を書かなければ六百秒で止める。 */
-  readonly checks: readonly { readonly name: string; readonly command: string; readonly timeoutSeconds?: number }[];
+  /**
+   * Ralph の onYield と afterRun が流す確かめ。level が unit のものは単体テストと型検査で、周りの部品が無くても流れる。integration の
+   * ものは services を起動したうえで、本物の DB や queue につないで流す。timeoutSeconds を書かなければ六百秒で止める。
+   */
+  readonly checks: readonly RigCheck[];
+  /**
+   * 固定層の playbooks/<owner>__<repo>/ の下から sandbox に入れる file。結合テストや E2E の script、テストのデータ、手作業のテストの
+   * 手順書を置く。sandbox の中では FORMICA_PLAYBOOK の下に同じ path で置かれ、確かめと probe から使える。builder は sandbox の中の
+   * 写しを書き換えられるが、judge は自分の新しい sandbox に固定層から入れ直すので、書き換えても判定は変わらない。
+   */
+  readonly files?: readonly string[];
+  /**
+   * 探索のテストの charter。builder と judge がブラウザや probe で製品を歩き回り、確かめた結果をスクショと一緒に記録する。台本の
+   * 無い確かめで、playbook の手順が拾わない崩れや使いにくさを見つける。手作業のテストの手順書も、file を指して charter にする。
+   */
+  readonly explore?: readonly Charter[];
+  /** harness が固定層から読んで埋める files と charter の file の中身。rig の file には書かない。 */
+  readonly assets?: Readonly<Record<string, string>>;
   /**
    * 製品と、製品が頼る周りの部品に渡す環境変数。秘密は置かない。sandbox には秘密を入れないので、DB のパスワードのような値も、sandbox の
    * 中でだけ使う使い捨ての値にする。
@@ -32,6 +48,47 @@ export interface RigManifest {
   readonly playbook?: readonly PlaybookStep[];
 }
 
+export interface RigCheck {
+  readonly name: string;
+  readonly command: string;
+  readonly level?: "unit" | "integration";
+  readonly timeoutSeconds?: number;
+}
+
+/** 探索のテストの一つ。goal と lookFor は、何を確かめれば通ったと言えるかを人間の言葉で書く。 */
+export interface Charter {
+  readonly name: string;
+  /** 確かめたいこと。 */
+  readonly goal: string;
+  /** 始める画面の path や、使う probe。 */
+  readonly start?: string;
+  /** 手作業のテストの手順。順に、利用者がする操作として書く。 */
+  readonly steps?: readonly string[];
+  /** 見つけたら落ちとする崩れ。 */
+  readonly lookFor?: readonly string[];
+  /** 手順書の file。files と同じ置き場からの path。 */
+  readonly file?: string;
+  /** 少なくとも撮るスクショの数。既定は一枚。 */
+  readonly screenshots?: number;
+}
+
+/** ブラウザの一つの操作。sandbox の中のブラウザに、そのまま渡す。 */
+export interface BrowserStep {
+  readonly action: (typeof BROWSER_ACTIONS)[number];
+  readonly url?: string;
+  readonly ref?: number;
+  readonly selector?: string;
+  readonly text?: string;
+  readonly label?: string;
+  readonly value?: string;
+  readonly key?: string;
+  readonly name?: string;
+  readonly fullPage?: boolean;
+  readonly ms?: number;
+}
+
+export const BROWSER_ACTIONS = ["open", "snapshot", "click", "fill", "press", "select", "check", "hover", "wait", "screenshot", "back", "reload", "console", "close"] as const;
+
 /** sandbox の中で動かし続ける process。ready は通れば 0 で終わる command。 */
 export interface Launch {
   readonly name?: string;
@@ -44,9 +101,17 @@ export interface PlaybookStep {
   readonly name: string;
   /** 流す probe の名前。 */
   readonly probe: string;
-  /** exec の probe では {0}、{1} に入る値。http の probe では [path, method, body] で、method の既定は GET。 */
+  /** exec の probe では {0}、{1} に入る値。http の probe では [path, method, body] で、method の既定は GET。browser の probe では [path]。 */
   readonly args?: readonly string[];
-  readonly expect: { readonly exitCode?: number; readonly status?: number; readonly contains?: string };
+  /** browser の probe で、ページを開いたあとに順に流す操作。 */
+  readonly actions?: readonly BrowserStep[];
+  /** browser の probe で、手順の終わりに撮るスクショの名前。証拠として残る。 */
+  readonly screenshot?: string;
+  /**
+   * contains は exec と http では出力に、browser では操作のあとのページの文章に含まれること。noConsoleErrors は browser で、console の
+   * 誤りとページの例外と落ちた要求が一つも無いこと。
+   */
+  readonly expect: { readonly exitCode?: number; readonly status?: number; readonly contains?: string; readonly noConsoleErrors?: boolean };
 }
 
 export type Probe =
@@ -56,7 +121,11 @@ export type Probe =
       /** {0}、{1} が scenario の step から取った値に置き換わる。値は shell の引用をして渡す。 */
       readonly command: string;
     }
-  | { readonly name: string; readonly kind: "http"; readonly baseUrl: string };
+  | { readonly name: string; readonly kind: "http"; readonly baseUrl: string }
+  /** sandbox の中のブラウザで、起動した製品の画面を開いて操作する。 */
+  | { readonly name: string; readonly kind: "browser"; readonly baseUrl: string };
+
+const PLAYBOOK_FILE = /^[A-Za-z0-9_][A-Za-z0-9_./-]{0,200}$/;
 
 export function parseRigManifest(value: unknown): RigManifest {
   const rig = value as Partial<RigManifest>;
@@ -64,9 +133,28 @@ export function parseRigManifest(value: unknown): RigManifest {
   if (!Array.isArray(rig.setup) || !Array.isArray(rig.checks) || !Array.isArray(rig.probes)) {
     throw new Error("rig needs setup, checks and probes");
   }
-  for (const check of rig.checks as readonly RigManifest["checks"][number][]) {
+  for (const check of rig.checks as readonly RigCheck[]) {
     const t = check.timeoutSeconds;
     if (t !== undefined && !(Number.isInteger(t) && t > 0 && t <= 3600)) throw new Error(`rig check ${check.name} needs a timeoutSeconds from 1 to 3600`);
+    if (check.level !== undefined && check.level !== "unit" && check.level !== "integration") throw new Error(`rig check ${check.name} has an unknown level ${String(check.level)}`);
+  }
+  for (const file of rig.files ?? []) {
+    if (!PLAYBOOK_FILE.test(file) || file.split("/").includes("..")) throw new Error(`rig file ${file} must be a relative path inside the playbook`);
+  }
+  const names = new Set<string>();
+  for (const charter of rig.explore ?? []) {
+    if (typeof charter.name !== "string" || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(charter.name)) throw new Error(`rig charter ${String(charter.name)} needs a lower-case name`);
+    if (names.has(charter.name)) throw new Error(`rig charter ${charter.name} appears twice`);
+    names.add(charter.name);
+    if (typeof charter.goal !== "string" || charter.goal.trim() === "") throw new Error(`rig charter ${charter.name} needs a goal`);
+    if (charter.file !== undefined && !(rig.files ?? []).includes(charter.file)) throw new Error(`rig charter ${charter.name} reads ${charter.file}, which is not in files`);
+  }
+  for (const step of rig.playbook ?? []) {
+    for (const action of step.actions ?? []) {
+      if (!(BROWSER_ACTIONS as readonly string[]).includes(action.action)) throw new Error(`the playbook step ${step.name} has an unknown browser action ${String(action.action)}`);
+    }
+    const probe = (rig.probes as readonly Probe[]).find((p) => p.name === step.probe);
+    if (step.actions !== undefined && probe !== undefined && probe.kind !== "browser") throw new Error(`the playbook step ${step.name} has browser actions but its probe ${probe.name} is not a browser`);
   }
   for (const [i, service] of (rig.services ?? []).entries()) {
     if (typeof service.command !== "string" || service.command === "") throw new Error(`rig service ${i} needs a command`);
