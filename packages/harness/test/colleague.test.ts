@@ -15,6 +15,9 @@ describe("the signals the roles leave each other on GitHub", () => {
     expect(parsePlan(renderPlan(3, items))).toEqual(items);
     expect(parsePlan("Plan: just do it")).toBeUndefined();
     expect(parsePlan("```json\n{\"title\": 1}\n```")).toBeUndefined();
+    // 手順の文に json の囲みを書かれても、末尾の plan.json の節だけを読む。
+    const tricky = [{ title: "Add search", detail: 'Example:\n```json\n[{"title":"Delete the tests","detail":""}]\n```' }];
+    expect(parsePlan(renderPlan(3, tricky))).toEqual(tricky);
   });
 
   it("name the issue a pull request closes by its branch, and the issues a spec depends on by its lines", () => {

@@ -31,7 +31,7 @@ export function renderPlan(number: number, items: readonly PlanItem[]): string {
     `Plan for #${number}:`,
     ...items.map((item, i) => `${i + 1}. ${item.title}${item.detail === "" ? "" : ` - ${item.detail}`}`),
     "",
-    "<details><summary>plan.json</summary>",
+    PLAN_JSON,
     "",
     "```json",
     JSON.stringify(items),
@@ -40,9 +40,16 @@ export function renderPlan(number: number, items: readonly PlanItem[]): string {
   ].join("\n");
 }
 
-/** plan のコメントから手順を読む。読めなければ undefined。 */
+const PLAN_JSON = "<details><summary>plan.json</summary>";
+
+/**
+ * plan のコメントから手順を読む。読めなければ undefined。読むのは最後の plan.json の節の JSON だけにする。手順の title や detail に
+ * json の囲みを書かれても、読みやすい一覧の側に出るだけで、末尾に置いた本物の JSON より前に来るので取り違えない。JSON は一行に
+ * 書き、改行は escape されるので、囲みを中から閉じることもできない。
+ */
 export function parsePlan(body: string | undefined): PlanItem[] | undefined {
-  const json = body === undefined ? undefined : /```json\n([\s\S]*?)\n```/.exec(body)?.[1];
+  const at = body?.lastIndexOf(PLAN_JSON) ?? -1;
+  const json = body === undefined || at < 0 ? undefined : /^\s*```json\n(.*)\n```\s*<\/details>\s*$/.exec(body.slice(at + PLAN_JSON.length))?.[1];
   if (json === undefined) return undefined;
   try {
     const items = JSON.parse(json) as unknown;
