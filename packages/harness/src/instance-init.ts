@@ -28,7 +28,8 @@ const defaultRoot = () => fileURLToPath(new URL("../../../", import.meta.url));
 
 function write(path: string, text: string): void {
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, text);
+  // 導入の script は Getting Started のとおり scripts/deploy.sh と直に流すので、流せる形で書く。deploy.sh も temporal.sh を直に呼ぶ。
+  writeFileSync(path, text, path.endsWith(".sh") ? { mode: 0o755 } : {});
 }
 
 /** formica の module の output の名前。render は Terraform の root の output を名前で読むので、root に出し直す。 */
