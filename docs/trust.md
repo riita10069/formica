@@ -34,6 +34,6 @@ allowlist にない人の Issue も、allowlist の人がラベルを付けた�
 | 採点する Job | 評価の置き場への書き込みと、formica のリポジトリの commit status。Meta の候補の採否を残すためだけに使う |
 | Terraform の apply role | 固定層への書き込み。どのループの role も assume できない |
 
-builder は sandbox の中で作業しますが、sandbox からは push しません。builder の harness 側の道具が sandbox から git bundle を受け取り、builder の GitHub App のトークンで push します。GitHub のトークンが sandbox に入ることはありません。builder の App が push できる branch は ruleset で formica/ の下に限り、main には誰の App も push できません。既定の branch は PR の merge でしか動かず、formica/ の下のほかの branch は rulesets/branches.json が作ることも更新することも止めます。
+builder は sandbox の中で作業しますが、sandbox からは push しません。builder の harness 側の道具が sandbox から git bundle を受け取り、builder の GitHub App のトークンで push します。GitHub のトークンが sandbox に入ることはありません。builder の App が push できる branch は ruleset で formica/ の下に限り、main には誰の App も push できません。既定の branch は PR の merge でしか動かず、既定の branch でも formica/ の下でもない branch は rulesets/branches.json が作ることも更新することも止めます。
 
 formica の役割どうしが GitHub と Slack に書いた文章は、信頼する人の言葉としては扱いません。役割のコードは Meta が自動で merge できることがあり、書いた文章で別の役割を操れてしまうからです。役割どうしの文章は引用として渡し、役割を動かす合図はラベル、担当者、レビューの状態、CI の結果に限ります。
