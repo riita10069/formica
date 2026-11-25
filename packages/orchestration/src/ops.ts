@@ -36,6 +36,22 @@ export function visibilityQuery(query: SessionQuery): string {
   return parts.join(" AND ");
 }
 
+/** 滞留の種類。見張りの知らせは種類だけで書き、分や回数のように毎回変わる値は入れない。 */
+export type StuckKind = "waiting" | "silent" | "retrying";
+
+export interface StuckSession {
+  readonly sessionId: string;
+  readonly kind: StuckKind;
+  /** 運用者に見せる、時間や回数を含む理由。 */
+  readonly reason: string;
+}
+
+const STUCK_TEXT: Record<StuckKind, string> = {
+  waiting: "has waited for a worker longer than the threshold",
+  silent: "has sent no heartbeat for longer than the threshold",
+  retrying: "keeps being retried",
+};
+
 /**
  * 運用者の操作。session の workflow を探し、止め、続け、終わらせ、まとめて操作し、落ちたところを追い、指定した地点からやり直す。
  * 役割ごとの namespace の client で呼ぶので、運用者の権限は namespace ごとに与えられる。
@@ -149,8 +165,8 @@ export class SessionOps {
    * 滞留している session。activity が配られずに待っている時間か、heartbeat が途切れている時間が threshold を越えたもの。運用の
    * 見張りがこれを triage に障害として渡す。
    */
-  async stuck(query: SessionQuery, thresholdMs: number, now = Date.now()): Promise<{ sessionId: string; reason: string }[]> {
-    const stuck: { sessionId: string; reason: string }[] = [];
+  async stuck(query: SessionQuery, thresholdMs: number, now = Date.now()): Promise<StuckSession[]> {
+    const stuck: StuckSession[] = [];
     for (const row of await this.search({ ...query, status: "Running" })) {
       // 一つの workflow が読めなくても、ほかの session の見張りは続ける。
       const described = await this.#client.workflow.getHandle(workflowIdOf(row.sessionId)).describe().catch(() => undefined);
@@ -159,9 +175,9 @@ export class SessionOps {
         const scheduled = activity.scheduledTime?.seconds === undefined || activity.scheduledTime.seconds === null ? undefined : Number(activity.scheduledTime.seconds) * 1000;
         const beat = activity.lastHeartbeatTime?.seconds === undefined || activity.lastHeartbeatTime.seconds === null ? undefined : Number(activity.lastHeartbeatTime.seconds) * 1000;
         const started = activity.lastStartedTime?.seconds === undefined || activity.lastStartedTime.seconds === null ? undefined : Number(activity.lastStartedTime.seconds) * 1000;
-        if (started === undefined && scheduled !== undefined && now - scheduled > thresholdMs) stuck.push({ sessionId: row.sessionId, reason: `waiting for a worker for ${Math.round((now - scheduled) / 1000)} s` });
-        else if (started !== undefined && now - (beat ?? started) > thresholdMs) stuck.push({ sessionId: row.sessionId, reason: `no heartbeat for ${Math.round((now - (beat ?? started)) / 1000)} s` });
-        else if ((activity.attempt ?? 1) > 5) stuck.push({ sessionId: row.sessionId, reason: `retried ${activity.attempt} times` });
+        if (started === undefined && scheduled !== undefined && now - scheduled > thresholdMs) stuck.push({ sessionId: row.sessionId, kind: "waiting", reason: `waiting for a worker for ${Math.round((now - scheduled) / 1000)} s` });
+        else if (started !== undefined && now - (beat ?? started) > thresholdMs) stuck.push({ sessionId: row.sessionId, kind: "silent", reason: `no heartbeat for ${Math.round((now - (beat ?? started)) / 1000)} s` });
+        else if ((activity.attempt ?? 1) > 5) stuck.push({ sessionId: row.sessionId, kind: "retrying", reason: `retried ${activity.attempt} times` });
       }
     }
     return stuck;
@@ -197,21 +213,26 @@ async function patrolRole(
   ops: SessionOps,
   role: string,
   notify: (input: { readonly requestId: string; readonly content: string }) => Promise<void>,
-  options: { readonly thresholdMs: number; readonly now?: number; readonly known: (role: string, sessionId: string) => Promise<boolean> },
+  options: { readonly thresholdMs: number; readonly now?: number; readonly known: (role: string, sessionId: string) => Promise<boolean>; readonly log?: (message: string, fields?: Record<string, unknown>) => void },
 ): Promise<number> {
   let sent = 0;
-  {
-    const stuck = [];
-    for (const s of await ops.stuck({ role }, options.thresholdMs, options.now)) if (await options.known(role, s.sessionId)) stuck.push(s);
-    for (const s of stuck) {
-      await notify({ requestId: `patrol:stuck:${s.sessionId}:${s.reason.split(" ")[0] ?? ""}`, content: `formica's ${role} session ${s.sessionId} is stuck: ${s.reason}. Find out why with ops failures and the Temporal history, and fix the cause.` });
+  // 知らせの文は、同じ知らせの ID なら毎回同じにする。mailbox は同じ ID の別の中身を断るので、分や回数を入れると二回目の
+  // 見張りから断られる。一つの知らせが断られても、残りの知らせは続ける。
+  const tell = async (requestId: string, content: string) => {
+    try {
+      await notify({ requestId, content });
       sent++;
+    } catch (error) {
+      options.log?.("telling triage failed", { requestId, error: String(error) });
     }
-    for (const f of await ops.search({ role, status: "Failed" }, 50)) {
-      if (!(await options.known(role, f.sessionId))) continue;
-      await notify({ requestId: `patrol:failed:${f.sessionId}`, content: `formica's ${role} session ${f.sessionId} failed. Find where with ops failures, fix the cause, then reset it with ops reset.` });
-      sent++;
-    }
+  };
+  for (const s of await ops.stuck({ role }, options.thresholdMs, options.now)) {
+    if (!(await options.known(role, s.sessionId))) continue;
+    await tell(`patrol:stuck:${s.sessionId}:${s.kind}`, `formica's ${role} session ${s.sessionId} is stuck: it ${STUCK_TEXT[s.kind]}. Find out why with ops stuck, ops failures and the Temporal history, and fix the cause.`);
+  }
+  for (const f of await ops.search({ role, status: "Failed" }, 50)) {
+    if (!(await options.known(role, f.sessionId))) continue;
+    await tell(`patrol:failed:${f.sessionId}`, `formica's ${role} session ${f.sessionId} failed. Find where with ops failures, fix the cause, then reset it with ops reset.`);
   }
   return sent;
 }

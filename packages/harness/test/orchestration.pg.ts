@@ -413,12 +413,27 @@ describe("sessions on Temporal", () => {
     const known = async (role: string, sessionId: string) => (await directory.get(sessionId))?.role === role;
     await patrol((role) => new SessionOps(client(role)), ["qa"], notify, { thresholdMs: 1_000, known });
     const stuck = [...told.entries()].find(([id]) => id.startsWith(`patrol:stuck:${waiting}`));
-    expect(stuck?.[1]).toContain("waiting for a worker");
+    expect(stuck?.[1]).toContain("has waited for a worker");
     expect([...told.keys()].some((id) => id.includes(forged))).toBe(false);
     // 二度目の見張りも同じ知らせの ID を使うので、mailbox には一度しか届かない。
     const before = told.size;
     await patrol((role) => new SessionOps(client(role)), ["qa"], notify, { thresholdMs: 1_000, known });
     expect(told.size).toBe(before);
+    // 本物の mailbox に、時間を進めて二度見張っても、知らせは断られずに一度だけ届く。
+    const triage = `triage-${randomUUID()}`;
+    await directory.create({ sessionId: triage, role: "triage" });
+    const control = controlActivities(new PostgresSessionDirectory(pool, schema), "triage");
+    const logged: string[] = [];
+    const real = (input: { requestId: string; content: string }) => control.notify({ sessionId: triage, ...input });
+    for (const later of [0, 60_000]) {
+      await patrol((role) => new SessionOps(client(role)), ["qa"], real, { thresholdMs: 1_000, known, now: Date.now() + later, log: (m) => void logged.push(m) });
+    }
+    expect(logged).toEqual([]);
+    const rows = await pool.query<{ id: string }>(`SELECT id FROM ${schema}.mailbox WHERE session_id = $1`, [triage]);
+    const ids = rows.rows.map((r) => r.id);
+    // ほかの試験の qa の session も見張りに入るので、この session の知らせが一つだけあることを見る。
+    expect(ids.filter((id) => id.includes(waiting))).toEqual([`control:patrol:stuck:${waiting}:waiting`]);
+    expect(new Set(ids).size).toBe(ids.length);
     await new SessionOps(client("qa")).stop(waiting, "the test is over");
     await client("qa").workflow.getHandle(workflowIdOf(forged)).terminate("the test is over");
   }, 60_000);
