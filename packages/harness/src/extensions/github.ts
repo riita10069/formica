@@ -18,12 +18,11 @@ export const LABELS = {
 } as const;
 
 /** 役割ごとに付け外ししてよいラベル。ほかの役割の合図を勝手に立てたり倒したりさせない。 */
+// 合図のラベルは、それを確かめてから付ける専用の道具だけが付ける。triaged は mark_triaged、ready は mark_ready、blocked は
+// wait_for_harness と resume_issue、planned は make_plan、scenarios は write_scenarios。汎用の道具で付けられるのは、確かめの要らない
+// gave-up だけ。
 export const LABELS_BY_ROLE: Readonly<Partial<Record<Role, readonly string[]>>> = {
-  triage: [LABELS.triaged],
-  // ready は mark_ready が WIP と spec を確かめて付け、blocked は wait_for_harness と resume_issue が付け外す。汎用の道具では触らせない。
   pm: [LABELS.gaveUp],
-  planner: [LABELS.planned],
-  qa: [LABELS.scenarios],
 };
 
 /** 役割が Issue に残す、形の決まったコメントの印。役割はこの印と書き手の login で、ほかの役割の成果を見つける。 */
@@ -208,6 +207,8 @@ export function createGitHubExtension(options: GitHubExtensionOptions) {
     parameters: obj({ repo: str(), number: int({ minimum: 1 }), body: str({ minLength: 1, maxLength: 20_000 }) }),
     execute: async (args) => {
       if (!allowed("github_comment", args.repo)) return { output: text(`${options.role} may not comment in ${args.repo}.`), isError: true };
+      // 役割の印の付いたコメントは、spec や plan として次の役割が読む。印は確かめてから書く専用の道具だけが書く。
+      if (args.body.includes("<!-- formica:")) return { output: text("Comments may not carry formica's marks; use the tool made for that signal."), isError: true };
       await options.github.createIssueComment(args.repo, args.number, args.body);
       return { output: text("Commented.") };
     },

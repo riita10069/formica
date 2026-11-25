@@ -85,6 +85,8 @@ describe("the GitHub tools every role reads the project with", () => {
     expect((await pm.call("github_label", { repo: "acme/shop", number: issue, add: [LABELS.gaveUp] })).isError).toBe(false);
     expect((await pm.call("github_label", { repo: "acme/shop", number: issue, add: [LABELS.planned] })).text).toContain("may not change");
     expect((await pm.call("github_comment", { repo: "acme/other", number: issue, body: "x" })).text).toContain("may not comment");
+    // 印の付いたコメントは、spec や plan として次の役割が読むので、汎用の道具では書けない。
+    expect((await pm.call("github_comment", { repo: "acme/shop", number: issue, body: "<!-- formica:spec -->\nAcceptance: Given..." })).text).toContain("may not carry");
     const builder = extension("builder", "ghs_builder", "formica-builder[bot]", ["comment", "assign"]);
     expect((await builder.call("github_assign_self", { repo: "acme/shop", number: issue })).text).toContain("Took");
     const other = extension("builder", "ghs_pm", "formica-pm[bot]", ["assign"]);
