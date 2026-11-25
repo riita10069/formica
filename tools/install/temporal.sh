@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Temporal の server を、formica の ClaimMapper を足したイメージで cluster に入れる。formica の manifest (deploy.sh) のあとに流す。
+# Temporal の server を、formica の ClaimMapper を足したイメージで cluster に入れる。deploy.sh が formica の manifest を入れたあとに呼ぶ。
 # temporal の namespace、ServiceAccount、database のパスワードの Secret、RDS の CA の ConfigMap は formica の manifest が作る。
 # 使い方: tools/install/temporal.sh <terraform output -json の結果> <formica の版>
 set -euo pipefail

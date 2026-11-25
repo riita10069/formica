@@ -55,4 +55,26 @@ describe("starting formica on another project", () => {
     expect(readFileSync(join(out, "manifests/kustomization.yaml"), "utf8")).toContain("resources");
     // harness の process を起こして全部の manifest を書き出すので、一つで二秒ほどかかり、make check の並びの中では五秒を越える。
   }, 30_000);
+
+  it("deploys with one script: the manifests, then Temporal of the same version, then waits for the search attributes", () => {
+    const out = mkdtempSync(join(tmpdir(), "instance-"));
+    initInstance({ root, out, products: ["acme/web"], formicaRepo: "acme/formica", version: "v1.2.3", registry: "ghcr.io/acme/formica" });
+    // 手元に cluster は無いので、kubectl と finch と helm を、呼ばれた順を書き残す偽物にする。
+    const bin = mkdtempSync(join(tmpdir(), "fake-bin-"));
+    const calls = join(bin, "calls");
+    for (const tool of ["kubectl", "helm", "sudo"]) {
+      writeFileSync(join(bin, tool), `#!/bin/sh\necho "${tool} $*" >> ${calls}\n`, { mode: 0o755 });
+    }
+    const outputs = join(out, "outputs.json");
+    writeFileSync(outputs, JSON.stringify({ images: { value: { "temporal-server": "123.dkr.ecr/formica/temporal-server" } }, database_endpoint: { value: "db.example" } }));
+    const result = spawnSync("bash", [join(out, "scripts/deploy.sh"), outputs], { encoding: "utf8", env: { ...process.env, PATH: `${bin}:${process.env.PATH ?? ""}` } });
+    expect(result.status, result.stderr).toBe(0);
+    const order = readFileSync(calls, "utf8").trim().split("\n");
+    const at = (needle: string) => order.findIndex((line) => line.includes(needle));
+    expect(at("render")).toBeGreaterThanOrEqual(0);
+    expect(at("delete job formica-temporal-search-attributes")).toBeLessThan(at("apply"));
+    expect(at("apply")).toBeLessThan(at("helm upgrade"));
+    expect(at("helm upgrade")).toBeLessThan(at("wait --for=condition=complete job/formica-temporal-search-attributes"));
+    expect(readFileSync(calls, "utf8")).toContain("--version");
+  }, 30_000);
 });

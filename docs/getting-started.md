@@ -66,7 +66,7 @@ sudo finch build --build-arg FORMICA_SANDBOX=<ECR の sandbox>:<版> -t <ECR>/ac
 
 五つ目に、役割ごとの GitHub App を作り、製品のリポジトリと formica のリポジトリに入れます。製品のリポジトリには issues と pull requests と contents の権限を、formica のリポジトリには triage の App に issues の権限だけを与えます。App の token と webhook の秘密は Secrets Manager に置き、External Secrets Operator が cluster に写します。製品のリポジトリには、.formica/rulesets の ruleset を入れ、judge の approve と CI がそろった PR だけを merge させます。
 
-六つ目に、cluster に入れます。踏み台の tunnel を開き、External Secrets Operator、KEDA、Agent Sandbox を入れてから、その版の manifest を書き出して入れます。
+六つ目に、cluster に入れます。踏み台の tunnel を開き、External Secrets Operator、KEDA、Agent Sandbox を入れてから、その版の manifest を書き出して入れます。deploy.sh は manifest のあとに、同じ版の Temporal の server を temporal.sh で入れ、役割ごとの namespace に検索の属性が登録されるまで待ちます。版を上げるときも deploy.sh が Temporal を同じ版に上げます。
 
 ```
 scripts/kube-tunnel.sh outputs.json &
