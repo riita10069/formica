@@ -29,7 +29,7 @@ interface Issue {
     base: string;
     merged: boolean;
     head_sha: string;
-    reviews?: { id: number; user: User; state: "APPROVED" | "CHANGES_REQUESTED" | "COMMENTED"; body: string; commit_id: string }[];
+    reviews?: { id: number; user: User; state: "APPROVED" | "CHANGES_REQUESTED" | "COMMENTED"; body: string; commit_id: string; editedBy?: string }[];
     requested?: string[];
     autoMerge?: boolean;
     ciPassed?: string;
@@ -220,6 +220,14 @@ export class MockGitHub {
     const issue = this.#issue(repo, number);
     issue.title = title;
     issue.renamedBy = by;
+  }
+
+  /** 書き込める人が PR のレビューの本文を書き換える。GraphQL の editor で書き換えた人を返す。 */
+  editReview(repo: string, number: number, id: number, body: string, by: string): void {
+    const review = this.#issue(repo, number).pull_request?.reviews?.find((r) => r.id === id);
+    if (review === undefined) throw new Error(`no review ${id}`);
+    review.body = body;
+    review.editedBy = by;
   }
 
   /** 書き込める人がコメントを書き換える。REST には書き換えた人が載らず、updated_at だけが進む。 */
@@ -517,6 +525,11 @@ export class MockGitHub {
       .on("POST", "/graphql", write(async (request, _p, app) => {
         // 本物と同じく、auto-merge は GraphQL の enablePullRequestAutoMerge だけで付けられる。PR の node_id で名指す。
         const { query, variables } = request.json<{ query: string; variables?: { id?: string; owner?: string; name?: string; number?: number } }>();
+        if (query.includes("reviews(first")) {
+          const found = this.#issues.get(`${variables?.owner}/${variables?.name}`)?.find((i) => i.number === variables?.number);
+          const nodes = (found?.pull_request?.reviews ?? []).map((r) => ({ databaseId: r.id, lastEditedAt: r.editedBy === undefined ? null : "2026-01-02T00:00:00Z", author: { login: r.user.login }, editor: r.editedBy === undefined ? null : { login: r.editedBy } }));
+          return { status: 200, body: { data: { repository: { pullRequest: found?.pull_request === undefined ? null : { reviews: { nodes } } } } } };
+        }
         if (query.includes("issueOrPullRequest")) {
           const found = this.#issues.get(`${variables?.owner}/${variables?.name}`)?.find((i) => i.number === variables?.number);
           const node =

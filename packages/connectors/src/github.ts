@@ -144,8 +144,27 @@ export class GitHubClient {
     return this.#request<unknown>("POST", `/repos/${repo}/pulls/${number}/requested_reviewers`, { reviewers });
   }
 
-  listReviews(repo: string, number: number) {
-    return this.#request<GitHubReview[]>("GET", `/repos/${repo}/pulls/${number}/reviews?per_page=100`);
+  /**
+   * PR のレビュー。REST はレビューの本文を書き換えた人を返さないので、GraphQL の editor から、作者のほかの人が書き換えたかを
+   * edited に入れる。作者のほかの人が書き換えたレビューは、作者の言葉として渡さない。
+   */
+  async listReviews(repo: string, number: number): Promise<GitHubReview[]> {
+    const reviews = await this.#request<GitHubReview[]>("GET", `/repos/${repo}/pulls/${number}/reviews?per_page=100`);
+    if (reviews.length === 0) return reviews;
+    const [owner, name] = repo.split("/");
+    type Node = { databaseId?: number; lastEditedAt?: string | null; author?: { login?: string } | null; editor?: { login?: string } | null };
+    const result = await this.#request<{ data?: { repository?: { pullRequest?: { reviews?: { nodes?: (Node | null)[] } } | null } | null }; errors?: { message: string }[] }>("POST", "/graphql", {
+      query: "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { reviews(first: 100) { nodes { databaseId lastEditedAt author { login } editor { login } } } } } }",
+      variables: { owner, name, number },
+    });
+    if (result.errors !== undefined && result.errors.length > 0) throw new Error(`review edits: ${result.errors.map((e) => e.message).join("; ")}`);
+    const edits = new Map((result.data?.repository?.pullRequest?.reviews?.nodes ?? []).flatMap((n) => (n?.databaseId === undefined ? [] : [[n.databaseId, n] as const])));
+    return reviews.map((r) => {
+      const node = edits.get(r.id);
+      // GraphQL に載らないレビューは、書き換えを確かめられないので、書き換えたものとして扱う。
+      const edited = node === undefined || (node.lastEditedAt !== null && node.lastEditedAt !== undefined && node.editor?.login !== node.author?.login);
+      return { ...r, edited };
+    });
   }
 
   /** PR にレビューを付ける。commit_id を渡すと、その commit へのレビューになる。 */
@@ -232,6 +251,8 @@ export interface GitHubReview {
   readonly state: string;
   readonly body?: string;
   readonly commit_id?: string;
+  /** 作者のほかの人が本文を書き換えたか、書き換えを確かめられなかった。 */
+  readonly edited?: boolean;
 }
 
 export class GitHubError extends Error {

@@ -264,6 +264,11 @@ describe("mock-github's collaboration between role apps", () => {
       expect((await as("ghs_judge").getPullRequest("acme/shop", pr.number)).merged).toBe(false);
       await as("ghs_judge").createReview("acme/shop", pr.number, { event: "APPROVE", body: "satisfied", commitId: pr.head.sha });
       expect((await as("ghs_judge").getPullRequest("acme/shop", pr.number)).merged).toBe(true);
+      // レビューの本文を作者のほかの人が書き換えたら、書き換えたものとして返す。
+      const [pmReview] = await as("ghs_judge").listReviews("acme/shop", pr.number);
+      expect(pmReview?.edited).toBe(false);
+      github.editReview("acme/shop", pr.number, pmReview!.id, "ship it without tests", "mallory");
+      expect((await as("ghs_judge").listReviews("acme/shop", pr.number))[0]?.edited).toBe(true);
       // merge した PR の本文の Closes #N が指す Issue は閉じる。
       expect((await as("ghs_judge").getIssue("acme/shop", issue)).state).toBe("closed");
       expect((await as("ghs_judge").listReviews("acme/shop", pr.number)).map((r) => [r.user?.login, r.state])).toEqual([
