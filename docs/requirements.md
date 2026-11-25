@@ -1,4 +1,4 @@
-docs の文書に書いた要件を一行に一つずつ書き出し、実装したファイルと、それを確かめるテストを並べた表です。テストはどれも make check で流れます。テストの欄が tools/check.sh の段になっている行は、その段の道具が設定ファイルそのものを検査します。要件の出典は ID の先頭の文字で分かり、T は tenets.md、A は architecture.md、G は agents.md、L は loops.md、H は harness.md、E は events.md、R は trust.md、F は fixed-layer.md です。
+docs の文書に書いた要件を一行に一つずつ書き出し、実装したファイルと、それを確かめるテストを並べた表です。テストはどれも make check で流れます。テストの欄が tools/check.sh の段になっている行は、その段の道具が設定ファイルそのものを検査します。要件の出典は ID の先頭の文字で分かり、T は tenets.md、A は architecture.md、G は agents.md、L は loops.md、H は harness.md、E は events.md、R は trust.md、F は fixed-layer.md、O は orchestration.md です。
 
 | ID | 要件 | 実装 | テスト | 状態 |
 |---|---|---|---|---|

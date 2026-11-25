@@ -1,0 +1,63 @@
+formica はエージェントの実行を二つの層に分けます。Temporal は session と、session や複数のサービスをまたぐオーケストレーションを受け持ちます。Pi Durable は一つの session の中のエージェントの実行を受け持ちます。役割の存在と数と道具は Agent カスタムリソースで宣言し、formica のカスタムコントローラが Kubernetes と Temporal の設定に変えます。
+
+| 層 | 受け持つこと | 受け持たないこと |
+|---|---|---|
+| Agent カスタムリソースとコントローラ | どんな役割があり、何人まで動けて、どのモデルと道具を使い、いつ定期実行するか。Deployment、ServiceAccount、Pod Identity、KEDA の ScaledObject、Temporal の Schedule に変える | session の配置と実行 |
+| Temporal | session ごとの workflow、worker への配送と再配置、実行の所有者、永続のキュー、優先度と公平性、session をまたぐ依存と親子のキャンセル、承認と webhook の待ちと期限、定期実行、検索と履歴と再実行、運用者の操作 | session の中のモデル呼び出しとツール呼び出しの手順 |
+| Pi Durable | 一つの session の会話、モデル呼び出し、ツール呼び出し、hook、document、checkpoint。Aurora の上の storage に追記する | どの worker が動かすか、session をまたぐ流れ |
+
+session は一つの Temporal workflow で表し、workflow の ID を session の ID にします。workflow は session を動かす activity を役割の task queue に出し、session に仕事が無くなれば activity を終えて、次の指示か期限を待ちます。待っている間は worker を一つも占めないので、仕事の無い役割の Pod は 0 まで縮められます。眠りの期限は workflow の timer で持ちます。
+
+Temporal の namespace は役割ごとに分けます。builder の worker が持つ権限は builder の namespace のものだけで、judge の workflow に signal を送ることも、止めることもできません。役割どうしの依頼と返事は、今までどおり Aurora の mailbox に書きます。mailbox には役割ごとの行の決まりがあり、誰がどの session に書けるかを Aurora が守ります。mailbox に指示が届くと、受け取る役割の worker が自分の namespace の workflow に signal として渡します。評価で動く候補の formica には、本番の namespace に触れない評価の namespace だけを渡します。
+
+Temporal への接続は、Pod の projected ServiceAccount token で認めます。formica の Temporal の server は、公式の server に ClaimMapper を足して作ります。ClaimMapper は Kubernetes の TokenReview で token を確かめ、ServiceAccount から namespace ごとの権限を決めます。権限の対応は、コントローラが Agent カスタムリソースから作る ConfigMap に置きます。新しい役割を足せば、その役割の namespace と権限も Agent の YAML から決まります。認証の仕組みを自分で発明せず、Kubernetes の身元をそのまま使います。
+
+session を動かす activity は、Pi Durable の session を開いて仕事がなくなるまで進めます。進めている間は heartbeat を送り、今のツール呼び出しと経った時間を進み具合として載せます。worker が落ちて heartbeat が途切れると、Temporal は activity を別の worker に配り直し、その worker が Aurora の storage から session を resume します。Pi Durable の storage は一度に一つのプロセスしか書けないので、activity は session の lease を取ってから開きます。Temporal が同じ workflow の activity を同時に一つしか動かさないことに加えて、lease の token が古い書き込みを拒むので、所有者が二人になる隙はありません。
+
+| 要件 | 作り方 |
+|---|---|
+| session を複数の worker に自動で分ける | session ごとの activity を役割の task queue に出し、Temporal がその queue を poll する worker に配る |
+| 落ちた worker の session を別の worker に移す | activity の heartbeat が途切れたら Temporal が別の worker に配り直し、その worker が storage から resume する |
+| 同じ session の実行の所有者を一つに保つ | workflow の ID を session の ID にし、activity は一度に一つ。storage の lease の token が古い書き込みを拒む |
+| 大量の実行の要求を永続のキューで受ける | Temporal の task queue。Temporal の永続化は Aurora PostgreSQL に置く |
+| worker の処理能力に応じて配る | worker が同時に受ける activity の数を、Agent の capacity と Pod の CPU とメモリから決める。空きの無い worker は poll しない |
+| リアルタイムとバッチの優先度を分ける | 人間の Slack の呼びかけと PR のレビューへの返事は priorityKey 1、Issue の実装は 3、評価の再生と覚え書きの整理と Outer の改善は 5 |
+| 人や製品ごとに公平に配る | fairnessKey を、依頼した人か Issue のリポジトリにする。Temporal の matching.enableFairness を固定層の rules で決めた queue に効かせる |
+| LLM と道具ごとの実行数と呼び出しの速さを絞る | LLM の呼び出しは Aurora の上の token の窓で、モデルごとの TPM と同時数を固定層の上限に収める。重い sandbox は sandbox の task queue の activity で取り、その queue の同時数で数を絞る |
+| 複数の agent を別の worker で並べて動かし、結果をまとめる | 依頼する workflow が子の workflow を並べて始め、全部の結果を待ってまとめる。評価の再生と、判定と QA の並びに使う |
+| agent、ブラウザ、コード実行を別のサービスとしてつなぐ | sandbox の取得と停止、web の proxy の読み込みを、それぞれの task queue の activity にし、権限を持つ別の Deployment の worker が受ける。役割の Pod から sandbox の claim の権限を外せる |
+| task の依存を持つ (A と B のあとに C) | PM が spec に書いた依存の Issue の workflow が終わるまで、builder の workflow は始まりを待つ |
+| 親のキャンセルを子に伝える | 子の workflow は親が閉じたら止める設定で始め、activity はキャンセルを受けたら Pi Durable の session を止めて sandbox を手放す |
+| 外の承認と webhook を待ち、期限が来たら別の処理に分ける | workflow は signal を期限付きで待つ。tenets の PR の人間の承認、CI の結果、judge の判定を待ち、期限が来たら PM に知らせて担当を外す |
+| 定期実行と時刻指定で agent を起こす | Agent の schedules に書いた cron を、コントローラが Temporal の Schedule にする |
+| 長く動く道具の worker の生存と進み具合を見る | activity の heartbeat に、動いているツールと経った時間を載せる。heartbeat が途切れれば別の worker に移す |
+| 動いている、落ちた、待っている task を横断で探す | workflow に検索の属性を付ける。役割、リポジトリ、Issue、依頼した人、今の状態 |
+| 履歴からどこで落ちたかを追う | Temporal の event の履歴と、Pi Durable の session の記録を、同じ session の ID で引く |
+| 落ちた workflow を指定した履歴の地点からやり直す | Temporal の reset を、formica の運用の CLI から呼ぶ。session の中は Pi Durable の checkpoint から続ける |
+| 運用者が task を止め、キャンセルし、続ける | workflow への pause と resume の signal と、キャンセル。固定層の停止スイッチは今までどおり役割の外で効く |
+| 多数の実行をまとめてキャンセル、終了、再処理する | 検索の属性で選んだ workflow に、Temporal の batch の操作を掛ける |
+| 多数の workflow を見て、滞留と失敗を見つける | Temporal の metrics の schedule-to-start の遅れと失敗の数を CloudWatch の alarm にし、triage が障害として受ける |
+
+スケールは KEDA で、やるべき仕事の量に合わせます。増やす合図と、保つ合図と、増やしすぎない上限を分けて持ちます。
+
+| 指標 | 用途 | 取り方 |
+|---|---|---|
+| 未処理の session の数 | 追加の worker が要るかを決める | 役割の task queue の滞留。KEDA の temporal の trigger で、targetQueueSize を Pod の同時数にする |
+| 動いている agent の数 | worker の負荷を見積もり、動いている間は縮めない | worker が Aurora に書く heartbeat の、動いている activity の数。KEDA の postgresql の trigger で、Pod の同時数で割る |
+| LLM の同時の呼び出しの数 | API の rate limit を守る | LLM の呼び出しの記録。token の窓が同時数を絞り、コントローラが上限の計算に使う |
+| 動いている道具の数 | sandbox の容量を守る | heartbeat の、使っている重い sandbox の数。sandbox を使う役割の上限の計算に使う |
+| キューの滞留の時間 | 利用者の待ち時間を見る | schedule-to-start の遅れ。決めた時間を越えたら alarm にする |
+| Aurora の接続の数 | DB の限界を見る | pg_stat_activity の数と max_connections。上限の計算に使う |
+
+KEDA の trigger は大きい方の値で動くので、上限は trigger では表せません。そこで formica のコントローラが一分ごとに ScaledObject の maxReplicaCount を計算し直します。上限は、Agent の replicas.max、Bedrock の TPM の quota を一つの Pod が使う TPM で割った数、Aurora の接続の残りを一つの Pod の接続の数で割った数、sandbox の容量を一つの Pod が使う sandbox の数で割った数の、いちばん小さいものです。一つの Pod が使う TPM は、heartbeat と LLM の呼び出しの記録から直近の値を取り、まだ記録が無ければ固定層の見積もりを使います。上限の計算は見積もりなので、実際の呼び出しは token の窓が TPM の quota を越えないよう待たせます。増やしても TPM が足りずに待つだけの Pod には、お金を払いません。
+
+縮めるときは、持っている session を引き継いでから止めます。KEDA が Pod を減らすと、その Pod は SIGTERM を受けて新しい activity の poll をやめ、動いている activity にキャンセルを送ります。activity は Pi Durable の session を、今のモデル呼び出しかツール呼び出しが終わったところで閉じ、lease を手放し、キャンセルとして終わります。Temporal はすぐに別の worker に配り直し、その worker が storage から続けます。役割の Pod の terminationGracePeriodSeconds は、その役割のツール呼び出しの上限より長くとり、builder と judge は十五分にします。減らす速さは一分に一つまでにし、五分続けて仕事が少ないときだけ減らします。仕事が無い役割は、動いている activity も滞留も無くなってから五分で 0 になります。
+
+Temporal の本体は Helm の chart で cluster の中に置き、永続化と検索の store は Aurora の別の database に置きます。frontend は ClusterIP の Service だけで外には開けず、NetworkPolicy で formica の worker とコントローラと KEDA の Pod だけを通します。sandbox の Pod からは届きません。Temporal の namespace、検索の属性、dynamic config は、ほかの manifest と同じく YAML で置きます。
+
+| 層の境目 | 決めたこと |
+|---|---|
+| 役割どうしのやりとり | Aurora の mailbox に残す。Temporal の signal は、同じ役割の namespace の中で mailbox から workflow に渡すときだけ使う |
+| Temporal の権限 | 役割ごとの namespace と、ServiceAccount の token を TokenReview で確かめる ClaimMapper |
+| session の storage | Pi Durable の storage を Aurora に置いたまま使う。Temporal は session の中身を持たない |
+| 定期実行 | Agent の schedules を、コントローラが Temporal の Schedule にする。CronJob は使わない |

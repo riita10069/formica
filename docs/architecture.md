@@ -17,6 +17,8 @@ Pi Durable は 2026-11-24 時点で実験的なパッケージで、README に�
 
 node はすべて EKS Auto Mode が出します。組み込みの system と general-purpose の NodePool を使い、Karpenter が Pod に合わせて node を出し入れするので、仕事が無ければ node を手放します。VPC CNI、kube-proxy、CoreDNS、EBS CSI、Pod Identity の agent も Auto Mode が node と一緒に受け持ち、NetworkPolicy は kube-system の amazon-vpc-cni の ConfigMap で効かせます。Nitro Sandbox を使うには Kubernetes 1.36 以上が要ります。Auto Mode には isolated-sandbox の RuntimeClass があり、sandbox の Pod に runtimeClassName を書けば、Nitro Sandbox を動かせる node を Auto Mode が出します。isolated-sandbox のモードでは guest から Pod Identity の認証情報と IMDS が使えるので、sandbox の ServiceAccount には Pod Identity を関連付けません。IMDS からは node の IAM role の認証情報が取れるので、node の role には cluster に入ってイメージを pull する最小の権限だけを持たせ、ENI は Auto Mode が cluster の role で作り替えます。
 
+session をまたぐオーケストレーションは Temporal に移します。session の配置と所有、依存、承認の待ち、定期実行、運用の操作を Temporal の workflow で持ち、Pi Durable は session の中の実行だけを受け持ちます。分け方とスケールの決め方は orchestration.md に書きます。
+
 耐障害性は session を外に置くことで得ます。sandbox が落ちても、そのツール呼び出しがエラーになるだけで harness は応答を続けます。harness の Pod が落ちたら lease が切れ、別の Pod が同じ session を開いて resume します。Pi Durable はモデル呼び出しとツール呼び出しを checkpoint 付きの task として記録するので、途中で切れたツール呼び出しは、再実行しても安全なものだけがやり直されます。
 
 スケーリングでは、すべてのエージェントに重い sandbox を持たせません。仕様を読む、ログを grep する、diff を見るといった作業は just-bash で済ませ、ビルドやテストが要るときだけ重い sandbox を取ります。Pi Durable の env 関数はツール呼び出しのたびに会話の ID を受け取るので、どちらで動かすかをそこで振り分けます。
