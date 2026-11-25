@@ -16,11 +16,10 @@ export interface MailboxHandlers {
   abort(reason: string, context: Context): Promise<void>;
   report(error: unknown, message: PendingMessage): void;
   /**
-   * モデルを使わない役割は、依頼を会話に入れずに自分の task で受ける。publisher の push と merge がそうで、
-   * 手順が決まった仕事にモデルの判断を挟まない。
+   * モデルを使わない役割は、依頼を会話に入れずに自分の task で受ける。手順が決まった仕事にモデルの判断を挟まないため。
    */
   requestTask?(input: RemoteReplyInput): { readonly task: AnyTask; readonly input: JsonValue } | undefined;
-  /** 依頼に付いた entry を、会話に入れるのと同じ commit で document に反映する。PM の backlog の決まった更新に使う。 */
+  /** 依頼に付いた entry を、会話に入れるのと同じ commit で document に反映する。モデルに任せない決まった更新に使う。 */
   onEntry?(tx: Tx, conversationId: number, entry: { readonly kind: string; readonly data: JsonValue }): Promise<void>;
 }
 
