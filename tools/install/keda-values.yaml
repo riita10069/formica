@@ -8,5 +8,5 @@ volumes:
           name: formica-database-ca
     extraVolumeMounts:
       - name: formica-database-ca
-        mountPath: /etc/formica
+        mountPath: /etc/formica-ca
         readOnly: true

@@ -6,12 +6,12 @@ import { flag, parseAgentConfig, parseRequiredStatuses, verifiedDatabaseUrl, par
 
 describe("process config", () => {
   const dir = mkdtempSync(join(tmpdir(), "config-"));
-  writeFileSync(join(dir, "db"), "postgresql://formica@aurora/formica?sslmode=verify-full&sslrootcert=/etc/formica/rds-ca.pem\n");
+  writeFileSync(join(dir, "db"), "postgresql://formica@aurora/formica?sslmode=verify-full&sslrootcert=/etc/formica-ca/rds-ca.pem\n");
   const base = { DATABASE_URL_FILE: join(dir, "db"), FORMICA_OBJECTS: "s3://formica-objects/prod", FORMICA_FIXED: "s3://formica-fixed" };
 
   it("reads secrets from files and binds to loopback unless told otherwise", () => {
     const config = parseProcessConfig(["worker"], base);
-    expect(config.databaseUrl).toBe("postgresql://formica@aurora/formica?sslmode=verify-full&sslrootcert=/etc/formica/rds-ca.pem");
+    expect(config.databaseUrl).toBe("postgresql://formica@aurora/formica?sslmode=verify-full&sslrootcert=/etc/formica-ca/rds-ca.pem");
     expect(config.bindHost).toBe("127.0.0.1");
     expect(config.objects).toEqual({ kind: "s3", bucket: "formica-objects", prefix: "prod" });
     // 書かなければ重い sandbox を取らない。harness の process の中で動かす local は明示したときだけ。

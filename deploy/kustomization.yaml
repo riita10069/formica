@@ -26,7 +26,7 @@ resources:
   - mocks/mocks.yaml
   - agents/agents.yaml
 configMapGenerator:
-  # KEDA が Aurora の証明書を確かめる RDS の CA の束。tools/install/keda-values.yaml が KEDA の Pod の /etc/formica に載せる。
+  # KEDA が Aurora の証明書を確かめる RDS の CA の束。tools/install/keda-values.yaml が KEDA の Pod の /etc/formica-ca に載せる。
   - name: formica-database-ca
     namespace: keda
     files:
