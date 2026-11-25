@@ -31,6 +31,8 @@ spec:
           image: ${IMAGE_HARNESS}
           args: ["mock", "github"]
           env:
+            # 製品のリポジトリを、イメージに入れた雛形から作って起動する。
+            - { name: FORMICA_MOCK_REPOS, value: "acme/shop=/app/mock-repos/shop" }
             # Pod の network にだけ bind する。届くのは ClusterIP の Service と NetworkPolicy で許した Pod だけ。
             - { name: FORMICA_BIND_HOST, value: "0.0.0.0" }
             - { name: FORMICA_PORT, value: "8080" }

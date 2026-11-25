@@ -24,6 +24,8 @@ RUN apt-get update \
   && chmod 0755 /usr/local/bin/opa \
   && apt-get purge -y curl && apt-get autoremove -y && rm -rf /var/lib/apt/lists/*
 COPY --from=build /app /app
+# 開発の instance の mock の GitHub が持って起動する製品のリポジトリ。e2e と同じ acme/shop の雛形。
+COPY e2e/fixtures/shop /app/mock-repos/shop
 # Aurora の証明書を確かめる RDS の CA の束。接続の URL に sslmode=verify-full&sslrootcert=/etc/formica-ca/rds-ca.pem を書く。
 # /etc/formica には operator や manifest が設定の ConfigMap をつなぐので、その下に置くと隠れる。
 COPY deploy/database/rds-ca.pem /etc/formica-ca/rds-ca.pem
