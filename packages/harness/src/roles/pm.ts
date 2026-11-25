@@ -179,6 +179,12 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
           const pr = await identity.github.getPullRequest(args.repo, args.pullRequest);
           const issue = pr.user?.login === deps.colleagues?.builder ? issueOfBranch(pr.head.ref) : undefined;
           if (issue === undefined) return { output: text(`#${args.pullRequest} is not one of the builder's pull requests.`), isError: true };
+          // revert された PR の Issue は、merge で閉じている。開き直さないと、改善の知らせも builder の作り直しも届かない。
+          if ((await identity.github.getIssue(args.repo, issue)).state === "closed") {
+            const reopen = outputRefusal(deps, "pm", "github_reopen_issue", args.repo);
+            if (reopen !== undefined) return { output: text(reopen), isError: true };
+            await identity.github.reopenIssue(args.repo, issue);
+          }
           await identity.github.addLabels(args.repo, issue, [LABELS.blocked]);
           await commentOnce(identity.github, args.repo, issue, `${WAITING_MARK}\n#${args.pullRequest} was ${event.type.endsWith("reverted") ? "reverted" : "closed without merging"}. This issue waits for a harness improvement and is then implemented again from scratch.`, `waiting:${args.pullRequest}`, identity.login);
           return { output: text(`#${issue} waits for a harness improvement.`) };
