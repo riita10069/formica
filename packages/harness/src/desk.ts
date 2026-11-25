@@ -101,3 +101,10 @@ export function createDeskTask<I extends JsonValue>(options: {
     ...(options.log === undefined ? {} : { log: options.log }),
   });
 }
+
+/** 前に始めた作業の task が、まだ終わっていないか。同じ Issue の作業を二つ走らせない。 */
+export async function working(api: { getTask(id: never, context: Context): Promise<{ readonly state: { readonly status: string } } | undefined> }, taskId: number | undefined, context: Context): Promise<boolean> {
+  if (taskId === undefined) return false;
+  const status = (await api.getTask(taskId as never, context))?.state.status;
+  return status !== undefined && status !== "completing" && status !== "terminal";
+}
