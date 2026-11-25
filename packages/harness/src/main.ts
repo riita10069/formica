@@ -12,11 +12,12 @@ import { AlarmQueuePoller, Connector, GitHubClient, OutlookDeltaPoller, SlackCli
 import { FileSecretSource, parseFixedLayerRules, PrefixedObjectStore, textOf, type Bus, type FormicaEvent, type FixedLayerRules, type ObjectStore, type Role } from "@formica/core";
 import { loadPolicyFiles, TrustPolicy, type ToolDescriptor } from "@formica/policy";
 import { AgentSandboxProvider, kubeObjects, LocalDaemonProvider, ScopedSandboxProvider, type SandboxProvider } from "@formica/sandbox";
-import { createPool, createSchemaExclusively, dropEvaluationSchema, grantCandidate, MIGRATIONS, PostgresConfigRegistry, waitForSchema } from "@formica/storage-postgres";
+import { createPool, createSchemaExclusively, dropEvaluationSchema, grantCandidate, PostgresConfigRegistry, waitForSchema } from "@formica/storage-postgres";
 import { TOOL_CATALOG } from "./catalog.ts";
 import { flag, parseAgentConfig, parseProcessConfig, parseServeConfig, parseStoreLocation, type ProcessConfig, type StoreLocation } from "./config.ts";
 import { OpaAdoption } from "./loops/adoption.ts";
 import { BedrockInvocationLogMeter, meteredCost, parsePrices } from "./loops/usage-meter.ts";
+import { checkSchemaVersion, markRunFailed, readRunReport, watchStopMark } from "./loops/run-marks.ts";
 import { runBenchmark, runReplay } from "./loops/benchmark.ts";
 import { readSession } from "./loops/costs.ts";
 import { JobEvaluations, SnapshotConfigs, type ConfigSnapshot } from "./loops/evaluation.ts";
@@ -177,20 +178,10 @@ async function main(): Promise<void> {
     // 止める印を置いたら、今のイメージのこの process が候補を止める。
     const run = flag(argv, "run");
     const runs = store(parseStoreLocation(process.env.FORMICA_OBJECTS ?? ""));
-    const watcher =
-      run === undefined
-        ? undefined
-        : setInterval(() => {
-            void runs
-              .get(`evaluations/runs/${run}/stop.json`)
-              .then((stopped) => {
-                if (stopped !== undefined) child.kill("SIGKILL");
-              })
-              .catch(() => undefined);
-          }, 30_000);
+    const unwatch = run === undefined ? undefined : watchStopMark(new PrefixedObjectStore(runs, `evaluations/runs/${run}/`), () => child.kill("SIGKILL"));
     const code = await new Promise<number>((resolve) => child.on("exit", (c) => resolve(c ?? 1)));
-    if (watcher !== undefined) clearInterval(watcher);
-    if (code !== 0) await markRunFailed(new Error(`the candidate exited with ${code}`));
+    unwatch?.();
+    if (code !== 0) await failRun(new Error(`the candidate exited with ${code}`));
     process.exit(code);
   }
   const config = parseProcessConfig(argv, process.env);
@@ -278,11 +269,7 @@ async function main(): Promise<void> {
           await waitForSchema(client, schema);
           // 評価の schema は採点する Job が固定層の evaluator のイメージの migration で作る。流す harness のイメージの方が新しい
           // migration を持っていると、候補の利用者は表を作り替えられずに途中で落ちる。理由の分かる形で先に止める。
-          const made = await client.query<{ version: number | null }>(`SELECT max(version) AS version FROM "${schema}".schema_migrations`);
-          const expected = MIGRATIONS.at(-1)?.version ?? 0;
-          if (Number(made.rows[0]?.version ?? 0) !== expected) {
-            throw new Error(`The evaluation schema is at migration ${String(made.rows[0]?.version)}, but this harness expects ${expected}; build the evaluator image from the same commit as the harness`);
-          }
+          await checkSchemaVersion(client, schema);
         }
       } finally {
         client.release();
@@ -380,15 +367,7 @@ async function main(): Promise<void> {
           },
           report: async () => {
             // 流す Job が報告を書けずに終わったなら、待たずに投げて片付けに入る。
-            const failed = textOf(await run.get("failed.json"));
-            if (failed !== undefined) throw new Error(`the run failed: ${failed.slice(0, 500)}`);
-            const over = await overspent();
-            if (over !== undefined) {
-              await run.put("stop.json", JSON.stringify({ at: Date.now(), reason: over }));
-              throw new Error(over);
-            }
-            const text = textOf(await run.get("report.json"));
-            finished = text === undefined ? undefined : (JSON.parse(text) as RunnerReport);
+            finished = await readRunReport(run, overspent);
             return finished;
           },
           pollMs: 2_000,
@@ -578,25 +557,19 @@ async function main(): Promise<void> {
   await pool.end();
 }
 
-/**
- * 流す Job が報告を書けずに終わるとき、その一回の置き場に失敗の印を置く。採点する Job はこれを見て待つのをやめ、期限まで
- * 評価の印と Job を残してほかの評価を待たせたり、使われない採点用の scenario に払い続けたりしない。候補も書けるが、書けば
- * 採点が早く終わって採られないだけになる。
- */
-async function markRunFailed(error: unknown): Promise<void> {
+/** 流す Job が報告を書けずに終わるとき、その一回の置き場に失敗の印を置く。評価の流す Job のほかでは何もしない。 */
+async function failRun(error: unknown): Promise<void> {
   const argv = process.argv.slice(2);
   const command = argv[0] === "candidate" ? argv[argv.indexOf("--") + 1] : argv[0];
   const id = flag(argv, "run");
   if ((command !== "benchmark" && command !== "replay") || id === undefined || !/^[a-z0-9-]{1,40}$/.test(id)) return;
   const location = process.env.FORMICA_OBJECTS;
   if (location === undefined || location === "") return;
-  await store(parseStoreLocation(location))
-    .put(`evaluations/runs/${id}/failed.json`, JSON.stringify({ at: Date.now(), reason: String(error).slice(0, 500) }))
-    .catch(() => undefined);
+  await markRunFailed(new PrefixedObjectStore(store(parseStoreLocation(location)), `evaluations/runs/${id}/`), error);
 }
 
 main().catch(async (error: unknown) => {
   log("formica stopped with an error", { error: error instanceof Error ? (error.stack ?? error.message) : String(error) });
-  await markRunFailed(error);
+  await failRun(error);
   process.exit(1);
 });
