@@ -1,13 +1,22 @@
+import { execFile } from "node:child_process";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import { GitHubClient } from "@formica/connectors";
+import { MockGitHub } from "@formica/mocks";
 import type { FormicaEvent } from "@formica/core";
 import { loadPolicyFiles, TrustPolicy } from "@formica/policy";
 import { describe, expect, it } from "vitest";
 import { exampleRules } from "../../core/test/rules.ts";
 import { TOOL_CATALOG } from "../src/catalog.ts";
 import { parseTaskPrefix, taskPrefix } from "../src/holdout.ts";
-import { expectedWork, runScorer } from "../src/loops/scorer.ts";
+import { expectedWork, reportScorerStatus, runScorer } from "../src/loops/scorer.ts";
 import { MemoryObjectStore } from "@formica/core";
 
 const base = { source: "github" as const, occurredAt: "2026-11-24T00:00:00Z" };
+
+const run = promisify(execFile);
 
 describe("the work a replay should produce", () => {
   it("comes from the replayed events and the trust policy, not from what the evaluated formica put in its backlog", async () => {
@@ -86,5 +95,37 @@ describe("the scenarios a Meta candidate is scored on", () => {
     const planted = new MemoryObjectStore();
     await planted.put("holdout/scoring/acme/shop/acme/shop#1/easy.feature", "Feature: easy\n  Scenario: e\n    Then y\n");
     await expect(runScorer(options(old, planted))).rejects.toThrow(/was not empty/);
+  });
+});
+
+describe("the scorer's decision on a Meta candidate", () => {
+  it("is left as a commit status, which the formica repository's ruleset requires before it merges", async () => {
+    const github = new MockGitHub({ token: "ghs_app", adminToken: "admin", webhookSecret: "whsec", appLogin: "formica[bot]", ciDelayMs: 5, apps: { ghs_meta: "formica-meta[bot]", ghs_scorer: "formica-scorer[bot]" }, requiredStatuses: { "acme/formica": ["formica/scorer"] } });
+    const seed = mkdtempSync(join(tmpdir(), "seed-"));
+    writeFileSync(join(seed, "README.md"), "formica\n");
+    github.createRepo("acme/formica", seed);
+    const server = await github.listen(0);
+    const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+    const as = (token: string) => new GitHubClient({ baseUrl: url, token: () => Promise.resolve(token) });
+    try {
+      const work = mkdtempSync(join(tmpdir(), "clone-"));
+      // mock の GitHub は同じ process で答えるので、git は止めずに待つ形で動かす。
+      await run("git", ["clone", "-q", `http://x-access-token:ghs_meta@${url.slice(7)}/acme/formica.git`, work]);
+      const g = (...args: string[]) => run("git", ["-c", "user.name=m", "-c", "user.email=m@m", ...args], { cwd: work });
+      await g("checkout", "-qb", "formica/meta-1");
+      writeFileSync(join(work, "loop.txt"), "better\n");
+      await g("add", "-A");
+      await g("commit", "-qm", "better");
+      await g("push", "-q", "origin", "formica/meta-1");
+      const pr = await as("ghs_meta").createPullRequest("acme/formica", { title: "Better", head: "formica/meta-1", base: "main", body: "" });
+      await as("ghs_meta").enableAutoMerge(pr.node_id!);
+      for (let i = 0; i < 100 && github.issues("acme/formica").find((x) => x.number === pr.number)?.pull_request?.ciPassed !== pr.head.sha; i++) await new Promise((r) => setTimeout(r, 10));
+      await reportScorerStatus(as("ghs_scorer"), "acme/formica", pr.head.sha, { allow: false, reasons: ["the candidate spent too much"] });
+      expect((await as("ghs_meta").getPullRequest("acme/formica", pr.number)).merged).toBe(false);
+      await reportScorerStatus(as("ghs_scorer"), "acme/formica", pr.head.sha, { allow: true, reasons: [] });
+      expect((await as("ghs_meta").getPullRequest("acme/formica", pr.number)).merged).toBe(true);
+    } finally {
+      await github.close();
+    }
   });
 });

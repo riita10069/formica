@@ -24,7 +24,7 @@ import { readSession } from "./loops/costs.ts";
 import { JobEvaluations, SnapshotConfigs, type ConfigSnapshot } from "./loops/evaluation.ts";
 import { KubeJobRunner } from "./loops/jobs.ts";
 import { prepareCandidate } from "./loops/candidate.ts";
-import { decideMeta, decideOuter, runScorer, type RunnerReport } from "./loops/scorer.ts";
+import { decideMeta, decideOuter, reportScorerStatus, runScorer, type RunnerReport } from "./loops/scorer.ts";
 import { startFormica } from "./runtime.ts";
 import { createMcpExtension } from "./extensions/mcp.ts";
 import { proxyFetch, startMcpProxy, TokenReviewVerifier, type ProxiedServer } from "./mcp-proxy.ts";
@@ -458,7 +458,7 @@ async function main(): Promise<void> {
           // 数えられなければ採らない。候補の報告より少なく数えたときは報告の方を使う。報告は候補が書けるが、大きい方を取る限り、
           // 候補は自分の費用を下げられない。
           const candidateCost = metered === undefined ? Number.POSITIVE_INFINITY : Math.max(metered, Number(finished?.cost ?? 0));
-          await decideMeta({
+          const decision = await decideMeta({
             candidateCost,
             objects,
             adoption: new OpaAdoption({ policies: async () => ({ "meta.rego": textOf(await fixed.get("adoption/meta.rego")) ?? "" }), log: new PrefixedObjectStore(objects, `evaluations/scores/${id}/`) }),
@@ -466,6 +466,11 @@ async function main(): Promise<void> {
             change: { against, bundleKey, sha, base },
             workDir: process.env.TMPDIR ?? "/tmp",
           });
+          // 決定を、formica のリポジトリの ruleset が merge の条件にする commit status として残す。書けるのは採点する Job の App
+          // だけで、Meta も評価される候補も、この status を付けられない。
+          if (config.github !== undefined && config.formicaRepo !== undefined) {
+            await reportScorerStatus(new GitHubClient({ baseUrl: config.github.apiUrl, token: () => secrets.get("github-token") }), config.formicaRepo, sha, decision);
+          }
         }
       } else if (config.command === "benchmark") {
         // 流す側。judge と QA を持たず、holdout を読めない ServiceAccount で動く。

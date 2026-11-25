@@ -1,3 +1,4 @@
+import type { GitHubClient } from "@formica/connectors";
 import { execFile } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -388,8 +389,8 @@ export async function changedPaths(objects: ObjectStore, change: MetaChange, wor
 
 /**
  * Meta の候補を採るかを、固定層の Rego で決める。採点する Job が、今の版と候補の点と、自分で数えた変更の path から決め、
- * 決定を点の置き場に書く。loops.md のとおり、Harness Improvement Loop の採用条件は自分の外に置く。publisher はこの決定が
- * 採るとなっている commit しか merge しない。
+ * 決定を点の置き場に書く。loops.md のとおり、Harness Improvement Loop の採用条件は自分の外に置く。決定は commit status として
+ * PR にも残り、formica のリポジトリの ruleset は、採ると決めた commit しか merge させない。
  */
 export async function decideMeta(options: {
   readonly objects: ObjectStore;
@@ -419,9 +420,21 @@ export async function decideMeta(options: {
     new: options.candidateCost === undefined ? candidate : { ...candidate, cost: Number.isFinite(options.candidateCost) ? options.candidateCost : Number.MAX_SAFE_INTEGER },
     change: { sha: options.change.sha, paths },
   });
-  // 数えた path も決定に残す。publisher は、GitHub が数えた PR の path がこの中に入っているときだけ merge する。
+  // 数えた path も決定に残す。status は候補の commit に付くので、branch に別の commit が積まれれば、その head には付かない。
   await options.objects.put(`evaluations/scores/${options.run}/decision.json`, JSON.stringify({ sha: options.change.sha, paths, ...decision }));
   return decision;
+}
+
+/** Meta の候補の採否を残す commit status の context。formica のリポジトリの ruleset は、この status の success を merge の条件にする。 */
+export const SCORER_STATUS = "formica/scorer";
+
+/** 採点する Job の決定を、候補の commit の status として残す。 */
+export async function reportScorerStatus(github: Pick<GitHubClient, "createStatus">, repo: string, sha: string, decision: AdoptionDecision): Promise<void> {
+  await github.createStatus(repo, sha, {
+    state: decision.allow ? "success" : "failure",
+    context: SCORER_STATUS,
+    description: decision.allow ? "The scorer adopted this change." : `Not adopted: ${decision.reasons.join("; ")}`,
+  });
 }
 
 /** Outer の候補の採否を決めるための入力。どれも採点する Job の引数で受け取る。 */
