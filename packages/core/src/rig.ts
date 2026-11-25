@@ -46,7 +46,7 @@ export function parseRigManifest(value: unknown): RigManifest {
     throw new Error("rig needs setup, checks and probes");
   }
   for (const step of rig.playbook ?? []) {
-    if (!rig.probes.some((p) => p.name === step.probe)) throw new Error(`the playbook step ${step.name} names an unknown probe ${step.probe}`);
+    if (!(rig.probes as readonly Probe[]).some((p) => p.name === step.probe)) throw new Error(`the playbook step ${step.name} names an unknown probe ${step.probe}`);
   }
   return rig as RigManifest;
 }
