@@ -72,5 +72,8 @@
   },
   "kubernetes_api_service_ip": {
     "value": "172.20.0.1"
+  },
+  "kubernetes_dns_service_ip": {
+    "value": "172.20.0.10"
   }
 }

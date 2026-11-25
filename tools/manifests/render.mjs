@@ -35,6 +35,7 @@ export function values(outputs, instance) {
     AWS_REGION: out("region"),
     VPC_CIDR: out("vpc_cidr"),
     KUBE_API_IP: out("kubernetes_api_service_ip"),
+    KUBE_DNS_IP: out("kubernetes_dns_service_ip"),
     CLUSTER_NAME: out("cluster_name"),
     AGENT_ROLE_ARNS: JSON.stringify(out("agent_role_arns")),
     NAME: out("name"),

@@ -86,6 +86,11 @@ output "kubernetes_api_service_ip" {
   value = try(cidrhost(aws_eks_cluster.this.kubernetes_network_config[0].service_ipv4_cidr, 1), null)
 }
 
+output "kubernetes_dns_service_ip" {
+  description = "cluster の DNS の Service の IP。EKS Auto Mode の DNS は Node の上で動いて kube-dns の Pod がないので、NetworkPolicy はこの IP で DNS を通す。"
+  value       = try(cidrhost(aws_eks_cluster.this.kubernetes_network_config[0].service_ipv4_cidr, 10), null)
+}
+
 output "agent_role_arns" {
   description = "Agent の役割の IAM role。operator が ACK の PodIdentityAssociation で、役割の ServiceAccount に関連付ける。"
   value       = { for role in local.agent_roles : role => aws_iam_role.pod[role].arn }

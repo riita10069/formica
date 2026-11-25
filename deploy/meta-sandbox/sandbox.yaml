@@ -106,10 +106,8 @@ spec:
   ingress: []
   egress:
     - to:
-        - namespaceSelector: {}
-          podSelector:
-            matchLabels:
-              k8s-app: kube-dns
+        # EKS Auto Mode の DNS は Node の上で動き、kube-dns の Pod はない。VPC CNI の NetworkPolicy は宛先を変える前の Service の IP で決める。
+        - ipBlock: { cidr: "${KUBE_DNS_IP}/32" }
       ports:
         - protocol: UDP
           port: 53

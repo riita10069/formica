@@ -158,10 +158,10 @@ describe("the deploy manifests", () => {
   });
 
   it("let sandboxes reach only DNS and the package registry proxy", () => {
-    const policy = find("NetworkPolicy", "sandbox-isolation", "formica-sandbox") as { spec: { ingress: unknown[]; egress: { to: { podSelector?: { matchLabels: Record<string, string> } }[] }[] } };
+    const policy = find("NetworkPolicy", "sandbox-isolation", "formica-sandbox") as { spec: { ingress: unknown[]; egress: { to: { podSelector?: { matchLabels: Record<string, string> }; ipBlock?: { cidr: string } }[] }[] } };
     expect(policy.spec.ingress).toEqual([]);
-    const targets = policy.spec.egress.flatMap((rule) => rule.to.map((to) => to.podSelector?.matchLabels));
-    expect(targets).toEqual([{ "k8s-app": "kube-dns" }, { "app.kubernetes.io/name": "formica-registry-proxy" }]);
+    const targets = policy.spec.egress.flatMap((rule) => rule.to.map((to) => to.ipBlock?.cidr ?? to.podSelector?.matchLabels));
+    expect(targets).toEqual(["${KUBE_DNS_IP}/32", { "app.kubernetes.io/name": "formica-registry-proxy" }]);
     // proxy は外に出られるので、sandbox の namespace の exec が届かない別の namespace に置き、そこには誰の権限も与えない。
     expect(find("Deployment", "formica-registry-proxy")?.metadata?.namespace).toBe("formica-registry-proxy");
     expect(all.filter((d) => /RoleBinding$/.test(d.kind ?? "") && d.metadata?.namespace === "formica-registry-proxy")).toEqual([]);
@@ -217,12 +217,22 @@ describe("the deploy manifests", () => {
     expect(open.map((d) => d.metadata?.name)).toEqual(["formica-mcp-proxy-egress"]);
   });
 
+  it("reach DNS by the cluster DNS Service IP, since EKS Auto Mode runs DNS on the node and has no kube-dns pod", () => {
+    const policies = all.filter((d) => d.kind === "NetworkPolicy");
+    const dns = policies.filter((d) => JSON.stringify(d.spec).includes('"port":53'));
+    expect(dns.length).toBeGreaterThan(5);
+    for (const d of dns) {
+      expect(JSON.stringify(d.spec), d.metadata?.name).toContain('"cidr":"${KUBE_DNS_IP}/32"');
+      expect(JSON.stringify(d.spec), d.metadata?.name).not.toContain("kube-dns");
+    }
+  });
+
   it("let the evaluation namespace reach only DNS, the Kubernetes API, the VPC's Aurora and AWS endpoints, and Pod Identity", () => {
     const policy = find("NetworkPolicy", "evaluation-isolation", "formica-evaluation") as { spec: { policyTypes: string[]; ingress: unknown[]; egress: { to: { ipBlock?: { cidr: string } }[] }[] } };
     expect(policy.spec.policyTypes).toEqual(["Ingress", "Egress"]);
     expect(policy.spec.ingress).toEqual([]);
     const blocks = policy.spec.egress.flatMap((rule) => rule.to.flatMap((to) => (to.ipBlock === undefined ? [] : [to.ipBlock.cidr])));
-    expect(blocks).toEqual(["${KUBE_API_IP}/32", "${VPC_CIDR}", "169.254.170.23/32"]);
+    expect(blocks).toEqual(["${KUBE_DNS_IP}/32", "${KUBE_API_IP}/32", "${VPC_CIDR}", "169.254.170.23/32"]);
   });
 
   it("define every role as an Agent the operator turns into a harness", () => {
