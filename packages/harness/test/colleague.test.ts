@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { noticeText } from "../src/notices.ts";
-import { dependenciesOf, renderWorkpad } from "../src/roles/builder.ts";
+import { dependenciesOf, renderVerified, renderWorkpad } from "../src/roles/builder.ts";
 import { issueOfBranch } from "../src/roles/judge.ts";
 import { deskSession, parsePlan, renderPlan } from "../src/roles/planner.ts";
 import { attemptRecord, budgetedTasks, withTask } from "../src/roles/builder-doc.ts";
@@ -178,5 +178,17 @@ describe("the planner's confidence", () => {
     const event = (type: string, by: string) => ({ id: "e", source: "github" as const, type, occurredAt: "", actor: { kind: "system" as const, name: "github" as const, login: by }, refs: { repo: "acme/shop", issue: 1 }, labels: [{ name: "formica:low-confidence", by: { kind: "system" as const, name: "github" as const, login: by } }] });
     expect(noticeRoles(event("github.issues.labeled", logins.planner) as never, logins, [])).toEqual(["pm"]);
     expect(noticeRoles(event("github.issues.unlabeled", logins.pm) as never, logins, [])).toEqual(["planner"]);
+  });
+});
+
+describe("the builder's evidence on the pull request", () => {
+  it("lists the checks, the services and each end-to-end step with what it expected", () => {
+    const rig = { name: "api", pool: "web", setup: [], checks: [{ name: "unit", command: "npm test" }], services: [{ name: "postgres", command: "postgres" }], probes: [{ name: "api", kind: "http" as const, baseUrl: "http://127.0.0.1:3000" }], playbook: [{ name: "adds", probe: "api", args: ["/x", "POST", "{}"], expect: { status: 201, contains: "shoe" } }] };
+    const text = renderVerified("b".repeat(40), rig);
+    expect(text.startsWith("<!-- formica:verified -->")).toBe(true);
+    expect(text).toContain("in the builder's sandbox (pool web)");
+    expect(text).toContain("- unit: `npm test`");
+    expect(text).toContain("Services started: postgres.");
+    expect(text).toContain('- adds (api): expected HTTP 201, output contains "shoe"');
   });
 });

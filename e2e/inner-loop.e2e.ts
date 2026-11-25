@@ -79,6 +79,10 @@ describe("Inner Loop on the mocks", () => {
       const workpads = comments.filter((c) => c.startsWith(`${MOCK_LOGINS.builder}: <!-- formica:workpad -->`));
       expect(workpads).toHaveLength(1);
       expect(workpads[0]).toMatch(/- \[x\] /);
+      // PR には、builder が自分の sandbox で通した確かめと端から端までの手順を、期待した結果ごとに残す。
+      const pr = factory.github.issues("acme/shop").find((i) => i.pull_request !== undefined)!;
+      const verified = pr.comments.find((c) => c.user.login === MOCK_LOGINS.builder && c.body.startsWith("<!-- formica:verified -->"));
+      expect(verified?.body).toContain("lists-products (list): expected exit 0, output contains \"running shoe\"");
       // spec には受け入れ条件が入らず、QA の知らせにも scenario の文面は入らない。
       expect(comments.join("\n")).not.toMatch(/Given|Scenario:|running shoe/);
       // scenario は holdout にだけあり、builder と planner と PM は holdout の道具を一度も呼んでいない。

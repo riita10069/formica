@@ -2,7 +2,7 @@ import type { Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import { defineExtension, defineTool, type ToolExecutionApi } from "@earendil-works/pi-durable";
 import { int, obj, str } from "@earendil-works/pi-schema";
-import { isStopped, type FixedLayerRules } from "@formica/core";
+import { isStopped, type FixedLayerRules, type PlaybookStep, type RigManifest } from "@formica/core";
 import type { GitHubClient } from "@formica/connectors";
 import { quote } from "@formica/policy";
 import { ciConclusion } from "../ci.ts";
@@ -49,6 +49,27 @@ export function afterBuild<P extends { builds: number; cost: number; index: numb
   const failures = next.failures + 1;
   if (failures >= MAX_CONSECUTIVE_FAILURES) return { progress: next, replan: `the plan stopped making progress at item ${next.index + 1}` };
   return { progress: { ...next, failures } };
+}
+
+/**
+ * builder が PR に残す、確かめた証拠のコメント。Ralph は rig の確かめと動作確認の手順がすべて通った commit だけを残すので、push した
+ * commit は、ここに並べた確かめと手順を builder の sandbox で通っている。手順ごとに期待した結果も書き、人間のレビューと judge の
+ * 最終確認が、何を確かめた PR かを一目で読めるようにする。Devin が PR に残す試験の計画と、Symphony の proof of work に倣う。
+ */
+export function renderVerified(sha: string, rig: RigManifest): string {
+  const expect = (e: PlaybookStep["expect"]) =>
+    [e.exitCode === undefined ? undefined : `exit ${e.exitCode}`, e.status === undefined ? undefined : `HTTP ${e.status}`, e.contains === undefined ? undefined : `output contains ${JSON.stringify(e.contains.slice(0, 120))}`].filter((x) => x !== undefined).join(", ");
+  return [
+    MARKS.verified,
+    `Verified ${sha} in the builder's sandbox (pool ${rig.pool}) before pushing.`,
+    "",
+    "Checks that passed:",
+    ...rig.checks.map((c) => `- ${c.name}: \`${c.command.replace(/`/g, "'").slice(0, 160)}\``),
+    ...(rig.services === undefined || rig.services.length === 0 ? [] : ["", `Services started: ${rig.services.map((s, i) => s.name ?? `service-${i}`).join(", ")}.`]),
+    ...(rig.playbook === undefined || rig.playbook.length === 0
+      ? ["", "The rig has no end-to-end playbook."]
+      : ["", "End-to-end playbook steps that passed against the launched product:", ...rig.playbook.map((s) => `- ${s.name} (${s.probe}): expected ${expect(s.expect) || "success"}`)]),
+  ].join("\n");
 }
 
 /**
@@ -213,6 +234,7 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       const pr = await identity.github.getPullRequest(input.repo, number);
       // push した commit を、builder の App の印のコメントで残す。judge は、この印が指す commit だけを採点する。
       await commentOnce(identity.github, input.repo, number, `${MARKS.pushed}\nPushed ${progress.last.sha}.`, `pushed:${progress.last.sha}`, identity.login);
+      await commentOnce(identity.github, input.repo, number, renderVerified(progress.last.sha, rig), `verified:${progress.last.sha}`, identity.login);
       if (judge !== undefined) await identity.github.requestReviewers(input.repo, number, [judge]);
       // merge の判断は builder ではなく ruleset がする。CI と judge の approve がそろったら GitHub が merge する。
       if (pr.node_id !== undefined && (pr.auto_merge === null || pr.auto_merge === undefined)) await identity.github.enableAutoMerge(pr.node_id);
