@@ -133,20 +133,26 @@ export class PostgresStorage implements Storage {
     this.#nextId = nextId;
   }
 
-  /** migration は先に済ませておく。session の metadata の行が無ければ作る。 */
+  /**
+   * migration は先に済ませておく。lease を持って開くときは、session の metadata の行が無ければ作る。lease の無い読み取り専用で
+   * 開くときは何も書かない。行が無いか、行の単位の決まりで見えない session は、空の session として読む。評価の流す Job の利用者は
+   * 採点する Job の judge と QA の session を見られないので、そこで書こうとしたり投げたりすると、費用を数えるだけで落ちる。
+   */
   static async open(options: PostgresStorageOptions): Promise<PostgresStorage> {
     const tables = tablesOf(options.schema);
-    await options.pool.query(
-      `INSERT INTO ${tables.metadata} (session_id, next_id, next_seq) VALUES ($1, 2, 1) ON CONFLICT (session_id) DO NOTHING`,
-      [options.sessionId],
-    );
+    if (options.lease !== undefined) {
+      await options.pool.query(
+        `INSERT INTO ${tables.metadata} (session_id, next_id, next_seq) VALUES ($1, 2, 1) ON CONFLICT (session_id) DO NOTHING`,
+        [options.sessionId],
+      );
+    }
     const result = await options.pool.query<{ next_id: number }>(
       `SELECT next_id FROM ${tables.metadata} WHERE session_id = $1`,
       [options.sessionId],
     );
     const row = result.rows[0];
-    if (row === undefined) throw new Error(`Durable metadata of session ${options.sessionId} is missing`);
-    return new PostgresStorage(options, Number(row.next_id));
+    if (row === undefined && options.lease !== undefined) throw new Error(`Durable metadata of session ${options.sessionId} is missing`);
+    return new PostgresStorage(options, row === undefined ? 2 : Number(row.next_id));
   }
 
   get sessionId(): string {

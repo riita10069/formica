@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterAll, describe, expect, inject, it } from "vitest";
-import { applyGrants, createPool, createSchemaExclusively, dropEvaluationSchema, confineRole, grantCandidate, migrate, migrateConfigs, shareSchema, waitForSchema } from "../src/index.ts";
+import { applyGrants, PostgresStorage, createPool, createSchemaExclusively, dropEvaluationSchema, confineRole, grantCandidate, migrate, migrateConfigs, shareSchema, waitForSchema } from "../src/index.ts";
 
 const admin = createPool({ connectionString: inject("pgUrl") });
 afterAll(() => admin.end());
@@ -213,6 +213,9 @@ describe("the Meta candidate's database user", () => {
       await expect(candidate.query(`UPDATE ${ours}.sessions SET role = 'judge' WHERE session_id = 'builder-2'`)).rejects.toThrow(/permission denied/);
       await expect(candidate.query(`SELECT * FROM ${others}.mailbox`)).rejects.toThrow(/permission denied/);
       await expect(candidate.query(`CREATE SCHEMA formica_eval_planted`)).rejects.toThrow(/permission denied/);
+      // 見えない judge の session も、lease の無い読み取り専用なら空の session として開ける。費用を数えるだけで落ちない。
+      const hidden = await PostgresStorage.open({ pool: candidate as never, schema: ours, sessionId: "judge-1" });
+      expect(hidden.sessionId).toBe("judge-1");
     } finally {
       await candidate.end();
     }
