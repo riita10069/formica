@@ -10,8 +10,10 @@ metadata:
 spec:
   replicas: 1
   # 状態の volume は一つの Pod だけがつなぐ。新しい Pod は古い Pod が止まってから立てる。
+  # rollingUpdate を null にして、前の RollingUpdate の設定を server-side apply で消す。
   strategy:
     type: Recreate
+    rollingUpdate: null
   selector:
     matchLabels:
       app.kubernetes.io/name: mock-github
