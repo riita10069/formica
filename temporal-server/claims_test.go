@@ -65,3 +65,19 @@ func TestOnlyServiceAccountTokensWithTheTemporalAudienceCount(t *testing.T) {
 		}
 	}
 }
+
+// 入れ替わった token の結果は、期限が過ぎれば覚えから消え、覚えは Pod が増えても膨らみ続けない。
+func TestExpiredReviewsAreForgotten(t *testing.T) {
+	at := time.Unix(0, 0)
+	m := &tokenClaimMapper{reviewer: fakeReviewer{"old": "formica/formica-builder", "new": "formica/formica-builder"}, permissions: func() Permissions { return Permissions{} }, cache: map[string]cached{}, now: func() time.Time { return at }}
+	if _, err := m.GetClaims(&authorization.AuthInfo{AuthToken: "Bearer old"}); err != nil {
+		t.Fatal(err)
+	}
+	at = at.Add(2 * time.Minute)
+	if _, err := m.GetClaims(&authorization.AuthInfo{AuthToken: "Bearer new"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(m.cache) != 1 {
+		t.Fatalf("cache has %d entries, want only the new token", len(m.cache))
+	}
+}

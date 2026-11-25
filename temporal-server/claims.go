@@ -34,6 +34,7 @@ type tokenClaimMapper struct {
 	permissions func() Permissions
 	mu          sync.Mutex
 	cache       map[string]cached
+	swept       time.Time
 	now         func() time.Time
 }
 
@@ -86,7 +87,17 @@ func (m *tokenClaimMapper) GetClaims(info *authorization.AuthInfo) (*authorizati
 		}
 		subject = reviewed
 		m.mu.Lock()
-		m.cache[key] = cached{subject: subject, at: m.now()}
+		now := m.now()
+		// projected の token は Pod ごとに入れ替わり、KEDA は Pod を作り続けるので、期限の過ぎた結果を一分ごとに捨てる。
+		if now.Sub(m.swept) > time.Minute {
+			for k, c := range m.cache {
+				if now.Sub(c.at) > time.Minute {
+					delete(m.cache, k)
+				}
+			}
+			m.swept = now
+		}
+		m.cache[key] = cached{subject: subject, at: now}
 		m.mu.Unlock()
 	}
 	claims := &authorization.Claims{Subject: subject, Namespaces: map[string]authorization.Role{}}
