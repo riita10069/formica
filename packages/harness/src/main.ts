@@ -10,7 +10,7 @@ import { SQSClient } from "@aws-sdk/client-sqs";
 import { checkFixedLayer } from "./fixed-check.ts";
 import { AgentCoreBrowserFetcher, AgentCoreWebSearch, DirectoryObjectStore, EventBridgeSqsBus, NatsJetStreamBus, S3ObjectStore, SqsAlarmSource } from "@formica/adapters";
 import { AlarmQueuePoller, Connector, GitHubClient, OutlookDeltaPoller, SlackClient, SlackSocketMode, slackBody, startWebhookServer } from "@formica/connectors";
-import { FileSecretSource, parseFixedLayerRules, PrefixedObjectStore, textOf, type Bus, type FormicaEvent, type FixedLayerRules, type ObjectStore, type Role } from "@formica/core";
+import { fetchRefusal, FileSecretSource, parseFixedLayerRules, PrefixedObjectStore, textOf, type Bus, type FormicaEvent, type FixedLayerRules, type ObjectStore, type Role } from "@formica/core";
 import { loadPolicySchema, TrustPolicy, type ToolDescriptor } from "@formica/policy";
 import { AgentSandboxProvider, kubeObjects, LocalDaemonProvider, ScopedSandboxProvider, type SandboxProvider } from "@formica/sandbox";
 import { createPool, createSchemaExclusively, dropEvaluationSchema, grantCandidate, PostgresConfigRegistry, waitForSchema } from "@formica/storage-postgres";
@@ -181,7 +181,7 @@ async function main(): Promise<void> {
     const callers = (process.env.FORMICA_WEB_CALLERS ?? "").split(",").map((c) => c.trim()).filter((c) => c !== "");
     await startWebProxy({
       search: new AgentCoreWebSearch({ region }),
-      fetch: new AgentCoreBrowserFetcher({ region }),
+      fetch: new AgentCoreBrowserFetcher({ region, check: (url) => fetchRefusal(url, layer.rules().web?.fetchDomains ?? []) }),
       rules: layer.rules,
       verifier: new TokenReviewVerifier(undefined, WEB_PROXY_AUDIENCE),
       callers,

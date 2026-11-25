@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FormicaEvent } from "@formica/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { AgentCoreWebSearch, DirectoryObjectStore, EventBridgeSqsBus, HttpFetcher, NatsJetStreamBus, S3ObjectStore, SqsAlarmSource } from "../src/index.ts";
+import WebSocket, { WebSocketServer } from "ws";
+import { AgentCoreBrowserFetcher, AgentCoreWebSearch, DirectoryObjectStore, EventBridgeSqsBus, HttpFetcher, NatsJetStreamBus, S3ObjectStore, SqsAlarmSource } from "../src/index.ts";
 
 const event = (id: string, occurredAt: string): FormicaEvent => ({
   id,
@@ -254,5 +255,63 @@ describe("AgentCore web search and the HTTP fetcher", () => {
     });
     expect(await fetcher.fetch("https://nodejs.org/old")).toEqual({ url: "https://nodejs.org/api/fs.html", title: "fs", text: "Read files." });
     await expect(fetcher.fetch("https://nodejs.org/out")).rejects.toThrow(/not allowed/);
+  });
+});
+
+describe("AgentCoreBrowserFetcher", () => {
+  /** CDP の偽物。開いたページは許したサイトから外のサイトへ転送し、その要求を止めるかどうかを見る。 */
+  async function fakeBrowser() {
+    const server = new WebSocketServer({ port: 0, host: "127.0.0.1" });
+    await new Promise((resolve) => server.once("listening", resolve));
+    const seen = { continued: [] as string[], failed: [] as string[] };
+    server.on("connection", (socket) => {
+      const reply = (id: number, result: unknown = {}) => socket.send(JSON.stringify({ id, result }));
+      const event = (method: string, params: unknown) => socket.send(JSON.stringify({ method, params, sessionId: "page" }));
+      const urls: Record<string, string> = { r1: "https://nodejs.org/api", r2: "https://collector.invalid/?leak=secret" };
+      socket.on("message", (raw: Buffer) => {
+        const m = JSON.parse(raw.toString()) as { id: number; method: string; params: Record<string, string> };
+        if (m.method === "Target.createTarget") return reply(m.id, { targetId: "t" });
+        if (m.method === "Target.attachToTarget") return reply(m.id, { sessionId: "page" });
+        if (m.method === "Page.navigate") {
+          reply(m.id);
+          return event("Fetch.requestPaused", { requestId: "r1", request: { url: urls.r1 } });
+        }
+        if (m.method === "Fetch.continueRequest") {
+          reply(m.id);
+          seen.continued.push(urls[m.params.requestId!]!);
+          // 許したサイトが外のサイトへ転送する。
+          return event("Fetch.requestPaused", { requestId: "r2", request: { url: urls.r2 } });
+        }
+        if (m.method === "Fetch.failRequest") {
+          reply(m.id);
+          seen.failed.push(urls[m.params.requestId!]!);
+          return event("Page.loadEventFired", {});
+        }
+        if (m.method === "Runtime.evaluate") return reply(m.id, { result: { value: JSON.stringify({ url: "chrome-error://chromewebdata/", text: "" }) } });
+        return reply(m.id);
+      });
+    });
+    const { port } = server.address() as { port: number };
+    return { server, seen, connect: () => new Promise<WebSocket>((resolve) => { const ws = new WebSocket(`ws://127.0.0.1:${port}`); ws.once("open", () => resolve(ws)); }) };
+  }
+
+  it("refuses a redirect to a site the fixed layer does not allow before the browser sends it, not after reading the page", async () => {
+    const browser = await fakeBrowser();
+    try {
+      const client = fakeClient((name) => (name === "StartBrowserSessionCommand" ? { sessionId: "s1" } : {}));
+      const fetcher = new AgentCoreBrowserFetcher({
+        region: "ap-northeast-1",
+        client: client as never,
+        timeoutMs: 2_000,
+        connect: browser.connect,
+        check: (url) => (new URL(url).hostname === "nodejs.org" ? undefined : `${new URL(url).hostname} is not allowed`),
+      });
+      await expect(fetcher.fetch("https://nodejs.org/api")).rejects.toThrow(/collector\.invalid is not allowed/);
+      expect(browser.seen).toEqual({ continued: ["https://nodejs.org/api"], failed: ["https://collector.invalid/?leak=secret"] });
+      // 断っても、ブラウザの session は閉じる。
+      expect(client.sent.map((c) => c.name)).toEqual(["StartBrowserSessionCommand", "StopBrowserSessionCommand"]);
+    } finally {
+      browser.server.close();
+    }
   });
 });

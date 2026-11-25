@@ -74,6 +74,13 @@ class Cdp {
     });
   }
 
+  /** event を受け続ける。 */
+  on(method: string, sessionId: string, listener: (params: Record<string, unknown>) => void): void {
+    this.#events.push((m, p, s) => {
+      if (m === method && s === sessionId) listener(p);
+    });
+  }
+
   once(method: string, sessionId: string, timeoutMs: number): Promise<void> {
     return new Promise((resolve) => {
       const timer = setTimeout(resolve, timeoutMs);
@@ -98,26 +105,59 @@ export class AgentCoreBrowserFetcher implements WebFetcher {
   readonly #region: string;
   readonly #client: BedrockAgentCoreClient;
   readonly #timeoutMs: number;
+  readonly #check: ((url: string) => string | undefined) | undefined;
+  readonly #open: (sessionId: string) => Promise<WebSocket>;
 
-  constructor(options: { readonly region: string; readonly client?: BedrockAgentCoreClient; readonly timeoutMs?: number }) {
+  /**
+   * check を渡すと、ページの文書と、その転送の先と frame を、ブラウザが送る前に一つずつ確かめ、断った先には要求を送らせない。
+   * 読み終えたあとで確かめるのでは、URL に詰めたものが許していないサイトにもう届いている。
+   */
+  constructor(options: {
+    readonly region: string;
+    readonly client?: BedrockAgentCoreClient;
+    readonly timeoutMs?: number;
+    readonly check?: (url: string) => string | undefined;
+    /** 自動操作の stream を開く。試験では偽の CDP の server につなぐ。 */
+    readonly connect?: (sessionId: string) => Promise<WebSocket>;
+  }) {
     this.#region = options.region;
     this.#client = options.client ?? new BedrockAgentCoreClient({ region: options.region });
     this.#timeoutMs = options.timeoutMs ?? 30_000;
+    this.#check = options.check;
+    this.#open = options.connect ?? ((sessionId) => this.#connect(sessionId));
   }
 
   async fetch(url: string): Promise<WebPage> {
     const started = await this.#client.send(new StartBrowserSessionCommand({ browserIdentifier: SYSTEM_BROWSER, name: `formica-${Date.now()}`, sessionTimeoutSeconds: 300 }));
     const sessionId = started.sessionId!;
     try {
-      const ws = await this.#connect(sessionId);
+      const ws = await this.#open(sessionId);
       try {
         const cdp = new Cdp(ws);
         const { targetId } = (await cdp.send("Target.createTarget", { url: "about:blank" })) as { targetId: string };
         const { sessionId: page } = (await cdp.send("Target.attachToTarget", { targetId, flatten: true })) as { sessionId: string };
+        let refused: string | undefined;
+        const check = this.#check;
+        if (check !== undefined) {
+          cdp.on("Fetch.requestPaused", page, (params) => {
+            const requestId = params.requestId as string;
+            const target = (params.request as { url?: string } | undefined)?.url ?? "";
+            const refusal = check(target);
+            if (refusal === undefined) {
+              void cdp.send("Fetch.continueRequest", { requestId }, page).catch(() => undefined);
+              return;
+            }
+            refused ??= `${target}: ${refusal}`;
+            void cdp.send("Fetch.failRequest", { requestId, errorReason: "BlockedByClient" }, page).catch(() => undefined);
+          });
+          // 止めるのは文書の要求だけにする。ページが読み込む画像や script は builder が選んだ URL ではなく、止めると描けないページが増える。
+          await cdp.send("Fetch.enable", { patterns: [{ urlPattern: "*", resourceType: "Document", requestStage: "Request" }] }, page);
+        }
         await cdp.send("Page.enable", {}, page);
         const loaded = cdp.once("Page.loadEventFired", page, this.#timeoutMs);
         await cdp.send("Page.navigate", { url }, page);
         await loaded;
+        if (refused !== undefined) throw new Error(`the browser was not let open ${refused}`);
         const evaluated = (await cdp.send("Runtime.evaluate", { expression: READ_PAGE, returnByValue: true }, page)) as { result?: { value?: string } };
         const read = JSON.parse(evaluated.result?.value ?? "{}") as { url?: string; title?: string; text?: string };
         return { url: read.url ?? url, text: read.text ?? "", ...(read.title === undefined || read.title === "" ? {} : { title: read.title }) };
