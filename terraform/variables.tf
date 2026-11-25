@@ -85,7 +85,7 @@ variable "allowed_domains" {
     "proxy.golang.org.", "sum.golang.org.", "crates.io.", "static.crates.io.", "index.crates.io.",
     # cluster の部品のイメージの置き場。node が pull するので、ここで止めると cluster が立たない。
     "registry.k8s.io.", "*.pkg.dev.", "ghcr.io.", "pkg-containers.githubusercontent.com.", "quay.io.", "*.quay.io.",
-    "docker.io.", "registry-1.docker.io.", "auth.docker.io.", "production.cloudflare.docker.com.",
+    "docker.io.", "registry-1.docker.io.", "auth.docker.io.", "production.cloudflare.docker.com.", "production.cloudfront.docker.com.",
   ]
 }
 
