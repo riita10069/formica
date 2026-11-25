@@ -51,6 +51,16 @@ export async function commentOnce(github: Pick<GitHubClient, "issueComments" | "
   await github.createIssueComment(repo, number, `${body}\n\n${mark}`);
 }
 
+/**
+ * まだ立てていなければ Issue を立てる。task や道具がやり直されても同じ Issue を二つ立てないよう、本文に once の印を入れ、自分の
+ * App がもう立てていればその Issue を返す。
+ */
+export async function openIssueOnce(github: Pick<GitHubClient, "recentIssues" | "createIssue">, repo: string, issue: { readonly title: string; readonly body: string }, once: string, self: string): Promise<{ number: number }> {
+  const mark = `<!-- formica:once:${once} -->`;
+  const found = (await github.recentIssues(repo)).find((i) => i.user?.login === self && (i.body ?? "").includes(mark));
+  return found ?? (await github.createIssue(repo, { title: issue.title, body: `${issue.body}\n\n${mark}` }));
+}
+
 /** 書いた人の文章をどう見せるか。信頼する人は本文、formica の役割は引用、それ以外は見せない。 */
 export type Exposure = "body" | "quoted" | "hidden";
 
