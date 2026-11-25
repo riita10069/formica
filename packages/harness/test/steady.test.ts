@@ -6,7 +6,7 @@ import { obj, str } from "@earendil-works/pi-schema";
 import { JustBashEnv } from "@formica/sandbox";
 import { describe, expect, it } from "vitest";
 import { CodingExtension } from "../src/extensions/coding.ts";
-import { clip, MAX_RESULT_CHARS, REPEAT_LIMIT, SteadyExtension, trailingRepeats } from "../src/extensions/steady.ts";
+import { clip, MAX_RESULT_CHARS, OPERATING, promisedMore, REPEAT_LIMIT, STOP_NUDGE, SteadyExtension, trailingErrors, trailingRepeats } from "../src/extensions/steady.ts";
 import { fauxAssistantMessage, fauxToolCall, harnessWith } from "./helpers.ts";
 
 const call = (name: string, args: Record<string, unknown>) => ({ role: "assistant", content: [{ type: "toolCall", id: Math.random().toString(36), name, arguments: args }] }) as unknown as Message;
@@ -94,6 +94,49 @@ describe("coding extension conventions", () => {
       const { results } = await h.call([{ name: "grep", args: { pattern: "needle" } }]);
       expect(results[0]!.text.length).toBeLessThan(700);
       expect(results[0]!.text).toContain("line cut at 500 characters");
+    } finally {
+      await h.close();
+    }
+  });
+});
+
+describe("steady autonomy", () => {
+  const say = (text: string) => ({ role: "assistant", content: [{ type: "text", text }] }) as never;
+  const result = (toolName: string, isError: boolean) => ({ role: "toolResult", toolName, toolCallId: "x", isError, content: [] }) as unknown as Message;
+
+  it("tells an answer that promises more work from one that is done", () => {
+    expect(promisedMore(say("I found the bug. I'll run the tests next."))).toBe(true);
+    expect(promisedMore(say("Let me check the other call sites:"))).toBe(true);
+    expect(promisedMore(say(""))).toBe(true);
+    expect(promisedMore(say("Fixed the search and ran npm test: 12 passed."))).toBe(false);
+    expect(promisedMore({ role: "assistant", content: [{ type: "text", text: "I'll read it." }, { type: "toolCall", id: "1", name: "read", arguments: {} }] } as never)).toBe(false);
+  });
+
+  it("counts failures of the same tool in a row, whatever the arguments", () => {
+    expect(trailingErrors([result("bash", true), result("bash", true), result("bash", true)])).toEqual({ name: "bash", count: 3 });
+    expect(trailingErrors([result("bash", true), result("read", false)])).toBeUndefined();
+    expect(trailingErrors([result("read", true), result("bash", true)])).toEqual({ name: "bash", count: 1 });
+  });
+
+  it("sends a run that stopped on a promise back to work, at most twice, and gives every role the operating rules", async () => {
+    const h = await harnessWith({ extensions: [SteadyExtension] });
+    try {
+      let system = "";
+      h.faux.setResponses([
+        (ctx) => {
+          system = JSON.stringify(ctx.messages);
+          return fauxAssistantMessage("I'll look at the tests next.");
+        },
+        fauxAssistantMessage("Let me check once more."),
+        fauxAssistantMessage("I will keep going."),
+        fauxAssistantMessage("unused"),
+      ]);
+      await (await h.root.submit({ type: "input", content: "go" }, context)).wait(context);
+      expect(system).toContain(OPERATING.split("\n")[0]);
+      const { items } = await h.root.entries({ order: "ascending" }, 1000, undefined, context);
+      const nudges = JSON.stringify(items).split(STOP_NUDGE.slice(0, 40)).length - 1;
+      expect(nudges).toBe(2);
+      expect(h.faux.getPendingResponseCount()).toBe(1);
     } finally {
       await h.close();
     }
