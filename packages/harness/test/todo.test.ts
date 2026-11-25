@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { renderTodo, TODO_NUDGE, TODO_NUDGE_LIMIT, TodoExtension } from "../src/extensions/todo.ts";
 import { fauxAssistantMessage, fauxToolCall, harnessWith } from "./helpers.ts";
 
-const call = (op: string, extra: Record<string, unknown> = {}) => fauxAssistantMessage(fauxToolCall("todo", { op, ...extra } as never), { stopReason: "toolUse" });
+const call = (op: string, extra: Record<string, unknown> = {}) => fauxAssistantMessage(fauxToolCall("todo", { op, ...extra }), { stopReason: "toolUse" });
 
 describe("todo", () => {
   it("renders the state of each step", () => {
