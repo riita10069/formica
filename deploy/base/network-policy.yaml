@@ -44,6 +44,12 @@ spec:
               app.kubernetes.io/name: formica-web
       ports:
         - { protocol: TCP, port: 8080 }
+    # Kubernetes の API。VPC CNI の NetworkPolicy は、kube-proxy が宛先を変える前の Service の IP で通すかを決めるので、VPC の
+    # CIDR を許すだけでは届かない。operator、sandbox を取る役割、TokenReview を使う proxy が使う。
+    - to:
+        - ipBlock: { cidr: "${KUBE_API_IP}/32" }
+      ports:
+        - { protocol: TCP, port: 443 }
     # Aurora と、VPC endpoint 越しの Bedrock、S3、EventBridge、SQS、Secrets Manager、EKS の API。どれも VPC の中にあり、
     # インターネットには出ない。NAT gateway を使うのは package registry の proxy だけ。
     - to:

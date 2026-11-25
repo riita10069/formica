@@ -80,6 +80,11 @@ output "database_admin_reader_role" {
   value       = aws_iam_role.database_admin_secrets.arn
 }
 
+output "kubernetes_api_service_ip" {
+  description = "cluster の中から Kubernetes の API に届く Service の IP。VPC CNI の NetworkPolicy は宛先を変える前のこの IP で通すかを決める。"
+  value       = cidrhost(aws_eks_cluster.this.kubernetes_network_config[0].service_ipv4_cidr, 1)
+}
+
 output "agent_role_arns" {
   description = "Agent の役割の IAM role。operator が ACK の PodIdentityAssociation で、役割の ServiceAccount に関連付ける。"
   value       = { for role in local.agent_roles : role => aws_iam_role.pod[role].arn }

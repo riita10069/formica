@@ -250,6 +250,12 @@ spec:
       ports:
         - { protocol: UDP, port: 53 }
         - { protocol: TCP, port: 53 }
+    # Kubernetes の API。VPC CNI の NetworkPolicy は、kube-proxy が宛先を変える前の Service の IP で通すかを決めるので、VPC の
+    # CIDR を許すだけでは届かない。operator、sandbox を取る役割、TokenReview を使う proxy が使う。
+    - to:
+        - ipBlock: { cidr: "${KUBE_API_IP}/32" }
+      ports:
+        - { protocol: TCP, port: 443 }
     - to:
         - ipBlock: { cidr: "${VPC_CIDR}" }
       ports:

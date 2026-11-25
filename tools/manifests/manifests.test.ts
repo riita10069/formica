@@ -206,12 +206,12 @@ describe("the deploy manifests", () => {
     expect(open.map((d) => d.metadata?.name)).toEqual(["formica-mcp-proxy-egress"]);
   });
 
-  it("let the evaluation namespace reach only DNS, the VPC's Aurora and AWS endpoints, and Pod Identity", () => {
+  it("let the evaluation namespace reach only DNS, the Kubernetes API, the VPC's Aurora and AWS endpoints, and Pod Identity", () => {
     const policy = find("NetworkPolicy", "evaluation-isolation", "formica-evaluation") as { spec: { policyTypes: string[]; ingress: unknown[]; egress: { to: { ipBlock?: { cidr: string } }[] }[] } };
     expect(policy.spec.policyTypes).toEqual(["Ingress", "Egress"]);
     expect(policy.spec.ingress).toEqual([]);
     const blocks = policy.spec.egress.flatMap((rule) => rule.to.flatMap((to) => (to.ipBlock === undefined ? [] : [to.ipBlock.cidr])));
-    expect(blocks).toEqual(["${VPC_CIDR}", "169.254.170.23/32"]);
+    expect(blocks).toEqual(["${KUBE_API_IP}/32", "${VPC_CIDR}", "169.254.170.23/32"]);
   });
 
   it("define every role as an Agent the operator turns into a harness", () => {

@@ -34,6 +34,7 @@ export function values(outputs, instance) {
     REPLAY_QUEUE_URL: out("event_bus").replay_queue,
     AWS_REGION: out("region"),
     VPC_CIDR: out("vpc_cidr"),
+    KUBE_API_IP: out("kubernetes_api_service_ip"),
     CLUSTER_NAME: out("cluster_name"),
     AGENT_ROLE_ARNS: JSON.stringify(out("agent_role_arns")),
     NAME: out("name"),
