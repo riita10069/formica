@@ -1,12 +1,14 @@
 import { createHash } from "node:crypto";
 import type { Context } from "@earendil-works/chord/context";
-import { defineExtension, defineTool } from "@earendil-works/pi-durable";
-import { arr, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
-import { CANDIDATE_KINDS, type FormicaEvent, type TaskCandidate } from "@formica/core";
+import { defineDoc, defineExtension, defineTool } from "@earendil-works/pi-durable";
+import { arr, int, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
+import { CANDIDATE_KINDS, isStopped, type FormicaEvent, type TaskCandidate } from "@formica/core";
 import type { TrustPolicy } from "@formica/policy";
+import { createPatrol } from "../colleague.ts";
 import { createContextExtension } from "../extensions/context.ts";
+import { commentOnce, LABELS, openIssueOnce } from "../extensions/github.ts";
 import type { RoleRuntime } from "../worker.ts";
-import { asSession, openRole, type RoleDeps } from "./common.ts";
+import { asSession, githubExtension, issueKey, openRole, type RoleDeps } from "./common.ts";
 
 const text = (value: string) => [{ type: "text" as const, text: value }];
 
@@ -76,73 +78,175 @@ export function buildCandidate(
   };
 }
 
+/** triage が立てた障害の Issue と、報告をくれた Slack のスレッドの Issue。同じ障害で Issue を二つ立てず、閉じたらスレッドに返す。 */
+const TriageDoc = defineDoc<{ incidents: Record<string, string>; threads: Record<string, { channel: string; ts: string; reported?: boolean }> }>({
+  kind: "formica.triage",
+  version: 1,
+  scope: "session",
+  initial: () => ({ incidents: {}, threads: {} }),
+  checkpointWhen: () => false,
+});
+
 /**
- * triage の役割。常駐する会話で、小さいモデルで動き、acp-kernel で畳み続ける。イベントの重複を除き、同じ障害のイベントを
- * 一つの候補にまとめて PM に送る。送信元ごとに作ってよい候補の種類は Cedar のポリシーで確かめ、モデルの判断に任せない。
+ * triage の役割。常駐する会話で、acp-kernel で畳み続ける。新しい Issue と、Sentry と CloudWatch の障害と、Slack で formica を
+ * 名指した発言を最初に読み、重複をまとめ、障害と相談から Issue を立て、formica:triaged を付けて PM の番にする。送信元ごとに
+ * 作ってよい仕事の種類は Cedar のポリシーで確かめ、モデルの判断に任せない。
  */
 export function triageRole(deps: RoleDeps): RoleRuntime {
   return {
     role: "triage",
     async open(session, context: Context) {
       const events = deps.events;
-      if (events === undefined) throw new Error("triage needs the event store");
-      const propose = defineTool({
-        name: "propose_candidate",
+      const identity = deps.identity;
+      if (events === undefined || identity === undefined) throw new Error("triage needs the event store and its GitHub App");
+      const allowed = (repo: string) => {
+        const rules = deps.rules();
+        if (isStopped(rules, "inner")) return "The Inner Loop is stopped.";
+        if (!rules.allowlist.repos.includes(repo)) return `${repo} is not on the allowlist.`;
+        return undefined;
+      };
+      const label = async (repo: string, number: number, kind: string) => {
+        await commentOnce(identity.github, repo, number, `Triaged as ${kind}.`, `triaged:${repo}#${number}`, identity.login);
+        await identity.github.addLabels(repo, number, [LABELS.triaged]);
+      };
+
+      const markTriaged = defineTool({
+        name: "mark_triaged",
         description:
-          "Propose a task candidate to the PM from one or more events about the same thing. kind must be one the senders may create.",
-        parameters: obj({
-          kind: oneOf(CANDIDATE_KINDS),
-          title: str({ minLength: 1, maxLength: 200 }),
-          summary: str({ minLength: 1, maxLength: 4000 }),
-          eventIds: arr(str(), { minItems: 1 }),
-          key: opt(str()),
-        }),
+          "Accept an issue as work for formica: label it formica:triaged so the PM writes its spec. Only issues opened by a trusted person, or labeled by one (pass that labeled notification's eventId), and only kinds the sender may create.",
+        parameters: obj({ repo: str(), number: int({ minimum: 1 }), kind: oneOf(CANDIDATE_KINDS), eventId: opt(str()) }),
         execute: async (args) => {
-          const found: FormicaEvent[] = [];
-          for (const id of args.eventIds) {
-            const event = await events.get(id);
-            if (event === undefined) return { output: text(`Unknown event ${id}`), isError: true };
-            found.push(event);
-          }
-          const candidate = candidateFrom(deps.policy(), found, args);
-          if (typeof candidate === "string") return { output: text(candidate), isError: true };
-          const key = candidate.key;
-          // 同じイベントからの同じ候補は同じ requestId になり、PM の会話には一度しか入らない。同じ障害でも、新しいイベントが
-          // 来れば別の知らせになるので、直したあとに再発したことは PM に届く。
-          const digest = createHash("sha256").update([...args.eventIds].sort().join("\n")).digest("hex").slice(0, 16);
-          await session.services.directory.send(`candidate:${key}:${digest}`, deps.sessions.pm, {
-            kind: "submit",
-            requestId: `candidate:${key}:${digest}`,
-            content: `New ${args.kind} candidate ${key}: ${args.title}\n${args.summary}`,
-            entry: { kind: "formica.candidate", data: candidate as never },
-          });
-          return { output: text(`Sent candidate ${key} to the PM.`) };
+          const refusal = allowed(args.repo);
+          if (refusal !== undefined) return { output: text(refusal), isError: true };
+          const issue = await identity.github.getIssue(args.repo, args.number);
+          if (issue.state !== "open" || issue.pull_request !== undefined) return { output: text(`#${args.number} is not an open issue.`), isError: true };
+          const author = issue.user?.login;
+          // 送り手は Issue を立てた人か、ラベルで受けると決めた信頼する人。ラベルのイベントは知らせのもとの記録で確かめる。
+          const labeled = args.eventId === undefined ? undefined : await events.get(args.eventId);
+          const labelers = labeled?.type === "github.issues.labeled" && labeled.refs.repo === args.repo && labeled.refs.issue === args.number ? (labeled.labels ?? []).map((l) => l.by) : [];
+          const decision = deps.policy().authorizeCandidate({ kind: "person", github: author ?? "" }, args.kind, labelers);
+          if (author === undefined || !decision.allowed) return { output: text(`Neither the author of #${args.number} nor a labeler may create a ${args.kind}.`), isError: true };
+          await label(args.repo, args.number, args.kind);
+          return { output: text(`Triaged #${args.number} as ${args.kind}.`) };
         },
       });
+
+      const fromEvents = async (eventIds: readonly string[]) => {
+        const found: FormicaEvent[] = [];
+        for (const id of eventIds) {
+          const event = await events.get(id);
+          if (event === undefined) return `Unknown event ${id}`;
+          found.push(event);
+        }
+        return found;
+      };
+
+      const openIncident = defineTool({
+        name: "open_incident_issue",
+        description: "Open one issue for Sentry errors or alarms about the same incident, or comment on the issue already open for it, and label it formica:triaged.",
+        parameters: obj({ repo: str(), kind: oneOf(CANDIDATE_KINDS), title: str({ minLength: 1, maxLength: 200 }), summary: str({ minLength: 1, maxLength: 4000 }), eventIds: arr(str(), { minItems: 1 }) }),
+        execute: async (args, api, ctx) => {
+          const refusal = allowed(args.repo);
+          if (refusal !== undefined) return { output: text(refusal), isError: true };
+          const found = await fromEvents(args.eventIds);
+          if (typeof found === "string") return { output: text(found), isError: true };
+          const candidate = candidateFrom(deps.policy(), found, args);
+          if (typeof candidate === "string") return { output: text(candidate), isError: true };
+          if (candidate.incident === undefined) return { output: text("These events name no incident; use mark_triaged for issues and open_issue_from_thread for Slack."), isError: true };
+          const known = (await api.snapshot(TriageDoc, ctx))?.incidents[candidate.key];
+          const digest = createHash("sha256").update([...args.eventIds].sort().join("\n")).digest("hex").slice(0, 16);
+          if (known !== undefined) {
+            const [repo, number] = [known.slice(0, known.lastIndexOf("#")), Number(known.slice(known.lastIndexOf("#") + 1))];
+            if ((await identity.github.getIssue(repo, number)).state === "open") {
+              await commentOnce(identity.github, repo, number, `The incident ${candidate.key} was seen again in ${args.eventIds.length} event(s).`, `seen:${digest}`, identity.login);
+              return { output: text(`Noted on ${known}.`) };
+            }
+          }
+          // 直したあとに再発したら、新しいイベントの組から新しい Issue を立てる。
+          const created = await openIssueOnce(identity.github, args.repo, { title: args.title, body: `${args.summary}\n\nIncident: ${candidate.key}\nEvents: ${args.eventIds.join(", ")}` }, `incident:${candidate.key}:${digest}`, identity.login);
+          await label(args.repo, created.number, args.kind);
+          await api.commit(async (tx) => {
+            (await tx.doc(TriageDoc)).incidents[candidate.key] = issueKey(args.repo, created.number);
+          }, ctx);
+          return { output: text(`Opened #${created.number} for ${candidate.key}.`) };
+        },
+      });
+
+      const fromThread = defineTool({
+        name: "open_issue_from_thread",
+        description: "Open an issue for what a trusted person asked of formica in a Slack thread, label it formica:triaged, and remember the thread so you can report back when the issue closes.",
+        parameters: obj({ repo: str(), kind: oneOf(CANDIDATE_KINDS), title: str({ minLength: 1, maxLength: 200 }), summary: str({ minLength: 1, maxLength: 4000 }), eventId: str() }),
+        execute: async (args, api, ctx) => {
+          const refusal = allowed(args.repo);
+          if (refusal !== undefined) return { output: text(refusal), isError: true };
+          const event = await events.get(args.eventId);
+          if (event === undefined || !mentionedByTrusted(event, (actor) => deps.policy().isTrusted(actor)) || event.refs.channel === undefined || event.refs.thread === undefined) {
+            return { output: text("That event is not a trusted person mentioning formica in Slack."), isError: true };
+          }
+          const candidate = candidateFrom(deps.policy(), [event], args);
+          if (typeof candidate === "string") return { output: text(candidate), isError: true };
+          const created = await openIssueOnce(identity.github, args.repo, { title: args.title, body: `${args.summary}\n\nAsked in Slack.` }, `thread:${candidate.key}`, identity.login);
+          await label(args.repo, created.number, args.kind);
+          await api.commit(async (tx) => {
+            (await tx.doc(TriageDoc)).threads[issueKey(args.repo, created.number)] = { channel: event.refs.channel!, ts: event.refs.thread! };
+          }, ctx);
+          return { output: text(`Opened #${created.number}. Tell the thread with slack_reply.`) };
+        },
+      });
+
+      const slackPost = async (channel: string, threadTs: string, message: string) => {
+        if (deps.slack === undefined) return "Slack is not configured";
+        // 信頼する人が formica を名指したスレッドだけを、formica が関わったスレッドとして扱う。
+        const decision = deps.policy().authorizeOutput({ role: "triage", action: "slack_post", channel, involvedThread: true, weeklyProgress: false, consultation: false });
+        if (!decision.allowed) return "The trust policy does not allow a reply in that thread";
+        await deps.slack.postMessage({ channel, text: message, thread_ts: threadTs });
+        return undefined;
+      };
+
       const reply = defineTool({
         name: "slack_reply",
         description: "Reply in the Slack thread where a trusted person mentioned formica, for example to acknowledge a report.",
         parameters: obj({ eventId: str(), text: str({ minLength: 1, maxLength: 3000 }) }),
         execute: async (args) => {
           const event = await events.get(args.eventId);
-          if (event?.source !== "slack" || event.refs.channel === undefined || event.refs.thread === undefined) {
-            return { output: text("That event is not a Slack message"), isError: true };
-          }
-          const decision = deps.policy().authorizeOutput({
-            role: "triage",
-            action: "slack_post",
-            channel: event.refs.channel,
-            // 信頼する人が formica を名指したスレッドだけを、formica が関わったスレッドとして扱う。チャンネルの
-            // ほかの発言のスレッドに、呼ばれていない formica が割り込まないようにする。
-            involvedThread: mentionedByTrusted(event, (actor) => deps.policy().isTrusted(actor)),
-            weeklyProgress: false,
-            consultation: false,
-          });
-          if (!decision.allowed) return { output: text("The trust policy does not allow a reply in that thread"), isError: true };
-          if (deps.slack === undefined) return { output: text("Slack is not configured"), isError: true };
-          await deps.slack.postMessage({ channel: event.refs.channel, text: args.text, thread_ts: event.refs.thread });
+          if (event?.source !== "slack" || event.refs.channel === undefined || event.refs.thread === undefined) return { output: text("That event is not a Slack message"), isError: true };
+          // チャンネルのほかの発言のスレッドに、呼ばれていない formica が割り込まないようにする。
+          if (!mentionedByTrusted(event, (actor) => deps.policy().isTrusted(actor))) return { output: text("The trust policy does not allow a reply in that thread"), isError: true };
+          const failed = await slackPost(event.refs.channel, event.refs.thread, args.text);
+          if (failed !== undefined) return { output: text(failed), isError: true };
           return { output: text("Replied.") };
         },
+      });
+
+      const report = defineTool({
+        name: "report_to_thread",
+        description: "When an issue you opened from a Slack thread is closed, tell that thread once.",
+        parameters: obj({ repo: str(), number: int({ minimum: 1 }) }),
+        execute: async (args, api, ctx) => {
+          const key = issueKey(args.repo, args.number);
+          const thread = (await api.snapshot(TriageDoc, ctx))?.threads[key];
+          if (thread === undefined) return { output: text(`${key} did not come from a Slack thread.`), isError: true };
+          if (thread.reported === true) return { output: text(`The thread already heard about ${key}.`) };
+          const issue = await identity.github.getIssue(args.repo, args.number);
+          if (issue.state !== "closed") return { output: text(`${key} is still open.`), isError: true };
+          if (isStopped(deps.rules(), "inner")) return { output: text("The Inner Loop is stopped."), isError: true };
+          // 送る前に印を残す。送ったあと印を残す前に落ちても、同じ返信を二度出さない。
+          await api.commit(async (tx) => {
+            const doc = await tx.doc(TriageDoc);
+            doc.threads[key] = { ...thread, reported: true };
+          }, ctx);
+          const failed = await slackPost(thread.channel, thread.ts, `${key} was closed.`);
+          if (failed !== undefined) return { output: text(failed), isError: true };
+          return { output: text("Reported.") };
+        },
+      });
+
+      const patrol = createPatrol({
+        role: "triage",
+        loop: "inner",
+        rules: deps.rules,
+        prompt: "Patrol: list the open issues of the allowlisted repositories that carry no formica:triaged label and triage those a trusted person opened.",
+        ...(deps.log === undefined ? {} : { log: deps.log }),
       });
       const opened = await openRole(
         session,
@@ -152,7 +256,9 @@ export function triageRole(deps: RoleDeps): RoleRuntime {
           loop: "inner",
           defaultMode: "light",
           extensions: [
-            defineExtension({ name: "formica.triage", tools: [propose, reply] }),
+            githubExtension(deps, "triage", ["comment"]),
+            defineExtension({ name: "formica.triage", tools: [markTriaged, openIncident, fromThread, reply, report] }),
+            patrol.extension,
             createContextExtension({ contextWindow: deps.contextWindow ?? 200_000 }),
           ],
           ...(deps.smallModel === undefined ? {} : { model: deps.smallModel }),
@@ -160,6 +266,7 @@ export function triageRole(deps: RoleDeps): RoleRuntime {
         },
         context,
       );
+      await patrol.start(opened.harness, opened.root.id, context);
       return asSession(opened);
     },
   };
