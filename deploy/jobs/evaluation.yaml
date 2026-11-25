@@ -133,6 +133,9 @@ spec:
       message: evaluation jobs run as the runner or the scorer only
     - expression: "variables.pod.containers.size() == 1 && !has(variables.pod.initContainers) && !has(variables.pod.ephemeralContainers)"
       message: evaluation jobs have exactly one container
+    # 評価をやめて Job を消したとき、採点する Job が後片付けを終えるまでの猶予を縮めさせない。
+    - expression: "has(variables.pod.terminationGracePeriodSeconds) && variables.pod.terminationGracePeriodSeconds == 120"
+      message: evaluation jobs keep the grace period the scorer needs to clean up
     # イメージは instance が決めた tag と完全に一致するものだけ。同じリポジトリの古い tag の evaluator で採点させたり、
     # 古い harness で今の版を流して比べる相手の点を下げたりできないようにする。
     - expression: "variables.scorer ? variables.pod.containers[0].image == '${IMAGE_EVALUATOR}' : variables.pod.containers[0].image == '${IMAGE_HARNESS}'"

@@ -142,6 +142,10 @@ func TestEvaluationJobsKeepTheirFixedShape(t *testing.T) {
 			// 同じリポジトリでも、instance が決めた tag でない古い evaluator では採点しない。
 			job.Spec.Template.Spec.Containers[0].Image = evaluatorRepository + ":2026-01-01"
 		},
+		"keep the grace period the scorer needs to clean up": func(job *batchv1.Job) {
+			short := int64(5)
+			job.Spec.Template.Spec.TerminationGracePeriodSeconds = &short
+		},
 		"settings from the formica-evaluation ConfigMap only": func(job *batchv1.Job) {
 			job.Spec.Template.Spec.Containers[0].Env = []corev1.EnvVar{{Name: "DATABASE_URL", Value: "postgres://elsewhere"}}
 		},

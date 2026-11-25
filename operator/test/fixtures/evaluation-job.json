@@ -20,6 +20,7 @@
       },
       "spec": {
         "restartPolicy": "Never",
+        "terminationGracePeriodSeconds": 120,
         "serviceAccountName": "formica-evaluation-scorer",
         "automountServiceAccountToken": true,
         "securityContext": {

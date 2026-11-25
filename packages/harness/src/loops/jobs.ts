@@ -24,6 +24,9 @@ export interface JobSpec {
   readonly activeDeadlineSeconds?: number;
 }
 
+/** 評価の Job の Pod の終わりの猶予。admission の policy もこの値に固定する。 */
+export const EVALUATION_GRACE_SECONDS = 120;
+
 /** 評価の Job の設定の ConfigMap と、データベースの接続の Secret。評価の namespace に置く。 */
 export const EVALUATION_CONFIG_MAP = "formica-evaluation";
 export const EVALUATION_DATABASE_SECRET = "formica-database";
@@ -48,6 +51,9 @@ export function jobManifest(name: string, spec: JobSpec): k8s.V1Job {
         metadata: { labels: { "app.kubernetes.io/name": "formica-job" } },
         spec: {
           restartPolicy: "Never",
+          // 評価をやめて Job を消したとき、採点する Job が止める印を置き、見張りを待って sandbox を消すまでの猶予。既定の三十秒では
+          // 後片付けの前に SIGKILL される。
+          terminationGracePeriodSeconds: EVALUATION_GRACE_SECONDS,
           serviceAccountName: spec.serviceAccountName,
           automountServiceAccountToken: true,
           securityContext: { runAsNonRoot: true, runAsUser: 10001, seccompProfile: { type: "RuntimeDefault" } },
