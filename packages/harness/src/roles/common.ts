@@ -24,7 +24,7 @@ import type {
   Role,
   RoleConfig,
 } from "@formica/core";
-import { textOf } from "@formica/core";
+import { parseRigManifest, textOf, type RigManifest } from "@formica/core";
 import type { GitHubClient, SlackClient } from "@formica/connectors";
 import type { TrustPolicy } from "@formica/policy";
 import type { SandboxRouter } from "@formica/sandbox";
@@ -247,3 +247,13 @@ export function githubExtension(deps: RoleDeps, role: Role, writes: GitHubExtens
   const formicaLogins = Object.values(deps.colleagues ?? {}).filter((login): login is string => typeof login === "string");
   return createGitHubExtension({ role, github: deps.identity.github, policy: deps.policy, formicaLogins, self: deps.identity.login, writes });
 }
+
+/** 固定層にあるリポジトリの rig。rig の無いリポジトリでは、役割は作業を始めない。 */
+export async function rigFor(deps: Pick<RoleDeps, "fixed">, repo: string): Promise<RigManifest> {
+  const raw = textOf(await deps.fixed?.get(`rigs/${repo.replace("/", "__")}.json`));
+  if (raw === undefined) throw new Error(`No rig for ${repo} in the fixed layer`);
+  return parseRigManifest(JSON.parse(raw));
+}
+
+/** Issue の鍵。holdout の置き場と、作業の重なりを見分けるのに使う。 */
+export const issueKey = (repo: string, number: number): string => `${repo}#${number}`;
