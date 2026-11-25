@@ -1,5 +1,5 @@
 # 役割ごとの Agent。operator がこれを読んで、役割ごとの Deployment と ServiceAccount を作る。
-# Pod Identity の関連付けは Terraform が ServiceAccount の名前で作り、役割ごとに IAM role を分ける。
+# Pod Identity の関連付けは、operator が Agent ごとに ACK の PodIdentityAssociation で作り、役割ごとに IAM role を分ける。
 # judge と QA は固定層のイメージで動く。Meta が書き換える harness のイメージとは別で、置けるのは Terraform の apply role だけ。
 # ${...} の値は tools/manifests/render.mjs が Terraform の出力と instance の設定から差し込む。
 apiVersion: formica.dev/v1alpha1

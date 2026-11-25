@@ -24,11 +24,11 @@
 
 ### Functional Requirements
 
-- **FR-001**: [システムが満たすこと]
+- FR-001 [システムが満たすこと]
 
 ## Success Criteria
 
-- **SC-001**: [測れる成功の条件]
+- SC-001 [測れる成功の条件]
 
 ## Non-Goals
 

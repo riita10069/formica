@@ -11,6 +11,9 @@ describe("spec template", () => {
     expect(text).toContain("## User Stories");
     expect(text).toContain("FR-001");
     expect(text).toContain("SC-001");
+    // Markdown の太字を使わない。番号は文の頭に置く。
+    expect(text).not.toContain("**");
+    expect(text).toMatch(/^- FR-001 /m);
     expect(text).not.toMatch(/Acceptance Scenarios/);
     expect(leaksScenarios(spec)).toBeUndefined();
     expect(leaksScenarios({ ...spec, requirements: ["Given a product\nWhen I search"] })).toMatch(/Gherkin/);

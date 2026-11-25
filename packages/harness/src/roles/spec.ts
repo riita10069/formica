@@ -27,7 +27,7 @@ export function specTexts(spec: Spec): string[] {
  * 受け入れ条件は QA が Gherkin で書いて holdout に置くので、PM が書いた受け入れ条件が builder に渡ることはない。
  */
 export function renderSpec(title: string, spec: Spec): string {
-  const list = (items: readonly string[], prefix: string) => items.map((item, i) => `- **${prefix}-${String(i + 1).padStart(3, "0")}**: ${item}`).join("\n");
+  const list = (items: readonly string[], prefix: string) => items.map((item, i) => `- ${prefix}-${String(i + 1).padStart(3, "0")} ${item}`).join("\n");
   const bullets = (items: readonly string[] | undefined) => (items ?? []).map((item) => `- ${item}`).join("\n");
   const b = spec.boundaries ?? {};
   const boundaries = [
