@@ -16,7 +16,7 @@ RUN apt-get update \
   && corepack enable
 COPY --from=daemon /pkg/packages/sandbox/node_modules/@earendil-works/pi-env/bin /tmp/pi-env-bin
 RUN if [ "${TARGETARCH}" = "arm64" ]; then arch=arm64; else arch=x64; fi \
-  && install -m 0755 "/tmp/pi-env-bin/pi-env-linux-${arch}" /usr/local/bin/sandboxd \
+  && install -m 0755 "/tmp/pi-env-bin/pi-env-linux-${arch}/pi-env" /usr/local/bin/sandboxd \
   && rm -rf /tmp/pi-env-bin \
   && useradd --uid 10001 --create-home --home-dir /home/sandbox sandbox \
   && mkdir -p /workspace && chown 10001:10001 /workspace
