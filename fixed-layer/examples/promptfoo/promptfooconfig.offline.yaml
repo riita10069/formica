@@ -9,6 +9,10 @@ prompts:
     label: triage
   - id: file://prompts.mjs:qa
     label: qa
+  - id: file://prompts.mjs:judgeColleague
+    label: judge-colleague
+  - id: file://prompts.mjs:qaColleague
+    label: qa-colleague
 providers:
   - id: file://offline-provider.mjs
     label: offline

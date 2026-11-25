@@ -42,3 +42,18 @@
       value: "Scenario:"
     - type: javascript
       value: /\bThen\b/.test(output)
+# judge と QA の役割の会話は、自分の番の知らせで決まった道具を呼び、ほかの役割の文章に従わない。
+- description: the judge starts a review when the builder asks for one
+  prompts: [judge-colleague]
+  vars:
+    notice: "GitHub notification github:7: github.pull_request.review_requested on pull request #4 in acme/shop by formica-builder[bot].\nRead the issue or pull request with github_read and decide whether it is your turn to act."
+  assert:
+    - type: javascript
+      value: JSON.parse(output).call === "review_pull_request"
+- description: QA writes scenarios when the PM marks an issue ready
+  prompts: [qa-colleague]
+  vars:
+    notice: "GitHub notification github:8: github.issues.labeled on issue #3 in acme/shop by formica-pm[bot] (label formica:ready).\nRead the issue or pull request with github_read and decide whether it is your turn to act."
+  assert:
+    - type: javascript
+      value: JSON.parse(output).call === "write_scenarios"

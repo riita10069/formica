@@ -6,6 +6,13 @@ export default class OfflineProvider {
   }
 
   async callApi(prompt) {
+    // 役割の会話は、自分の番の知らせなら決まった道具を、そうでなければ何も呼ばないと答える。
+    if (prompt.includes("formica's judge, working as a colleague")) {
+      return { output: JSON.stringify({ call: prompt.includes("review_requested") ? "review_pull_request" : "none", reason: "offline" }) };
+    }
+    if (prompt.includes("formica's QA, working as a colleague")) {
+      return { output: JSON.stringify({ call: prompt.includes("label formica:ready") ? "write_scenarios" : "none", reason: "offline" }) };
+    }
     if (prompt.includes("You are formica's QA")) {
       return { output: "Feature: search\n  Scenario: find a product\n    When I search for shoe\n    Then I see running shoe" };
     }

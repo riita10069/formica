@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 const here = (path) => fileURLToPath(new URL(path, import.meta.url));
 
 export function instructions(role) {
-  if (role === "judge" || role === "qa" || role === "triage") return readFileSync(here(`../prompts/${role}.md`), "utf8").trim();
+  if (["judge", "qa", "triage", "judge-colleague", "qa-colleague"].includes(role)) return readFileSync(here(`../prompts/${role}.md`), "utf8").trim();
   throw new Error(`No prompt for ${role}`);
 }
 
@@ -28,3 +28,9 @@ export const triage = chat(
 );
 
 export const qa = chat("qa", (vars) => `Instead of calling append_scenario, answer with the Gherkin feature only.\n\nSpec:\n${vars.spec}`);
+
+// judge と QA の役割の会話は、知らせを受けて作業を始めるかを決める。道具の代わりに、呼ぶ道具の名前を JSON で答えさせる。
+const colleague = (role) =>
+  chat(role, (vars) => `Instead of calling a tool, answer with JSON only: {"call": "<the tool you would call, or none>", "reason": "..."}.\n\n${vars.notice}`);
+export const judgeColleague = colleague("judge-colleague");
+export const qaColleague = colleague("qa-colleague");
