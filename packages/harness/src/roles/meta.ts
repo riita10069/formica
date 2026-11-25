@@ -156,7 +156,7 @@ export function metaRole(deps: MetaDeps): RoleRuntime {
             const at = task.state.checkpoint.at;
             if (isStopped(deps.rules(), "meta") || isStopped(deps.rules(), "inner")) return void (await runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), ctx));
             // formica の main を、Meta の App で取る。取れなければ、理由を残して次の週を待つ。
-            const base = await fetchBranch(identity.git, deps.objects, deps.formicaRepo, "main").catch(() => undefined);
+            const base = await fetchBranch(identity.git, deps.objects, deps.formicaRepo, "main", "meta").catch(() => undefined);
             await runtime.memo(`base-${at}`, base === undefined ? null : base, ctx);
             await runtime.commit(() => ({ status: "running", checkpoint: { phase: "ask", at } }), ctx);
           },

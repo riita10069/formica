@@ -472,7 +472,7 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
     initialMemo: () => null,
     next: async (input, memo, reply, taskId) => {
       if (reply === undefined) {
-        const head = await fetchBranch(identity.git, deps.objects, input.repo, input.branch);
+        const head = await fetchBranch(identity.git, deps.objects, input.repo, input.branch, "judge");
         const rig = await rigFor(deps, input.repo);
         // triage が障害から立てた Issue は、本文にまとめた障害の鍵を書く。評価の Job では、その障害の採点用の scenario も同じ build
         // で確かめる。鍵は triage の App が立てた Issue の本文からだけ読む。

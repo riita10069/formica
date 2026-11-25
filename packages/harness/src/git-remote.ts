@@ -42,16 +42,18 @@ const remote = (git: GitRemote, repo: string) => {
 
 /**
  * branch の先頭を、役割の App で clone して git bundle にし、オブジェクトストアに置く。sandbox はこの bundle から作業ツリーを
- * 作るので、sandbox が GitHub に出ることもトークンを持つこともない。
+ * 作るので、sandbox が GitHub に出ることもトークンを持つこともない。置き場は取った役割ごとに分ける。builder が judge の置き場に
+ * 先に bundle を置き、PR とは別のコードを judge に採点させることができないようにする。
  */
-export async function fetchBranch(git: GitRemote, objects: ObjectStore, repo: string, branch: string): Promise<{ sha: string; bundleKey: string }> {
+export async function fetchBranch(git: GitRemote, objects: ObjectStore, repo: string, branch: string, role: string): Promise<{ sha: string; bundleKey: string }> {
+  if (!/^[a-z]+$/.test(role)) throw new Error(`Not a role: ${role.slice(0, 40)}`);
   const dir = await mkdtemp(join(tmpdir(), "formica-fetch-"));
   try {
     const env = await gitEnv(git, dir);
     await run("git", ["clone", "-q", "--branch", branchName(branch), remote(git, repo), join(dir, "repo")], { env });
     const sha = commitSha((await run("git", ["-C", join(dir, "repo"), "rev-parse", "HEAD"], { env })).stdout.trim());
     await run("git", ["-C", join(dir, "repo"), "bundle", "create", "-q", join(dir, "base.bundle"), "HEAD", branch], { env });
-    const bundleKey = `bases/${repo}/${sha}.bundle`;
+    const bundleKey = `bases/${role}/${repo}/${sha}.bundle`;
     await objects.put(bundleKey, await readFile(join(dir, "base.bundle")));
     return { sha, bundleKey };
   } finally {

@@ -83,7 +83,7 @@ export function plannerRole(deps: RoleDeps): RoleRuntime {
         initialMemo: () => null,
         next: async (input, _memo, reply, taskId) => {
           if (reply === undefined) {
-            const base = await fetchBranch(identity.git, deps.objects, input.repo, "main");
+            const base = await fetchBranch(identity.git, deps.objects, input.repo, "main", "planner");
             const constitution = textOf(await deps.fixed?.get("constitution.md")) ?? "";
             return {
               ask: {

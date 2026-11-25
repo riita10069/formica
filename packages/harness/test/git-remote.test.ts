@@ -22,8 +22,8 @@ describe("git through a role's GitHub App", () => {
     const git = { baseUrl: `http://127.0.0.1:${port(server)}`, token: () => Promise.resolve("ghs_builder") };
     const objects = new MemoryObjectStore();
     try {
-      const base = await fetchBranch(git, objects, "acme/shop", "main");
-      expect(base.bundleKey).toBe(`bases/acme/shop/${base.sha}.bundle`);
+      const base = await fetchBranch(git, objects, "acme/shop", "main", "builder");
+      expect(base.bundleKey).toBe(`bases/builder/acme/shop/${base.sha}.bundle`);
       // sandbox の作業を真似て、bundle から作業ツリーを作り、commit を足して bundle にする。
       const work = mkdtempSync(join(tmpdir(), "work-"));
       writeFileSync(join(work, "base.bundle"), (await objects.get(base.bundleKey))!);
@@ -39,7 +39,7 @@ describe("git through a role's GitHub App", () => {
       expect(github.fileOnBranch("acme/shop", "formica/issue-1", "search.txt")).toBe("search");
       await expect(pushBundle(git, objects, { repo: "acme/shop", bundleKey: "bundles/builder-1/work.bundle", sha, branch: "main" })).rejects.toThrow(/formica\//);
       expect(() => branchName("--upload-pack=x")).toThrow(/Not a branch/);
-      await expect(fetchBranch({ ...git, token: () => Promise.resolve("nope") }, objects, "acme/shop", "main")).rejects.toThrow();
+      await expect(fetchBranch({ ...git, token: () => Promise.resolve("nope") }, objects, "acme/shop", "main", "builder")).rejects.toThrow();
     } finally {
       await github.close();
     }

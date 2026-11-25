@@ -134,7 +134,7 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       let progress = memo as unknown as WorkMemo;
       const rig = await rigFor(deps, input.repo);
       if (reply === undefined) {
-        progress = { ...progress, base: await fetchBranch(identity.git, deps.objects, input.repo, input.from) };
+        progress = { ...progress, base: await fetchBranch(identity.git, deps.objects, input.repo, input.from, "builder") };
       } else {
         if (reply.timedOut) return { done: `The builder run on ${input.repo}#${input.number} did not finish in time; release the issue or try again.` };
         const step = afterBuild(progress, reply.reply?.result ?? {});
