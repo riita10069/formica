@@ -2,7 +2,7 @@ import { parseFixedLayerRules, parseRigManifest, textOf, type ObjectStore } from
 import { loadPolicySchema, TrustPolicy } from "@formica/policy";
 import { TOOL_CATALOG } from "./catalog.ts";
 import { productTenetsKey } from "./extensions/tenets.ts";
-import { FIXED_PROMPT_ROLES } from "./roles/common.ts";
+import { FIXED_PROMPT_ROLES, playbookKey } from "./roles/common.ts";
 
 /**
  * 固定層が harness の読める形かを確かめ、見つけた誤りを返す。instance の CI が、S3 に置く前に .formica に向けて流す。
@@ -49,7 +49,11 @@ export async function checkFixedLayer(fixed: ObjectStore, options: { readonly fo
       continue;
     }
     try {
-      parseRigManifest(JSON.parse(raw));
+      const rig = parseRigManifest(JSON.parse(raw));
+      // rig が sandbox に入れる playbook の file は、固定層に無ければ builder も judge も確かめを始められない。
+      for (const file of rig.files ?? []) {
+        if ((await text(playbookKey(repo, file))) === undefined) problems.push(`${key} names ${file}, but ${playbookKey(repo, file)} is missing`);
+      }
     } catch (error) {
       problems.push(`${key}: ${(error as Error).message}`);
     }

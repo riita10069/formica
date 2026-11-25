@@ -74,6 +74,13 @@ class Cdp {
     });
   }
 
+  /** どの session の event も受け続ける。 */
+  onAny(method: string, listener: (params: Record<string, unknown>, sessionId?: string) => void): void {
+    this.#events.push((m, p, s) => {
+      if (m === method) listener(p, s);
+    });
+  }
+
   /** event を受け続ける。 */
   on(method: string, sessionId: string, listener: (params: Record<string, unknown>) => void): void {
     this.#events.push((m, p, s) => {
@@ -139,19 +146,34 @@ export class AgentCoreBrowserFetcher implements WebFetcher {
         let refused: string | undefined;
         const check = this.#check;
         if (check !== undefined) {
-          cdp.on("Fetch.requestPaused", page, (params) => {
-            const requestId = params.requestId as string;
-            const target = (params.request as { url?: string } | undefined)?.url ?? "";
-            const refusal = check(target);
-            if (refusal === undefined) {
-              void cdp.send("Fetch.continueRequest", { requestId }, page).catch(() => undefined);
-              return;
-            }
-            refused ??= `${target}: ${refusal}`;
-            void cdp.send("Fetch.failRequest", { requestId, errorReason: "BlockedByClient" }, page).catch(() => undefined);
+          // 文書の要求を一つずつ止める。止めるのは文書だけにする。ページが読み込む画像や script は builder が選んだ URL ではなく、
+          // 止めると描けないページが増える。
+          const guard = async (session: string) => {
+            cdp.on("Fetch.requestPaused", session, (params) => {
+              const requestId = params.requestId as string;
+              const target = (params.request as { url?: string } | undefined)?.url ?? "";
+              const refusal = check(target);
+              if (refusal === undefined) {
+                void cdp.send("Fetch.continueRequest", { requestId }, session).catch(() => undefined);
+                return;
+              }
+              refused ??= `${target}: ${refusal}`;
+              void cdp.send("Fetch.failRequest", { requestId, errorReason: "BlockedByClient" }, session).catch(() => undefined);
+            });
+            await cdp.send("Fetch.enable", { patterns: [{ urlPattern: "*", resourceType: "Document", requestStage: "Request" }] }, session);
+            // 別の process で動く iframe と、ページが開く popup の target も、走り出す前に同じ止め方を掛ける。
+            await cdp.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, session);
+          };
+          cdp.onAny("Target.attachedToTarget", (params) => {
+            const child = params.sessionId as string | undefined;
+            if (child === undefined) return;
+            void guard(child)
+              .catch(() => undefined)
+              .finally(() => void cdp.send("Runtime.runIfWaitingForDebugger", {}, child).catch(() => undefined));
           });
-          // 止めるのは文書の要求だけにする。ページが読み込む画像や script は builder が選んだ URL ではなく、止めると描けないページが増える。
-          await cdp.send("Fetch.enable", { patterns: [{ urlPattern: "*", resourceType: "Document", requestStage: "Request" }] }, page);
+          // popup はページの外の新しい target になるので、ブラウザの側でも自動で attach する。
+          await cdp.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true });
+          await guard(page);
         }
         await cdp.send("Page.enable", {}, page);
         const loaded = cdp.once("Page.loadEventFired", page, this.#timeoutMs);

@@ -263,17 +263,23 @@ describe("AgentCoreBrowserFetcher", () => {
   async function fakeBrowser() {
     const server = new WebSocketServer({ port: 0, host: "127.0.0.1" });
     await new Promise((resolve) => server.once("listening", resolve));
-    const seen = { continued: [] as string[], failed: [] as string[] };
+    const seen = { continued: [] as string[], failed: [] as string[], popup: [] as string[] };
     server.on("connection", (socket) => {
       const reply = (id: number, result: unknown = {}) => socket.send(JSON.stringify({ id, result }));
       const event = (method: string, params: unknown) => socket.send(JSON.stringify({ method, params, sessionId: "page" }));
       const urls: Record<string, string> = { r1: "https://nodejs.org/api", r2: "https://collector.invalid/?leak=secret" };
       socket.on("message", (raw: Buffer) => {
-        const m = JSON.parse(raw.toString()) as { id: number; method: string; params: Record<string, string> };
+        const m = JSON.parse(raw.toString()) as { id: number; method: string; params: Record<string, string>; sessionId?: string };
+        if (m.sessionId === "popup") {
+          seen.popup.push(m.method);
+          return reply(m.id);
+        }
         if (m.method === "Target.createTarget") return reply(m.id, { targetId: "t" });
         if (m.method === "Target.attachToTarget") return reply(m.id, { sessionId: "page" });
         if (m.method === "Page.navigate") {
           reply(m.id);
+          // ページの script が popup を開いた。
+          socket.send(JSON.stringify({ method: "Target.attachedToTarget", params: { sessionId: "popup", targetInfo: { type: "page" }, waitingForDebugger: true }, sessionId: "page" }));
           return event("Fetch.requestPaused", { requestId: "r1", request: { url: urls.r1 } });
         }
         if (m.method === "Fetch.continueRequest") {
@@ -307,7 +313,10 @@ describe("AgentCoreBrowserFetcher", () => {
         check: (url) => (new URL(url).hostname === "nodejs.org" ? undefined : `${new URL(url).hostname} is not allowed`),
       });
       await expect(fetcher.fetch("https://nodejs.org/api")).rejects.toThrow(/collector\.invalid is not allowed/);
-      expect(browser.seen).toEqual({ continued: ["https://nodejs.org/api"], failed: ["https://collector.invalid/?leak=secret"] });
+      expect({ continued: browser.seen.continued, failed: browser.seen.failed }).toEqual({ continued: ["https://nodejs.org/api"], failed: ["https://collector.invalid/?leak=secret"] });
+      // popup の target も、走り出させる前に、まず文書の要求を止める設定を受ける。
+      expect(browser.seen.popup.slice(0, 2)).toEqual(["Fetch.enable", "Target.setAutoAttach"]);
+      expect(browser.seen.popup.indexOf("Runtime.runIfWaitingForDebugger")).not.toBe(0);
       // 断っても、ブラウザの session は閉じる。
       expect(client.sent.map((c) => c.name)).toEqual(["StartBrowserSessionCommand", "StopBrowserSessionCommand"]);
     } finally {
