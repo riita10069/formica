@@ -4,8 +4,8 @@
 -- formica_candidate は Meta の候補の formica を流す Job だけが使い、schema を作れず、採点する Job が許した schema にしか触れない。
 -- 同じ時に走るほかの評価の schema を、評価される候補のコードが読み書きできないようにするため。
 -- formica_outer は Outer の改善役だけが使い、設定の版の schema を持つ。ほかの役割の formica_app は設定の版を読むことしかできない。
--- formica_builder は builder だけが使い、builder の session の行と、PM の task への build の返事しか書けない。Meta が自動で
--- merge できるコードは builder の process で動くので、その process から publisher や judge の役を騙れないようにする。
+-- formica_builder は builder だけが使い、builder の session の行と、builder の作業の session と、その間の依頼と返事しか書けない。
+-- Meta が自動で merge できるコードは builder の process で動くので、その process から judge やほかの役割を騙れないようにする。
 -- パスワードは、流す側が formica.app_password、formica.outer_password、formica.builder_password、formica.evaluation_password、formica.candidate_password の設定で渡す。
 DO $$
 DECLARE

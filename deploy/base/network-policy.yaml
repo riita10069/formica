@@ -8,8 +8,8 @@ spec:
   podSelector: {}
   policyTypes: [Ingress]
 ---
-# formica の namespace の Pod は、Aurora、AWS の API、mock、MCP の proxy にだけ出る。DNS も許す。harness、publisher、connector、
-# operator のどれも、インターネットには出られない。GitHub のトークンを持つ publisher も、トークンを外へ持ち出せない。
+# formica の namespace の Pod は、Aurora、AWS の API、mock、MCP の proxy にだけ出る。DNS も許す。harness、connector、operator の
+# どれも、インターネットには出られない。役割ごとの GitHub App のトークンを持つ harness も、トークンを外へ持ち出せない。
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
