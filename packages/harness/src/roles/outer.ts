@@ -150,7 +150,7 @@ export function outerRole(deps: OuterDeps): RoleRuntime {
 
       const abandonDay = async (proposals: readonly { readonly at: number; readonly role: string; readonly version: number }[], at: number) => {
         for (const p of proposals.filter((x) => x.at >= at)) {
-          for (const id of [`outer-${at}-${p.role}-baseline`, `outer-${at}-${p.role}-${p.version}`]) await deps.evaluations.abandon?.(id);
+          for (const id of [`outer-${at}-baseline`, `outer-${at}-${p.role}-${p.version}`]) await deps.evaluations.abandon?.(id);
         }
       };
       const Daily = withRetries(defineTask<null, DailyState, null>({
@@ -226,7 +226,8 @@ export function outerRole(deps: OuterDeps): RoleRuntime {
             for (const p of proposals) {
               // 同じ回帰 scenario と同じ固定のベンチマークで、新しい版と今の版を比べる。
               const regressionPrefix = `holdout/regression/${at}/`;
-              const baseline = `outer-${at}-${p.role}-baseline`;
+              // 今の版は役割によらず今有効な設定の同じベンチマークなので、その日の提案すべてで一つを流して比べる。
+              const baseline = `outer-${at}-baseline`;
               // 候補の版を採点する Job が、今の版のベンチマークの点と比べて採否まで決める。Outer は自分で採否を決めない。
               // 評価は一つずつ流す。今の版を流し終えてから新しい版を流し、同じ時に走る相手の評価を書き換えられないようにする。
               const steps = [
@@ -265,7 +266,7 @@ export function outerRole(deps: OuterDeps): RoleRuntime {
             const adopted: string[] = [];
             for (const p of proposals) {
               // 比べた今の版のベンチマークも、終わったことを見届ける。見届けると評価の印が外れ、Meta の候補を止めなくなる。
-              const baseline = await deps.evaluations.benchmarkResult(`outer-${at}-${p.role}-baseline`);
+              const baseline = await deps.evaluations.benchmarkResult(`outer-${at}-baseline`);
               // 今の版が失敗した提案は、新しい版を流していないので採らない。
               const judged = baseline === "failed" ? "failed" : await deps.evaluations.outerDecision(`outer-${at}-${p.role}-${p.version}`);
               if (judged === undefined || baseline === undefined) {
