@@ -12,9 +12,9 @@ export {
   type RemoteRequest,
   type SessionServices,
 } from "./remote.ts";
-export { CiFinished, RemoteSettled, SIGNALS } from "./signals.ts";
+export { RemoteSettled, SIGNALS } from "./signals.ts";
 export { Worker, type OpenedSession, type RoleRuntime, type SessionContext, type WorkerOptions } from "./worker.ts";
-export { Inbox, ciKey, isReaction, prKey, type InboxOptions } from "./inbox.ts";
+export { Inbox, isReaction, type InboxOptions } from "./inbox.ts";
 export { LOOP_SESSIONS, startFormica, WELL_KNOWN_SESSIONS, type Formica, type FormicaOptions } from "./runtime.ts";
 export { TOOL_CATALOG } from "./catalog.ts";
 export { COLLEAGUE_ROLES, colleagueSession } from "./colleague.ts";

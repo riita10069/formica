@@ -1,9 +1,8 @@
-import type { Bus, CorrelationStore, FixedLayerRules, EventStore, FormicaEvent, ObjectStore, ReactionStore, SessionDirectory } from "@formica/core";
+import type { Bus, FixedLayerRules, EventStore, FormicaEvent, ObjectStore, ReactionStore, SessionDirectory } from "@formica/core";
 import { textOf } from "@formica/core";
 import { viewForAgent, type TrustPolicy } from "@formica/policy";
 import { colleagueSession } from "./colleague.ts";
 import { githubLogin, noticeRoles, noticeText, roleOfLogin, type RoleLogins } from "./notices.ts";
-import { CiFinished } from "./signals.ts";
 
 /** Outer Loop が読む反応の種類。PR のレビューは merge を止める関門ではなく、merge のあとでも読む反応として扱う。 */
 const REACTIONS = [
@@ -19,19 +18,12 @@ const REACTIONS = [
 
 export const isReaction = (event: FormicaEvent): boolean => REACTIONS.some((pattern) => pattern.test(event.type));
 
-/** CI の結果を待つ鍵は commit の SHA で作る。PR の番号は作るまで分からず、作る前に登録しないと結果を取りこぼす。 */
-export const ciKey = (repo: string, sha: string): string => `ci:${repo}@${sha}`;
-export const prKey = (repo: string, pullRequest: number): string => `pr:${repo}#${pullRequest}`;
-/** formica の PR が閉じようとした Issue。publisher が PR を作るときに記録し、コメントしてよい元の Issue かを確かめるのに使う。 */
-export const originKey = (repo: string, issue: number): string => `origin:${repo}#${issue}`;
-
 export interface InboxOptions {
   readonly bus: Bus;
   readonly objects: ObjectStore;
   readonly directory: SessionDirectory;
   readonly events: EventStore;
   readonly reactions: ReactionStore;
-  readonly correlations: CorrelationStore;
   readonly policy: () => TrustPolicy;
   readonly triageSessionId: string;
   /** KPI の alarm の知らせを受ける PM の session と、固定層の KPI。 */
@@ -76,23 +68,9 @@ export class Inbox {
   }
 
   async #route(event: FormicaEvent): Promise<void> {
-    const { directory, correlations } = this.#options;
-    const { repo, commit } = event.refs;
-    if (event.type.startsWith("github.check_suite.") && repo !== undefined && commit !== undefined) {
-      // 固定層が CI と決めた App の check suite だけを CI の結果にする。ほかの App が先に成功を返しても merge へ進めない。
-      const app = event.refs.ciApp;
-      if (typeof app !== "string" || !(this.#options.ciApps?.() ?? []).includes(app)) return;
-      const waiting = await correlations.find(ciKey(repo, commit));
-      if (waiting !== undefined) {
-        const conclusion = event.type.endsWith(".success") ? "success" : event.type.endsWith(".cancelled") ? "cancelled" : "failure";
-        await directory.send(`event:${event.id}`, waiting.sessionId, {
-          kind: "signal",
-          taskId: waiting.taskId,
-          signal: CiFinished.name,
-          key: waiting.signalKey,
-          value: { conclusion },
-        });
-      }
+    const { directory } = this.#options;
+    if (event.type.startsWith("github.check_suite.")) {
+      // CI の結果は記録せず、formica/ の branch の持ち主の builder に知らせるだけにする。builder と Meta は結果を GitHub で読む。
       await this.#notify(event);
       return;
     }

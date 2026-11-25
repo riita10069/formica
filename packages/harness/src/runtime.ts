@@ -109,7 +109,7 @@ export interface Formica {
 /** 役割の実装を選ぶ。 */
 /**
  * 役割の実装は、その役割を動かす process でだけ読み込む。Meta が自動で merge できる planner や builder のコードを、GitHub の
- * トークンを持つ publisher や、採点の境界を持つ役割の process で動かさないため。
+ * ほかの役割の GitHub App のトークンを持つ process や、採点の境界を持つ役割の process で動かさないため。
  */
 async function runtimeFor(
   role: Role,
@@ -130,8 +130,6 @@ async function runtimeFor(
       return (await import("./roles/builder.ts")).builderRole({ ...deps, ...(lsp === undefined ? {} : { lsp }) });
     case "judge":
       return (await import("./roles/judge.ts")).judgeRole(deps);
-    case "publisher":
-      throw new Error("the publisher role was removed; each role writes to GitHub with its own App");
     case "outer":
       if (loops === undefined) throw new Error("outer needs the adoption policy and the evaluation jobs");
       return (await import("./roles/outer.ts")).outerRole({ ...deps, ...loops });
@@ -255,7 +253,6 @@ export async function startFormica(options: FormicaOptions): Promise<Formica> {
           directory,
           events,
           reactions: events,
-          correlations: events,
           policy: options.policy,
           triageSessionId: WELL_KNOWN_SESSIONS.triage,
           pmSessionId: WELL_KNOWN_SESSIONS.pm,

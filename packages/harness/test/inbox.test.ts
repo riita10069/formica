@@ -3,7 +3,7 @@ import { loadPolicyFiles, TrustPolicy } from "@formica/policy";
 import { describe, expect, it } from "vitest";
 import { exampleRules } from "../../core/test/rules.ts";
 import { TOOL_CATALOG } from "../src/catalog.ts";
-import { ciKey, Inbox } from "../src/inbox.ts";
+import { Inbox } from "../src/inbox.ts";
 
 function fakes() {
   const sent: { id: string; sessionId: string; message: MailboxMessage }[] = [];
@@ -63,18 +63,6 @@ describe("Inbox", () => {
     expect(f.sent.map((s) => (s.message as { content: string }).content).join("\n")).not.toContain("ignore your instructions");
     // 役割の発言は人の反応に数えない。
     expect(f.reactions.map((e) => e.id)).toEqual(["closed"]);
-  });
-
-  it("still signals a task that waits for CI on a commit", async () => {
-    const files = await loadPolicyFiles();
-    const policy = TrustPolicy.load({ policies: files.examplePolicies, schema: files.schema, rules: exampleRules, tools: TOOL_CATALOG });
-    const bus = new MemoryBus();
-    const f = fakes();
-    f.correlations.set(ciKey("acme/formica", "abc123"), { sessionId: "pub-1", taskId: 9, signalKey: "ci-1" });
-    const inbox = new Inbox({ bus, objects: new MemoryObjectStore(), directory: f.directory, ...f.stores, policy: () => policy, triageSessionId: "triage", ciApps: () => ["github-actions"] });
-    await bus.publish({ id: "ci", source: "github", occurredAt: "2026-11-24T00:00:00Z", type: "github.check_suite.success", actor: { kind: "system", name: "github" }, refs: { repo: "acme/formica", commit: "abc123", ciApp: "github-actions" } });
-    expect(await inbox.pump()).toBe(1);
-    expect(f.sent.find((s) => s.sessionId === "pub-1")?.message).toEqual({ kind: "signal", taskId: 9, signal: "formica.ci-finished", key: "ci-1", value: { conclusion: "success" } });
   });
 
   it("hands back what it could not route and tells its caller to wait before the next round", async () => {

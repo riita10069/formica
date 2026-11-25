@@ -17,11 +17,4 @@ export const RemoteSettled = defineSignal({
   }),
 });
 
-/** CI の結果。GitHub の check_suite のイベントから、PR を待っている task に届ける。 */
-export const CiFinished = defineSignal({
-  name: "formica.ci-finished",
-  version: 1,
-  schema: obj({ conclusion: oneOf(["success", "failure", "cancelled"]), url: opt(str()) }),
-});
-
-export const SIGNALS = { [RemoteSettled.name]: RemoteSettled, [CiFinished.name]: CiFinished } as const;
+export const SIGNALS = { [RemoteSettled.name]: RemoteSettled } as const;
