@@ -12,3 +12,5 @@ export type { ClaimOptions, SandboxHandle, SandboxProvider } from "./provider.ts
 export { ScopedSandboxProvider } from "./scoped-provider.ts";
 export { SandboxRouter, trackUse, type RouterOptions, type SandboxMode } from "./router.ts";
 export { commitSha, restoreWorktree, snapshotWorktree, type WorktreeSnapshot } from "./worktree.ts";
+export { browserDir, hostAllowed, type BrowserAction, type BrowserReply, type PageElement, type PageProblems, type PageSnapshot } from "./browser/protocol.ts";
+export { BROWSER_CLI_IMAGE, BROWSER_CLI_LOCAL } from "./browser/paths.ts";

@@ -49,4 +49,11 @@ describe("the image builds", () => {
   it("let git work in the sandbox's workspace, which belongs to root on the EBS volume and is written through fsGroup", () => {
     expect(readFileSync(new URL("images/sandbox/Dockerfile", root), "utf8")).toContain("git config --system --add safe.directory '*'");
   });
+
+  it("put the sandbox browser and a Chromium that matches its Playwright into the sandbox image", () => {
+    const dockerfile = readFileSync(new URL("images/sandbox/Dockerfile", root), "utf8");
+    expect(dockerfile).toContain("COPY packages/sandbox/src/browser /opt/formica/pkg/packages/sandbox/src/browser");
+    expect(dockerfile).toContain("playwright-core/cli.js install --with-deps --only-shell chromium");
+    expect(dockerfile).toContain("ENV PLAYWRIGHT_BROWSERS_PATH=/opt/playwright");
+  });
 });

@@ -44,6 +44,8 @@
           ssm-session-manager-plugin
           awscli2
           kubernetes-helm
+          # sandbox の browser の試験で動かす。sandbox のイメージは Playwright の版に合う Chromium を入れる。
+          chromium
         ];
         GOPROXY = "direct";
       };

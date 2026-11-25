@@ -8,7 +8,7 @@ USER root
 RUN apt-get update \
   && apt-get install -y --no-install-recommends postgresql postgresql-client \
   && rm -rf /var/lib/apt/lists/*
-# Web アプリを利用者と同じブラウザで端から端まで動かす。版は固定する。
-ENV PLAYWRIGHT_BROWSERS_PATH=/opt/playwright
-RUN npx -y playwright@1.56.1 install --with-deps chromium && chmod -R a+rX /opt/playwright
+# 土台のイメージは、builder と judge が歩き回る Chromium と、その browserd をもう持つ。製品の E2E の試験を Playwright Test で
+# 書くなら、その版の test runner をここで入れる。Chromium は土台のものを PLAYWRIGHT_BROWSERS_PATH から使う。
+RUN npm install --global --no-fund --no-audit @playwright/test@1.65.1 && npm cache clean --force
 USER 10001

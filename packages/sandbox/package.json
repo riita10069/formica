@@ -13,6 +13,7 @@
     "@earendil-works/pi-env": "1.6.0",
     "@formica/core": "workspace:*",
     "@kubernetes/client-node": "2.0.2",
-    "just-bash": "3.6.1"
+    "just-bash": "3.6.1",
+    "playwright-core": "1.65.1"
   }
 }
