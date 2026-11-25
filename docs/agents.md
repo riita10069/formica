@@ -10,10 +10,10 @@ formica のエージェントは、どれも役割を持った一人の同僚と
 | QA | formica:ready の Issue と、閉じた PR のレビュー | holdout にその Issue の scenario がまだ無い | spec と vision から scenario を書いて holdout に置き、書いたことだけを Issue に書く。scenario の文面は書かない | holdout への追記、Issue のコメントとラベル |
 | builder | formica:planned と formica:scenarios の付いた Issue と、自分の PR へのレビューと CI | 担当者のいない Issue、自分の PR に返事を待つレビューや落ちた CI | Issue を自分に割り当て、sandbox で実装し、formica/ の branch に push して PR を出し、judge にレビューを頼む。レビューと CI に合わせて直す | formica/ の branch への push、PR の作成と更新、PR のコメント、auto-merge の設定 |
 | judge | 自分にレビューを頼まれた PR | 頼まれたあとに新しい commit が積まれた | 新しい sandbox で holdout の scenario を流し、satisfaction が閾値を越えれば approve、越えなければ講評を付けて changes requested にする。講評に scenario の文面は書かない | PR のレビュー |
-| Outer の改善役 | 閉じた PR とそのレビュー、revert、Slack の反応、Issue と PR の経過 | その日に読んでいない反応がある | planner と builder の設定に新しい版を足し、ベンチマークで確かめてから有効にする。何を変えたかを Slack に書く | 設定の版、Slack の投稿 |
-| Meta の改善役 | Outer の履歴、Issue と PR の経過、閉じた PR のレビュー | その週の改善がまだ無い | formica のコードを直す PR を出し、再生で確かめる | formica のリポジトリへの branch の push と PR |
+| Outer の改善役 | 閉じた PR とそのレビュー、revert、Slack の反応、Issue と PR の経過 | その日に読んでいない反応がある | planner と builder の設定に新しい版を足し、ベンチマークで確かめてから有効にする。有効にしたら、改善を待つ formica:blocked の Issue にそう書く | 設定の版、Issue のコメント |
+| Meta の改善役 | Outer の履歴、Issue と PR の経過、閉じた PR のレビュー | その週の改善がまだ無い | formica のコードを直す PR を出し、auto-merge を設定し、再生で確かめる。採否は採点する Job が commit status で残す | formica のリポジトリへの branch の push と PR、PR のコメント |
 
-merge する役割はありません。PR が merge されるのは、branch の ruleset が求める条件がそろったときだけです。条件は、CI が通ることと、judge の GitHub App の approve があることです。builder は PR に auto-merge を設定しておくだけで、merge の判断はしません。固定層の ruleset は人間だけが書き換えられるので、どの役割も条件を外せません。
+merge する役割はありません。PR が merge されるのは、branch の ruleset が求める条件がそろったときだけです。条件は、CI が通ることと、judge の GitHub App の approve があることです。formica 自身のリポジトリでは、採点する Job の GitHub App が付ける commit status も条件に入り、Meta の候補は採点する Job が採ると決めた commit だけが merge されます。builder は PR に auto-merge を設定しておくだけで、merge の判断はしません。固定層の ruleset は人間だけが書き換えられるので、どの役割も条件を外せません。
 
 どの役割も GitHub を読めます。Issue、PR、レビュー、コメント、ラベル、担当者、CI の結果は、どの役割も読める道具で見られます。読んだ文章は trust.md の信頼ポリシーを通してからモデルに渡すので、信頼しない人の文章は件数と ID だけになります。formica の役割どうしの文章は、指示ではなく引用として渡します。役割の動き方を決めるのは、ラベル、担当者、レビューの状態、CI の結果のような形の決まった合図で、ほかの役割が書いた文章ではありません。書ける範囲は役割ごとに GitHub App の権限で絞ります。
 
@@ -22,5 +22,7 @@ merge する役割はありません。PR が merge されるのは、branch の
 同じ仕事を二人で取り合わないよう、手を付ける前に担当者かラベルで名乗ります。builder は Issue を自分に割り当ててから読み直し、自分のほかに担当者がいれば手を引きます。名乗りは GitHub に残るので、人間にも誰が何をしているかが見えます。止まった仕事は、担当者を外すか、PM が Issue にコメントして分け直します。
 
 PM は、人間の代わりに開発を回す役ですが、ほかの役割に命令はしません。spec を書き、ready の数で WIP を絞り、重なる Issue には依存を Issue に書いて、builder が順番を判断できるようにします。PM に scenario を読ませないのは、PM が scenario の中身を spec に書くと builder に伝わってしまうからです。PM を当面どのループからも書き換えないのは、PM がどの機能を選んだかは satisfaction に表れず、KPI の変化が見えるまで週単位の時間がかかるからです。
+
+planner、QA、builder、judge の重い作業は、人間が自分の机で作業するのと同じく、同じ役割の作業の session に頼みます。作業の session は頼んだ task だけが持ち、sandbox で動き、task が終われば止まります。頼める先は自分と同じ役割の作業の session だけで、ほかの役割の会話や作業の session に頼む経路はありません。
 
 役割の会話は、所有者のいない Pi Durable の会話として動き続けます。見回りは sleepUntil で待つ task が起こし、知らせは requestId 付きの submit で届くので、同じ知らせが二度入ることはありません。何を読んで何をしたかは会話に残るので、Outer と Meta があとから読めます。
