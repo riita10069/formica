@@ -166,7 +166,11 @@ export function createRalphExtension(options: RalphOptions) {
               resetTo: target ?? "",
               cost,
             };
-            (await tx.doc(RalphDoc, runtime.conversationId)).continues = 0;
+            // 次の run は失敗の数えを初めからにする。前の run の形が残ると、次の run の最初の失敗で戻さなくなる。
+            const ralph = await tx.doc(RalphDoc, runtime.conversationId);
+            ralph.continues = 0;
+            ralph.signature = "";
+            ralph.repeats = 0;
             return { status: "terminal", outcome: { status: "completed", result: null } };
           }, context);
           return;
@@ -189,6 +193,8 @@ export function createRalphExtension(options: RalphOptions) {
           const ralph = await tx.doc(RalphDoc, runtime.conversationId);
           ralph.tags = counts.tags + 1;
           ralph.continues = 0;
+          ralph.signature = "";
+          ralph.repeats = 0;
           return { status: "terminal", outcome: { status: "completed", result: null } };
         }, context);
       },
