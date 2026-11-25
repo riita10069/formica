@@ -139,4 +139,25 @@ describe("sandbox browser", () => {
       delete process.env.FORMICA_BROWSER_WATCH_MS;
     }
   }, 60_000);
+
+  it("stops the browser on its own once nobody has used it for the idle time, while the sandbox stays", async () => {
+    const idle = process.env.FORMICA_BROWSER_IDLE_MS;
+    process.env.FORMICA_BROWSER_IDLE_MS = "1000";
+    try {
+      const { env, rig } = await shop();
+      const worktree = (await sh(env, "pwd", context)).output.trim();
+      expect((await browse(env, { action: "console" }, browserTarget(rig), context)).ok).toBe(true);
+      const running = () => execFileSync("sh", ["-c", `pgrep -f "browser/daemon.ts .* ${worktree}$" || true`], { encoding: "utf8" }).trim();
+      expect(running()).not.toBe("");
+      const deadline = Date.now() + 15_000;
+      while (Date.now() < deadline && running() !== "") await new Promise((r) => setTimeout(r, 200));
+      expect(running()).toBe("");
+      // 止まったあとも、次の操作でまた起動する。
+      expect((await browse(env, { action: "console" }, browserTarget(rig), context)).ok).toBe(true);
+      await browse(env, { action: "close" }, browserTarget(rig), context);
+    } finally {
+      if (idle === undefined) delete process.env.FORMICA_BROWSER_IDLE_MS;
+      else process.env.FORMICA_BROWSER_IDLE_MS = idle;
+    }
+  }, 60_000);
 });
