@@ -15,3 +15,5 @@ __pycache__/
 *.tfbackend
 !*.tfbackend.example
 .terraform.lock.hcl.bak
+*.plan
+apply.log
