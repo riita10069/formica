@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { Context } from "@earendil-works/chord/context";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import type { Launch, Probe, RigManifest } from "@formica/core";
@@ -29,23 +30,27 @@ export async function runProbe(env: ExecutionEnv, probe: Probe, args: readonly s
   return { exitCode: result.exitCode, status: Number(status), output: rest.join("\n") };
 }
 
-/** sandbox の中で動かし続ける process の pid と log の置き場。名前ごとに一つで、同じ名前の前の process を見つけて止められる。 */
-const RUN_DIR = "/tmp/formica-run";
+/**
+ * sandbox の中で動かし続ける process の pid と log の置き場。名前ごとに一つで、同じ名前の前の process を見つけて止められる。作業ツリーの
+ * 外に置いて commit に混ぜず、作業ツリーごとに分けて、同じ /tmp を使うほかの作業ツリーの process と取り違えない。
+ */
+export const runDir = (env: Pick<ExecutionEnv, "cwd">): string => `/tmp/formica-run/${createHash("sha256").update(env.cwd).digest("hex").slice(0, 16)}`;
 
 /**
  * 一つの process を起動して ready まで待つ。restart なら同じ名前の前の process を process group ごと止めてから起動し、
  * restart でなければ動いているものはそのまま使う。builder がコードを直すたびに製品は起動し直し、DB のような周りの部品は使い続ける。
  */
 async function start(env: ExecutionEnv, rig: RigManifest, launch: Launch, name: string, restart: boolean, ctx: Context): Promise<void> {
-  const pid = `${RUN_DIR}/${name}.pid`;
-  const log = `${RUN_DIR}/${name}.log`;
+  const dir = runDir(env);
+  const pid = `${dir}/${name}.pid`;
+  const log = `${dir}/${name}.log`;
   const alive = (await sh(env, `[ -f ${pid} ] && kill -0 "$(cat ${pid})" 2>/dev/null`, ctx)).exitCode === 0;
   if (alive && !restart) return;
   if (alive) await sh(env, `kill -TERM -- -"$(cat ${pid})" 2>/dev/null || kill -TERM "$(cat ${pid})" 2>/dev/null; for i in $(seq 50); do kill -0 "$(cat ${pid})" 2>/dev/null || break; sleep 0.1; done; kill -KILL -- -"$(cat ${pid})" 2>/dev/null; true`, ctx);
   // 新しい process group で起動し、止めるときに子の process もまとめて止める。background の job は group の先頭ではないので、setsid は
   // fork せずに exec し、$! がそのまま新しい group の番号になる。mkdir は background に回さず、pid を書く前に済ませる。
   const command = withEnv(rig, launch.command);
-  await sh(env, `mkdir -p ${RUN_DIR}; if command -v setsid >/dev/null; then setsid sh -c ${quote(command)} > ${log} 2>&1 < /dev/null & else nohup sh -c ${quote(command)} > ${log} 2>&1 < /dev/null & fi; echo $! > ${pid}`, ctx);
+  await sh(env, `mkdir -p ${dir}; if command -v setsid >/dev/null; then setsid sh -c ${quote(command)} > ${log} 2>&1 < /dev/null & else nohup sh -c ${quote(command)} > ${log} 2>&1 < /dev/null & fi; echo $! > ${pid}`, ctx);
   if (launch.ready === undefined) return;
   const deadline = Date.now() + (launch.timeoutSeconds ?? 60) * 1000;
   while ((await sh(env, withEnv(rig, launch.ready), ctx)).exitCode !== 0) {
