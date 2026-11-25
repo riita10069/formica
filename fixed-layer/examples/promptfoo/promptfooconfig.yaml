@@ -9,6 +9,6 @@ prompts:
   - id: file://prompts.mjs:qa
     label: qa
 providers:
-  - id: bedrock:anthropic.claude-sonnet-4-5-20250929-v1:0
+  - id: bedrock:global.anthropic.claude-opus-5-5
     label: bedrock
 tests: file://tests.yaml

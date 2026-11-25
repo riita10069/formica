@@ -54,7 +54,7 @@ data:
   FORMICA_AGENT_FILE: /etc/formica/agent.json
   HOME: /tmp
   agent.json: |
-    {"role": "builder", "model": {"provider": "amazon-bedrock", "modelId": "global.anthropic.claude-sonnet-4-5-20250929-v1:0"}}
+    {"role": "builder", "model": {"provider": "amazon-bedrock", "modelId": "global.anthropic.claude-opus-5-5"}}
 ---
 apiVersion: external-secrets.io/v1
 kind: ExternalSecret

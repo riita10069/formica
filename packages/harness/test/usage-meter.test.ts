@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { BedrockInvocationLogMeter, meteredCost, parsePrices } from "../src/loops/usage-meter.ts";
 
 const prefix = "AWSLogs/000000000000/BedrockModelInvocationLogs/ap-northeast-1/";
-const model = "global.anthropic.claude-sonnet-4-5-20250929-v1:0";
+const model = "global.anthropic.claude-opus-5-5";
 const record = (role: string, at: string, modelId = model) =>
   JSON.stringify({ timestamp: at, modelId, identity: { arn: `arn:aws:sts::000000000000:assumed-role/${role}/eks-formica-pod` }, input: { inputTokenCount: 1_000_000 }, output: { outputTokenCount: 100_000 } });
 

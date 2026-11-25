@@ -12,7 +12,7 @@ spec:
   image: ${IMAGE_HARNESS}
   model:
     provider: amazon-bedrock
-    modelId: global.anthropic.claude-haiku-4-5-20251001-v1:0
+    modelId: global.anthropic.claude-opus-5-5
   extensions:
     - context
   replicas:
@@ -57,10 +57,10 @@ spec:
   image: ${IMAGE_HARNESS}
   model:
     provider: amazon-bedrock
-    modelId: global.anthropic.claude-sonnet-4-5-20250929-v1:0
+    modelId: global.anthropic.claude-opus-5-5
   smallModel:
     provider: amazon-bedrock
-    modelId: global.anthropic.claude-haiku-4-5-20251001-v1:0
+    modelId: global.anthropic.claude-opus-5-5
   extensions:
     - context
   replicas:
@@ -99,10 +99,10 @@ spec:
   image: ${IMAGE_EVALUATOR}
   model:
     provider: amazon-bedrock
-    modelId: global.anthropic.claude-sonnet-4-5-20250929-v1:0
+    modelId: global.anthropic.claude-opus-5-5
   smallModel:
     provider: amazon-bedrock
-    modelId: global.anthropic.claude-haiku-4-5-20251001-v1:0
+    modelId: global.anthropic.claude-opus-5-5
   replicas:
     min: 0
     max: 4
@@ -138,10 +138,10 @@ spec:
   image: ${IMAGE_HARNESS}
   model:
     provider: amazon-bedrock
-    modelId: global.anthropic.claude-sonnet-4-5-20250929-v1:0
+    modelId: global.anthropic.claude-opus-5-5
   smallModel:
     provider: amazon-bedrock
-    modelId: global.anthropic.claude-haiku-4-5-20251001-v1:0
+    modelId: global.anthropic.claude-opus-5-5
   extensions:
     - context
   replicas:
@@ -177,10 +177,10 @@ spec:
   image: ${IMAGE_HARNESS}
   model:
     provider: amazon-bedrock
-    modelId: global.anthropic.claude-sonnet-4-5-20250929-v1:0
+    modelId: global.anthropic.claude-opus-5-5
   smallModel:
     provider: amazon-bedrock
-    modelId: global.anthropic.claude-haiku-4-5-20251001-v1:0
+    modelId: global.anthropic.claude-opus-5-5
   extensions:
     - coding
     - lsp
@@ -237,10 +237,10 @@ spec:
   image: ${IMAGE_EVALUATOR}
   model:
     provider: amazon-bedrock
-    modelId: global.anthropic.claude-sonnet-4-5-20250929-v1:0
+    modelId: global.anthropic.claude-opus-5-5
   smallModel:
     provider: amazon-bedrock
-    modelId: global.anthropic.claude-haiku-4-5-20251001-v1:0
+    modelId: global.anthropic.claude-opus-5-5
   sandbox:
     pool: node
     idleSeconds: 600
@@ -283,10 +283,10 @@ spec:
   image: ${IMAGE_HARNESS}
   model:
     provider: amazon-bedrock
-    modelId: global.anthropic.claude-sonnet-4-5-20250929-v1:0
+    modelId: global.anthropic.claude-opus-5-5
   smallModel:
     provider: amazon-bedrock
-    modelId: global.anthropic.claude-haiku-4-5-20251001-v1:0
+    modelId: global.anthropic.claude-opus-5-5
   replicas:
     min: 0
     max: 4
@@ -327,10 +327,10 @@ spec:
   image: ${IMAGE_HARNESS}
   model:
     provider: amazon-bedrock
-    modelId: global.anthropic.claude-sonnet-4-5-20250929-v1:0
+    modelId: global.anthropic.claude-opus-5-5
   smallModel:
     provider: amazon-bedrock
-    modelId: global.anthropic.claude-haiku-4-5-20251001-v1:0
+    modelId: global.anthropic.claude-opus-5-5
   extensions:
     - context
   replicas:
@@ -378,10 +378,10 @@ spec:
   image: ${IMAGE_HARNESS}
   model:
     provider: amazon-bedrock
-    modelId: global.anthropic.claude-sonnet-4-5-20250929-v1:0
+    modelId: global.anthropic.claude-opus-5-5
   smallModel:
     provider: amazon-bedrock
-    modelId: global.anthropic.claude-haiku-4-5-20251001-v1:0
+    modelId: global.anthropic.claude-opus-5-5
   extensions:
     - coding
     - review
