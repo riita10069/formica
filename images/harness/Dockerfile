@@ -30,5 +30,6 @@ WORKDIR /app
 # root では動かさない。書き込めるのは Pod の一時ディレクトリだけにする。
 USER 10001:10001
 ENV HOME=/tmp NODE_ENV=production
-ENTRYPOINT ["node", "/app/packages/harness/src/main.ts"]
+# SIGUSR1 で inspector を開かない。Meta の候補は同じ Pod の同じ利用者で動くので、開けば止める見張りを debugger で止められる。
+ENTRYPOINT ["node", "--disable-sigusr1", "/app/packages/harness/src/main.ts"]
 CMD ["worker"]
