@@ -34,10 +34,10 @@ beforeAll(async () => {
   } finally {
     pg.release();
   }
-  server = await startDevServer(["pm", "planner"]);
+  server = await startDevServer(["pm", "planner", "qa"]);
   connection = await Connection.connect({ address: server.address });
   // session の workflow は、本番の dispatcher の Pod と同じく、役割の Pod とは別の worker が進める。
-  for (const role of ["pm", "planner"]) workflowPods.push(runRoleWorker({ address: server.address, namespace: namespaceOf(role), role, workflows: true, signal: stopWorkflows.signal }));
+  for (const role of ["pm", "planner", "qa"]) workflowPods.push(runRoleWorker({ address: server.address, namespace: namespaceOf(role), role, workflows: true, signal: stopWorkflows.signal }));
 }, 120_000);
 afterAll(async () => {
   stopWorkflows.abort();
@@ -62,6 +62,9 @@ const plannerRole: RoleRuntime = {
     return { harness, conversationFor: () => Promise.resolve(root.id), abort: (_r, ctx) => root.abort(ctx, { background: true }) };
   },
 };
+
+/** 公平性の試験のための役割。ほかの試験と task queue を分け、まだ誰も使っていない queue で確かめる。 */
+const qaRole: RoleRuntime = { role: "qa", open: (session, ctx) => plannerRole.open(session, ctx) };
 
 let services: SessionServices | undefined;
 const askTask = defineTask<{ question: string; plannerSession: string }, { phase: "ask" } | { phase: "done" }, string>({
@@ -228,29 +231,29 @@ describe("sessions on Temporal", () => {
   }, 120_000);
 
   it("shares a role's pods fairly between repositories, so one repository's backlog does not starve another's", async () => {
-    const directory = new Worker({ pool, schema, role: plannerRole, holder: "directory" }).directory;
-    const busy = [1, 2, 3, 4].map((n) => `planner-acme-shop-${n}-${randomUUID().slice(0, 4).replace(/[a-f]/g, "1")}`);
-    const quiet = `planner-acme-store-web-9-${randomUUID().slice(0, 4).replace(/[a-f]/g, "2")}`;
+    const directory = new Worker({ pool, schema, role: qaRole, holder: "directory" }).directory;
+    const busy = [1, 2, 3, 4].map((n) => `qa-acme-shop-${n}-${randomUUID().slice(0, 4).replace(/[a-f]/g, "1")}`);
+    const quiet = `qa-acme-store-web-9-${randomUUID().slice(0, 4).replace(/[a-f]/g, "2")}`;
     const ids = [...busy, quiet];
     for (const id of ids) {
-      await directory.create({ sessionId: id, role: "planner" });
+      await directory.create({ sessionId: id, role: "qa" });
       await directory.setWake(id, { active: true });
     }
-    const dispatcher = new Dispatcher({ client, roles: ["planner"], claimable: (role) => directory.claimable(role as never, 100, [], "all"), quietMs: 60_000, timeouts: { heartbeatSeconds: 5, retrySeconds: 1 } });
+    const dispatcher = new Dispatcher({ client, roles: ["qa"], claimable: (role) => directory.claimable(role as never, 100, [], "all"), quietMs: 60_000, timeouts: { heartbeatSeconds: 5, retrySeconds: 1 } });
     await dispatcher.tick();
     const deadlineQueued = Date.now() + 30_000;
     for (;;) {
       let queued = 0;
-      for (const id of ids) queued += ((await client("planner").workflow.getHandle(workflowIdOf(id)).describe()).raw.pendingActivities ?? []).length;
+      for (const id of ids) queued += ((await client("qa").workflow.getHandle(workflowIdOf(id)).describe()).raw.pendingActivities ?? []).length;
       if (queued === ids.length) break;
       if (Date.now() > deadlineQueued) throw new Error("the activities were not queued");
       await new Promise((r) => setTimeout(r, 100));
     }
     const order: string[] = [];
-    const worker = new Worker({ pool, schema, role: plannerRole, holder: "planner-fair", idleGraceMs: 0, pollMs: 50 });
+    const worker = new Worker({ pool, schema, role: qaRole, holder: "qa-fair", idleGraceMs: 0, pollMs: 50 });
     const drive = driveActivities(worker);
     const stop = new AbortController();
-    const running = runRoleWorker({ address: server.address, namespace: namespaceOf("planner"), role: "planner", activities: { drive: (input) => (order.push(input.sessionId), drive.drive(input)) }, capacity: 1, shutdownGraceMs: 5_000, signal: stop.signal, beforeShutdown: () => worker.stop() });
+    const running = runRoleWorker({ address: server.address, namespace: namespaceOf("qa"), role: "qa", activities: { drive: (input) => (order.push(input.sessionId), drive.drive(input)) }, capacity: 1, shutdownGraceMs: 5_000, signal: stop.signal, beforeShutdown: () => worker.stop() });
     try {
       const deadline = Date.now() + 60_000;
       while (order.length < ids.length && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));

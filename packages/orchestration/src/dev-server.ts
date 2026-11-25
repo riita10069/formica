@@ -13,11 +13,11 @@ const freePort = () =>
 
 /**
  * 試験と手元のための Temporal の dev server。役割ごとの namespace と検索の属性を作って起動する。本番は Helm の chart で
- * cluster に置き、同じ namespace と属性を manifest で作る。
+ * cluster に置き、同じ namespace と属性を manifest で作る。試験では task queue を一つの partition にし、配る順を決まったものにする。
  */
 export async function startDevServer(roles: readonly string[], options: { readonly prefix?: string } = {}): Promise<{ address: string; stop(): Promise<void> }> {
   const port = await freePort();
-  const args = ["server", "start-dev", "--headless", "--ip", "127.0.0.1", "--port", String(port), "--log-level", "error", "--dynamic-config-value", "matching.enableFairness=true"];
+  const args = ["server", "start-dev", "--headless", "--ip", "127.0.0.1", "--port", String(port), "--log-level", "error", "--dynamic-config-value", "matching.enableFairness=true", "--dynamic-config-value", "matching.numTaskqueueReadPartitions=1", "--dynamic-config-value", "matching.numTaskqueueWritePartitions=1"];
   for (const role of roles) args.push("--namespace", namespaceOf(role, options.prefix));
   for (const name of Object.values(SEARCH_ATTRIBUTES)) args.push("--search-attribute", `${name}=Keyword`);
   const child: ChildProcess = spawn("temporal", args, { stdio: "ignore" });
