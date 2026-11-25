@@ -12,11 +12,6 @@
   },
   "bypass_actors": [
     {
-      "actor_id": "${BUILDER_APP_ID}",
-      "actor_type": "Integration",
-      "bypass_mode": "always"
-    },
-    {
       "actor_id": "${META_APP_ID}",
       "actor_type": "Integration",
       "bypass_mode": "always"
