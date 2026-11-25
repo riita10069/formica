@@ -19,6 +19,9 @@ spec:
   networkPolicyManagement: Unmanaged
   podTemplate:
     metadata:
+      # 作業の途中の sandbox を、Auto Mode の Node の詰め直しで追い出させない。止まった sandbox は Pod を手放すので、Node は縮められる。
+      annotations:
+        karpenter.sh/do-not-disrupt: "true"
       labels:
         app.kubernetes.io/name: formica-sandbox
     spec:

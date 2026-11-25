@@ -217,6 +217,15 @@ describe("the deploy manifests", () => {
     expect(open.map((d) => d.metadata?.name)).toEqual(["formica-mcp-proxy-egress"]);
   });
 
+  it("keep Auto Mode from evicting a sandbox in the middle of its work", () => {
+    const templates = all.filter((d) => d.kind === "SandboxTemplate");
+    expect(templates.length).toBeGreaterThanOrEqual(5);
+    for (const t of templates) {
+      const annotations = (t.spec as { podTemplate: { metadata?: { annotations?: Record<string, string> } } }).podTemplate.metadata?.annotations;
+      expect(annotations?.["karpenter.sh/do-not-disrupt"], `${t.metadata?.namespace}/${t.metadata?.name}`).toBe("true");
+    }
+  });
+
   it("reach DNS by the cluster DNS Service IP, since EKS Auto Mode runs DNS on the node and has no kube-dns pod", () => {
     const policies = all.filter((d) => d.kind === "NetworkPolicy");
     const dns = policies.filter((d) => JSON.stringify(d.spec).includes('"port":53'));
