@@ -166,7 +166,8 @@ resource "aws_s3_bucket_policy" "objects" {
         Effect    = "Deny"
         Principal = "*"
         Action    = "s3:PutObject"
-        Resource  = "${aws_s3_bucket.this["objects"].arn}/evaluations/runs/*/replay.json"
+        # 止める印も採点する Job だけが置く。流す Job の候補が自分で消したり書き換えたりして、止められないようにはできない。
+        Resource  = ["${aws_s3_bucket.this["objects"].arn}/evaluations/runs/*/replay.json", "${aws_s3_bucket.this["objects"].arn}/evaluations/runs/*/stop.json"]
         Condition = { ArnNotEquals = { "aws:PrincipalArn" = aws_iam_role.pod["evaluation_scorer"].arn } }
       },
       {

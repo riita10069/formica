@@ -232,7 +232,7 @@ run "only_the_connector_writes_event_bodies" {
   assert {
     condition = anytrue([
       for st in jsondecode(aws_s3_bucket_policy.objects.policy).Statement :
-      try(st.Sid, "") == "OnlyTheScorerNamesReplays" && st.Resource == "${aws_s3_bucket.this["objects"].arn}/evaluations/runs/*/replay.json" && st.Condition.ArnNotEquals["aws:PrincipalArn"] == aws_iam_role.pod["evaluation_scorer"].arn
+      try(st.Sid, "") == "OnlyTheScorerNamesReplays" && contains(flatten([st.Resource]), "${aws_s3_bucket.this["objects"].arn}/evaluations/runs/*/replay.json") && contains(flatten([st.Resource]), "${aws_s3_bucket.this["objects"].arn}/evaluations/runs/*/stop.json") && st.Condition.ArnNotEquals["aws:PrincipalArn"] == aws_iam_role.pod["evaluation_scorer"].arn
     ])
     error_message = "only the scorer names the replay of an evaluation"
   }
