@@ -17,7 +17,7 @@ export { Worker, type OpenedSession, type RoleRuntime, type SessionContext, type
 export { Inbox, ciKey, isReaction, prKey, type InboxOptions } from "./inbox.ts";
 export { LOOP_SESSIONS, startFormica, WELL_KNOWN_SESSIONS, type Formica, type FormicaOptions } from "./runtime.ts";
 export { TOOL_CATALOG } from "./catalog.ts";
-export { BacklogDoc, type BacklogItem } from "./roles/backlog.ts";
+export { COLLEAGUE_ROLES, colleagueSession } from "./colleague.ts";
 export { DEFAULT_CONFIGS } from "./roles/prompts.ts";
 export type { RoleDeps } from "./roles/common.ts";
 export { OpaAdoption, type Adoption, type AdoptionDecision } from "./loops/adoption.ts";
@@ -27,4 +27,4 @@ export { caseKeys, runScorer, type RunnerReport, type Score } from "./loops/scor
 export { readSession, totalCost } from "./loops/costs.ts";
 export { JobEvaluations, type BenchmarkResult, type Evaluations, type ReplayResult } from "./loops/evaluation.ts";
 export { KubeJobRunner, type JobRunner, type JobSpec } from "./loops/jobs.ts";
-export { MockFactory } from "./loops/mock-factory.ts";
+export { MOCK_LOGINS, MockFactory } from "./loops/mock-factory.ts";

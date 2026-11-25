@@ -47,6 +47,8 @@ export function createBrain(log: BrainLog) {
     // context の extension が付ける <acp> の目印は、モデルが範囲を指すためのもので、依頼の文ではない。
     const prompt = textOf(context.messages[lastUser]).replace(/<acp[^>]*>[^<]*<\/acp>\n?/g, "");
     const done = context.messages.slice(lastUser + 1).filter((m) => m.role === "toolResult").length;
+    // 役割の会話は「working as a colleague」の指示で、作業の session は設定の版の指示で動く。
+    const colleague = all.includes("working as a colleague");
     const role = all.includes("You review the current changes")
       ? "review"
       : all.includes("You are formica's triage")
@@ -54,13 +56,13 @@ export function createBrain(log: BrainLog) {
         : all.includes("You are formica's product manager")
           ? "pm"
           : all.includes("You are formica's QA")
-            ? "qa"
+            ? colleague ? "qa" : "qa-desk"
             : all.includes("You are formica's planner")
-              ? "planner"
+              ? colleague ? "planner" : "planner-desk"
               : all.includes("You are formica's builder")
-                ? "builder"
+                ? colleague ? "builder" : "builder-desk"
                 : all.includes("You are formica's judge")
-                  ? "judge"
+                  ? colleague ? "judge" : "judge-desk"
                   : "unknown";
     if (process.env.FORMICA_E2E_DEBUG !== undefined) {
       const results = context.messages.slice(lastUser + 1).filter((m) => m.role === "toolResult").map((m) => textOf(m).slice(0, 200));
@@ -73,34 +75,43 @@ export function createBrain(log: BrainLog) {
   };
 }
 
+/** 知らせの文から、どの Issue か PR の、どの動きかを読む。 */
+function notice(prompt: string): { type: string; number: number; repo: string; label?: string } | undefined {
+  const match = /GitHub notification \S+: (\S+) on (?:issue|pull request) #(\d+) in (\S+) by \S+?(?: \(label (\S+)\))?\.\n/.exec(prompt);
+  if (match === null) return undefined;
+  return { type: match[1]!, number: Number(match[2]), repo: match[3]!, ...(match[4] === undefined ? {} : { label: match[4] }) };
+}
+
 function script(role: string, prompt: string, done: number): Step {
+  const heard = notice(prompt);
   switch (role) {
     case "review":
       return say("[]");
     case "triage": {
-      const id = /id=(\S+)/.exec(prompt)?.[1];
-      if (!prompt.includes("github.issues.opened") || id === undefined) return say("Nothing to do.");
-      if (done === 0) return call("propose_candidate", { kind: "feature", title: "Add product search", summary: "A trusted person asked for searching products by name.", eventIds: [id] });
-      return say("Proposed.");
+      if (heard?.type !== "github.issues.opened") return say("Nothing to do.");
+      if (done === 0) return call("mark_triaged", { repo: heard.repo, number: heard.number, kind: "feature" });
+      return say("Triaged.");
     }
     case "pm": {
-      if (!prompt.startsWith("New feature candidate")) return say("Noted.");
-      const key = /candidate (\S+):/.exec(prompt)?.[1] ?? "unknown";
+      if (heard?.type !== "github.issues.labeled" || heard.label !== "formica:triaged") return say("Noted.");
       const steps = [
-        call("backlog_add", { key, kind: "feature", title: "Add product search", summary: "Search products by part of their name", repo: "acme/shop" }),
         call("write_spec", {
-          key,
-          repo: "acme/shop",
+          repo: heard.repo,
+          number: heard.number,
+          title: "Add product search",
           userStories: ["As a clerk, I type part of a product name and see the matching products."],
           requirements: ["The CLI has a search command that prints every product whose name contains the query, one per line."],
           successCriteria: ["Searching finds every matching product and nothing else."],
-          touches: ["cli.js"],
         }),
-        call("dispatch", { key }),
+        call("mark_ready", { repo: heard.repo, number: heard.number }),
       ];
-      return steps[done] ?? say("Dispatched.");
+      return steps[done] ?? say("Ready.");
     }
     case "qa": {
+      if (heard?.label !== "formica:ready") return say("Noted.");
+      return done === 0 ? call("write_scenarios", { repo: heard.repo, number: heard.number }) : say("Writing scenarios.");
+    }
+    case "qa-desk": {
       const steps = [
         call("append_scenario", { name: "search", gherkin: SCENARIO }),
         call("append_steps", { name: "search", steps: [{ pattern: '^searching for "(.*)" shows "(.*)"$', probe: "search", args: ["$1"], expect: { contains: "$2" } }] }),
@@ -108,15 +119,29 @@ function script(role: string, prompt: string, done: number): Step {
       return steps[done] ?? say("Scenarios written.");
     }
     case "planner": {
+      if (heard?.label !== "formica:ready") return say("Noted.");
+      return done === 0 ? call("make_plan", { repo: heard.repo, number: heard.number }) : say("Planning.");
+    }
+    case "planner-desk": {
       if (done === 0) return call("read", { path: "cli.js" });
       if (done === 1) return call("write_plan", { items: [{ title: "Add a search command", detail: "Add `search <query>` to cli.js printing matching product names." }] });
       return say("Planned.");
     }
     case "builder": {
+      // plan と scenario のどちらの合図が後に来ても、そろった方の知らせで Issue を取る。
+      if (heard?.label === "formica:planned" || heard?.label === "formica:scenarios") return done === 0 ? call("start_issue", { repo: heard.repo, number: heard.number }) : say("Working on it.");
+      if (heard?.type === "github.pull_request_review.changes_requested") return done === 0 ? call("revise_pull_request", { repo: heard.repo, number: heard.number }) : say("Revising.");
+      return say("Noted.");
+    }
+    case "builder-desk": {
       const steps = [call("read", { path: "cli.js" }), call("write", { path: "cli.js", content: SEARCH_CLI }), call("review", {})];
       return steps[done] ?? say("The item is done.");
     }
     case "judge": {
+      if (heard?.type !== "github.pull_request.review_requested" && heard?.type !== "github.pull_request.synchronize") return say("Noted.");
+      return done === 0 ? call("review_pull_request", { repo: heard.repo, number: heard.number }) : say("Reviewing.");
+    }
+    case "judge-desk": {
       if (done === 0) return call("run_scenarios", {});
       return say("All scenarios were observed to hold.");
     }
