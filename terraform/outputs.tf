@@ -82,7 +82,8 @@ output "database_admin_reader_role" {
 
 output "kubernetes_api_service_ip" {
   description = "cluster の中から Kubernetes の API に届く Service の IP。VPC CNI の NetworkPolicy は宛先を変える前のこの IP で通すかを決める。"
-  value       = cidrhost(aws_eks_cluster.this.kubernetes_network_config[0].service_ipv4_cidr, 1)
+  # 試験の偽物の provider は cluster の network の設定を返さないので、そのときは null にする。本物の cluster はいつも返す。
+  value = try(cidrhost(aws_eks_cluster.this.kubernetes_network_config[0].service_ipv4_cidr, 1), null)
 }
 
 output "agent_role_arns" {

@@ -112,6 +112,11 @@ resource "aws_eks_node_group" "system" {
     max_unavailable = 1
   }
 
+  # 台数は Cluster Autoscaler が決める。apply のたびに 2 台へ戻さない。
+  lifecycle {
+    ignore_changes = [scaling_config[0].desired_size]
+  }
+
   # node は起動するとすぐ AWS の API と registry に出るので、NAT への経路ができてから作る。先に立つと、外に出られない node が
   # 参加できずに残る。
   depends_on = [aws_iam_role_policy_attachment.node, aws_eks_addon.vpc_cni, aws_eks_addon.before_nodes, aws_route_table_association.private]
