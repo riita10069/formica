@@ -115,10 +115,10 @@ spec:
   env:
     - name: FORMICA_CONFIGS_SCHEMA
       value: formica_configs
-    - name: FORMICA_SHARE_SCHEMA_WITH
-      value: formica_outer
-    - name: FORMICA_CONFINE_BUILDER
-      value: formica_builder
+    # judge と QA は固定層の evaluator のイメージで動き、harness と commit が違う。本番の schema の形と権限を
+    # 入れるのは harness のイメージだけにし、違う版の定義で行の単位の決まりを入れ直させない。
+    - name: FORMICA_MIGRATE
+      value: "false"
     - name: FORMICA_OBJECTS
       value: s3://${OBJECTS_BUCKET}
     - name: FORMICA_FIXED
@@ -256,10 +256,10 @@ spec:
   env:
     - name: FORMICA_CONFIGS_SCHEMA
       value: formica_configs
-    - name: FORMICA_SHARE_SCHEMA_WITH
-      value: formica_outer
-    - name: FORMICA_CONFINE_BUILDER
-      value: formica_builder
+    # judge と QA は固定層の evaluator のイメージで動き、harness と commit が違う。本番の schema の形と権限を
+    # 入れるのは harness のイメージだけにし、違う版の定義で行の単位の決まりを入れ直させない。
+    - name: FORMICA_MIGRATE
+      value: "false"
     - name: FORMICA_OBJECTS
       value: s3://${OBJECTS_BUCKET}
     - name: FORMICA_FIXED

@@ -60,6 +60,12 @@ describe("the deploy manifests", () => {
         // builder は Meta が自動で merge できるコードを動かすので、builder の session の行だけを書ける利用者でつなぐ。
         expect(spec.secretNames).toEqual(["formica-database-builder"]);
         expect(env.FORMICA_MIGRATE).toBe("false");
+      } else if (spec.role === "judge" || spec.role === "qa") {
+        // 固定層の evaluator のイメージは harness と commit が違うので、本番の schema の形も権限も入れない。
+        expect(env.FORMICA_MIGRATE, spec.role).toBe("false");
+        expect(env.FORMICA_CONFINE_BUILDER, spec.role).toBeUndefined();
+        expect(env.FORMICA_SHARE_SCHEMA_WITH, spec.role).toBeUndefined();
+        expect(spec.secretNames, spec.role).not.toContain("formica-database-builder");
       } else {
         expect(spec.secretNames, spec.role).not.toContain("formica-database-builder");
         expect(env.FORMICA_CONFINE_BUILDER, spec.role).toBe("formica_builder");
