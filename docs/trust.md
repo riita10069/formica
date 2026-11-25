@@ -24,7 +24,7 @@ allowlist にない人の Issue も、allowlist の人がラベルを付けた�
 | sandbox の Pod | なし。Pod Identity も ServiceAccount のトークンも持たない。egress は package registry の proxy だけ。proxy の名前を引く DNS は、VPC の DNS Firewall が決めた名前にしか答えない。評価の sandbox は DNS にも出ない |
 | どの役割も | Bedrock の呼び出しと、自分の GitHub App での GitHub の読み取り。トークンは Secrets Manager にあり、harness 側のツールだけが使う |
 | planner | Issue のコメントとラベル |
-| builder | formica/ の branch への push、PR の作成と更新と auto-merge の設定、自分の PR と担当した Issue へのコメント、Issue の担当者 |
+| builder | formica/ の branch への push、PR の作成と更新と auto-merge の設定、PR と Issue へのコメント、Issue の担当者 |
 | judge | holdout の読み取りと PR のレビュー、formica/judge の commit status |
 | QA | holdout への追記と Issue のコメントとラベル。holdout の上書きと削除はできない |
 | triage | Issue の作成とコメントとラベル、formica を名指したスレッドへの Slack の返信 |
