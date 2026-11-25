@@ -5,7 +5,7 @@
 | vision、やらないこと | Markdown | Spec Kit | PM が読む |
 | 基本原則 | Markdown | Spec Kit の constitution | PM と planner が読む |
 | KPI、予算、WIP の上限 | CUE | CUE | instance の CI と terraform apply で検証して JSON に書き出す。harness はその JSON を読む |
-| 信頼ポリシーと権限 | Cedar | cedar-wasm | harness の beforeTool hook で、すべてのツール呼び出しの前に評価する。triage が候補を作るときも同じ |
+| 信頼ポリシーと権限 | Cedar | cedar-wasm | harness の beforeTool hook で、すべてのツール呼び出しの前に評価する。triage が Issue を受けるときも同じ |
 | 各ループの採用条件 | Rego | OPA | ベンチマークのあとに Job で評価し、決定ログを残す |
 | QA と judge と triage の prompt | Markdown と YAML | Promptfoo | prompt を変えたときに instance の CI で、judge の採点が既知の合否と一致するかを確かめる |
 | 評価のルーブリック | YAML と Python | Promptfoo、Inspect AI | judge の scorer として使う |
