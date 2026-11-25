@@ -24,4 +24,17 @@ package formica
 		timeoutSeconds?: int & >0 & <=600
 	}
 	probes: [...#Probe]
+	// 動作確認の手順。builder は起動した製品でこれが通るまで仕上げ、judge も最終確認で流す。
+	playbook?: [...#PlaybookStep]
+}
+
+#PlaybookStep: {
+	name:  string & =~"^[a-z][a-z0-9_-]*$"
+	probe: string & =~"^[a-z][a-z0-9_-]*$"
+	args?: [...string]
+	expect: {
+		exitCode?: int
+		status?:   int & >=100 & <600
+		contains?: string
+	}
 }

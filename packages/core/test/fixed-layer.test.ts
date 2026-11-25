@@ -43,5 +43,7 @@ describe("fixed layer schema", () => {
     // judge の probe が外のサービスを叩けないよう、http の probe は sandbox の中の localhost だけを指す。
     writeFileSync(join(dir, "bad.json"), JSON.stringify({ name: "x", pool: "node", setup: [], checks: [{ name: "t", command: "true" }], probes: [{ name: "p", kind: "http", baseUrl: "https://example.com" }] }));
     await expect(run("cue", ["vet", "-c", "-d", "#Rig", `${root}schema/rig.cue`, join(dir, "bad.json")])).rejects.toThrow();
+    // 動作確認の手順は、rig にある probe だけを名指せる。
+    expect(() => parseRigManifest({ name: "x", pool: "node", setup: [], checks: [{ name: "t", command: "true" }], probes: [], playbook: [{ name: "s", probe: "missing", expect: {} }] })).toThrow(/unknown probe/);
   });
 });
