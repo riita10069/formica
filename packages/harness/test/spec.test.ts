@@ -77,7 +77,7 @@ describe("spec template file", () => {
     const rendered = renderSpec("x", { intent: "i", userStories: ["a"], requirements: ["b"], successCriteria: ["c"], nonGoals: ["n"], boundaries: { always: ["a"], askFirst: ["q"], never: ["v"] } });
     expect(headings(rendered)).toEqual(headings(template));
     // 例の spec も同じ見出しで書き、受け入れ条件を含まない。
-    const example = await readFile(new URL("../../../fixed-layer/examples/specs/acme__shop-search.md", import.meta.url), "utf8");
+    const example = await readFile(new URL("../../../fixed-layer/templates/specs/acme__shop-search.md", import.meta.url), "utf8");
     expect(headings(example)).toEqual(headings(template));
     expect(leaksScenarios({ userStories: [example.split("\n").slice(1).join("\n")], requirements: [], successCriteria: [] })).toBeUndefined();
     expect(template).not.toMatch(/^##+ .*Acceptance/m);
