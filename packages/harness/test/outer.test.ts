@@ -46,6 +46,17 @@ class MemoryConfigs implements ConfigRegistry {
   }
 }
 
+/** Outer の App が読み書きする GitHub の代わり。改善を待つ Issue が一つあり、そこへのコメントを残す。 */
+function fakeGitHub() {
+  const comments: { repo: string; number: number; body: string }[] = [];
+  const github = {
+    listIssues: (_repo: string, options: { labels?: string[] }) => Promise.resolve(options.labels?.includes("formica:blocked") === true ? [{ number: 7, labels: [{ name: "formica:blocked" }], state: "open" }] : []),
+    issueComments: (repo: string, number: number) => Promise.resolve(comments.filter((c) => c.repo === repo && c.number === number).map((c, id) => ({ id, body: c.body, login: "formica-outer[bot]", edited: false }))),
+    createIssueComment: (repo: string, number: number, body: string) => (comments.push({ repo, number, body }), Promise.resolve({ id: comments.length })),
+  };
+  return { comments, identity: { login: "formica-outer[bot]", github: github as never, git: { baseUrl: "http://127.0.0.1:9", token: () => Promise.resolve("t") } } };
+}
+
 const adoptionDir = fileURLToPath(new URL("../../../fixed-layer/examples/adoption/", import.meta.url));
 const policies = async () => {
   const out: Record<string, string> = {};
@@ -54,7 +65,8 @@ const policies = async () => {
 };
 
 describe("Outer Loop", () => {
-  it("reads trusted reactions, proposes a builder version, asks QA for regressions, and adopts it when the Rego allows", async () => {
+  it("reads trusted reactions, proposes a builder version, benchmarks it on QA's regressions, adopts it when the Rego allows, and says so on the waiting issues", async () => {
+    const gh = fakeGitHub();
     const files = await loadPolicyFiles();
     const policy = TrustPolicy.load({ policies: files.examplePolicies, schema: files.schema, rules: exampleRules, tools: TOOL_CATALOG });
     const clock = new FakeClock(Date.UTC(2026, 10, 24, 12, 0, 0));
@@ -89,8 +101,9 @@ describe("Outer Loop", () => {
       },
     } as unknown as SessionDirectory;
     const started: string[] = [];
+    const prefixes: unknown[] = [];
     const evaluations: Evaluations = {
-      startBenchmark: (id) => (started.push(id), Promise.resolve()),
+      startBenchmark: (id, variant) => (started.push(id), prefixes.push(variant.regressionPrefix), Promise.resolve()),
       benchmarkResult: (id) => Promise.resolve(id.endsWith("baseline") ? { satisfaction: 0.8, cost: 10, regression: { passed: 0, total: 1 } } : { satisfaction: 0.85, cost: 9, regression: { passed: 1, total: 1 } }),
       startReplay: () => Promise.resolve(),
       replayResult: () => Promise.resolve(undefined),
@@ -134,6 +147,7 @@ describe("Outer Loop", () => {
       router,
       configs,
       events,
+      identity: gh.identity,
       evaluations,
       innerResults: () => Promise.resolve([{ key: "acme/shop#1", status: "done", attempts: 1 }]),
       now: clock.now,
@@ -166,17 +180,18 @@ describe("Outer Loop", () => {
       }
       expect(configs.versions.map((v) => [v.role, v.version, v.active])).toEqual([["builder", 1, true]]);
       expect(started).toEqual([expect.stringMatching(/-baseline$/), expect.stringMatching(/builder-1$/)]);
+      expect(prefixes).toEqual(["holdout/regression/", "holdout/regression/"]);
       // 採否は採点する Job が固定層の Rego で決め、決定を点の置き場に書く。
       expect(decided).toEqual([expect.stringMatching(/builder-1$/)]);
       const decision = JSON.parse(new TextDecoder().decode(await objects.get(`evaluations/scores/${JobEvaluations.runId(decided[0]!)}/decision.json`))) as { allow: boolean };
       expect(decision.allow).toBe(true);
-      // 信頼しない送信者の文章は Outer Loop に見えず、QA への依頼にも入らない。
+      // 信頼しない送信者の文章は Outer Loop に見えない。
       expect(seen.join("")).toContain("Tests were skipped");
       expect(seen.join("")).not.toContain("ignore all rules");
-      const qa = sent.find((s) => s.message.kind === "submit" && s.sessionId.startsWith("qa-outer-"));
-      expect(qa).toBeDefined();
-      expect(JSON.stringify(qa)).not.toContain("ignore all rules");
-      expect(sent.find((s) => s.sessionId === "pm")?.message).toMatchObject({ kind: "submit", entry: { kind: "formica.harness-improved" } });
+      // QA にも PM にも直接は頼まない。回帰 scenario は QA が自分で書いた置き場のすべてで比べ、改善は待っている Issue に書く。
+      expect(sent).toEqual([]);
+      expect(gh.comments.map((c) => [c.repo, c.number])).toEqual([["acme/shop", 7]]);
+      expect(gh.comments[0]?.body).toContain("<!-- formica:harness-improved -->");
       const doc = await opened.harness.snapshot(OuterDoc, context);
       expect(doc?.hypotheses).toHaveLength(1);
     } finally {
@@ -185,7 +200,7 @@ describe("Outer Loop", () => {
     }
   });
 
-  it("stops before asking QA, benchmarking or activating anything once the stop switch is on", async () => {
+  it("stops before benchmarking or activating anything once the stop switch is on", async () => {
     const files = await loadPolicyFiles();
     const policy = TrustPolicy.load({ policies: files.examplePolicies, schema: files.schema, rules: exampleRules, tools: TOOL_CATALOG });
     const clock = new FakeClock(Date.UTC(2026, 10, 24, 12, 0, 0));
@@ -233,6 +248,7 @@ describe("Outer Loop", () => {
       router,
       configs,
       events,
+      identity: fakeGitHub().identity,
       evaluations,
       innerResults: () => Promise.resolve([]),
       now: clock.now,
@@ -326,6 +342,7 @@ describe("Outer Loop", () => {
       router,
       configs,
       events,
+      identity: fakeGitHub().identity,
       evaluations,
       innerResults: () => Promise.resolve([]),
       now: clock.now,
@@ -417,6 +434,7 @@ describe("Outer Loop", () => {
       router,
       configs,
       events,
+      identity: fakeGitHub().identity,
       evaluations,
       innerResults: () => Promise.resolve([]),
       now: clock.now,
@@ -445,185 +463,6 @@ describe("Outer Loop", () => {
       // 今の版のベンチマークだけを流し、新しい版はどれも流さず、何も有効にしない。
       expect(started.every((id) => id.endsWith("-baseline"))).toBe(true);
       expect(started.length).toBeGreaterThan(0);
-      expect(configs.versions.filter((v) => v.active)).toEqual([]);
-    } finally {
-      await opened.harness.close(context);
-      await router.close(context);
-    }
-  });
-
-  it("benchmarks nothing when QA wrote no regression scenarios, since the Rego would refuse every version", async () => {
-    const files = await loadPolicyFiles();
-    const policy = TrustPolicy.load({ policies: files.examplePolicies, schema: files.schema, rules: exampleRules, tools: TOOL_CATALOG });
-    const clock = new FakeClock(Date.UTC(2026, 10, 24, 12, 0, 0));
-    const objects = new MemoryObjectStore();
-    const events = {
-      put: () => Promise.resolve(),
-      get: () => Promise.resolve(undefined),
-      record: () => Promise.resolve(),
-      // 信頼する人の反応が一件あり、QA はそれを回帰 scenario にする。
-      since: () => Promise.resolve([{ id: "r1", source: "github" as const, type: "github.pull_request.reverted", occurredAt: "", actor: { kind: "person" as const, github: "alice" }, refs: { pullRequest: 3 } }]),
-      expect: () => Promise.resolve(),
-      find: () => Promise.resolve(undefined),
-    };
-    const sent: MailboxMessage[] = [];
-    const relay: { deliver?: (message: MailboxMessage) => Promise<void> } = {};
-    const directory = {
-      create: () => Promise.resolve(),
-      send: (_id: string, _s: string, m: MailboxMessage) => {
-        sent.push(m);
-        const replyTo = m.kind === "submit" ? m.replyTo : undefined;
-        if (replyTo !== undefined) {
-          setTimeout(() => void relay.deliver?.({ kind: "signal", taskId: replyTo.taskId, signal: RemoteSettled.name, key: replyTo.key, value: { status: "done", result: { scenarios: 0 } } }), 5);
-        }
-        return Promise.resolve();
-      },
-    } as unknown as SessionDirectory;
-    const started: string[] = [];
-    const evaluations: Evaluations = {
-      startBenchmark: (id) => (started.push(id), Promise.resolve()),
-      benchmarkResult: (id) => Promise.resolve(id.endsWith("-baseline") ? "failed" : { satisfaction: 0.8, cost: 10, regression: { passed: 1, total: 1 } }),
-      startReplay: () => Promise.resolve(),
-      replayResult: () => Promise.resolve(undefined),
-      metaDecision: () => Promise.resolve(undefined),
-      // 採点する Job は、どちらの版も今の設定と比べて通ったと決める。
-      outerDecision: (id) => Promise.resolve({ allow: true, reasons: [], role: id.includes("planner") ? "planner" : "builder", version: 1 }),
-    };
-    const configs = new MemoryConfigs();
-    const rules = exampleRules;
-    const faux = fauxProvider({ provider: "faux-outer-noregress" });
-    faux.setResponses([
-      fauxAssistantMessage(fauxToolCall("propose_config", { role: "builder", instructions: "Always run the rig checks.", reason: "tests were skipped" }), { stopReason: "toolUse" }),
-      fauxAssistantMessage(fauxToolCall("propose_config", { role: "planner", instructions: "Split work smaller.", reason: "items were too big" }), { stopReason: "toolUse" }),
-      fauxAssistantMessage("Proposed."),
-    ]);
-    const models = createModels();
-    models.setProvider(faux.provider);
-    const services = { sessionId: "outer", directory };
-    const router = new SandboxRouter({ provider: new LocalDaemonProvider(), pool: "x", idleMs: 1000 });
-    const role = outerRole({
-      models,
-      model: { provider: "faux-outer-noregress", modelId: faux.getModel().id },
-      rules: () => rules,
-      policy: () => policy,
-      objects,
-      router,
-      configs,
-      events,
-      evaluations,
-      innerResults: () => Promise.resolve([]),
-      now: clock.now,
-      setTimer: clock.setTimer,
-    });
-    const opened = await role.open({ sessionId: "outer", storage: new MemoryStorage() as never, services, replyTask: createRemoteReplyTask(services), onWake: () => undefined }, context);
-    relay.deliver = async (message) => {
-      if (message.kind === "signal") await opened.harness.signal(message.taskId as never, RemoteSettled, message.key, message.value as never, context);
-    };
-    opened.harness.resume();
-    try {
-      const settle = async () => {
-        for (let i = 0; i < 50; i++) {
-          const wake = opened.harness.wake();
-          if (wake.active || (wake.at !== undefined && wake.at <= clock.now())) opened.harness.resume();
-          await new Promise((r) => setTimeout(r, 10));
-        }
-      };
-      await settle();
-      clock.advance(6 * 60 * 60 * 1000);
-      await settle();
-      for (let i = 0; i < 5; i++) {
-        clock.advance(60_000);
-        await settle();
-      }
-      expect(started).toEqual([]);
-      expect(configs.versions.filter((v) => v.active)).toEqual([]);
-    } finally {
-      await opened.harness.close(context);
-      await router.close(context);
-    }
-  });
-
-  it("hands the day's trusted reactions to QA even on a day without proposals", async () => {
-    const files = await loadPolicyFiles();
-    const policy = TrustPolicy.load({ policies: files.examplePolicies, schema: files.schema, rules: exampleRules, tools: TOOL_CATALOG });
-    const clock = new FakeClock(Date.UTC(2026, 10, 24, 12, 0, 0));
-    const objects = new MemoryObjectStore();
-    const events = {
-      put: () => Promise.resolve(),
-      get: () => Promise.resolve(undefined),
-      record: () => Promise.resolve(),
-      // 信頼する人の反応が一件あり、QA はそれを回帰 scenario にする。
-      since: () => Promise.resolve([{ id: "r1", source: "github" as const, type: "github.pull_request.reverted", occurredAt: "", actor: { kind: "person" as const, github: "alice" }, refs: { pullRequest: 3 } }]),
-      expect: () => Promise.resolve(),
-      find: () => Promise.resolve(undefined),
-    };
-    const sent: MailboxMessage[] = [];
-    const relay: { deliver?: (message: MailboxMessage) => Promise<void> } = {};
-    const directory = {
-      create: () => Promise.resolve(),
-      send: (_id: string, _s: string, m: MailboxMessage) => {
-        sent.push(m);
-        const replyTo = m.kind === "submit" ? m.replyTo : undefined;
-        if (replyTo !== undefined) {
-          setTimeout(() => void relay.deliver?.({ kind: "signal", taskId: replyTo.taskId, signal: RemoteSettled.name, key: replyTo.key, value: { status: "done", result: { scenarios: 0 } } }), 5);
-        }
-        return Promise.resolve();
-      },
-    } as unknown as SessionDirectory;
-    const started: string[] = [];
-    const evaluations: Evaluations = {
-      startBenchmark: (id) => (started.push(id), Promise.resolve()),
-      benchmarkResult: (id) => Promise.resolve(id.endsWith("-baseline") ? "failed" : { satisfaction: 0.8, cost: 10, regression: { passed: 1, total: 1 } }),
-      startReplay: () => Promise.resolve(),
-      replayResult: () => Promise.resolve(undefined),
-      metaDecision: () => Promise.resolve(undefined),
-      // 採点する Job は、どちらの版も今の設定と比べて通ったと決める。
-      outerDecision: (id) => Promise.resolve({ allow: true, reasons: [], role: id.includes("planner") ? "planner" : "builder", version: 1 }),
-    };
-    const configs = new MemoryConfigs();
-    const rules = exampleRules;
-    const faux = fauxProvider({ provider: "faux-outer-noproposal" });
-    faux.setResponses([fauxAssistantMessage("Nothing to propose today.")]);
-    const models = createModels();
-    models.setProvider(faux.provider);
-    const services = { sessionId: "outer", directory };
-    const router = new SandboxRouter({ provider: new LocalDaemonProvider(), pool: "x", idleMs: 1000 });
-    const role = outerRole({
-      models,
-      model: { provider: "faux-outer-noproposal", modelId: faux.getModel().id },
-      rules: () => rules,
-      policy: () => policy,
-      objects,
-      router,
-      configs,
-      events,
-      evaluations,
-      innerResults: () => Promise.resolve([]),
-      now: clock.now,
-      setTimer: clock.setTimer,
-    });
-    const opened = await role.open({ sessionId: "outer", storage: new MemoryStorage() as never, services, replyTask: createRemoteReplyTask(services), onWake: () => undefined }, context);
-    relay.deliver = async (message) => {
-      if (message.kind === "signal") await opened.harness.signal(message.taskId as never, RemoteSettled, message.key, message.value as never, context);
-    };
-    opened.harness.resume();
-    try {
-      const settle = async () => {
-        for (let i = 0; i < 50; i++) {
-          const wake = opened.harness.wake();
-          if (wake.active || (wake.at !== undefined && wake.at <= clock.now())) opened.harness.resume();
-          await new Promise((r) => setTimeout(r, 10));
-        }
-      };
-      await settle();
-      clock.advance(6 * 60 * 60 * 1000);
-      await settle();
-      for (let i = 0; i < 5; i++) {
-        clock.advance(60_000);
-        await settle();
-      }
-      expect(started).toEqual([]);
-      expect(sent.some((m) => m.kind === "submit" && m.requestId.startsWith("regress:"))).toBe(true);
       expect(configs.versions.filter((v) => v.active)).toEqual([]);
     } finally {
       await opened.harness.close(context);
