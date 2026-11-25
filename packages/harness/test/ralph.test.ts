@@ -25,7 +25,7 @@ const rig = {
 };
 
 /** 土台のリポジトリを作って bundle にし、builder の session に依頼が届いた状態を作る。 */
-async function builder(maxContinues: number) {
+async function builder(maxContinues: number, manifest: object = rig) {
   const objects = new MemoryObjectStore();
   const sessionId = `builder-${Math.random().toString(36).slice(2)}`;
   const router = new SandboxRouter({ provider: new LocalDaemonProvider(), pool: "node", idleMs: 60_000 });
@@ -39,7 +39,7 @@ async function builder(maxContinues: number) {
   });
   await h.root.commit(async (tx) => {
     (await tx.doc(SandboxDoc, h.root.id)).mode = "heavy";
-    (await tx.doc(RequestDoc, h.root.id)).data = { rig, base: { sha: base.sha, bundleKey: base.bundleKey }, item: { title: "make it right" } };
+    (await tx.doc(RequestDoc, h.root.id)).data = { rig: manifest as never, base: { sha: base.sha, bundleKey: base.bundleKey }, item: { title: "make it right" } };
   }, context);
   return { h, router, sessionId, base };
 }
@@ -81,4 +81,20 @@ describe("ralph extension", () => {
       await h.close();
     }
   });
+
+  it("sends the builder back until the product passes the fixed layer's playbook, not only the checks", async () => {
+    // テストは通っても、起動した製品が動作確認の手順を通らなければ、仕上がったとみなさない。
+    const playbook = { ...rig, checks: [{ name: "test", command: "true" }], probes: [{ name: "show", kind: "exec", command: "cat app.txt" }], playbook: [{ name: "says-works", probe: "show", expect: { exitCode: 0, contains: "works" } }] };
+    const { h } = await builder(5, playbook);
+    try {
+      h.faux.setResponses([write("right"), review, fauxAssistantMessage("[]"), fauxAssistantMessage("done"), write("it works"), review, fauxAssistantMessage("[]"), fauxAssistantMessage("done")]);
+      await (await h.root.submit({ type: "input", content: "make the product work" }, context)).wait(context);
+      await h.root.waitForIdle(context);
+      expect((await h.harness.snapshot(ResultDoc, h.root.id, context))?.value).toMatchObject({ status: "done", tag: "ralph-1" });
+      expect(h.faux.getPendingResponseCount()).toBe(0);
+    } finally {
+      await h.close();
+    }
+  });
 });
+

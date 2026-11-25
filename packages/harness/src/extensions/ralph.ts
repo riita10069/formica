@@ -13,6 +13,7 @@ import {
 import { parseRigManifest, type ObjectStore } from "@formica/core";
 import { snapshotWorktree } from "@formica/sandbox";
 import { runChecks, sh, tail } from "../checks.ts";
+import { runPlaybook } from "../rig-run.ts";
 import { RequestDoc, ResultDoc, WorktreeDoc } from "../docs.ts";
 import { conversationCost } from "../usage.ts";
 
@@ -58,7 +59,7 @@ async function editedSinceReview(runtime: AnyRuntime, context: Context): Promise
 
 /**
  * ralph の extension。止めるかどうかをモデルに決めさせない。builder が終わったと答えても、onYield の task が rig の
- * 確かめと review を見て、残っていれば continue で run に戻す。afterRun の task は確かめが通れば commit して tag を打ち、
+ * 確かめと動作確認の手順と review を見て、残っていれば continue で run に戻す。afterRun の task は確かめが通れば commit して tag を打ち、
  * 作業ツリーを git bundle にして残す。通らなければ最後に通った tag に戻し、次の run を壊れたビルドから始めさせない。
  * Geoffrey Huntley の Ralph の考え方を、Pi Durable の hook と task で作った。
  */
@@ -78,6 +79,8 @@ export function createRalphExtension(options: RalphOptions) {
             for (const failure of await runChecks(env, rig.checks, context)) {
               reasons.push(`The ${failure.name} check failed (${failure.result.command}):\n${tail(failure.result.output, 3000)}`);
             }
+            // 動くところまで仕上げるのが builder の責務。固定層の動作確認の手順を、起動した製品で通るまで続けさせる。
+            for (const failure of await runPlaybook(env, rig, context)) reasons.push(`The playbook step ${failure}`);
           }
           if (await editedSinceReview(runtime, context)) {
             reasons.push("You changed files after the last review. Call review and fix every blocking finding.");
@@ -114,7 +117,11 @@ export function createRalphExtension(options: RalphOptions) {
           }, context);
           return;
         }
-        const failures = await runChecks(env, rig.checks, context);
+        const failures = [
+          ...(await runChecks(env, rig.checks, context)),
+          // 動作確認の手順が通らない作業ツリーは、通ったものとして残さない。
+          ...(await runPlaybook(env, rig, context)).map((reason) => ({ name: "playbook", result: { command: "playbook", exitCode: 1, output: reason } })),
+        ];
         if (failures.length > 0) {
           // 最後に通った tag か、土台の commit に戻す。次の run は通るビルドから始まる。
           const base = (request.base as { sha?: string } | undefined)?.sha;
