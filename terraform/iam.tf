@@ -276,7 +276,8 @@ resource "aws_iam_role_policy" "fixed_layer_apply" {
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
-      { Effect = "Allow", Action = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:ListBucket"], Resource = [local.bucket_arn["fixed"], "${local.bucket_arn["fixed"]}/*"] },
+      # terraform/fixed-layer の module が object を置き、tag を読み書きする。
+      { Effect = "Allow", Action = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:ListBucket", "s3:GetObjectTagging", "s3:PutObjectTagging"], Resource = [local.bucket_arn["fixed"], "${local.bucket_arn["fixed"]}/*"] },
       { Effect = "Allow", Action = ["s3:GetObject", "s3:PutObject", "s3:ListBucket"], Resource = [local.bucket_arn["holdout"], "${local.bucket_arn["holdout"]}/*"] },
       # push の前に、同じ tag の manifest があるかを確かめるので、読み取りも要る。
       { Effect = "Allow", Action = ["ecr:PutImage", "ecr:InitiateLayerUpload", "ecr:UploadLayerPart", "ecr:CompleteLayerUpload", "ecr:BatchCheckLayerAvailability", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"], Resource = [for r in aws_ecr_repository.fixed : r.arn] },
