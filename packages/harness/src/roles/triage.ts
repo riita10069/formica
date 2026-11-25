@@ -6,7 +6,14 @@ import { CANDIDATE_KINDS, isStopped, textOf, type FormicaEvent, type TaskCandida
 import { viewForAgent, type TrustPolicy } from "@formica/policy";
 import { createPatrol } from "../colleague.ts";
 import { createContextExtension } from "../extensions/context.ts";
-import { carriesMark, commentOnce, LABELS, openIssueOnce } from "../extensions/github.ts";
+import { carriesMark, commentOnce, INCIDENTS_MARK, LABELS, openIssueOnce } from "../extensions/github.ts";
+
+/** モデルが書いた Issue の題と要約に、formica の印や、鍵の節に見える行が無いか。あれば理由を返す。 */
+export function forgedIssueText(title: string, summary: string): string | undefined {
+  if (carriesMark(title, summary)) return "The title and summary may not carry formica's marks.";
+  if (/^\s*(Incident|Events):/im.test(summary)) return "The summary may not contain Incident: or Events: lines; formica writes them itself.";
+  return undefined;
+}
 import type { RoleRuntime } from "../worker.ts";
 import { asSession, githubExtension, issueKey, openRole, outputRefusal, type RoleDeps } from "./common.ts";
 
@@ -185,6 +192,8 @@ export function triageRole(deps: RoleDeps): RoleRuntime {
         execute: async (args, api, ctx) => {
           const refusal = allowed(args.repo);
           if (refusal !== undefined) return { output: text(refusal), isError: true };
+          const forged = forgedIssueText(args.title, args.summary);
+          if (forged !== undefined) return { output: text(forged), isError: true };
           const found = await fromEvents(args.eventIds);
           if (typeof found === "string") return { output: text(found), isError: true };
           const candidate = candidateFrom(deps.policy(), found, args);
@@ -200,7 +209,7 @@ export function triageRole(deps: RoleDeps): RoleRuntime {
             }
           }
           // 直したあとに再発したら、新しいイベントの組から新しい Issue を立てる。
-          const created = await openIssueOnce(identity.github, args.repo, { title: args.title, body: `${args.summary}\n\n${(candidate.incidents ?? [candidate.key]).map((i) => `Incident: ${i}`).join("\n")}\nEvents: ${args.eventIds.join(", ")}` }, `incident:${candidate.key}:${digest}`, identity.login);
+          const created = await openIssueOnce(identity.github, args.repo, { title: args.title, body: `${args.summary}\n\n${INCIDENTS_MARK}\n${(candidate.incidents ?? [candidate.key]).map((i) => `Incident: ${i}`).join("\n")}\nEvents: ${args.eventIds.join(", ")}` }, `incident:${candidate.key}:${digest}`, identity.login);
           await label(args.repo, created.number, args.kind);
           await api.commit(async (tx) => {
             (await tx.doc(TriageDoc)).incidents[candidate.key] = issueKey(args.repo, created.number);
@@ -216,6 +225,8 @@ export function triageRole(deps: RoleDeps): RoleRuntime {
         execute: async (args, api, ctx) => {
           const refusal = allowed(args.repo);
           if (refusal !== undefined) return { output: text(refusal), isError: true };
+          const forged = forgedIssueText(args.title, args.summary);
+          if (forged !== undefined) return { output: text(forged), isError: true };
           const event = await events.get(args.eventId);
           if (event === undefined || !mentionedByTrusted(event, (actor) => deps.policy().isTrusted(actor)) || event.refs.channel === undefined || event.refs.thread === undefined) {
             return { output: text("That event is not a trusted person mentioning formica in Slack."), isError: true };

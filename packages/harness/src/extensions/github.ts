@@ -265,3 +265,16 @@ export function createGitHubExtension(options: GitHubExtensionOptions) {
   const tools = [list, read, ...Object.entries(named).filter(([name]) => writes.has(name)).map(([, tool]) => tool)];
   return defineExtension({ name: "formica.github", tools });
 }
+
+/**
+ * 障害から立てた Issue の本文の末尾に置く、障害の鍵の節の印。judge は評価の Job で、この節の鍵の採点用の scenario も確かめる。
+ * 要約はモデルが書く文章なので、要約に鍵の行を書いて別の障害の scenario を確かめさせることがないよう、鍵はこの節からだけ読む。
+ */
+export const INCIDENTS_MARK = "<!-- formica:incidents -->";
+
+/** 本文の末尾の障害の鍵の節から鍵を読む。節が無ければ空。 */
+export function incidentKeys(body: string | undefined): string[] {
+  const at = body?.lastIndexOf(INCIDENTS_MARK) ?? -1;
+  if (body === undefined || at < 0) return [];
+  return [...body.slice(at + INCIDENTS_MARK.length).matchAll(/^Incident: (\S+)$/gm)].map((m) => m[1]!);
+}

@@ -18,7 +18,7 @@ import { createDeskTask, working } from "../desk.ts";
 import { RequestDoc, ResultDoc } from "../docs.ts";
 import { fetchBranch } from "../git-remote.ts";
 import type { RoleRuntime } from "../worker.ts";
-import { pushedByBuilder } from "../extensions/github.ts";
+import { incidentKeys, pushedByBuilder } from "../extensions/github.ts";
 import { asSession, assertOutput, githubExtension, issueKey, openRole, outputRefusal, rigFor, type RoleDeps } from "./common.ts";
 import { deskSession } from "./planner.ts";
 import { WAITING_MARK } from "./pm.ts";
@@ -596,8 +596,12 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
         const rig = await rigFor(deps, input.repo);
         // triage が障害から立てた Issue は、本文にまとめた障害の鍵を書く。評価の Job では、その障害の採点用の scenario も同じ build
         // で確かめる。鍵は triage の App が立てた Issue の本文からだけ読む。
+        // 本文がほかの人に書き換えられていれば、鍵を読まない。書き込める人なら Issue の本文を書き換えられる。
         const issue = await identity.github.getIssue(input.repo, input.issue);
-        const incidents = issue.user?.login === deps.colleagues?.triage ? [...(issue.body ?? "").matchAll(/^Incident: (\S+)$/gm)].map((m) => m[1]!) : [];
+        const byTriage = issue.user?.login === deps.colleagues?.triage;
+        const edits = byTriage ? await identity.github.contentEdits(input.repo, input.issue) : undefined;
+        const untouched = edits !== undefined && (!edits.bodyEdited || edits.bodyEditor === deps.colleagues?.triage);
+        const incidents = byTriage && untouched ? incidentKeys(issue.body ?? "") : [];
         return {
           ask: {
             sessionId: deskSession("judge", input.repo, input.number, taskId),
