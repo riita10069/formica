@@ -98,3 +98,9 @@ variable "cluster_admin_principals" {
   type        = list(string)
   default     = []
 }
+
+variable "enable_operator_bastion" {
+  description = "Session Manager で EKS の private の API に届く踏み台を作るか。"
+  type        = bool
+  default     = false
+}

@@ -7,6 +7,9 @@ mock_provider "aws" {
   mock_data "aws_partition" {
     defaults = { partition = "aws" }
   }
+  mock_data "aws_ssm_parameter" {
+    defaults = { value = "ami-00000000000000000" }
+  }
   mock_data "aws_caller_identity" {
     defaults = { account_id = "000000000000" }
   }
@@ -659,5 +662,31 @@ run "ack_only_associates_the_agent_roles_and_only_web_roles_reach_agentcore" {
       for role in ["pm", "planner", "builder", "outer", "meta"] : anytrue([for st in jsondecode(aws_iam_role_policy.pod[role].policy).Statement : contains(flatten([st.Action]), "bedrock-agentcore:InvokeWebSearch")])
     ])
     error_message = "the web roles search through AgentCore"
+  }
+}
+
+run "the_bastion_appears_only_when_asked_for_and_takes_no_inbound_traffic" {
+  command = apply
+
+  assert {
+    condition     = length(aws_instance.bastion) == 0
+    error_message = "no bastion by default"
+  }
+}
+
+run "an_asked_for_bastion_has_no_public_ip_and_no_inbound_rule" {
+  command = apply
+
+  variables {
+    enable_operator_bastion = true
+  }
+
+  assert {
+    condition     = aws_instance.bastion[0].associate_public_ip_address == false && aws_instance.bastion[0].metadata_options[0].http_tokens == "required"
+    error_message = "the bastion stays private and uses IMDSv2"
+  }
+  assert {
+    condition     = length(aws_security_group.bastion[0].ingress) == 0
+    error_message = "the bastion accepts no inbound traffic; Session Manager reaches it from the inside"
   }
 }

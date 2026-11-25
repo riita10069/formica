@@ -2,3 +2,4 @@
 cluster_admin_principals     = ["arn:aws:iam::<account>:user/<you>"]
 image_push_principals        = ["arn:aws:iam::<account>:user/<you>"]
 fixed_layer_apply_principals = ["arn:aws:iam::<account>:user/<you>"]
+enable_operator_bastion      = true

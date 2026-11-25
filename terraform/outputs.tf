@@ -89,3 +89,8 @@ output "ack_capability" {
   description = "EKS Capabilities の ACK の ARN。"
   value       = aws_eks_capability.ack.arn
 }
+
+output "bastion_instance_id" {
+  description = "Session Manager の踏み台の instance。無ければ null。"
+  value       = var.enable_operator_bastion ? aws_instance.bastion[0].id : null
+}

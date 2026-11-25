@@ -40,6 +40,10 @@
           hadolint
           git
           jq
+          # 手元から EKS の private の API に、Session Manager の踏み台を通してつなぐ。
+          ssm-session-manager-plugin
+          awscli2
+          kubernetes-helm
         ];
         GOPROXY = "direct";
       };
