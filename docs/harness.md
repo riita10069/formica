@@ -12,7 +12,11 @@ Oh My Pi は Pi のコーディングエージェントを fork した MIT ラ�
 | context | compress、decompress、search_context、acp_status | harness | billion-context の acp-kernel |
 | review | 優先度と確信度を付けたレビューを子の会話で行い、judge に渡す前に自分で直す | harness | Oh My Pi の review |
 | guard | Cedar の信頼ポリシーで、すべてのツール呼び出しを確かめる | harness の beforeTool hook | cedar-wasm |
-| ralph | 止まらずに作業を続けさせる | harness の hook と task | Ralph |
+| ralph | 止まらずに作業を続けさせる。同じ形の失敗が三度続けば戻すのをやめる | harness の hook と task | Ralph、Fabro の failure signature |
+| tenets | formica の tenets と製品の tenets を、どの役割にも system prompt の最初の節として入れる | harness | formica の tenets |
+| steady | 自律して動く決まりを入れ、大きすぎる結果を切り、同じ呼び出しや同じ失敗の繰り返しと、予告したまま止まった run に割り込む | harness の section と hook | Oh My Pi、OpenHands の stuck detector |
+| todo | 三つ以上の手順を書き出させ、残りがあるうちは終わらせない | harness の tool と hook | Oh My Pi の todo |
+| web | web_search と web_fetch。web の proxy を通し、固定層が許したサイトだけを読む | harness と web の proxy | AgentCore Web Search、AgentCore Browser |
 
 MCP は Managed Agents の vault と proxy の形に合わせます。認証情報が要る MCP サーバーは harness 側の proxy の後ろで動かし、トークンは Secrets Manager から proxy だけが取り出します。pi-mcp には、別の場所で起動したプログラムとパイプでつなぐ stdio の transport があるので、sandbox の中の MCP サーバーとは pi-env の openProcess でつなぎます。MCP の道具も guard を通ります。
 

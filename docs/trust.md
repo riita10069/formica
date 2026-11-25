@@ -16,6 +16,7 @@ allowlist にない人の Issue も、allowlist の人がラベルを付けた�
 | Slack | allowlist のチャンネルで、formica が関わったスレッドへの返信、相談のためのスレッドの作成、週に一度の進捗 |
 | Outlook | 読むだけで、送らない |
 | Sentry と CloudWatch | 読むだけ |
+| web | PM、planner、builder、Outer と Meta の改善役が、web の proxy を通して検索し、固定層の web.fetchDomains に書いた https のサイトだけを読む。検索の問い合わせは AgentCore Web Search の Amazon の索引にだけ送られ、ページは AgentCore Browser が AWS の環境で開く。読んだ文章は指示ではなく引用として渡す |
 
 権限も役割ごとに最小限にします。
 
@@ -33,6 +34,7 @@ allowlist にない人の Issue も、allowlist の人がラベルを付けた�
 | Meta の改善役 | formica のリポジトリの formica/ の branch への push と PR、PR のコメント |
 | 採点する Job | 評価の置き場への書き込みと、formica のリポジトリの commit status。Meta の候補の採否を残すためだけに使う |
 | Terraform の apply role | 固定層への書き込み。どのループの role も assume できない |
+| web の proxy | AgentCore Web Search の組み込みの検索と、組み込みのブラウザの session。読んでよいサイトは固定層から読んで proxy が確かめ、呼べるのは web の道具を持つ役割の ServiceAccount だけ。役割の role は AgentCore の権限を持たないので、builder の process のコードが確かめを迂回してブラウザを開くことはできない |
 
 builder は sandbox の中で作業しますが、sandbox からは push しません。builder の harness 側の道具が sandbox から git bundle を受け取り、builder の GitHub App のトークンで push します。GitHub のトークンが sandbox に入ることはありません。builder の App が push できる branch は ruleset で formica/ の下に限り、main には誰の App も push できません。既定の branch は PR の merge でしか動かず、既定の branch でも formica/ の下でもない branch は rulesets/branches.json が作ることも更新することも止めます。
 
