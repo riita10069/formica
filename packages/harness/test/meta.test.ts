@@ -145,8 +145,8 @@ describe("Harness Improvement Loop", () => {
     const { publisherRequests, doc, order, toPm } = await runWeek("packages/harness/src/roles/builder.ts");
     expect(publisherRequests.map((r) => r.op)).toEqual(["base", "publish", "merge"]);
     // merge したら、閉じた PR の Issue を改善された harness で作り直させる。
-    expect(toPm).toHaveLength(1);
-    expect(toPm[0]).toMatchObject({ kind: "submit", entry: { kind: "formica.harness-improved" } });
+    // merge しても、新しいイメージが動くまでは改善を知らせない。古い builder で作り直させないため。
+    expect(toPm).toEqual([]);
     // 今の版の再生が終わってから、候補の再生を始める。
     expect(order.slice(0, 3)).toEqual(["start old", "result old", "start new"]);
     expect(publisherRequests[1]).toMatchObject({ repo: "acme/formica", merge: false });

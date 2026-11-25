@@ -334,17 +334,10 @@ export function metaRole(deps: MetaDeps): RoleRuntime {
           },
           merged: async (task, runtime, ctx) => {
             if (task.state.checkpoint.phase !== "merged") return;
-            const { at } = task.state.checkpoint;
-            const reply = await readRemote(runtime, `merge-${at}`, ctx);
-            // merge したら、改善を待っていた Issue を、改善された harness でもう一度実装させる。Outer の改善と同じ知らせを使う。
-            if (reply?.status === "done" && reply.result?.merged === true) {
-              await session.services.directory.send(`improved:meta:${at}`, deps.sessions.pm, {
-                kind: "submit",
-                requestId: `improved:meta:${at}`,
-                content: "The harness improved: a change to formica itself was merged. Items waiting for a harness improvement can be implemented again from scratch.",
-                entry: { kind: "formica.harness-improved", data: { adopted: ["formica"], at } },
-              });
-            }
+            // merge しても、動いている harness はまだ前のイメージのまま。instance の CD が merge した commit からイメージを作り、
+            // operator が Deployment を入れ替えて初めて改善が効く。ここで改善の知らせを送ると、PM は閉じた PR の Issue を古い
+            // builder で作り直し、改善された harness で作り直す一度きりの機会を失う。知らせは新しいイメージが動いてから送る。
+            // その CD はまだ無いので、いまは送らない。
             await runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), ctx);
           },
         },
