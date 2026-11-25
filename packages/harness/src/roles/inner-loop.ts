@@ -103,6 +103,9 @@ export function statusAfterTask(
 /** 連続してこれだけ build が通らなければ、plan が古くなったとみなして PM に戻す。 */
 export const MAX_CONSECUTIVE_FAILURES = 3;
 
+/** 依頼の返事を待つ上限。publisher が CI を待つ二時間と、builder の長い run より長くする。 */
+export const ASK_TIMEOUT_MS = 6 * 3_600_000;
+
 /**
  * builder の run の結果から次の進み具合を決める。通れば plan の次の一件に進み、通らなければ同じ一件をやり直す。
  * 何回続けても plan が進まなければ replan に理由を入れて返し、PM が plan を作り直すか task を分け直す。
@@ -131,9 +134,18 @@ export function createInnerLoopTask(deps: RoleDeps, owner: SessionServices) {
   const session = (role: string, taskId: number, suffix = "") => `${role}-${owner.sessionId}-${taskId}${suffix}`;
 
   type Runtime = TaskRuntime<InnerLoopInput, State, InnerLoopResult, object>;
+  // 依頼の返事は期限つきで待つ。builder の一回の run のターンの上限は Meta が自動で merge できる builder.ts の側にあるので、
+  // 返事が来ないまま眠り続けると、PM が数える回数も増えず、項目は running のまま WIP の枠を占め、費用にも上限が無くなる。
   const ask = async (runtime: Runtime, taskId: number, request: Omit<RemoteRequest, "key"> & { key: string }, next: State, context: Context) => {
     await sendRemote(services(), taskId, request);
-    await runtime.commit(() => ({ status: "sleeping", signals: [RemoteSettled.key(request.key)], checkpoint: next }), context);
+    await runtime.commit(() => ({ status: "sleeping", signals: [RemoteSettled.key(request.key)], until: runtime.now() + ASK_TIMEOUT_MS, checkpoint: next }), context);
+  };
+  // 期限までに返事が来なかったら、配下の session を止めて PM に戻す。
+  const timedOut = async (runtime: Runtime, task: { readonly id: number }, progress: Progress, key: string, what: string, context: Context) => {
+    if ((await readRemote(runtime, key, context)) !== undefined) return false;
+    await abortOwnedSessions(services(), task.id, `${what} did not answer in time`);
+    await giveBack(runtime, progress, `${what} did not answer within ${ASK_TIMEOUT_MS / 3_600_000} hours`, context);
+    return true;
   };
   const go = (runtime: Runtime, next: State, context: Context) => runtime.commit(() => ({ status: "running", checkpoint: next }), context);
   // 停止スイッチが入っている間に戻した task は、QA が guard に拒まれて何も書けなかったときのように、理由が停止に見えなくても
@@ -207,6 +219,7 @@ export function createInnerLoopTask(deps: RoleDeps, owner: SessionServices) {
         const { phase: _phase, ...progress } = task.state.checkpoint;
         const stop = stoppedNow();
         if (stop !== undefined) return giveBack(runtime, progress, stop, context);
+        if (await timedOut(runtime, task, progress, "qa", "QA", context)) return;
         const qa = await readRemote(runtime, "qa", context);
         if (Number(qa?.result?.scenarios ?? 0) === 0) return giveBack(runtime, progress, "QA wrote no scenarios", context);
         const constitution = textOf(await deps.fixed?.get("constitution.md")) ?? "";
@@ -266,6 +279,7 @@ export function createInnerLoopTask(deps: RoleDeps, owner: SessionServices) {
       },
       built: async (task, runtime, context) => {
         const { phase: _phase, ...progress } = task.state.checkpoint;
+        if (await timedOut(runtime, task, progress, `build-${progress.builds}`, "the builder", context)) return;
         const reply = await readRemote(runtime, `build-${progress.builds}`, context);
         const result = reply?.result ?? {};
         const step = afterBuild(progress, result);
@@ -298,6 +312,7 @@ export function createInnerLoopTask(deps: RoleDeps, owner: SessionServices) {
       },
       judged: async (task, runtime, context) => {
         const { phase: _phase, ...progress } = task.state.checkpoint;
+        if (await timedOut(runtime, task, progress, `judge-${progress.rounds}`, "the judge", context)) return;
         const result = (await readRemote(runtime, `judge-${progress.rounds}`, context))?.result ?? {};
         const satisfaction = Number(result.satisfaction ?? 0);
         if (satisfaction >= deps.rules().judge.threshold) return go(runtime, { ...progress, phase: "publish", satisfaction }, context);
@@ -341,6 +356,7 @@ export function createInnerLoopTask(deps: RoleDeps, owner: SessionServices) {
       },
       published: async (task, runtime, context) => {
         const { phase: _phase, ...progress } = task.state.checkpoint;
+        if (await timedOut(runtime, task, progress, `publish-${progress.rounds}`, "the publisher", context)) return;
         const result = (await readRemote(runtime, `publish-${progress.rounds}`, context))?.result ?? {};
         const pr = typeof result.pr === "number" ? result.pr : undefined;
         if (result.merged === true) return go(runtime, { ...progress, phase: "report", outcome: "merged", ...(pr === undefined ? {} : { pr }) }, context);
