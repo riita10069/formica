@@ -1,17 +1,16 @@
 import type { Context } from "@earendil-works/chord/context";
-import type { JsonValue } from "@earendil-works/chord/json";
 import { defineDoc, defineExtension, defineTask, defineTool, SubmissionSettled } from "@earendil-works/pi-durable";
 import { arr, int, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import { isStopped, textOf, type RoleConfig } from "@formica/core";
 import { viewForAgent } from "@formica/policy";
 import { createContextExtension } from "../extensions/context.ts";
 import { EvaluationBusy, type Evaluations } from "../loops/evaluation.ts";
-import { readRemote, sendRemote } from "../remote.ts";
-import { RemoteSettled } from "../signals.ts";
+import { commentOnce, LABELS } from "../extensions/github.ts";
 import { conversationCost } from "../usage.ts";
 import { withRetries } from "../phases.ts";
 import type { RoleRuntime } from "../worker.ts";
-import { asSession, openRole, type RoleDeps } from "./common.ts";
+import { asSession, githubExtension, openRole, type RoleDeps } from "./common.ts";
+import { HARNESS_IMPROVED_MARK } from "./pm.ts";
 import { DEFAULT_CONFIGS } from "./prompts.ts";
 import { nextHour } from "./schedule.ts";
 
@@ -56,15 +55,15 @@ export interface OuterDeps extends RoleDeps {
 type DailyState =
   | { phase: "wait" }
   | { phase: "ask"; at: number }
-  | { phase: "regress"; at: number }
   | { phase: "bench"; at: number }
   | { phase: "decide"; at: number };
 
 /**
  * Outer Loop の役割。毎日、閉じた PR のレビュー、Slack の反応、revert と reopen、merge 後の Sentry と alarm、
  * Inner Loop の結果を読み、何が悪かったかという仮説に直してから、planner と builder の設定の新しい版を足す。
- * 反応の文章を prompt にそのまま貼らず、文章は信頼する送信者の分だけを読む。scenario は書けないので、反応は QA に渡して
- * 回帰 scenario にさせる。採否は固定層の Rego が決め、採った版は registry の差し替えで反映する。
+ * 反応の文章を prompt にそのまま貼らず、文章は信頼する送信者の分だけを読む。scenario は書けない。回帰の scenario は、QA が人の
+ * 閉じた PR と revert を知らせで受けて自分で書く。採否は固定層の Rego が決め、採った版は registry の差し替えで反映し、改善を待つ
+ * Issue にコメントで知らせる。
  */
 export function outerRole(deps: OuterDeps): RoleRuntime {
   return {
@@ -181,40 +180,8 @@ export function outerRole(deps: OuterDeps): RoleRuntime {
                 requestId: `outer:${at}`,
                 notify: { taskId: task.id, key: `day-${at}` },
               });
-              return { status: "sleeping", signals: [SubmissionSettled.key(`day-${at}`)], checkpoint: { phase: "regress", at } };
+              return { status: "sleeping", signals: [SubmissionSettled.key(`day-${at}`)], checkpoint: { phase: "bench", at } };
             }, ctx);
-          },
-          regress: async (task, runtime, ctx) => {
-            if (task.state.checkpoint.phase !== "regress") return;
-            // 停止スイッチが入ったら、QA に回帰 scenario を頼まず、次の日を待つ。
-            if (isStopped(deps.rules(), "outer") || isStopped(deps.rules(), "inner")) return void (await runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), ctx));
-            const at = task.state.checkpoint.at;
-            // その日に読んだ反応は、提案があったかどうかや、モデルが仮説の根拠に挙げたかどうかによらず、すべて QA に渡す。
-            // 何を回帰 scenario にするかを評価される側のモデルに選ばせると、見落としが見つかっても評価が厳しくならない日ができ、
-            // since が進むとその反応は二度と QA に届かない。信頼しない送り手の反応は文章が無いので渡さない。
-            const since = (await runtime.snapshot(OuterDoc, ctx))?.since ?? "1970-01-01T00:00:00.000Z";
-            const until = new Date(at).toISOString();
-            const views: string[] = [];
-            // 終わりに since を at まで進めるので、その前の反応は数に上限を設けずにすべて読む。読み残すと二度と QA に届かない。
-            for (let page = 0; ; page++) {
-              const batch = await events.since(since, REACTIONS_PAGE, page * REACTIONS_PAGE, until);
-              for (const event of batch) {
-                const view = viewForAgent(deps.policy(), event, event.bodyRef === undefined ? undefined : textOf(await deps.objects.get(event.bodyRef)));
-                if (view.exposure !== "counts") views.push(view.text);
-              }
-              if (batch.length < REACTIONS_PAGE) break;
-            }
-            if (views.length === 0) return void (await finish(runtime, at, ctx));
-            // 反応は QA に渡し、QA が回帰 scenario に直して holdout に足す。Outer Loop は scenario を書けない。
-            await sendRemote(session.services, task.id, {
-              role: "qa",
-              sessionId: `qa-outer-${at}`,
-              requestId: `regress:${at}`,
-              key: `regress-${at}`,
-              content: `Turn these reactions into regression scenarios and step definitions.\n\n${views.join("\n\n")}`,
-              data: { scenarioPrefix: `holdout/regression/${at}/` },
-            });
-            await runtime.commit(() => ({ status: "sleeping", signals: [RemoteSettled.key(`regress-${at}`)], checkpoint: { phase: "bench", at } }), ctx);
           },
           bench: async (task, runtime, ctx) => {
             if (task.state.checkpoint.phase !== "bench") return;
@@ -231,15 +198,13 @@ export function outerRole(deps: OuterDeps): RoleRuntime {
               await abandonDay(((await runtime.snapshot(OuterDoc, ctx))?.proposals ?? []), at);
               return void (await runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), ctx));
             }
-            // QA が回帰 scenario を一つも書かなかった回は、採用条件の Rego が必ず拒むので、ベンチマークを流さずに終える。
-            const regress = await readRemote(runtime, `regress-${at}`, ctx);
-            if (regress?.status !== "done" || Number(regress.result?.scenarios ?? 0) === 0) return void (await finish(runtime, at, ctx));
             const proposals = ((await runtime.snapshot(OuterDoc, ctx))?.proposals ?? []).filter((p) => p.at >= at);
             // 回帰 scenario は足したが、その日に提案が無ければ、評価は流さずに終える。
             if (proposals.length === 0) return void (await finish(runtime, at, ctx));
             for (const p of proposals) {
-              // 同じ回帰 scenario と同じ固定のベンチマークで、新しい版と今の版を比べる。
-              const regressionPrefix = `holdout/regression/${at}/`;
+              // QA が人の閉じた PR と revert から書いてきた回帰 scenario のすべてと、同じ固定のベンチマークで、新しい版と今の版を
+              // 比べる。今の版で落ちる回帰 scenario を新しい版が通さなければ、採用条件の Rego が拒む。
+              const regressionPrefix = REGRESSION_PREFIX;
               // 今の版は役割によらず今有効な設定の同じベンチマークなので、その日の提案すべてで一つを流して比べる。
               const baseline = `outer-${at}-baseline`;
               // 候補の版を採点する Job が、今の版のベンチマークの点と比べて採否まで決める。Outer は自分で採否を決めない。
@@ -305,15 +270,8 @@ export function outerRole(deps: OuterDeps): RoleRuntime {
               }
               await runtime.memo(decisionKey, decision.allow, ctx);
             }
-            if (adopted.length > 0) {
-              // 改善を待っていた Issue を、PM が改善された harness でもう一度実装する。
-              await session.services.directory.send(`improved:${at}`, deps.sessions.pm, {
-                kind: "submit",
-                requestId: `improved:${at}`,
-                content: `The harness improved: adopted ${adopted.join(", ")}. Items waiting for a harness improvement can be implemented again from scratch.`,
-                entry: { kind: "formica.harness-improved", data: { adopted, at } as JsonValue },
-              });
-            }
+            // 改善を待っていた Issue に、改善したことを書く。PM はそれを見て、改善された harness でもう一度実装させる。
+            if (adopted.length > 0) await announceImprovement(deps, `adopted ${adopted.join(", ")}`, `outer:${at}`);
             await finish(runtime, at, ctx);
           },
         },
@@ -344,6 +302,7 @@ export function outerRole(deps: OuterDeps): RoleRuntime {
           defaultMode: "light",
           tasks: [Daily],
           extensions: [
+            githubExtension(deps, "outer", []),
             defineExtension({ name: "formica.outer", tools: [listReactions, listInner, readInner, recordHypothesis, proposeConfig] }),
             createContextExtension({ contextWindow: deps.contextWindow ?? 200_000 }),
           ],
@@ -369,4 +328,22 @@ export function outerRole(deps: OuterDeps): RoleRuntime {
       });
     },
   };
+}
+
+/** 回帰の scenario の置き場。QA が人の閉じた PR と revert から書いたものが、リポジトリと PR ごとにここに入る。 */
+export const REGRESSION_PREFIX = "holdout/regression/";
+
+/**
+ * 改善を待っている Issue に、harness が良くなったことを書く。PM はこの知らせを見て formica:blocked を外し、builder がもう一度
+ * 最初から実装する。改善役は PM の会話に直接書かず、人間と同じく Issue のコメントで知らせる。
+ */
+export async function announceImprovement(deps: RoleDeps, what: string, once: string): Promise<void> {
+  const identity = deps.identity;
+  if (identity === undefined) return;
+  for (const repo of deps.rules().allowlist.repos) {
+    for (const issue of await identity.github.listIssues(repo, { state: "open", labels: [LABELS.blocked] })) {
+      if (issue.pull_request !== undefined) continue;
+      await commentOnce(identity.github, repo, issue.number, `${HARNESS_IMPROVED_MARK}\nThe harness improved: ${what}. This issue can be implemented again from scratch.`, once, identity.login);
+    }
+  }
 }
