@@ -226,6 +226,16 @@ describe("the deploy manifests", () => {
     }
   });
 
+  it("keep the mock GitHub's issues and git history on a volume, so a new pod does not reuse issue numbers formica remembers", () => {
+    const deployment = find("Deployment", "mock-github", "formica-mocks") as { spec: { strategy?: { type: string }; template: { spec: { containers: { env: { name: string; value: string }[]; volumeMounts: { name: string; mountPath: string }[] }[]; volumes: { name: string; persistentVolumeClaim?: { claimName: string } }[] } } } };
+    const container = deployment.spec.template.spec.containers[0]!;
+    const dir = container.env.find((e) => e.name === "FORMICA_MOCK_STATE_DIR")?.value;
+    expect(container.volumeMounts.find((m) => m.mountPath === dir)?.name).toBe("state");
+    expect(deployment.spec.template.spec.volumes.find((v) => v.name === "state")?.persistentVolumeClaim?.claimName).toBe("mock-github-state");
+    expect(find("PersistentVolumeClaim", "mock-github-state", "formica-mocks")).toBeDefined();
+    expect(deployment.spec.strategy?.type).toBe("Recreate");
+  });
+
   it("keep Auto Mode from evicting a sandbox in the middle of its work", () => {
     const templates = all.filter((d) => d.kind === "SandboxTemplate");
     expect(templates.length).toBeGreaterThanOrEqual(5);

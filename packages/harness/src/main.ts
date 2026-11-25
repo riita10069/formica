@@ -99,6 +99,7 @@ async function runMock(name: string, secrets: FileSecretSource, host: string, po
       ...(process.env.FORMICA_MOCK_PUSHERS === undefined ? {} : { pushers: parseRequiredStatuses(process.env.FORMICA_MOCK_PUSHERS) }),
       statusWriters: Object.fromEntries(Object.entries(parseRequiredStatuses(process.env.FORMICA_MOCK_STATUS_WRITERS ?? "")).map(([context, logins]) => [context, logins[0]!])),
       ...(process.env.FORMICA_WEBHOOK_URL === undefined ? {} : { webhookUrl: `${process.env.FORMICA_WEBHOOK_URL}/webhooks/github` }),
+      ...(process.env.FORMICA_MOCK_STATE_DIR === undefined || process.env.FORMICA_MOCK_STATE_DIR === "" ? {} : { stateDir: process.env.FORMICA_MOCK_STATE_DIR }),
     });
     for (const seed of (process.env.FORMICA_MOCK_REPOS ?? "").split(",").filter((s) => s !== "")) {
       const [repo, dir] = seed.split("=");

@@ -37,6 +37,29 @@ async function events(count: number): Promise<FormicaEvent[]> {
 }
 
 describe("mock-github", () => {
+  it("keeps its issues, comments and git history across a restart when it has a state directory", async () => {
+    const state = mkdtempSync(join(tmpdir(), "mock-state-"));
+    const seed = mkdtempSync(join(tmpdir(), "seed-"));
+    writeFileSync(join(seed, "README.md"), "shop\n");
+    const options = { token: "ghs_app", adminToken: "admin", webhookSecret: "whsec", appLogin: "formica[bot]", stateDir: state };
+    const first = new MockGitHub(options);
+    first.createRepo("acme/shop", seed);
+    const number = await first.openIssue("acme/shop", { title: "add search", body: "please", user: "alice" });
+    await first.listen(0);
+    await first.comment("acme/shop", number, "on it", "alice");
+    const head = (await run("git", ["--git-dir", join(state, "git", "acme/shop.git"), "rev-parse", "main"])).stdout.trim();
+    await first.close();
+
+    // 起動し直しても、同じリポジトリを seed から作り直さず、Issue の番号もコメントも残る。
+    const second = new MockGitHub(options);
+    second.createRepo("acme/shop", seed);
+    expect(second.issues("acme/shop").map((i) => [i.number, i.title, i.comments.map((c) => c.body)])).toEqual([[number, "add search", ["on it"]]]);
+    expect((await run("git", ["--git-dir", join(state, "git", "acme/shop.git"), "rev-parse", "main"])).stdout.trim()).toBe(head);
+    const next = await second.openIssue("acme/shop", { title: "add count", body: "please", user: "alice" });
+    expect(next).toBe(number + 1);
+    await second.close();
+  });
+
   it("hosts git behind the token, takes pull requests, runs CI and merges, with signed webhooks", async () => {
     const github = new MockGitHub({ token: "ghs_app", adminToken: "admin", webhookUrl: `${webhookUrl}/webhooks/github`, webhookSecret: "whsec", appLogin: "formica[bot]", ciDelayMs: 10 });
     const seed = mkdtempSync(join(tmpdir(), "seed-"));

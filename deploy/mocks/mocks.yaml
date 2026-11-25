@@ -9,6 +9,9 @@ metadata:
     app.kubernetes.io/name: mock-github
 spec:
   replicas: 1
+  # 状態の volume は一つの Pod だけがつなぐ。新しい Pod は古い Pod が止まってから立てる。
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app.kubernetes.io/name: mock-github
@@ -33,6 +36,8 @@ spec:
           env:
             # 製品のリポジトリを、イメージに入れた雛形から作って起動する。
             - { name: FORMICA_MOCK_REPOS, value: "acme/shop=/app/mock-repos/shop" }
+            # Issue、PR、git の置き場を永続の volume に置く。本物の GitHub と同じく、Pod が入れ替わっても Issue を失わない。
+            - { name: FORMICA_MOCK_STATE_DIR, value: /var/lib/mock-github }
             # Pod の network にだけ bind する。届くのは ClusterIP の Service と NetworkPolicy で許した Pod だけ。
             - { name: FORMICA_BIND_HOST, value: "0.0.0.0" }
             - { name: FORMICA_PORT, value: "8080" }
@@ -60,6 +65,7 @@ spec:
           volumeMounts:
             - { name: secrets, mountPath: /var/run/formica/secrets, readOnly: true }
             - { name: tmp, mountPath: /tmp }
+            - { name: state, mountPath: /var/lib/mock-github }
       volumes:
         - name: secrets
           secret:
@@ -67,6 +73,21 @@ spec:
             defaultMode: 0400
         - name: tmp
           emptyDir: {}
+        - name: state
+          persistentVolumeClaim:
+            claimName: mock-github-state
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: mock-github-state
+  namespace: formica-mocks
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: gp3
+  resources:
+    requests:
+      storage: 1Gi
 ---
 apiVersion: v1
 kind: Service

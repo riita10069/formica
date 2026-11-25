@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -70,6 +70,20 @@ export interface MockGitHubOptions {
   readonly statusWriters?: Readonly<Record<string, string>>;
   /** formica/ の branch に push してよい App の login。本物の ruleset が builder と Meta の App だけを bypass に入れるのと同じ。無ければどの App でもよい。 */
   readonly pushers?: readonly string[] | Readonly<Record<string, readonly string[]>>;
+  /**
+   * 状態の置き場。渡すと、git の置き場と Issue、PR、記録をここに書き、起動し直したときに読み戻す。本物の GitHub は Pod が
+   * 入れ替わっても Issue を失わないので、cluster の mock も永続の volume に置き、formica の DB が覚えている番号とずれないようにする。
+   */
+  readonly stateDir?: string;
+}
+
+/** stateDir に書く mock の状態。 */
+interface SavedState {
+  readonly issues: [string, Issue[]][];
+  readonly recorded: Recorded[];
+  readonly nextComment: number;
+  readonly suites: [string, { app: { slug: string }; status: string; conclusion: string | null }[]][];
+  readonly statuses: [string, Record<string, string>][];
 }
 
 const git = (cwd: string, ...args: string[]) =>
@@ -81,9 +95,10 @@ const git = (cwd: string, ...args: string[]) =>
  */
 export class MockGitHub {
   readonly #options: MockGitHubOptions;
-  readonly #root = mkdtempSync(join(tmpdir(), "mock-github-"));
+  readonly #root: string;
+  #saving: NodeJS.Timeout | undefined;
   readonly #issues = new Map<string, Issue[]>();
-  readonly recorded: Recorded[] = [];
+  recorded: Recorded[] = [];
   readonly #delivered: { event: string; delivery: string; status: number }[] = [];
   #server: Server | undefined;
   #nextComment = 1;
@@ -95,6 +110,44 @@ export class MockGitHub {
 
   constructor(options: MockGitHubOptions) {
     this.#options = options;
+    if (options.stateDir === undefined) {
+      this.#root = mkdtempSync(join(tmpdir(), "mock-github-"));
+      return;
+    }
+    this.#root = join(options.stateDir, "git");
+    mkdirSync(this.#root, { recursive: true });
+    const file = join(options.stateDir, "state.json");
+    if (!existsSync(file)) return;
+    const saved = JSON.parse(readFileSync(file, "utf8")) as SavedState;
+    for (const [repo, issues] of saved.issues) this.#issues.set(repo, issues);
+    this.recorded = saved.recorded;
+    this.#nextComment = saved.nextComment;
+    for (const [key, suites] of saved.suites) this.#suites.set(key, suites);
+    for (const [key, statuses] of saved.statuses) this.#statuses.set(key, statuses);
+  }
+
+  /** 状態を少し遅らせて書く。一つの要求の中で記録のあとに続く書き換えも、同じ書き込みに入れる。 */
+  #persist(): void {
+    const dir = this.#options.stateDir;
+    if (dir === undefined || this.#saving !== undefined) return;
+    this.#saving = setTimeout(() => {
+      this.#saving = undefined;
+      this.#writeState(dir);
+    }, 100);
+  }
+
+  #writeState(dir: string): void {
+    const state: SavedState = {
+      issues: [...this.#issues.entries()],
+      recorded: this.recorded,
+      nextComment: this.#nextComment,
+      suites: [...this.#suites.entries()],
+      statuses: [...this.#statuses.entries()],
+    };
+    // 途中で止まっても前の状態が残るよう、別の名前に書いてから置き換える。
+    const file = join(dir, "state.json");
+    writeFileSync(`${file}.tmp`, JSON.stringify(state));
+    renameSync(`${file}.tmp`, file);
   }
 
   #repoPath(repo: string): string {
@@ -105,6 +158,8 @@ export class MockGitHub {
   /** 初めの中身を持つリポジトリを作る。main に一つ commit を置く。 */
   createRepo(repo: string, files: string): void {
     const bare = this.#repoPath(repo);
+    // 状態の置き場から読み戻したリポジトリは作り直さない。
+    if (this.#options.stateDir !== undefined && existsSync(join(bare, "HEAD")) && this.#issues.has(repo)) return;
     mkdirSync(bare, { recursive: true });
     git(bare, "init", "-q", "--bare", "-b", "main");
     git(bare, "config", "http.receivepack", "true");
@@ -173,6 +228,7 @@ export class MockGitHub {
 
   #record(action: string, repo: string, detail: Record<string, unknown>): void {
     this.recorded.push({ at: new Date().toISOString(), action, repo, detail });
+    this.#persist();
   }
 
   async #webhook(event: string, payload: Record<string, unknown>): Promise<void> {
@@ -204,6 +260,7 @@ export class MockGitHub {
     const number = issue.number !== undefined && !taken ? issue.number : this.#nextNumber(repo);
     const created: Issue = { number, title: issue.title, body: issue.body, user: { login: issue.user }, labels: [], state: "open", comments: [] };
     this.#issues.get(repo)!.push(created);
+    this.#persist();
     await this.#webhook("issues", { action: "opened", issue: created, sender: created.user, repository: this.#repoPayload(repo) });
     return number;
   }
@@ -212,6 +269,7 @@ export class MockGitHub {
     const issue = this.#issue(repo, number);
     issue.labels.push({ name: label });
     issue.labelEvents = [...(issue.labelEvents ?? []), { label, actor: by }];
+    this.#persist();
     await this.#webhook("issues", { action: "labeled", label: { name: label }, issue, sender: { login: by }, repository: this.#repoPayload(repo) });
   }
 
@@ -219,6 +277,7 @@ export class MockGitHub {
     const issue = this.#issue(repo, number);
     const comment = { id: this.#nextComment++, body, user: { login: by } };
     issue.comments.push(comment);
+    this.#persist();
     await this.#webhook("issue_comment", { action: "created", issue, comment, sender: { login: by }, repository: this.#repoPayload(repo) });
   }
 
@@ -227,6 +286,7 @@ export class MockGitHub {
     const issue = this.#issue(repo, number);
     issue.body = body;
     issue.editedBy = by;
+    this.#persist();
   }
 
   /** 書き込める人が Issue か PR の題を変える。 */
@@ -234,6 +294,7 @@ export class MockGitHub {
     const issue = this.#issue(repo, number);
     issue.title = title;
     issue.renamedBy = by;
+    this.#persist();
   }
 
   /** 書き込める人が PR のレビューの本文を書き換える。GraphQL の editor で書き換えた人を返す。 */
@@ -288,6 +349,7 @@ export class MockGitHub {
       await new Promise((resolve) => setTimeout(resolve, this.#options.ciDelayMs ?? 50));
       suite.status = "completed";
       suite.conclusion = index === suites.length - 1 ? (this.#ciConclusion.get(repo) ?? "success") : "success";
+      this.#persist();
       await this.#webhook("check_suite", {
         action: "completed",
         check_suite: { conclusion: suite.conclusion, head_sha: sha, head_branch: branch, pull_requests: [{ number }], app: { slug: "github-actions" } },
@@ -752,6 +814,12 @@ export class MockGitHub {
 
   async close(): Promise<void> {
     await new Promise<void>((resolve) => (this.#server === undefined ? resolve() : this.#server.close(() => resolve())));
-    rmSync(this.#root, { recursive: true, force: true });
+    if (this.#options.stateDir === undefined) {
+      rmSync(this.#root, { recursive: true, force: true });
+      return;
+    }
+    clearTimeout(this.#saving);
+    this.#saving = undefined;
+    this.#writeState(this.#options.stateDir);
   }
 }
