@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 // @ts-expect-error 素の JavaScript の道具で、型の宣言を持たない。
-import { render, substitute, values } from "./render.mjs";
+import { addPools, render, substitute, values } from "./render.mjs";
 
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 const outputs = JSON.parse(readFileSync(here("./terraform-output.example.json"), "utf8")) as Record<string, unknown>;
@@ -26,5 +26,22 @@ describe("render", () => {
   it("refuses unknown placeholders and moving tags", () => {
     expect(() => (substitute as (t: string, v: Table, w: string) => string)("x: ${NOPE}", table, "x.yaml")).toThrow(/unknown or empty \$\{NOPE\}/);
     expect(() => (values as (o: unknown, i: unknown) => Table)(outputs, { ...instance, tags: { harness: "latest", sandbox: "a", operator: "a", evaluator: "a" } })).toThrow(/fixed tag/);
+  });
+
+  it("adds the instance's product sandbox pools to every sandbox namespace, copying formica's template with only the image changed", () => {
+    const out = mkdtempSync(join(tmpdir(), "render-"));
+    (render as (d: string, t: Table, o: string) => number)(here("../../deploy"), table, out);
+    const written = (addPools as (o: string, p: unknown) => string[])(out, { web: "000000000000.dkr.ecr.ap-northeast-1.amazonaws.com/acme/web-sandbox:2026-11-25" });
+    expect(written).toHaveLength(5);
+    const pools = readFileSync(join(out, "judge-sandbox/pools.yaml"), "utf8");
+    expect(pools).toContain("name: web-toolchain");
+    expect(pools).toMatch(/kind: SandboxWarmPool\nmetadata:\n {2}name: web\n/);
+    expect(pools).toContain("image: 000000000000.dkr.ecr.ap-northeast-1.amazonaws.com/acme/web-sandbox:2026-11-25");
+    // 隔離と権限の設定は formica の雛形のまま。
+    expect(pools).toContain("runtimeClassName: isolated-sandbox");
+    expect(pools).toContain("automountServiceAccountToken: false");
+    expect(readFileSync(join(out, "kustomization.yaml"), "utf8")).toContain("  - judge-sandbox/pools.yaml");
+    expect(() => (addPools as (o: string, p: unknown) => string[])(out, { web: "acme/web:latest" })).toThrow(/fixed tag/);
+    expect(() => (addPools as (o: string, p: unknown) => string[])(out, { node: "acme/web:1" })).toThrow(/other than node/);
   });
 });

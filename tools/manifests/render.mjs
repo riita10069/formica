@@ -80,10 +80,54 @@ export function render(deploy, table, outDir) {
   return rendered.length;
 }
 
+/** sandbox の雛形を置く manifest。builder、judge、採点、評価、Meta の sandbox の namespace ごとに一つある。 */
+export const SANDBOX_MANIFESTS = ["sandbox/template.yaml", "judge-sandbox/sandbox.yaml", "scorer-sandbox/sandbox.yaml", "evaluation-sandbox/sandbox.yaml", "meta-sandbox/sandbox.yaml"];
+
+/**
+ * instance の pools に書いた製品ごとの sandbox の雛形を足す。どの namespace でも formica の node の雛形を写し、名前とイメージだけを
+ * 替える。runtimeClass、node の選び方、権限の無い ServiceAccount、registry の proxy だけに出る設定は、formica の雛形のまま引き継ぐ。
+ * rig の pool は、この名前を選ぶ。イメージは formica の sandbox のイメージから作り、sandboxd を持たせる。
+ */
+export function addPools(outDir, pools) {
+  const entries = Object.entries(pools ?? {});
+  if (entries.length === 0) return [];
+  const written = [];
+  for (const [pool, image] of entries) {
+    if (!/^[a-z][a-z0-9-]{0,40}$/.test(pool) || pool === "node") throw new Error(`pool ${pool} must be a lowercase name other than node`);
+    if (typeof image !== "string" || !/^[\w./:-]+(@sha256:[0-9a-f]{64}|:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})$/.test(image) || image.endsWith(":latest")) throw new Error(`pool ${pool} needs an image with a fixed tag or digest`);
+  }
+  for (const manifest of SANDBOX_MANIFESTS) {
+    const path = join(outDir, manifest);
+    const docs = readFileSync(path, "utf8").split(/\n---\n/);
+    const template = docs.find((d) => /^kind: SandboxTemplate$/m.test(d) && /^ {2}name: node-toolchain$/m.test(d));
+    const warm = docs.find((d) => /^kind: SandboxWarmPool$/m.test(d) && /^ {2}name: node$/m.test(d));
+    if (template === undefined || warm === undefined) throw new Error(`${manifest} has no node-toolchain template and node warm pool to copy`);
+    const out = [];
+    for (const [pool, image] of entries) {
+      const lines = template.replace(/^ {2}name: node-toolchain$/m, `  name: ${pool}-toolchain`).split("\n");
+      // sandbox の container のイメージだけを替える。
+      const at = lines.findIndex((l) => /^\s+- name: sandbox$/.test(l));
+      const img = lines.findIndex((l, i) => i > at && /^\s+image: /.test(l));
+      if (at < 0 || img < 0) throw new Error(`${manifest} has no sandbox container to copy`);
+      lines[img] = lines[img].replace(/image: .*/, `image: ${image}`);
+      out.push(lines.join("\n"), warm.replace(/^ {2}name: node$/m, `  name: ${pool}`).replace(/^ {4}name: node-toolchain$/m, `    name: ${pool}-toolchain`));
+    }
+    const target = join(dirname(path), "pools.yaml");
+    writeFileSync(target, `# instance の pools から render.mjs が書き出した、製品ごとの sandbox の雛形。\n${out.join("\n---\n")}\n`);
+    written.push(relative(outDir, target));
+  }
+  const kustomization = join(outDir, "kustomization.yaml");
+  writeFileSync(kustomization, readFileSync(kustomization, "utf8").replace(/^resources:\n/m, `resources:\n${written.map((w) => `  - ${w}`).join("\n")}\n`));
+  return written;
+}
+
 // 同じファイルを symlink 越しに呼んでも動くよう、実際の path で比べる。
 if (process.argv[1] !== undefined && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   const [outputsPath, instancePath, outDir] = process.argv.slice(2);
-  const table = values(JSON.parse(readFileSync(outputsPath, "utf8")), JSON.parse(readFileSync(instancePath, "utf8")));
+  const instance = JSON.parse(readFileSync(instancePath, "utf8"));
+  const table = values(JSON.parse(readFileSync(outputsPath, "utf8")), instance);
   const deploy = join(dirname(fileURLToPath(import.meta.url)), "../../deploy");
   process.stdout.write(`${render(deploy, table, outDir)} files\n`);
+  const pools = addPools(outDir, instance.pools);
+  if (pools.length > 0) process.stdout.write(`${pools.length} pool manifests\n`);
 }
