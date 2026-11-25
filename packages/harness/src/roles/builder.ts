@@ -49,7 +49,7 @@ export function afterBuild<P extends { builds: number; cost: number; index: numb
   const failures = next.failures + 1;
   if (failures >= MAX_CONSECUTIVE_FAILURES) {
     // sandbox が命令を流せずに落ちたなら、plan ではなく基盤の故障として、理由ごと返す。PM が Issue を割っても直らない。
-    if (result.infra === true) return { progress: next, infra: `the sandbox could not run commands at item ${next.index + 1}: ${String(result.reason ?? "").slice(0, 400)}` };
+    if (result.infra === true) return { progress: next, infra: `the sandbox could not run commands at item ${next.index + 1}: ${(typeof result.reason === "string" ? result.reason : "").slice(0, 400)}` };
     return { progress: next, replan: `the plan stopped making progress at item ${next.index + 1}` };
   }
   return { progress: { ...next, failures } };
