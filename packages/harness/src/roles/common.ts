@@ -103,6 +103,11 @@ export interface RoleSpec {
   readonly defaultMode: "light" | "heavy";
   readonly maxTurns?: number;
   readonly model?: ModelRef;
+  /**
+   * 設定の版の代わりに使う指示。planner、QA、builder、judge の役割の会話は、GitHub で仕事を見つける同僚としての指示で動き、
+   * 設定の版の指示は作業の session で使う。
+   */
+  readonly instructions?: string;
 }
 
 /** Agent の YAML で選べる extension。harness.md の表の道具に当たる。 */
@@ -166,7 +171,7 @@ export async function openRole(session: SessionContext, deps: RoleDeps, spec: Ro
   const registry = createRegistry();
   registry.install(defineExtension({ name: "formica.remote", tasks: [session.replyTask, ...(spec.tasks ?? [])] }));
   for (const extension of selectExtensions([...spec.extensions, ...(deps.extraExtensions ?? [])], deps.selectedExtensions)) registry.install(extension);
-  const fixedPrompt = await fixedInstructions(deps, spec.role);
+  const fixedPrompt = spec.instructions ?? (await fixedInstructions(deps, spec.role));
   let current = fixedPrompt === undefined ? ((await deps.configs.active(spec.role)) ?? undefined) : undefined;
   let config = fixedPrompt === undefined ? (current?.data ?? DEFAULT_CONFIGS[spec.role]) : { ...DEFAULT_CONFIGS[spec.role], instructions: fixedPrompt, skills: [] };
   registry.install(configExtension(config));
