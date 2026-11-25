@@ -389,8 +389,9 @@ export class MockGitHub {
       .on("GET", "/repos/:owner/:repo/pulls", write((request, p) => {
         const repo = `${p.owner}/${p.repo}`;
         const head = request.query.get("head")?.split(":").at(-1);
-        const open = this.issues(repo).filter((i) => i.pull_request !== undefined && i.state === "open" && (head === undefined || i.pull_request.head === head));
-        return { status: 200, body: open.map((i) => ({ number: i.number, html_url: `http://mock-github/${repo}/pull/${i.number}`, head: { sha: i.pull_request!.head_sha } })) };
+        const all = request.query.get("state") === "all";
+        const open = this.issues(repo).filter((i) => i.pull_request !== undefined && (all || i.state === "open") && (head === undefined || i.pull_request.head === head));
+        return { status: 200, body: open.map((i) => ({ number: i.number, html_url: `http://mock-github/${repo}/pull/${i.number}`, head: { sha: i.pull_request!.head_sha }, user: i.user })) };
       }))
       .on("GET", "/repos/:owner/:repo/commits/:sha/check-suites", write((_r, p) => {
         return { status: 200, body: { check_suites: this.#suites.get(`${p.owner}/${p.repo}@${p.sha}`) ?? [] } };

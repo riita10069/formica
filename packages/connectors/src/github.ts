@@ -40,10 +40,11 @@ export class GitHubClient {
     );
   }
 
-  listPullRequests(repo: string, head: string) {
-    return this.#request<{ number: number; html_url: string; head: { sha: string } }[]>(
+  /** branch の PR。state を all にすると閉じた PR も返す。builder が PR を出し直しても、同じ branch の PR をすべて数えられる。 */
+  listPullRequests(repo: string, head: string, state: "open" | "all" = "open") {
+    return this.#request<{ number: number; html_url: string; head: { sha: string }; user?: { login?: string } | null }[]>(
       "GET",
-      `/repos/${repo}/pulls?state=open&head=${encodeURIComponent(head)}`,
+      `/repos/${repo}/pulls?state=${state}&head=${encodeURIComponent(head)}&per_page=100`,
     );
   }
 
