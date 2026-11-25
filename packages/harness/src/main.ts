@@ -195,6 +195,38 @@ async function main(): Promise<void> {
     log("web proxy started", { callers });
     return;
   }
+  if (argv[0] === "ops") {
+    // 運用者の操作。役割の namespace の session を探し、止め、続け、終わらせ、まとめて操作し、落ちたところを追い、やり直す。
+    // 使い方: ops <search|pause|resume|stop|cancel|batch|failures|reset|stuck> --role <役割> [--session <ID>] [--state <状態>]
+    //   [--repo <owner/repo>] [--status <Running|Failed|...>] [--operation <pause|resume|stop|cancel|terminate>] [--reason <理由>] [--event <ID>]
+    const flags = new Map<string, string>();
+    for (let i = 2; i < argv.length; i += 2) flags.set(argv[i]!.replace(/^--/, ""), argv[i + 1] ?? "");
+    const role = flags.get("role");
+    if (role === undefined) throw new Error("ops needs --role");
+    const { Client, Connection } = await import("@temporalio/client");
+    const { namespaceOf, SessionOps } = await import("@formica/orchestration");
+    const tokenFile = process.env.FORMICA_TEMPORAL_TOKEN_FILE;
+    const connection = await Connection.connect({ address: process.env.FORMICA_TEMPORAL_ADDRESS ?? "127.0.0.1:7233", ...(tokenFile === undefined ? {} : { apiKey: readFileSync(tokenFile, "utf8").trim() }) });
+    const ops = new SessionOps(new Client({ connection, namespace: namespaceOf(role, process.env.FORMICA_TEMPORAL_NAMESPACE_PREFIX) }));
+    const session = () => flags.get("session") ?? (() => { throw new Error("this operation needs --session"); })();
+    const reason = flags.get("reason") ?? "an operator asked for it";
+    const query = { role, ...(flags.has("state") ? { state: flags.get("state") as never } : {}), ...(flags.has("repo") ? { repo: flags.get("repo")! } : {}), ...(flags.has("status") ? { status: flags.get("status")! } : {}) };
+    const verb = argv[1];
+    const out =
+      verb === "search" ? await ops.search(query)
+      : verb === "pause" ? await ops.pause(session(), reason)
+      : verb === "resume" ? await ops.resume(session())
+      : verb === "stop" ? await ops.stop(session(), reason)
+      : verb === "cancel" ? await ops.cancel(session())
+      : verb === "batch" ? { jobId: await ops.batch(query, (flags.get("operation") ?? "stop") as never, reason) }
+      : verb === "failures" ? await ops.failures(session())
+      : verb === "reset" ? { runId: await ops.reset(session(), reason, flags.has("event") ? Number(flags.get("event")) : undefined) }
+      : verb === "stuck" ? await ops.stuck(query, Number(flags.get("threshold-seconds") ?? "600") * 1000)
+      : (() => { throw new Error(`unknown ops verb ${verb ?? ""}`); })();
+    process.stdout.write(`${JSON.stringify(out ?? { ok: true }, null, 2)}\n`);
+    await connection.close();
+    return;
+  }
   if (argv[0] === "check-fixed-layer") {
     // instance の CI が、S3 に置く前の .formica を確かめる。データベースも AWS も使わない。
     const formicaRepo = flag(argv, "formica-repo");

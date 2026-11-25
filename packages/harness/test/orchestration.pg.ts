@@ -3,7 +3,8 @@ import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { createRegistry, defineExtension, defineTask, Harness } from "@earendil-works/pi-durable";
-import { Dispatcher, namespaceOf, runRoleWorker, SEARCH_ATTRIBUTES, startDevServer, workflowIdOf } from "@formica/orchestration";
+import { Dispatcher, namespaceOf, runRoleWorker, SEARCH_ATTRIBUTES, SessionOps, startDevServer, workflowIdOf } from "@formica/orchestration";
+import { ApplicationFailure } from "@temporalio/common";
 import { createPool, migrate } from "@formica/storage-postgres";
 import { Client, Connection } from "@temporalio/client";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
@@ -91,6 +92,9 @@ const pmRole: RoleRuntime = {
     return { harness, conversationFor: () => Promise.resolve(root.id), abort: (_r, ctx) => root.abort(ctx, { background: true }) };
   },
 };
+
+/** idleGraceMs を 0 にした、役割の Pod。 */
+const podWith = (role: RoleRuntime, holder: string) => pod(role, holder, 0);
 
 /** 役割の Pod を一つ立てる。Temporal の worker と、その activity が動かす harness の worker。 */
 function pod(role: RoleRuntime, holder: string, idleGraceMs: number) {
@@ -255,6 +259,44 @@ describe("sessions on Temporal", () => {
     } finally {
       stop.abort();
       await running;
+    }
+  }, 120_000);
+
+  it("lets an operator find sessions, stop them in a batch, trace where one failed, and reset it to a point before the failure", async () => {
+    const directory = new Worker({ pool, schema, role: plannerRole, holder: "directory" }).directory;
+    let broken = true;
+    const fragile: RoleRuntime = {
+      role: "planner",
+      open: (session, ctx) => (session.sessionId.startsWith("fragile-") && broken ? Promise.reject(ApplicationFailure.nonRetryable("the role could not open the session", "OpenFailed")) : plannerRole.open(session, ctx)),
+    };
+    const fragileId = `fragile-${randomUUID()}`;
+    const idle = [`planner-ops-${randomUUID()}`, `planner-ops-${randomUUID()}`];
+    for (const id of [fragileId, ...idle]) {
+      await directory.create({ sessionId: id, role: "planner" });
+      await directory.setWake(id, { active: true });
+    }
+    const dispatcher = new Dispatcher({ client, roles: ["planner"], claimable: (role) => directory.claimable(role as never, 100, [], "all"), quietMs: 60_000, timeouts: { heartbeatSeconds: 5, retrySeconds: 1 } });
+    const pod1 = podWith(fragile, "planner-ops-pod");
+    const ops = new SessionOps(client("planner"));
+    try {
+      await dispatcher.tick();
+      // 落ちた session は、履歴に落ちた activity と workflow が残る。
+      const handle = client("planner").workflow.getHandle(workflowIdOf(fragileId));
+      await expect(handle.result()).rejects.toThrow();
+      const failures = await ops.failures(fragileId);
+      expect(failures.map((f) => f.kind)).toEqual(["activity", "workflow"]);
+      expect(failures[0]!.message).toContain("the role could not open the session");
+      // 直してから、落ちる前の地点に戻してやり直す。
+      broken = false;
+      await ops.reset(fragileId, "the role was fixed");
+      await until(async () => (await handle.query<{ drives: number }>("state")).drives >= 1, dispatcher);
+
+      // 落ちていない session は、検索の属性で探して、まとめて止められる。
+      await until(async () => (await ops.search({ role: "planner", status: "Running" })).filter((r) => idle.includes(r.sessionId)).length === 2, dispatcher);
+      const job = await ops.batch({ role: "planner", state: "waiting" }, "stop", "the operator stopped them");
+      await until(async () => (await ops.batchDone(job)) && (await ops.search({ role: "planner", status: "Completed" })).filter((r) => idle.includes(r.sessionId)).length === 2, dispatcher);
+    } finally {
+      await pod1.stop();
     }
   }, 120_000);
 });

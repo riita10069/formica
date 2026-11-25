@@ -1,0 +1,164 @@
+import { randomUUID } from "node:crypto";
+import type { Client } from "@temporalio/client";
+import { temporal } from "@temporalio/proto";
+import Long from "long";
+import { SEARCH_ATTRIBUTES, SIGNALS, workflowIdOf, type SessionState } from "./names.ts";
+
+/** 横断で探した一つの session。 */
+export interface SessionRow {
+  readonly sessionId: string;
+  readonly status: string;
+  readonly state?: SessionState;
+  readonly startedAt?: Date;
+}
+
+/** 検索の条件。どれも省ける。 */
+export interface SessionQuery {
+  readonly role?: string;
+  readonly state?: SessionState;
+  readonly repo?: string;
+  /** Temporal の実行の状態。Running、Failed、Completed、Canceled、Terminated。 */
+  readonly status?: string;
+}
+
+const quote = (value: string) => `"${value.replace(/["\\]/g, "\\$&")}"`;
+
+/** 検索の条件を Temporal の visibility の問い合わせにする。値は引用し、利用者の入力を問い合わせの文として読ませない。 */
+export function visibilityQuery(query: SessionQuery): string {
+  const parts: string[] = [];
+  if (query.role !== undefined) parts.push(`${SEARCH_ATTRIBUTES.role} = ${quote(query.role)}`);
+  if (query.state !== undefined) parts.push(`${SEARCH_ATTRIBUTES.state} = ${quote(query.state)}`);
+  if (query.repo !== undefined) parts.push(`${SEARCH_ATTRIBUTES.repo} = ${quote(query.repo)}`);
+  if (query.status !== undefined) parts.push(`ExecutionStatus = ${quote(query.status)}`);
+  parts.push(`WorkflowType = "sessionWorkflow"`);
+  return parts.join(" AND ");
+}
+
+/**
+ * 運用者の操作。session の workflow を探し、止め、続け、終わらせ、まとめて操作し、落ちたところを追い、指定した地点からやり直す。
+ * 役割ごとの namespace の client で呼ぶので、運用者の権限は namespace ごとに与えられる。
+ */
+export class SessionOps {
+  readonly #client: Client;
+
+  constructor(client: Client) {
+    this.#client = client;
+  }
+
+  async search(query: SessionQuery, limit = 200): Promise<SessionRow[]> {
+    const rows: SessionRow[] = [];
+    for await (const w of this.#client.workflow.list({ query: visibilityQuery(query) })) {
+      const attributes = w.searchAttributes as Record<string, unknown[] | undefined>;
+      const state = attributes[SEARCH_ATTRIBUTES.state]?.[0] as SessionState | undefined;
+      const session = attributes[SEARCH_ATTRIBUTES.session]?.[0] as string | undefined;
+      rows.push({ sessionId: session ?? w.workflowId.replace(/^session:/, ""), status: w.status.name, ...(state === undefined ? {} : { state }), startedAt: w.startTime });
+      if (rows.length >= limit) break;
+    }
+    return rows;
+  }
+
+  pause(sessionId: string, reason: string): Promise<void> {
+    return this.#client.workflow.getHandle(workflowIdOf(sessionId)).signal(SIGNALS.pause, reason);
+  }
+
+  resume(sessionId: string): Promise<void> {
+    return this.#client.workflow.getHandle(workflowIdOf(sessionId)).signal(SIGNALS.resume);
+  }
+
+  /** session を閉じて workflow を終える。動いている activity は session を閉じ終えてから止まる。 */
+  stop(sessionId: string, reason: string): Promise<void> {
+    return this.#client.workflow.getHandle(workflowIdOf(sessionId)).signal(SIGNALS.stop, reason);
+  }
+
+  /** workflow をキャンセルする。子の workflow と動いている activity にもキャンセルが伝わる。 */
+  async cancel(sessionId: string): Promise<void> {
+    await this.#client.workflow.getHandle(workflowIdOf(sessionId)).cancel();
+  }
+
+  /**
+   * 検索で選んだ session にまとめて操作を掛ける。Temporal の batch の操作として、server の側で一つずつ流す。操作の ID を返す。
+   */
+  async batch(query: SessionQuery, operation: "pause" | "resume" | "stop" | "cancel" | "terminate", reason: string): Promise<string> {
+    const jobId = `formica-${operation}-${randomUUID()}`;
+    const request: temporal.api.workflowservice.v1.IStartBatchOperationRequest = {
+      namespace: this.#client.options.namespace,
+      jobId,
+      reason,
+      visibilityQuery: visibilityQuery(query),
+    };
+    if (operation === "cancel") request.cancellationOperation = {};
+    else if (operation === "terminate") request.terminationOperation = {};
+    else {
+      const signal = operation === "pause" ? SIGNALS.pause : operation === "resume" ? SIGNALS.resume : SIGNALS.stop;
+      request.signalOperation = { signal, ...(operation === "resume" ? {} : { input: { payloads: [this.#client.options.loadedDataConverter.payloadConverter.toPayload(reason)] } }) };
+    }
+    await this.#client.workflowService.startBatchOperation(request);
+    return jobId;
+  }
+
+  /** batch の操作が終わったか。 */
+  async batchDone(jobId: string): Promise<boolean> {
+    const described = await this.#client.workflowService.describeBatchOperation({ namespace: this.#client.options.namespace, jobId });
+    return described.state === temporal.api.enums.v1.BatchOperationState.BATCH_OPERATION_STATE_COMPLETED;
+  }
+
+  /**
+   * 履歴から落ちたところを追う。activity の落ちと workflow の落ちを、起きた順に event の ID と一緒に返す。event の ID は reset の地点に使う。
+   */
+  async failures(sessionId: string): Promise<{ eventId: number; kind: string; message: string; at?: Date }[]> {
+    const history = await this.#client.workflow.getHandle(workflowIdOf(sessionId)).fetchHistory();
+    const found: { eventId: number; kind: string; message: string; at?: Date }[] = [];
+    for (const event of history.events ?? []) {
+      const failure = event.activityTaskFailedEventAttributes?.failure ?? event.workflowExecutionFailedEventAttributes?.failure ?? event.workflowTaskFailedEventAttributes?.failure;
+      if (failure === undefined || failure === null) continue;
+      const kind = event.activityTaskFailedEventAttributes !== undefined && event.activityTaskFailedEventAttributes !== null ? "activity" : event.workflowExecutionFailedEventAttributes ? "workflow" : "workflow-task";
+      found.push({ eventId: Number(event.eventId), kind, message: failure.message ?? "", ...(event.eventTime?.seconds === undefined || event.eventTime.seconds === null ? {} : { at: new Date(Number(event.eventTime.seconds) * 1000) }) });
+    }
+    return found;
+  }
+
+  /**
+   * 落ちた workflow を、指定した workflow task の地点からやり直す。地点を省けば、最初の落ちより前に終えた最後の workflow task から。
+   * session の中身は Pi Durable の checkpoint から続くので、Temporal は session をまたぐ流れだけをやり直す。新しい run の ID を返す。
+   */
+  async reset(sessionId: string, reason: string, eventId?: number): Promise<string> {
+    const handle = this.#client.workflow.getHandle(workflowIdOf(sessionId));
+    const history = await handle.fetchHistory();
+    const events = history.events ?? [];
+    const completed = events.filter((e) => e.workflowTaskCompletedEventAttributes !== undefined && e.workflowTaskCompletedEventAttributes !== null).map((e) => Number(e.eventId));
+    // 省けば、最初の落ちより前に終えた最後の workflow task に戻す。落ちたあとの地点に戻すと、同じ落ちをもう一度読み直す。
+    const failed = events.find((e) => (e.activityTaskFailedEventAttributes ?? e.workflowExecutionFailedEventAttributes ?? e.workflowTaskFailedEventAttributes) != null);
+    const before = failed === undefined ? completed : completed.filter((id) => id < Number(failed.eventId));
+    const point = eventId ?? before.at(-1) ?? completed.at(-1);
+    if (point === undefined) throw new Error(`the session ${sessionId} has no point to reset to`);
+    const described = await handle.describe();
+    const result = (await this.#client.workflowService.resetWorkflowExecution({
+      namespace: this.#client.options.namespace,
+      workflowExecution: { workflowId: workflowIdOf(sessionId), runId: described.runId },
+      reason,
+      workflowTaskFinishEventId: Long.fromNumber(point),
+      requestId: randomUUID(),
+    })) as temporal.api.workflowservice.v1.IResetWorkflowExecutionResponse;
+    return result.runId ?? "";
+  }
+
+  /**
+   * 滞留している session。activity が配られずに待っている時間か、heartbeat が途切れている時間が threshold を越えたもの。運用の
+   * 見張りがこれを triage に障害として渡す。
+   */
+  async stuck(query: SessionQuery, thresholdMs: number, now = Date.now()): Promise<{ sessionId: string; reason: string }[]> {
+    const stuck: { sessionId: string; reason: string }[] = [];
+    for (const row of await this.search({ ...query, status: "Running" })) {
+      const described = await this.#client.workflow.getHandle(workflowIdOf(row.sessionId)).describe();
+      for (const activity of described.raw.pendingActivities ?? []) {
+        const scheduled = activity.scheduledTime?.seconds === undefined || activity.scheduledTime.seconds === null ? undefined : Number(activity.scheduledTime.seconds) * 1000;
+        const beat = activity.lastHeartbeatTime?.seconds === undefined || activity.lastHeartbeatTime.seconds === null ? undefined : Number(activity.lastHeartbeatTime.seconds) * 1000;
+        const started = activity.lastStartedTime?.seconds === undefined || activity.lastStartedTime.seconds === null ? undefined : Number(activity.lastStartedTime.seconds) * 1000;
+        if (started === undefined && scheduled !== undefined && now - scheduled > thresholdMs) stuck.push({ sessionId: row.sessionId, reason: `waiting for a worker for ${Math.round((now - scheduled) / 1000)} s` });
+        else if (started !== undefined && now - (beat ?? started) > thresholdMs) stuck.push({ sessionId: row.sessionId, reason: `no heartbeat for ${Math.round((now - (beat ?? started)) / 1000)} s` });
+        else if ((activity.attempt ?? 1) > 5) stuck.push({ sessionId: row.sessionId, reason: `retried ${activity.attempt} times: ${activity.lastFailure?.message ?? ""}` });
+      }
+    }
+    return stuck;
+  }
+}

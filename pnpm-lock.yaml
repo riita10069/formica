@@ -397,12 +397,18 @@ importers:
       '@temporalio/common':
         specifier: 1.27.0
         version: 1.27.0(long@5.3.2)(protobufjs@8.8.1)
+      '@temporalio/proto':
+        specifier: 1.27.0
+        version: 1.27.0
       '@temporalio/worker':
         specifier: 1.27.0
         version: 1.27.0(lightningcss@1.33.0)(long@5.3.2)(postcss@8.5.33)(protobufjs@8.8.1)
       '@temporalio/workflow':
         specifier: 1.27.0
         version: 1.27.0(long@5.3.2)(protobufjs@8.8.1)
+      long:
+        specifier: 5.3.2
+        version: 5.3.2
 
   packages/policy:
     dependencies:

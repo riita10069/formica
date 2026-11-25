@@ -11,7 +11,9 @@
     "@temporalio/activity": "1.27.0",
     "@temporalio/client": "1.27.0",
     "@temporalio/common": "1.27.0",
+    "@temporalio/proto": "1.27.0",
     "@temporalio/worker": "1.27.0",
-    "@temporalio/workflow": "1.27.0"
+    "@temporalio/workflow": "1.27.0",
+    "long": "5.3.2"
   }
 }
