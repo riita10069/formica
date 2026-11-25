@@ -266,10 +266,16 @@ async function main(): Promise<void> {
         if (config.command === "score") {
           // 前の回が残した流す側の sandbox を、この回を始める前に消す。
           if (runnerSandboxes !== undefined) await releaseRunnerSandboxes(runnerSandboxes, log);
-          await createSchemaExclusively(client, schema);
-          // Meta の候補は、候補だけの利用者で、この schema の表にだけ触れる。
-          // 流す Job は、今の版でも候補でも、judge と QA の記録を読めない利用者で、この schema の表にだけ触れる。
-          await grantCandidate(client, schema);
+          try {
+            await createSchemaExclusively(client, schema);
+            // Meta の候補は、候補だけの利用者で、この schema の表にだけ触れる。
+            // 流す Job は、今の版でも候補でも、judge と QA の記録を読めない利用者で、この schema の表にだけ触れる。
+            await grantCandidate(client, schema);
+          } catch (error) {
+            // 作りかけの schema も、先に仕込まれていた schema も残さない。止める印と sandbox の後片付けは main の catch が受け持つ。
+            await dropEvaluationSchema(client, schema).catch(() => undefined);
+            throw error;
+          }
         }
         else {
           await waitForSchema(client, schema);
@@ -556,15 +562,22 @@ async function main(): Promise<void> {
   await pool.end();
 }
 
-/** 流す Job が報告を書けずに終わるとき、その一回の置き場に失敗の印を置く。評価の流す Job のほかでは何もしない。 */
+/**
+ * 評価の Job が途中で落ちたときの後始末。流す Job は失敗の印を置き、採点する Job を待たせない。採点する Job は、どの段で落ちても
+ * 止める印を置いて候補を止めさせ、流す側の sandbox を消す。始めの段で落ちると、評価の一回の finally には届かないので、ここで行う。
+ */
 async function failRun(error: unknown): Promise<void> {
   const argv = process.argv.slice(2);
   const command = argv[0] === "candidate" ? argv[argv.indexOf("--") + 1] : argv[0];
   const id = flag(argv, "run");
-  if ((command !== "benchmark" && command !== "replay") || id === undefined || !/^[a-z0-9-]{1,40}$/.test(id)) return;
+  if ((command !== "benchmark" && command !== "replay" && command !== "score") || id === undefined || !/^[a-z0-9-]{1,40}$/.test(id)) return;
   const location = process.env.FORMICA_OBJECTS;
   if (location === undefined || location === "") return;
-  await markRunFailed(new PrefixedObjectStore(store(parseStoreLocation(location)), `evaluations/runs/${id}/`), error);
+  const run = new PrefixedObjectStore(store(parseStoreLocation(location)), `evaluations/runs/${id}/`);
+  if (command !== "score") return void (await markRunFailed(run, error));
+  await run.put("stop.json", JSON.stringify({ at: Date.now(), reason: `the scorer failed: ${String(error).slice(0, 300)}` })).catch(() => undefined);
+  const runnerNamespace = process.env.FORMICA_SANDBOX_NAMESPACE;
+  if (process.env.FORMICA_SANDBOX === "agent-sandbox" && runnerNamespace !== undefined && runnerNamespace !== "") await releaseRunnerSandboxes(kubeObjects(runnerNamespace), log);
 }
 
 main().catch(async (error: unknown) => {
