@@ -25,7 +25,7 @@ allowlist にない人の Issue も、allowlist の人がラベルを付けた�
 | どの役割も | Bedrock の呼び出しと、自分の GitHub App での GitHub の読み取り。トークンは Secrets Manager にあり、harness 側のツールだけが使う |
 | planner | Issue のコメントとラベル |
 | builder | formica/ の branch への push、PR の作成と更新、PR のコメント、Issue の担当者 |
-| judge | holdout の読み取りと PR のレビュー |
+| judge | holdout の読み取りと PR のレビュー、formica/judge の commit status |
 | QA | holdout への追記と Issue のコメントとラベル。holdout の上書きと削除はできない |
 | triage と PM | Issue の作成とコメントとラベルと担当者、Slack への投稿 |
 | Outer の改善役 | planner と builder の設定に新しい版を足す。改善を待つ Issue へのコメント |
