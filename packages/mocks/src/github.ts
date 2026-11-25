@@ -59,6 +59,8 @@ export interface MockGitHubOptions {
    * そろったときに GitHub が merge する。どの App も直接は merge しない。
    */
   readonly requiredApprovers?: readonly string[];
+  /** ruleset が merge の条件にする commit status の context。リポジトリごとに決める。formica のリポジトリでは採点する Job の決定。 */
+  readonly requiredStatuses?: Readonly<Record<string, readonly string[]>>;
 }
 
 const git = (cwd: string, ...args: string[]) =>
@@ -79,6 +81,8 @@ export class MockGitHub {
   #ciConclusion = new Map<string, "success" | "failure">();
   #ciWorkflows = new Map<string, number>();
   readonly #suites = new Map<string, { app: { slug: string }; status: string; conclusion: string | null }[]>();
+  /** commit ごとの status。context ごとに最後の state を持つ。 */
+  readonly #statuses = new Map<string, Record<string, string>>();
 
   constructor(options: MockGitHubOptions) {
     this.#options = options;
@@ -276,6 +280,9 @@ export class MockGitHub {
     const pull = pr.pull_request;
     if (pull === undefined || pr.state !== "open" || pull.merged || pull.autoMerge !== true) return;
     if (pull.ciPassed !== pull.head_sha) return;
+    for (const context of this.#options.requiredStatuses?.[repo] ?? []) {
+      if (this.#statuses.get(`${repo}@${pull.head_sha}`)?.[context] !== "success") return;
+    }
     for (const login of this.#options.requiredApprovers ?? []) {
       const latest = (pull.reviews ?? []).filter((r) => r.user.login === login && r.state !== "COMMENTED").at(-1);
       if (latest?.state !== "APPROVED" || latest.commit_id !== pull.head_sha) return;
@@ -485,6 +492,16 @@ export class MockGitHub {
         await this.#webhook("pull_request_review", { action: "submitted", review: { id: review.id, state: state.toLowerCase(), body: review.body, user: app, commit_id: review.commit_id }, pull_request: { number: pr.number, title: pr.title, body: pr.body, user: pr.user, head: { sha: pr.pull_request.head_sha, ref: pr.pull_request.head } }, sender: app, repository: this.#repoPayload(repo) });
         await this.#maybeMerge(repo, pr);
         return { status: 200, body: { id: review.id, state } };
+      }))
+      .on("POST", "/repos/:owner/:repo/statuses/:sha", write(async (request, p, app) => {
+        const repo = `${p.owner}/${p.repo}`;
+        const { state, context } = request.json<{ state: string; context: string }>();
+        const key = `${repo}@${p.sha}`;
+        this.#statuses.set(key, { ...(this.#statuses.get(key) ?? {}), [context]: state });
+        this.#record("status", repo, { sha: p.sha, context, state, by: app.login });
+        // status がそろったら、本物の ruleset と同じく auto-merge の PR を merge する。
+        for (const pr of this.issues(repo)) if (pr.pull_request?.head_sha === p.sha) await this.#maybeMerge(repo, pr);
+        return { status: 201, body: { state, context } };
       }))
       .on("POST", "/graphql", write(async (request, _p, app) => {
         // 本物と同じく、auto-merge は GraphQL の enablePullRequestAutoMerge だけで付けられる。PR の node_id で名指す。

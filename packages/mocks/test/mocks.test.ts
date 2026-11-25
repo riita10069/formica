@@ -275,6 +275,35 @@ describe("mock-github's collaboration between role apps", () => {
     }
   });
 
+  it("merges formica's own repository only once the scorer's status joins CI on the head", async () => {
+    const github = new MockGitHub({ token: "ghs_app", adminToken: "admin", webhookSecret: "whsec", appLogin: "formica[bot]", ciDelayMs: 5, apps: { ghs_meta: "formica-meta[bot]", ghs_scorer: "formica-scorer[bot]" }, requiredStatuses: { "acme/formica": ["formica/scorer"] } });
+    const seed = mkdtempSync(join(tmpdir(), "seed-"));
+    writeFileSync(join(seed, "README.md"), "formica\n");
+    github.createRepo("acme/formica", seed);
+    const server = await github.listen(0);
+    const as = (token: string) => new GitHubClient({ baseUrl: `http://127.0.0.1:${port(server)}`, token: () => Promise.resolve(token) });
+    try {
+      const work = mkdtempSync(join(tmpdir(), "clone-"));
+      await run("git", ["clone", "-q", `http://x-access-token:ghs_meta@127.0.0.1:${port(server)}/acme/formica.git`, work]);
+      const g = (...args: string[]) => run("git", ["-c", "user.name=f", "-c", "user.email=f@x", ...args], { cwd: work });
+      writeFileSync(join(work, "loop.txt"), "better\n");
+      await g("checkout", "-qb", "formica/meta-1");
+      await g("add", "-A");
+      await g("commit", "-qm", "better loop");
+      await g("push", "-q", "origin", "formica/meta-1");
+      const pr = await as("ghs_meta").createPullRequest("acme/formica", { title: "Better loop", head: "formica/meta-1", base: "main", body: "" });
+      await as("ghs_meta").enableAutoMerge(pr.node_id!);
+      await until(() => github.issues("acme/formica").find((i) => i.number === pr.number)?.pull_request?.ciPassed === pr.head.sha);
+      expect((await as("ghs_meta").getPullRequest("acme/formica", pr.number)).merged).toBe(false);
+      await as("ghs_scorer").createStatus("acme/formica", pr.head.sha, { state: "failure", context: "formica/scorer", description: "not adopted" });
+      expect((await as("ghs_meta").getPullRequest("acme/formica", pr.number)).merged).toBe(false);
+      await as("ghs_scorer").createStatus("acme/formica", pr.head.sha, { state: "success", context: "formica/scorer", description: "adopted" });
+      expect((await as("ghs_meta").getPullRequest("acme/formica", pr.number)).merged).toBe(true);
+    } finally {
+      await github.close();
+    }
+  });
+
   it("tells who last edited a body or renamed a title, and whether a comment was edited, since REST names none of them", async () => {
     const github = new MockGitHub({ token: "ghs_app", adminToken: "admin", webhookSecret: "whsec", appLogin: "formica[bot]" });
     const seed = mkdtempSync(join(tmpdir(), "seed-"));

@@ -189,6 +189,11 @@ export class GitHubClient {
     };
   }
 
+  /** commit に status を付ける。採点する Job が、Meta の候補を採るかの決定を ruleset の条件として残すのに使う。 */
+  createStatus(repo: string, sha: string, status: { readonly state: "success" | "failure" | "pending"; readonly context: string; readonly description: string }) {
+    return this.#request<unknown>("POST", `/repos/${repo}/statuses/${sha}`, { state: status.state, context: status.context, description: status.description.slice(0, 140) });
+  }
+
   getRef(repo: string, branch: string) {
     return this.#request<{ object: { sha: string } }>("GET", `/repos/${repo}/git/ref/heads/${branch}`);
   }
