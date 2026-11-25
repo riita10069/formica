@@ -49,6 +49,9 @@ data:
   FORMICA_USAGE_BUCKET: "${USAGE_BUCKET}"
   FORMICA_USAGE_PREFIX: "${USAGE_PREFIX}"
   FORMICA_RUNNER_ROLE_NAME: "${RUNNER_ROLE_NAME}"
+  # 採点する Job が Meta の候補の採否の status を付ける先。
+  FORMICA_GITHUB_URL: http://mock-github.formica-mocks.svc:8080
+  FORMICA_REPO: "${FORMICA_REPO}"
   FORMICA_SECRETS_DIR: /var/run/formica/secrets
   DATABASE_URL_FILE: /var/run/formica/secrets/database-url
   FORMICA_AGENT_FILE: /etc/formica/agent.json
@@ -69,6 +72,10 @@ spec:
     # 評価の Job は formica_evaluation の利用者でつなぐ。本番の schema には触れない。
     - secretKey: database-url
       remoteRef: { key: "${NAME}/database-evaluation", property: url }
+    # 採点する Job だけが持つ GitHub App のトークン。Meta の候補の採否を、formica のリポジトリの commit status として残す。
+    # この Secret は採点する Job にだけつながり、流す Job は候補の Secret を使う。
+    - secretKey: github-token
+      remoteRef: { key: "${NAME}/github-scorer", property: token }
 ---
 # 流す Job の接続。formica_candidate は、採点する Job が許したその一回の schema の、judge と QA のほかの記録にしか触れない。
 # 流す Job では Meta が自動で merge できる builder のコードが動くので、今の版を流すときもこの利用者でつなぐ。
