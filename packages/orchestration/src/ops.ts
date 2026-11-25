@@ -46,6 +46,9 @@ export interface StuckSession {
   readonly reason: string;
 }
 
+/** formica が付ける session の名前の形。役割、リポジトリ、番号を - と : でつなぐ。 */
+const SESSION_NAME = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+
 const STUCK_TEXT: Record<StuckKind, string> = {
   waiting: "has waited for a worker longer than the threshold",
   silent: "has sent no heartbeat for longer than the threshold",
@@ -226,13 +229,21 @@ async function patrolRole(
       options.log?.("telling triage failed", { requestId, error: String(error) });
     }
   };
+  // session の名前も役割が付けられる。空白や記号で文を書いた名前は知らせず、知らせる名前も名前として括って渡す。
+  const reportable = async (sessionId: string) => {
+    if (!SESSION_NAME.test(sessionId)) {
+      options.log?.("a session name is not one formica makes; not telling triage", { role, length: sessionId.length });
+      return false;
+    }
+    return options.known(role, sessionId);
+  };
   for (const s of await ops.stuck({ role }, options.thresholdMs, options.now)) {
-    if (!(await options.known(role, s.sessionId))) continue;
-    await tell(`patrol:stuck:${s.sessionId}:${s.kind}`, `formica's ${role} session ${s.sessionId} is stuck: it ${STUCK_TEXT[s.kind]}. Find out why with ops stuck, ops failures and the Temporal history, and fix the cause.`);
+    if (!(await reportable(s.sessionId))) continue;
+    await tell(`patrol:stuck:${s.sessionId}:${s.kind}`, `formica's ${role} session \`${s.sessionId}\` is stuck: it ${STUCK_TEXT[s.kind]}. Find out why with ops stuck, ops failures and the Temporal history, and fix the cause.`);
   }
   for (const f of await ops.search({ role, status: "Failed" }, 50)) {
-    if (!(await options.known(role, f.sessionId))) continue;
-    await tell(`patrol:failed:${f.sessionId}`, `formica's ${role} session ${f.sessionId} failed. Find where with ops failures, fix the cause, then reset it with ops reset.`);
+    if (!(await reportable(f.sessionId))) continue;
+    await tell(`patrol:failed:${f.sessionId}`, `formica's ${role} session \`${f.sessionId}\` failed. Find where with ops failures, fix the cause, then reset it with ops reset.`);
   }
   return sent;
 }
