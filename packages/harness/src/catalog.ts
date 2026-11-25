@@ -32,26 +32,37 @@ export const TOOL_CATALOG: readonly ToolDescriptor[] = [
   { name: "lsp_references", group: "coding", location: "sandbox", readsHoldout: false },
   { name: "lsp_diagnostics", group: "coding", location: "sandbox", readsHoldout: false },
   { name: "review", group: "coding", location: "harness", readsHoldout: false },
+  // builder の役割の会話の道具。Issue を取り、PR を直し、手を引く。コードを書く道具は作業の session にだけある。
+  { name: "start_issue", group: "building", location: "harness", readsHoldout: false },
+  { name: "revise_pull_request", group: "building", location: "harness", readsHoldout: false },
+  { name: "release_issue", group: "building", location: "harness", readsHoldout: false },
   // planner の道具。読むだけの coding の道具も使えるよう、軽い sandbox の read と grep を planning にも置く。
   { name: "write_plan", group: "planning", location: "harness", readsHoldout: false },
+  { name: "make_plan", group: "planning", location: "harness", readsHoldout: false },
   // judge の道具。holdout を読めるのは judge だけ。
   { name: "read_scenarios", group: "judging", location: "harness", readsHoldout: true },
   { name: "run_scenarios", group: "judging", location: "sandbox", readsHoldout: true },
   { name: "record_verdict", group: "judging", location: "harness", readsHoldout: true },
   { name: "probe", group: "judging", location: "sandbox", readsHoldout: false },
+  // judge の役割の会話の道具。scenario は作業の session が読み、役割の会話は読まない。
+  { name: "review_pull_request", group: "judging", location: "harness", readsHoldout: false },
   // QA の道具。holdout には足すだけで、読み返すのは自分が書いたものの一覧だけ。
   { name: "append_scenario", group: "qa", location: "harness", readsHoldout: false },
   { name: "append_steps", group: "qa", location: "harness", readsHoldout: false },
+  { name: "write_scenarios", group: "qa", location: "harness", readsHoldout: false },
+  { name: "write_regression", group: "qa", location: "harness", readsHoldout: false },
   // triage の道具。
-  { name: "propose_candidate", group: "triage", location: "harness", readsHoldout: false },
+  { name: "mark_triaged", group: "triage", location: "harness", readsHoldout: false },
+  { name: "open_incident_issue", group: "triage", location: "harness", readsHoldout: false },
+  { name: "open_issue_from_thread", group: "triage", location: "harness", readsHoldout: false },
+  { name: "report_to_thread", group: "triage", location: "harness", readsHoldout: false },
   { name: "slack_reply", group: "triage", location: "harness", readsHoldout: false },
   // PM の道具。scenario は読めない。
-  { name: "backlog_add", group: "pm", location: "harness", readsHoldout: false },
-  { name: "backlog_update", group: "pm", location: "harness", readsHoldout: false },
   { name: "write_spec", group: "pm", location: "harness", readsHoldout: false },
-  { name: "dispatch", group: "pm", location: "harness", readsHoldout: false },
+  { name: "mark_ready", group: "pm", location: "harness", readsHoldout: false },
+  { name: "wait_for_harness", group: "pm", location: "harness", readsHoldout: false },
+  { name: "resume_issue", group: "pm", location: "harness", readsHoldout: false },
   { name: "slack_post", group: "pm", location: "harness", readsHoldout: false },
-  { name: "open_issue", group: "pm", location: "harness", readsHoldout: false },
   { name: "recent_signals", group: "pm", location: "harness", readsHoldout: false },
   // Outer の改善役の道具。書けるのは planner と builder の設定の新しい版だけ。
   { name: "list_reactions", group: "outer", location: "harness", readsHoldout: false },
@@ -62,6 +73,6 @@ export const TOOL_CATALOG: readonly ToolDescriptor[] = [
   { name: "read_inner_session", group: "improvement", location: "harness", readsHoldout: false },
   { name: "list_config_history", group: "improvement", location: "harness", readsHoldout: false },
   { name: "list_recent_reactions", group: "improvement", location: "harness", readsHoldout: false },
-  // Meta の改善役の道具。formica のリポジトリへの PR を publisher に頼む。
+  // Meta の改善役の道具。formica のリポジトリへの変更を記録し、週の task が Meta の App で PR を出す。
   { name: "propose_change", group: "meta", location: "harness", readsHoldout: false },
 ];

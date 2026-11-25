@@ -37,6 +37,14 @@ permit (
   resource in Formica::ToolGroup::"coding"
 );
 
+// builder の役割の会話は、Issue を取って作業の session に頼み、PR を直し、手を引く。
+@id("builder-takes-work")
+permit (
+  principal == Formica::Role::"builder",
+  action == Formica::Action::"call_tool",
+  resource in Formica::ToolGroup::"building"
+);
+
 @id("planner-tools")
 permit (
   principal == Formica::Role::"planner",
