@@ -194,6 +194,20 @@ export class GitHubClient {
     return this.#request<unknown>("POST", `/repos/${repo}/statuses/${sha}`, { state: status.state, context: status.context, description: status.description.slice(0, 140) });
   }
 
+  /**
+   * ラベルごとに、最後にそのラベルを付けた人の login。Issue の events から読む。役割は、合図のラベルを決まった役割の App が
+   * 付けたかを確かめるのに使う。ラベルは、Issue に書き込める人なら誰でも付けられるから。
+   */
+  async labelers(repo: string, issue: number): Promise<Record<string, string>> {
+    const out: Record<string, string> = {};
+    for (let page = 1; page <= 30; page++) {
+      const events = await this.#request<{ event?: string; label?: { name?: string }; actor?: { login?: string } | null }[]>("GET", `/repos/${repo}/issues/${issue}/events?per_page=100&page=${page}`);
+      for (const e of events) if (e.event === "labeled" && e.label?.name !== undefined) out[e.label.name] = e.actor?.login ?? "";
+      if (events.length < 100) return out;
+    }
+    throw new Error(`${repo}#${issue} has too many events to check`);
+  }
+
   getRef(repo: string, branch: string) {
     return this.#request<{ object: { sha: string } }>("GET", `/repos/${repo}/git/ref/heads/${branch}`);
   }

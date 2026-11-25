@@ -17,6 +17,8 @@ interface Issue {
   labels: { name: string }[];
   state: "open" | "closed";
   comments: { id: number; body: string; user: User; edited?: boolean }[];
+  /** ラベルを付けた記録。本物の Issue の events と同じく、誰がどのラベルを付けたかを返す。 */
+  labelEvents?: { label: string; actor: string }[];
   /** 本文を最後に書き換えた人。GraphQL の editor で返す。 */
   editedBy?: string;
   /** 題を最後に変えた人。GraphQL の RenamedTitleEvent で返す。 */
@@ -195,6 +197,7 @@ export class MockGitHub {
   async label(repo: string, number: number, label: string, by: string): Promise<void> {
     const issue = this.#issue(repo, number);
     issue.labels.push({ name: label });
+    issue.labelEvents = [...(issue.labelEvents ?? []), { label, actor: by }];
     await this.#webhook("issues", { action: "labeled", label: { name: label }, issue, sender: { login: by }, repository: this.#repoPayload(repo) });
   }
 
@@ -421,6 +424,11 @@ export class MockGitHub {
         const repo = `${p.owner}/${p.repo}`;
         return { status: 200, body: this.#issuePayload(repo, this.#issue(repo, Number(p.number))) };
       }))
+      .on("GET", "/repos/:owner/:repo/issues/:number/events", write((request, p) => {
+        const issue = this.#issue(`${p.owner}/${p.repo}`, Number(p.number));
+        const events = (issue.labelEvents ?? []).map((e, i) => ({ id: i + 1, event: "labeled", label: { name: e.label }, actor: { login: e.actor } }));
+        return { status: 200, body: request.query.get("page") === "1" ? events : [] };
+      }))
       .on("POST", "/repos/:owner/:repo/issues/:number/labels", write(async (request, p, app) => {
         const repo = `${p.owner}/${p.repo}`;
         const issue = this.#issue(repo, Number(p.number));
@@ -428,6 +436,7 @@ export class MockGitHub {
         for (const name of labels) {
           if (issue.labels.some((l) => l.name === name)) continue;
           issue.labels.push({ name });
+          issue.labelEvents = [...(issue.labelEvents ?? []), { label: name, actor: app.login }];
           this.#record("issue.label", repo, { number: issue.number, label: name, by: app.login });
           await this.#webhook("issues", { action: "labeled", label: { name }, issue: this.#issuePayload(repo, issue), sender: app, repository: this.#repoPayload(repo) });
         }
