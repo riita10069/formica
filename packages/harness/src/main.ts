@@ -476,18 +476,19 @@ async function main(): Promise<void> {
         // 流す Job が SIGKILL や期限で finally を通らずに終わると、取った sandbox は Retain のまま動き続ける。採点する Job が終わる
         // ときは、理由によらず止める印を置いて候補を止めさせ、流す側の sandbox を消す。
         await new PrefixedObjectStore(objects, `evaluations/runs/${id}/`).put("stop.json", JSON.stringify({ at: Date.now(), reason: "the scorer finished" })).catch(() => undefined);
-        if (runnerSandboxes !== undefined) {
-          // 候補を止める見張りは印を三十秒おきに見る。その前に消すと、候補が sandbox を取り直して残すので、見張りが止め終える
-          // まで待ってから消す。
-          await new Promise((resolve) => setTimeout(resolve, STOP_SETTLE_MS));
-          await releaseRunnerSandboxes(runnerSandboxes, log);
-        }
-        // 採点が終われば、この一回の schema は要らない。消せば候補の利用者への許しも消え、表も Aurora に残らない。
+        // 採点が終われば、この一回の schema は要らない。消せば候補の利用者への許しも消え、表も Aurora に残らない。Job を消されて
+        // 猶予のうちに終えなければならないときにも残さないよう、待つ前に消す。
         const client = await pool.connect();
         try {
           await dropEvaluationSchema(client, schema);
         } finally {
           client.release();
+        }
+        if (runnerSandboxes !== undefined) {
+          // 候補を止める見張りは印を三十秒おきに見る。その前に消すと、候補が sandbox を取り直して残すので、見張りが止め終える
+          // まで待ってから消す。Job の Pod の終わりの猶予は、この待ちと後片付けより長くしてある。
+          await new Promise((resolve) => setTimeout(resolve, STOP_SETTLE_MS));
+          await releaseRunnerSandboxes(runnerSandboxes, log);
         }
       }
     }
