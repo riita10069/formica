@@ -452,7 +452,7 @@ func TestTemporalPermissionsFollowTheAgents(t *testing.T) {
 	if err := json.Unmarshal([]byte(configMap.Data["permissions.json"]), &permissions); err != nil {
 		t.Fatal(err)
 	}
-	if len(permissions["default/formica-builder"]) != 1 || permissions["default/formica-builder"]["formica-builder"] != "worker" {
+	if len(permissions["default/formica-builder"]) != 1 || permissions["default/formica-builder"]["formica-builder"] != "writer" {
 		t.Fatalf("builder = %v", permissions["default/formica-builder"])
 	}
 	if permissions["default/formica-dispatcher"]["formica-judge"] != "writer" || permissions["default/formica-dispatcher"]["formica-builder"] != "writer" {

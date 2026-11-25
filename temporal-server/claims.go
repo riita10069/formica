@@ -48,8 +48,7 @@ var _ authorization.ClaimMapper = (*tokenClaimMapper)(nil)
 func roleOf(name string) authorization.Role {
 	switch name {
 	case "worker":
-		// SDK の worker は起動のときに自分の namespace を読むので、読むことも許す。自分の namespace の外には届かない。
-		return authorization.RoleWorker | authorization.RoleReader
+		return authorization.RoleWorker
 	case "reader":
 		return authorization.RoleReader
 	case "writer":
