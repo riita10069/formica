@@ -21,7 +21,7 @@ const secrets: SecretSource = {
 const connector = () => {
   const bus = new MemoryBus();
   const objects = new MemoryObjectStore();
-  return { bus, objects, connector: new Connector({ bus, objects, rules: { selfGitHub: ["formica[bot]"], selfSlack: ["UFORMICA"], dropTypes: ["github.pull_request.synchronize"] } }) };
+  return { bus, objects, connector: new Connector({ bus, objects, rules: { selfSlack: ["UFORMICA"], dropTypes: ["github.pull_request.edited"] } }) };
 };
 
 describe("signatures", () => {
@@ -138,24 +138,15 @@ describe("normalizers", () => {
 });
 
 describe("Connector", () => {
-  it("drops formica's own events and stores bodies next to the bus, passing only a reference", async () => {
+  it("passes the role apps' GitHub events on to the other roles, drops formica's Slack posts, and stores bodies next to the bus", async () => {
     const { bus, objects, connector: c } = connector();
     const base = { source: "github" as const, type: "github.issue_comment.created", occurredAt: now, refs: {} };
-    expect(await c.ingest({ ...base, id: "a", actor: { kind: "person", github: "formica[bot]" } }, "self")).toBe("dropped");
     expect(await c.ingest({ ...base, id: "b", actor: { kind: "person", github: "alice" } }, "please fix")).toBe("published");
-    // 本物の webhook では App は type Bot の送信者として届く。正規化の経路を通しても落ちる。
-    const own = normalizeGitHub("issue_comment", "d-own", { action: "created", sender: { login: "formica[bot]", type: "Bot" }, issue: { number: 3, pull_request: {} }, repository: { full_name: "acme/shop" } }, now);
-    expect(own?.actor).toEqual({ kind: "system", name: "github", login: "formica[bot]" });
-    expect(await c.ingest(own!, "merged")).toBe("dropped");
-    // formica が立てた issue に人が label を付けたのは人の反応なので落とさない。formica 自身が付けた label は落とす。
-    const labeled = (login: string, type: string) =>
-      normalizeGitHub("issues", `d-label-${login}`, { action: "labeled", label: { name: "formica" }, sender: { login, type }, issue: { number: 4, user: { login: "formica[bot]", type: "Bot" } }, repository: { full_name: "acme/shop" } }, now)!;
-    expect(await c.ingest(labeled("alice", "User"), undefined)).toBe("published");
-    expect(await c.ingest(labeled("formica[bot]", "Bot"), undefined)).toBe("dropped");
-    // CI の結果は、formica の App が送り手でも落とさない。PR を待つ task に届けるため。
-    const ci = normalizeGitHub("check_suite", "d-ci", { action: "completed", sender: { login: "formica[bot]", type: "Bot" }, check_suite: { conclusion: "success", head_sha: "abc", pull_requests: [{ number: 3 }] }, repository: { full_name: "acme/shop" } }, now);
-    expect(ci?.type).toBe("github.check_suite.success");
-    expect(await c.ingest(ci!, undefined)).toBe("published");
+    // 役割の App のラベルは、ほかの役割にとって自分の番の合図になるので落とさない。
+    const labeled = normalizeGitHub("issues", "d-label", { action: "labeled", label: { name: "formica:ready" }, sender: { login: "formica-pm[bot]", type: "Bot" }, issue: { number: 4, user: { login: "alice" } }, repository: { full_name: "acme/shop" } }, now)!;
+    expect(await c.ingest(labeled, undefined)).toBe("published");
+    expect(await c.ingest({ source: "slack", id: "s", type: "slack.message", occurredAt: now, refs: {}, actor: { kind: "person", slack: "UFORMICA" } }, "progress")).toBe("dropped");
+    expect(await c.ingest({ ...base, id: "e", type: "github.pull_request.edited", actor: { kind: "person", github: "alice" } }, undefined)).toBe("dropped");
     const [delivery] = (await bus.receive(10, 10)).filter((d) => d.event.id === "b");
     expect(delivery!.event.bodyRef).toBe("events/b");
     expect(new TextDecoder().decode(await objects.get("events/b"))).toBe("please fix");

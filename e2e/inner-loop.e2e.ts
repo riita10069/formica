@@ -29,7 +29,7 @@ describe("Inner Loop on the mocks", () => {
     const holdout = new MemoryObjectStore();
     const fixed = new DirectoryObjectStore(fileURLToPath(new URL("../fixed-layer/examples/", import.meta.url)));
 
-    const connector = new Connector({ bus, objects, rules: { selfGitHub: ["formica[bot]"], selfSlack: ["UFORMICA"], dropTypes: [] } });
+    const connector = new Connector({ bus, objects, rules: { selfSlack: ["UFORMICA"], dropTypes: [] } });
     const hook = await startWebhookServer({ connector, secrets: { get: () => Promise.resolve("whsec") } }, { port: 0 });
     const github = new MockGitHub({
       token: "ghs_formica",

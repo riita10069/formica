@@ -8,7 +8,7 @@ metadata:
   namespace: formica
 data:
   connector.json: |
-    { "selfGitHub": ["formica[bot]"], "selfSlack": ["UFORMICA"], "dropTypes": ["github.pull_request.synchronize"] }
+    { "selfSlack": ["UFORMICA"], "dropTypes": [] }
 ---
 apiVersion: v1
 kind: ServiceAccount

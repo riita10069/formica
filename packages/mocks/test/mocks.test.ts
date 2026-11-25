@@ -18,7 +18,7 @@ let webhook: Server;
 let webhookUrl = "";
 
 beforeAll(async () => {
-  const connector = new Connector({ bus, objects: new MemoryObjectStore(), rules: { selfGitHub: ["formica[bot]"], selfSlack: ["UBOT"], dropTypes: [] } });
+  const connector = new Connector({ bus, objects: new MemoryObjectStore(), rules: { selfSlack: ["UBOT"], dropTypes: [] } });
   const secrets = { get: (n: string) => Promise.resolve(n === "github-webhook-secret" ? "whsec" : "sentry-secret") };
   webhook = await startWebhookServer({ connector, secrets }, { port: 0 });
   webhookUrl = `http://127.0.0.1:${port(webhook)}`;
@@ -60,16 +60,17 @@ describe("mock-github", () => {
       const client = new GitHubClient({ baseUrl: base, token: () => Promise.resolve("ghs_app") });
       await expect(new GitHubClient({ baseUrl: base, token: () => Promise.resolve("nope") }).createIssueComment("acme/shop", number, "x")).rejects.toThrow(/401/);
       const pr = await client.createPullRequest("acme/shop", { title: "Add search", head: "formica/search", base: "main", body: `Closes #${number}` });
-      const seen = await events(2);
-      // formica 自身の PR の知らせは落ち、CI の結果だけが system のイベントとして残る。
-      expect(seen.map((e) => e.type)).toEqual(["github.issues.opened", "github.check_suite.success"]);
+      const seen = await events(3);
+      // formica の App の PR も、ほかの役割への知らせとしてバスに入る。CI の結果は system のイベントとして届く。
+      expect(seen.map((e) => e.type)).toEqual(["github.issues.opened", "github.pull_request.opened", "github.check_suite.success"]);
       // CI が落ちたあとのやり直しのように、同じ branch に push し直すと、PR の head が進み、新しい commit の CI が届く。
       writeFileSync(join(work, "search.txt"), "search v2\n");
       await g("commit", "-qam", "again");
       await g("push", "-q", "origin", "formica/search");
       const again = (await g("rev-parse", "HEAD")).stdout.trim();
-      const rerun = await events(1);
-      expect(rerun[0]).toMatchObject({ type: "github.check_suite.success", refs: { commit: again, ciApp: "github-actions" } });
+      const rerun = await events(2);
+      expect(rerun.map((e) => e.type)).toEqual(["github.pull_request.synchronize", "github.check_suite.success"]);
+      expect(rerun[1]).toMatchObject({ refs: { commit: again, ciApp: "github-actions", branch: "formica/search" } });
       // 本物と同じく、PR が変える file を読める。
       expect(await client.pullRequestFiles("acme/shop", pr.number)).toEqual(["search.txt"]);
       // 本物と同じく、commit の check suite を読める。
@@ -80,8 +81,7 @@ describe("mock-github", () => {
       expect(github.fileOnBranch("acme/shop", "main", "search.txt")).toBe("search v2");
       expect(github.recorded.map((r) => r.action)).toEqual(["pull_request.create", "pull_request.merge", "issue.comment"]);
       expect(github.deliveries.every((d) => d.status === 202)).toBe(true);
-      // merge とコメントも formica 自身の発言なので、バスには入らない。
-      expect(await bus.receive(10, 200)).toEqual([]);
+      expect((await events(2)).map((e) => e.type)).toEqual(["github.pull_request.merged", "github.issue_comment.created"]);
     } finally {
       await github.close();
     }

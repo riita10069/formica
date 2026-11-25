@@ -137,7 +137,7 @@ describe("publisher", () => {
     } as unknown as SessionDirectory;
 
     // mock-github の webhook は、クラスタの中の受け口と同じ connector に届く。
-    const connector = new Connector({ bus, objects, rules: { selfGitHub: ["formica[bot]"], selfSlack: [], dropTypes: [] } });
+    const connector = new Connector({ bus, objects, rules: { selfSlack: [], dropTypes: [] } });
     const hook = await startWebhookServer({ connector, secrets: { get: () => Promise.resolve("whsec") } }, { port: 0 });
     const github = new MockGitHub({
       token: "ghs_app",

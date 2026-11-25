@@ -209,7 +209,7 @@ async function main(): Promise<void> {
     // connector は取り込みだけをする。Slack は Socket Mode で、Outlook は delta query で formica から外へつなぐ。
     const target = await bus(config);
     if (target === undefined) throw new Error("the connector needs FORMICA_BUS");
-    const self = JSON.parse(readFileSync(process.env.FORMICA_CONNECTOR_RULES_FILE ?? "/etc/formica/connector.json", "utf8")) as { selfGitHub: string[]; selfSlack: string[]; dropTypes: string[] };
+    const self = JSON.parse(readFileSync(process.env.FORMICA_CONNECTOR_RULES_FILE ?? "/etc/formica/connector.json", "utf8")) as { selfSlack: string[]; dropTypes: string[] };
     const connector = new Connector({ bus: target, objects, rules: self });
     const server = await startWebhookServer({ connector, secrets }, { port: config.port, host: config.bindHost });
     if (config.slackUrl !== undefined) {

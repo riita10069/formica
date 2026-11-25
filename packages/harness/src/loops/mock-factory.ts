@@ -88,7 +88,7 @@ export class MockFactory {
     const bus = new MemoryBus();
     const objects = options.objects ?? new MemoryObjectStore();
     const holdout = options.holdout ?? new MemoryObjectStore();
-    const connector = new Connector({ bus, objects, rules: { selfGitHub: ["formica[bot]"], selfSlack: ["UFORMICA"], dropTypes: [] } });
+    const connector = new Connector({ bus, objects, rules: { selfSlack: ["UFORMICA"], dropTypes: [] } });
     // mock の秘密は、この process の中だけで使う使い捨ての値にする。
     const secret = crypto.randomUUID();
     const token = crypto.randomUUID();

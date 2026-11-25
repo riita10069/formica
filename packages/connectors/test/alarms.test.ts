@@ -5,7 +5,7 @@ import { AlarmQueuePoller, Connector, type AlarmMessage } from "../src/index.ts"
 describe("AlarmQueuePoller", () => {
   it("turns raw alarm state changes into formica events and lets the source forget only what it took in", async () => {
     const bus = new MemoryBus();
-    const connector = new Connector({ bus, objects: new MemoryObjectStore(), rules: { selfGitHub: [], selfSlack: [], dropTypes: [] } });
+    const connector = new Connector({ bus, objects: new MemoryObjectStore(), rules: { selfSlack: [], dropTypes: [] } });
     const raw = { "detail-type": "CloudWatch Alarm State Change", id: "a1", time: "2026-11-24T00:00:00Z", detail: { alarmName: "api-5xx", state: { value: "ALARM", reason: "5xx above 1%" } } };
     const done: string[] = [];
     const message = (id: string): AlarmMessage => ({ body: JSON.stringify({ ...raw, id }), done: () => (done.push(id), Promise.resolve()) });
