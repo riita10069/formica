@@ -7,6 +7,7 @@ import { createPool, migrate } from "@formica/storage-postgres";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { abortOwnedSessions, readRemote, sendRemote, Worker, type RoleRuntime, type SessionServices } from "../src/index.ts";
 import { RemoteSettled } from "../src/signals.ts";
+import { readSession } from "../src/loops/costs.ts";
 import { fileURLToPath } from "node:url";
 import { DirectoryObjectStore } from "@formica/adapters";
 import { MemoryObjectStore } from "@formica/core";
@@ -261,6 +262,23 @@ describe("Worker", () => {
     halted = undefined;
     await worker.tick(context);
     expect(worker.openSessions).toContain(sessionId);
+    await worker.stop();
+  });
+
+  it("lets anyone read a session another pod is running, without taking its lease or writing to it", async () => {
+    const sessionId = `planner-${randomUUID()}`;
+    const worker = new Worker({ pool, schema, role: plannerRole, holder: "busy-pod", idleGraceMs: 60_000 });
+    await worker.directory.create({ sessionId, role: "planner" });
+    await worker.tick(context);
+    expect(worker.openSessions).toContain(sessionId);
+    // 同じ会話を何人もが見られる。読む側は lease を取らないので、動いている Pod の邪魔をしない。lease の無い storage が書き込みを
+    // 拒むことは lease.pg.ts が確かめている。
+    const read = await readSession(pool, schema, sessionId, async (harness) => (await harness.root(context)).id);
+    expect(read).toBeDefined();
+    const other = new Worker({ pool, schema, role: plannerRole, holder: "other-pod", idleGraceMs: 60_000 });
+    await other.tick(context);
+    expect(other.openSessions).not.toContain(sessionId);
+    await other.stop();
     await worker.stop();
   });
 
