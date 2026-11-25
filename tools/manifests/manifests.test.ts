@@ -251,6 +251,8 @@ describe("the deploy manifests", () => {
     expect(dns.length).toBeGreaterThan(5);
     for (const d of dns) {
       expect(JSON.stringify(d.spec), d.metadata?.name).toContain('"cidr":"${KUBE_DNS_IP}/32"');
+      // 大きな答えは TCP に切り替わるので、UDP と TCP の両方を通す。
+      expect(JSON.stringify(d.spec), d.metadata?.name).toContain('{"protocol":"TCP","port":53}');
       expect(JSON.stringify(d.spec), d.metadata?.name).not.toContain("kube-dns");
     }
   });

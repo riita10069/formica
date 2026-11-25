@@ -337,6 +337,7 @@ spec:
         - ipBlock: { cidr: "${KUBE_DNS_IP}/32" }
       ports:
         - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
     - to:
         - namespaceSelector:
             matchLabels:
