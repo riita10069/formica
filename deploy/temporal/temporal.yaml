@@ -99,7 +99,9 @@ spec:
         - podSelector: {}
 ---
 # 役割ごとの namespace に、formica の session を横断で探す検索の属性を登録する。internal-frontend は Temporal の namespace の中
-# からしか届かないので、この Job はそこで流す。何度流しても同じになる。
+# からしか届かないので、この Job はそこで流す。何度流しても同じになる。作るのに失敗しても、namespace がまだできていないことが
+# あるので、どの namespace にもすべての属性があるかを確かめ直し、欠けていれば落ちて流し直す。欠けた namespace の workflow は
+# 属性を書くところで止まる。
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -121,11 +123,16 @@ spec:
           command: ["sh", "-c"]
           args:
             - >-
+              set -u; missing=0;
               for role in triage pm qa planner builder judge outer meta; do
               for name in FormicaRole FormicaSession FormicaState FormicaRepo; do
-              temporal operator search-attribute create --address temporal-internal-frontend:7236 --namespace "formica-$role" --name "$name" --type Keyword 2>&1 | grep -v "already exists" || true;
+              temporal operator search-attribute create --address temporal-internal-frontend:7236 --namespace "formica-$role" --name "$name" --type Keyword >/dev/null 2>&1 || true;
+              done;
+              listed=$(temporal operator search-attribute list --address temporal-internal-frontend:7236 --namespace "formica-$role" 2>&1) || listed="";
+              for name in FormicaRole FormicaSession FormicaState FormicaRepo; do
+              echo "$listed" | grep -qw "$name" || { echo "formica-$role lacks $name"; missing=1; };
               done; done;
-              temporal operator search-attribute list --address temporal-internal-frontend:7236 --namespace formica-builder | grep -q FormicaRole
+              exit $missing
           env:
             - { name: HOME, value: /tmp }
           securityContext:

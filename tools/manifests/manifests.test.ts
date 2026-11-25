@@ -1,4 +1,6 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseAllDocuments } from "yaml";
@@ -246,6 +248,32 @@ describe("the deploy manifests", () => {
     // dispatcher は Temporal の server が確かめる audience の token で名乗る。
     const dispatcher = find("Deployment", "formica-dispatcher", "formica") as { spec: { template: { spec: { volumes: { projected?: { sources: { serviceAccountToken?: { audience: string } }[] } }[] } } } };
     expect(dispatcher.spec.template.spec.volumes.flatMap((v) => v.projected?.sources.map((src) => src.serviceAccountToken?.audience) ?? [])).toEqual(["formica-temporal"]);
+  });
+
+  it("run two dispatchers, so a node going away does not stop every session's workflow", () => {
+    const dispatcher = find("Deployment", "formica-dispatcher", "formica") as { spec: { replicas: number } };
+    expect(dispatcher.spec.replicas).toBe(2);
+  });
+
+  it("register the search attributes in every role's namespace, and fail until every namespace has all of them", () => {
+    const job = find("Job", "formica-temporal-search-attributes", "temporal") as { spec: { template: { spec: { containers: { args: string[] }[] } } } };
+    const script = job.spec.template.spec.containers[0]!.args[0]!;
+    const roles = all.filter((d) => d.kind === "Agent").map((d) => (d.spec as { role: string }).role).sort();
+    expect(script.match(/for role in ([a-z ]+);/)![1]!.split(" ").sort()).toEqual(roles);
+    // temporal の CLI の代わりに、list で属性を返す偽物を置いて script を流す。
+    const run = (lacking: string) => {
+      const bin = mkdtempSync(join(tmpdir(), "fake-temporal-"));
+      writeFileSync(
+        join(bin, "temporal"),
+        `#!/bin/sh\ncase "$*" in *" create "*) exit 1 ;; esac\nns=$(echo "$*" | sed 's/.*--namespace \\([^ ]*\\).*/\\1/')\n[ "$ns" = "${lacking}" ] && { echo "FormicaRole Keyword"; exit 0; }\nprintf 'FormicaRole Keyword\\nFormicaSession Keyword\\nFormicaState Keyword\\nFormicaRepo Keyword\\n'\n`,
+      );
+      chmodSync(join(bin, "temporal"), 0o755);
+      return spawnSync("sh", ["-c", script], { env: { PATH: `${bin}:/usr/bin:/bin` }, encoding: "utf8" });
+    };
+    expect(run("none").status).toBe(0);
+    const failed = run("formica-meta");
+    expect(failed.status).toBe(1);
+    expect(failed.stdout).toContain("formica-meta lacks FormicaSession");
   });
 
   it("keep Auto Mode from evicting a sandbox in the middle of its work", () => {
