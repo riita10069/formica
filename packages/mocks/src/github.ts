@@ -17,7 +17,17 @@ interface Issue {
   labels: { name: string }[];
   state: "open" | "closed";
   comments: { id: number; body: string; user: User }[];
-  pull_request?: { head: string; base: string; merged: boolean; head_sha: string };
+  assignees?: User[];
+  pull_request?: {
+    head: string;
+    base: string;
+    merged: boolean;
+    head_sha: string;
+    reviews?: { id: number; user: User; state: "APPROVED" | "CHANGES_REQUESTED" | "COMMENTED"; body: string; commit_id: string }[];
+    requested?: string[];
+    autoMerge?: boolean;
+    ciPassed?: string;
+  };
 }
 
 export interface Recorded {
@@ -38,6 +48,13 @@ export interface MockGitHubOptions {
   readonly appLogin: string;
   /** PR を開いてから CI の結果を送るまでの時間。 */
   readonly ciDelayMs?: number;
+  /** 役割ごとの GitHub App。トークンから、書き込んだ App の login を決める。 */
+  readonly apps?: Readonly<Record<string, string>>;
+  /**
+   * branch の ruleset。auto-merge を付けた PR は、head の commit の CI が通り、ここに挙げた login の approve がその commit に
+   * そろったときに GitHub が merge する。どの App も直接は merge しない。
+   */
+  readonly requiredApprovers?: readonly string[];
 }
 
 const git = (cwd: string, ...args: string[]) =>
@@ -213,18 +230,60 @@ export class MockGitHub {
         sender: { login: "github-actions[bot]", type: "Bot" },
       });
     }
+    const pr = this.#issue(repo, number);
+    if (suites.every((x) => x.conclusion === "success") && pr.pull_request !== undefined && pr.pull_request.head_sha === sha) {
+      pr.pull_request.ciPassed = sha;
+      await this.#maybeMerge(repo, pr);
+    }
+  }
+
+  /** 要求のトークンが、どの App のものか。どれでもなければ undefined。 */
+  #caller(headers: IncomingMessage["headers"]): User | undefined {
+    if (authorized(headers, this.#options.token)) return { login: this.#options.appLogin, type: "Bot" };
+    for (const [token, login] of Object.entries(this.#options.apps ?? {})) if (authorized(headers, token)) return { login, type: "Bot" };
+    return undefined;
+  }
+
+  /** ruleset の条件がそろった auto-merge の PR を merge する。 */
+  async #maybeMerge(repo: string, pr: Issue): Promise<void> {
+    const pull = pr.pull_request;
+    if (pull === undefined || pr.state !== "open" || pull.merged || pull.autoMerge !== true) return;
+    if (pull.ciPassed !== pull.head_sha) return;
+    for (const login of this.#options.requiredApprovers ?? []) {
+      const latest = (pull.reviews ?? []).filter((r) => r.user.login === login && r.state !== "COMMENTED").at(-1);
+      if (latest?.state !== "APPROVED" || latest.commit_id !== pull.head_sha) return;
+    }
+    const merged = this.#squash(repo, pr);
+    this.#record("pull_request.merge", repo, { number: pr.number, sha: merged });
+    await this.#webhook("pull_request", { action: "closed", pull_request: { number: pr.number, merged: true, title: pr.title, body: pr.body }, sender: { login: "github-merge-queue[bot]", type: "Bot" }, repository: this.#repoPayload(repo) });
+  }
+
+  #issuePayload(repo: string, issue: Issue) {
+    return {
+      number: issue.number,
+      title: issue.title,
+      body: issue.body,
+      user: issue.user,
+      state: issue.state,
+      labels: issue.labels,
+      assignees: issue.assignees ?? [],
+      comments: issue.comments.length,
+      ...(issue.pull_request === undefined ? {} : { pull_request: { url: `http://mock-github/${repo}/pull/${issue.number}` } }),
+    };
   }
 
   // ---- HTTP ----
 
   async listen(port: number, host = "127.0.0.1"): Promise<Server> {
-    const { token, adminToken, appLogin } = this.#options;
-    const app: User = { login: appLogin, type: "Bot" };
+    const { adminToken } = this.#options;
     const router = new Router().raw((request, response) => this.#git(request, response));
-    const write = (handler: Parameters<Router["on"]>[2]): Parameters<Router["on"]>[2] => (request, params) =>
-      authorized(request.headers, token) ? handler(request, params) : unauthorized;
+    type Authed = (request: Parameters<Parameters<Router["on"]>[2]>[0], params: Record<string, string>, app: User) => ReturnType<Parameters<Router["on"]>[2]>;
+    const write = (handler: Authed): Parameters<Router["on"]>[2] => (request, params) => {
+      const app = this.#caller(request.headers);
+      return app === undefined ? unauthorized : handler(request, params, app);
+    };
     router
-      .on("POST", "/repos/:owner/:repo/pulls", write((request, p) => {
+      .on("POST", "/repos/:owner/:repo/pulls", write((request, p, app) => {
         const repo = `${p.owner}/${p.repo}`;
         const body = request.json<{ title: string; head: string; base: string; body: string }>();
         const sha = this.head(repo, body.head);
@@ -243,7 +302,7 @@ export class MockGitHub {
         this.#record("pull_request.create", repo, { number, head: body.head, base: body.base, title: body.title });
         void this.#webhook("pull_request", { action: "opened", pull_request: { number, title: pr.title, head: { sha, ref: body.head } }, sender: app, repository: this.#repoPayload(repo) });
         void this.#ci(repo, number, sha);
-        return { status: 201, body: { number, html_url: `http://mock-github/${repo}/pull/${number}`, head: { sha } } };
+        return { status: 201, body: { number, node_id: `PR_${repo.replace("/", "__")}_${number}`, html_url: `http://mock-github/${repo}/pull/${number}`, head: { sha } } };
       }))
       .on("GET", "/repos/:owner/:repo/pulls", write((request, p) => {
         const repo = `${p.owner}/${p.repo}`;
@@ -263,14 +322,30 @@ export class MockGitHub {
       }))
       .on("GET", "/repos/:owner/:repo/pulls/:number", write((_r, p) => {
         const pr = this.#issue(`${p.owner}/${p.repo}`, Number(p.number));
-        return { status: 200, body: { number: pr.number, state: pr.state, merged: pr.pull_request?.merged ?? false, head: { sha: pr.pull_request?.head_sha, ref: pr.pull_request?.head } } };
+        return {
+          status: 200,
+          body: {
+            number: pr.number,
+            node_id: `PR_${p.owner}__${p.repo}_${pr.number}`,
+            title: pr.title,
+            body: pr.body,
+            user: pr.user,
+            state: pr.state,
+            merged: pr.pull_request?.merged ?? false,
+            head: { sha: pr.pull_request?.head_sha, ref: pr.pull_request?.head },
+            requested_reviewers: (pr.pull_request?.requested ?? []).map((login) => ({ login })),
+            auto_merge: pr.pull_request?.autoMerge === true ? { merge_method: "squash" } : null,
+          },
+        };
       }))
-      .on("PUT", "/repos/:owner/:repo/pulls/:number/merge", write((request, p) => {
+      .on("PUT", "/repos/:owner/:repo/pulls/:number/merge", write((request, p, app) => {
         const repo = `${p.owner}/${p.repo}`;
         const pr = this.#issue(repo, Number(p.number));
         const { sha } = request.json<{ sha?: string }>();
         if (pr.pull_request === undefined || pr.state !== "open") return { status: 405, body: { message: "Pull Request is not mergeable" } };
         if (sha !== undefined && sha !== pr.pull_request.head_sha) return { status: 409, body: { message: "Head branch was modified" } };
+        // ruleset があれば、条件がそろうまで merge を拒む。本物の GitHub と同じく、App が直接 merge して条件を飛ばせない。
+        if ((this.#options.requiredApprovers ?? []).length > 0) return { status: 405, body: { message: "Repository rule violations found: required reviews and status checks" } };
         const merged = this.#squash(repo, pr);
         this.#record("pull_request.merge", repo, { number: pr.number, sha: merged });
         void this.#webhook("pull_request", { action: "closed", pull_request: { number: pr.number, merged: true, title: pr.title, body: pr.body }, sender: app, repository: this.#repoPayload(repo) });
@@ -280,11 +355,110 @@ export class MockGitHub {
         const comments = this.#issue(`${p.owner}/${p.repo}`, Number(p.number)).comments;
         return { status: 200, body: request.query.get("page") === "1" ? comments.map((c) => ({ id: c.id, body: c.body, user: c.user })) : [] };
       }))
-      .on("GET", "/repos/:owner/:repo/issues", write((_r, p) => ({
-        status: 200,
-        body: [...(this.#issues.get(`${p.owner}/${p.repo}`) ?? [])].reverse().slice(0, 100).map((i) => ({ number: i.number, body: i.body, user: i.user })),
-      })))
-      .on("POST", "/repos/:owner/:repo/issues/:number/comments", write((request, p) => {
+      .on("GET", "/repos/:owner/:repo/issues", write((request, p) => {
+        const repo = `${p.owner}/${p.repo}`;
+        const state = request.query.get("state") ?? "open";
+        const labels = (request.query.get("labels") ?? "").split(",").filter((l) => l !== "");
+        const page = Number(request.query.get("page") ?? "1");
+        const all = [...(this.#issues.get(repo) ?? [])]
+          .reverse()
+          .filter((i) => state === "all" || i.state === state)
+          .filter((i) => labels.every((l) => i.labels.some((x) => x.name === l)));
+        return { status: 200, body: all.slice((page - 1) * 100, page * 100).map((i) => this.#issuePayload(repo, i)) };
+      }))
+      .on("GET", "/repos/:owner/:repo/issues/:number", write((_r, p) => {
+        const repo = `${p.owner}/${p.repo}`;
+        return { status: 200, body: this.#issuePayload(repo, this.#issue(repo, Number(p.number))) };
+      }))
+      .on("POST", "/repos/:owner/:repo/issues/:number/labels", write(async (request, p, app) => {
+        const repo = `${p.owner}/${p.repo}`;
+        const issue = this.#issue(repo, Number(p.number));
+        const { labels } = request.json<{ labels: string[] }>();
+        for (const name of labels) {
+          if (issue.labels.some((l) => l.name === name)) continue;
+          issue.labels.push({ name });
+          this.#record("issue.label", repo, { number: issue.number, label: name, by: app.login });
+          await this.#webhook("issues", { action: "labeled", label: { name }, issue: this.#issuePayload(repo, issue), sender: app, repository: this.#repoPayload(repo) });
+        }
+        return { status: 200, body: issue.labels };
+      }))
+      .on("DELETE", "/repos/:owner/:repo/issues/:number/labels/:name", write(async (_r, p, app) => {
+        const repo = `${p.owner}/${p.repo}`;
+        const issue = this.#issue(repo, Number(p.number));
+        const name = decodeURIComponent(p.name!);
+        if (!issue.labels.some((l) => l.name === name)) return { status: 404, body: { message: "Label does not exist" } };
+        issue.labels = issue.labels.filter((l) => l.name !== name);
+        this.#record("issue.unlabel", repo, { number: issue.number, label: name, by: app.login });
+        await this.#webhook("issues", { action: "unlabeled", label: { name }, issue: this.#issuePayload(repo, issue), sender: app, repository: this.#repoPayload(repo) });
+        return { status: 200, body: issue.labels };
+      }))
+      .on("POST", "/repos/:owner/:repo/issues/:number/assignees", write(async (request, p, app) => {
+        const repo = `${p.owner}/${p.repo}`;
+        const issue = this.#issue(repo, Number(p.number));
+        const { assignees } = request.json<{ assignees: string[] }>();
+        issue.assignees = issue.assignees ?? [];
+        for (const login of assignees) {
+          if (issue.assignees.some((a) => a.login === login)) continue;
+          issue.assignees.push({ login, type: "Bot" });
+          this.#record("issue.assign", repo, { number: issue.number, assignee: login, by: app.login });
+          await this.#webhook("issues", { action: "assigned", assignee: { login }, issue: this.#issuePayload(repo, issue), sender: app, repository: this.#repoPayload(repo) });
+        }
+        return { status: 201, body: this.#issuePayload(repo, issue) };
+      }))
+      .on("DELETE", "/repos/:owner/:repo/issues/:number/assignees", write(async (request, p, app) => {
+        const repo = `${p.owner}/${p.repo}`;
+        const issue = this.#issue(repo, Number(p.number));
+        const { assignees } = request.json<{ assignees: string[] }>();
+        issue.assignees = (issue.assignees ?? []).filter((a) => !assignees.includes(a.login));
+        this.#record("issue.unassign", repo, { number: issue.number, assignees, by: app.login });
+        await this.#webhook("issues", { action: "unassigned", issue: this.#issuePayload(repo, issue), sender: app, repository: this.#repoPayload(repo) });
+        return { status: 200, body: this.#issuePayload(repo, issue) };
+      }))
+      .on("POST", "/repos/:owner/:repo/pulls/:number/requested_reviewers", write(async (request, p, app) => {
+        const repo = `${p.owner}/${p.repo}`;
+        const pr = this.#issue(repo, Number(p.number));
+        if (pr.pull_request === undefined) return { status: 404, body: { message: "Not Found" } };
+        const { reviewers } = request.json<{ reviewers: string[] }>();
+        pr.pull_request.requested = [...new Set([...(pr.pull_request.requested ?? []), ...reviewers])];
+        for (const reviewer of reviewers) {
+          this.#record("pull_request.review_requested", repo, { number: pr.number, reviewer, by: app.login });
+          await this.#webhook("pull_request", { action: "review_requested", requested_reviewer: { login: reviewer }, pull_request: { number: pr.number, title: pr.title, head: { sha: pr.pull_request.head_sha, ref: pr.pull_request.head } }, sender: app, repository: this.#repoPayload(repo) });
+        }
+        return { status: 201, body: { number: pr.number } };
+      }))
+      .on("GET", "/repos/:owner/:repo/pulls/:number/reviews", write((_r, p) => {
+        const pr = this.#issue(`${p.owner}/${p.repo}`, Number(p.number));
+        return { status: 200, body: (pr.pull_request?.reviews ?? []).map((r) => ({ id: r.id, user: r.user, state: r.state, body: r.body, commit_id: r.commit_id })) };
+      }))
+      .on("POST", "/repos/:owner/:repo/pulls/:number/reviews", write(async (request, p, app) => {
+        const repo = `${p.owner}/${p.repo}`;
+        const pr = this.#issue(repo, Number(p.number));
+        if (pr.pull_request === undefined || pr.state !== "open") return { status: 422, body: { message: "Pull request is not open" } };
+        const { event, body, commit_id } = request.json<{ event: "APPROVE" | "REQUEST_CHANGES" | "COMMENT"; body?: string; commit_id?: string }>();
+        const state = event === "APPROVE" ? "APPROVED" : event === "REQUEST_CHANGES" ? "CHANGES_REQUESTED" : "COMMENTED";
+        const review = { id: this.#nextComment++, user: app, state, body: body ?? "", commit_id: commit_id ?? pr.pull_request.head_sha } as const;
+        pr.pull_request.reviews = [...(pr.pull_request.reviews ?? []), review];
+        pr.pull_request.requested = (pr.pull_request.requested ?? []).filter((r) => r !== app.login);
+        this.#record("pull_request.review", repo, { number: pr.number, state, by: app.login, commit: review.commit_id });
+        await this.#webhook("pull_request_review", { action: "submitted", review: { id: review.id, state: state.toLowerCase(), body: review.body, user: app, commit_id: review.commit_id }, pull_request: { number: pr.number, title: pr.title, body: pr.body }, sender: app, repository: this.#repoPayload(repo) });
+        await this.#maybeMerge(repo, pr);
+        return { status: 200, body: { id: review.id, state } };
+      }))
+      .on("POST", "/graphql", write(async (request, _p, app) => {
+        // 本物と同じく、auto-merge は GraphQL の enablePullRequestAutoMerge だけで付けられる。PR の node_id で名指す。
+        const { query, variables } = request.json<{ query: string; variables?: { id?: string } }>();
+        if (!query.includes("enablePullRequestAutoMerge")) return { status: 200, body: { errors: [{ message: "unsupported query" }] } };
+        const match = /^PR_(.+)_(\d+)$/.exec(variables?.id ?? "");
+        if (match === null) return { status: 200, body: { errors: [{ message: "Could not resolve to a node" }] } };
+        const repo = match[1]!.replace("__", "/");
+        const pr = this.#issue(repo, Number(match[2]));
+        if (pr.pull_request === undefined || pr.state !== "open") return { status: 422, body: { message: "Pull request is not open" } };
+        pr.pull_request.autoMerge = true;
+        this.#record("pull_request.auto_merge", repo, { number: pr.number, by: app.login });
+        await this.#maybeMerge(repo, pr);
+        return { status: 200, body: { data: { enablePullRequestAutoMerge: { pullRequest: { number: pr.number } } } } };
+      }))
+      .on("POST", "/repos/:owner/:repo/issues/:number/comments", write((request, p, app) => {
         const repo = `${p.owner}/${p.repo}`;
         const { body } = request.json<{ body: string }>();
         const comment = { id: this.#nextComment++, body, user: app };
@@ -292,7 +466,7 @@ export class MockGitHub {
         this.#record("issue.comment", repo, { number: Number(p.number), body });
         return { status: 201, body: { id: comment.id } };
       }))
-      .on("POST", "/repos/:owner/:repo/issues", write((request, p) => {
+      .on("POST", "/repos/:owner/:repo/issues", write((request, p, app) => {
         const repo = `${p.owner}/${p.repo}`;
         const { title, body } = request.json<{ title: string; body: string }>();
         const number = this.#nextNumber(repo);
@@ -342,7 +516,8 @@ export class MockGitHub {
   #git(request: IncomingMessage, response: ServerResponse): boolean {
     const url = new URL(request.url ?? "/", "http://mock");
     if (!/^\/[\w.-]+\/[\w.-]+\.git\//.test(url.pathname)) return false;
-    if (!authorized(request.headers, this.#options.token)) {
+    const caller = this.#caller(request.headers);
+    if (caller === undefined) {
       response.writeHead(401, { "www-authenticate": 'Basic realm="mock-github"' }).end();
       return true;
     }
@@ -355,7 +530,7 @@ export class MockGitHub {
         QUERY_STRING: url.search.slice(1),
         REQUEST_METHOD: request.method ?? "GET",
         CONTENT_TYPE: request.headers["content-type"] ?? "",
-        REMOTE_USER: this.#options.appLogin,
+        REMOTE_USER: caller.login,
         REMOTE_ADDR: "127.0.0.1",
         PATH: process.env.PATH ?? "",
       },
