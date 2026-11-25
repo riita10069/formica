@@ -68,6 +68,8 @@ export interface MockGitHubOptions {
    * ほかの App が同じ context を付けても受けない。
    */
   readonly statusWriters?: Readonly<Record<string, string>>;
+  /** formica/ の branch に push してよい App の login。本物の ruleset が builder と Meta の App だけを bypass に入れるのと同じ。無ければどの App でもよい。 */
+  readonly pushers?: readonly string[];
 }
 
 const git = (cwd: string, ...args: string[]) =>
@@ -110,7 +112,7 @@ export class MockGitHub {
     // ときの merge だけ。REMOTE_USER は smart HTTP で来た push にだけ付くので、mock 自身の merge は止めない。
     writeFileSync(
       join(bare, "hooks", "pre-receive"),
-      '#!/bin/sh\n[ -z "$REMOTE_USER" ] && exit 0\nwhile read -r old new ref; do\n  case "$ref" in refs/heads/formica/*) ;; *) echo "push to $ref is refused by the ruleset" >&2; exit 1 ;; esac\ndone\n',
+      `#!/bin/sh\n[ -z "$REMOTE_USER" ] && exit 0\n${this.#options.pushers === undefined ? "" : `case " ${this.#options.pushers.join(" ")} " in *" $REMOTE_USER "*) ;; *) echo "$REMOTE_USER may not push to formica/ branches; refused by the ruleset" >&2; exit 1 ;; esac\n`}while read -r old new ref; do\n  case "$ref" in refs/heads/formica/*) ;; *) echo "push to $ref is refused by the ruleset" >&2; exit 1 ;; esac\ndone\n`,
       { mode: 0o755 },
     );
     const work = mkdtempSync(join(tmpdir(), "mock-seed-"));

@@ -298,6 +298,7 @@ describe("mock-github's collaboration between role apps", () => {
       requiredApprovers: { "*": ["formica-judge[bot]"], "acme/formica": [] },
       requiredStatuses: { "acme/formica": ["formica/scorer"] },
       statusWriters: { "formica/scorer": "formica-scorer[bot]" },
+      pushers: ["formica-meta[bot]"],
     });
     const seed = mkdtempSync(join(tmpdir(), "seed-"));
     writeFileSync(join(seed, "README.md"), "formica\n");
@@ -313,6 +314,8 @@ describe("mock-github's collaboration between role apps", () => {
       await g("add", "-A");
       await g("commit", "-qm", "better loop");
       await g("push", "-q", "origin", "formica/meta-1");
+      // formica/ の branch に push できるのは、決めた App だけ。
+      await expect(run("git", ["push", "-q", `http://x-access-token:ghs_scorer@127.0.0.1:${port(server)}/acme/formica.git`, "HEAD:refs/heads/formica/other"], { cwd: work })).rejects.toThrow(/may not push/);
       const pr = await as("ghs_meta").createPullRequest("acme/formica", { title: "Better loop", head: "formica/meta-1", base: "main", body: "" });
       await as("ghs_meta").enableAutoMerge(pr.node_id!);
       await until(() => github.issues("acme/formica").find((i) => i.number === pr.number)?.pull_request?.ciPassed === pr.head.sha);
