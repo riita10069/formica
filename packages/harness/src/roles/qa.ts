@@ -74,8 +74,9 @@ export function qaRole(deps: RoleDeps): RoleRuntime {
   return {
     role: "qa",
     async open(session, context: Context) {
-      // 採点する process の QA は、評価の Job が開く作業の session だけで動き、GitHub で仕事を探さない。
-      if (session.sessionId === "qa" && deps.scoringQa !== true) return openColleague(session, deps, context);
+      // 採点する process でも、評価の中の Issue に scenario を書く QA は同僚として動く。採点用の scenario は、採点する process が
+      // 自分で開く作業の session が書く。
+      if (session.sessionId === "qa") return openColleague(session, deps, context);
       const holdout = deps.holdout;
       if (holdout === undefined) throw new Error("QA needs the holdout store");
       const appendScenario = defineTool({
