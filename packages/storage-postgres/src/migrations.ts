@@ -423,6 +423,8 @@ async function confineInTransaction(client: PoolClient, schema: string, confined
   // 依頼も返事も、この役割の session にだけ書ける。ほかの役割の会話に知らせを装って書いたり、judge の作業の session の返事を
   // 偽ったりできないようにする。
   await policy("mailbox", "send", `FOR INSERT TO ${who} WITH CHECK (${mine("mailbox.session_id")})`);
+  // 前の版は、PM の task への返事を別の policy で許していた。残ると、ほかの役割の会話に書ける道が開いたままになる。
+  await client.query(`DROP POLICY IF EXISTS ${quoteIdent(`${confined.user}_reply`)} ON ${name}.mailbox`);
   // 道具の覚え書きは役割をまたいで読む。書けるのは自分の役割の session から出た覚え書きだけにし、ほかの役割の名で書いた
   // 覚え書きを planner に読ませることはできない。ほかの表は使わせない。
   await client.query(`GRANT SELECT, INSERT ON ${name}.memories TO ${who}`);

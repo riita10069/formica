@@ -96,7 +96,10 @@ describe("the database roles", () => {
     try {
       await confiner.query(`INSERT INTO ${production}.sessions (session_id, role, status) VALUES ('pm', 'pm', 'open'), ('judge', 'judge', 'open'), ('builder', 'builder', 'open') ON CONFLICT DO NOTHING`);
       const grants = { shareWith: ["formica_outer"], confine: [{ user: "formica_builder", role: "builder", sessionPrefix: "builder-" }] };
+      // 前の版が残した、PM の task への返事の policy は、新しい形を入れると消える。
+      await confiner.query(`CREATE POLICY formica_builder_reply ON ${production}.mailbox FOR INSERT TO formica_builder WITH CHECK (true)`).catch(() => undefined);
       await applyGrants(confiner as never, production, grants);
+      expect((await confiner.query(`SELECT polname FROM pg_policy WHERE polrelid = '${production}.mailbox'::regclass AND polname = 'formica_builder_reply'`)).rows).toEqual([]);
       // 同じ形をもう一度入れても policy を作り直さない。作り直すと表に ACCESS EXCLUSIVE の lock を取るので、Pod の起動のたびに
       // 動いている session の書き込みを止めてしまう。
       const policies = `SELECT oid FROM pg_policy WHERE polrelid = '${production}.mailbox'::regclass ORDER BY oid`;
