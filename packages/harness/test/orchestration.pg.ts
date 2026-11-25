@@ -316,7 +316,7 @@ describe("sessions on Temporal", () => {
     const stop = new AbortController();
     const running = runRoleWorker({ address: server.address, namespace: namespaceOf("planner"), role: "planner", activities: { drive: (input) => (order.push(input.sessionId), drive.drive(input)) }, capacity: 4, shutdownGraceMs: 5_000, signal: stop.signal, beforeShutdown: () => worker.stop() });
     try {
-      const graph = await client("planner").workflow.execute("taskGraphWorkflow", {
+      const graph: unknown = await client("planner").workflow.execute("taskGraphWorkflow", {
         workflowId: `graph-${randomUUID()}`,
         taskQueue: controlQueueOf("planner"),
         args: [{ steps: [{ id: "a", sessionId: a, role: "planner" }, { id: "b", sessionId: b, role: "planner" }, { id: "c", sessionId: c, role: "planner", after: ["a", "b"] }], timeouts: { heartbeatSeconds: 5, retrySeconds: 1 } }],
@@ -345,7 +345,7 @@ describe("sessions on Temporal", () => {
     const directory = new Worker({ pool, schema, role: pmRole, holder: "directory" }).directory;
     const pmSession = `pm-${randomUUID()}`;
     await directory.create({ sessionId: pmSession, role: "pm" });
-    const expired = await client("pm").workflow.execute("deadlineWorkflow", {
+    const expired: unknown = await client("pm").workflow.execute("deadlineWorkflow", {
       workflowId: `deadline-${randomUUID()}`,
       taskQueue: controlQueueOf("pm"),
       args: [{ key: "tenets-pr-7", timeoutSeconds: 1, onTimeout: { sessionId: pmSession, content: "Nobody approved the tenets pull request #7 in time; ask a human on Slack." } }],
