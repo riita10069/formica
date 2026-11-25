@@ -272,3 +272,8 @@ export function slackPostFacts(
   }
   return { involvedThread: false, weeklyProgress: false, consultation: true };
 }
+
+/** spec を書いてよいのは、まだ流していない項目だけ。走っている、待っている、終わった項目の spec と触る範囲は変えない。 */
+export function specChangeRefusal(item: Pick<BacklogItem, "key" | "status">): string | undefined {
+  return item.status === "new" || item.status === "spec" ? undefined : `${item.key} is ${item.status}; its spec cannot change now.`;
+}

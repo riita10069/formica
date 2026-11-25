@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { exampleRules } from "../../core/test/rules.ts";
-import { applyBacklogEntry, slackPostFacts, statusChangeRefusal, type BacklogItem } from "../src/roles/backlog.ts";
+import { applyBacklogEntry, slackPostFacts, specChangeRefusal, statusChangeRefusal, type BacklogItem } from "../src/roles/backlog.ts";
 import { HARNESS_SETTINGS } from "../src/roles/common.ts";
 import { afterBuild, MAX_CONSECUTIVE_FAILURES, overBudget, statusAfterTask } from "../src/roles/inner-loop.ts";
 import { tail } from "../src/checks.ts";
@@ -124,6 +124,12 @@ describe("the backlog after a pull request is closed", () => {
     expect(items[0]).toMatchObject({ status: "waiting-harness" });
     applyBacklogEntry(items, { kind: "formica.harness-improved", data: { at: 2_000 } });
     expect(items[0]).toMatchObject({ status: "new" });
+  });
+
+  it("lets the PM rewrite the spec only of an item it has not dispatched", () => {
+    expect(specChangeRefusal({ ...item(), status: "new" })).toBeUndefined();
+    expect(specChangeRefusal({ ...item(), status: "spec" })).toBeUndefined();
+    for (const status of ["running", "waiting-harness", "done", "failed", "dropped"] as const) expect(specChangeRefusal({ ...item(), status }), status).toBeDefined();
   });
 
   it("does not let the PM's tools bring a waiting, done or failed item back", () => {
