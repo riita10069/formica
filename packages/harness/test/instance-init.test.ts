@@ -53,5 +53,6 @@ describe("starting formica on another project", () => {
     const result = spawnSync(process.execPath, [main, "render", join(root, "tools/manifests/terraform-output.example.json"), instance, join(out, "manifests")], { encoding: "utf8" });
     expect(result.status, result.stderr).toBe(0);
     expect(readFileSync(join(out, "manifests/kustomization.yaml"), "utf8")).toContain("resources");
-  });
+    // harness の process を起こして全部の manifest を書き出すので、一つで二秒ほどかかり、make check の並びの中では五秒を越える。
+  }, 30_000);
 });
