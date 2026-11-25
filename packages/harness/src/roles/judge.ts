@@ -1,5 +1,5 @@
 import { parseTaskPrefix, scoringPrefix, taskPrefix } from "../holdout.ts";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import type { Context } from "@earendil-works/chord/context";
 import { AstBuilder, GherkinClassicTokenMatcher, Parser } from "@cucumber/gherkin";
 import { IdGenerator } from "@cucumber/messages";
@@ -7,8 +7,11 @@ import type { JsonValue } from "@earendil-works/chord/json";
 import { defineDoc, defineExtension, defineTool, type ToolExecutionApi } from "@earendil-works/pi-durable";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { arr, bool, int, obj, opt, str } from "@earendil-works/pi-schema";
-import { isStopped, parseRigManifest, textOf, type ObjectStore, type Probe, type RigManifest } from "@formica/core";
-import { sh, tail } from "../checks.ts";
+import { isStopped, parseRigManifest, textOf, type ObjectStore, type RigManifest } from "@formica/core";
+import { tail } from "../checks.ts";
+import { launchProduct, runProbe } from "../rig-run.ts";
+
+export { launchProduct, runProbe };
 import { createPatrol } from "../colleague.ts";
 import { createDeskTask, working } from "../desk.ts";
 import { RequestDoc, ResultDoc } from "../docs.ts";
@@ -30,22 +33,6 @@ export function scenariosOf(gherkin: string): ScenarioText[] {
   return (document.feature?.children ?? []).flatMap((child) =>
     child.scenario === undefined ? [] : [{ name: child.scenario.name, steps: child.scenario.steps.map((s) => s.text) }],
   );
-}
-
-const quote = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`;
-
-/** rig の probe を一回動かす。exec は引数を引用して埋め、http は sandbox の中の curl で取りに行く。 */
-export async function runProbe(env: ExecutionEnv, probe: Probe, args: readonly string[], context: Context) {
-  if (probe.kind === "exec") {
-    const command = probe.command.replace(/\{(\d+)\}/g, (_m, i: string) => quote(args[Number(i)] ?? ""));
-    const result = await sh(env, command, context);
-    return { exitCode: result.exitCode, status: undefined, output: result.output };
-  }
-  const url = `${probe.baseUrl.replace(/\/$/, "")}${args[0] ?? "/"}`;
-  // 応答の置き場は呼び出しごとに mktemp で作り、並んで走る probe と取り合わない。
-  const result = await sh(env, `out=$(mktemp); curl -s -o "$out" -w '%{http_code}' ${quote(url)}; echo; cat "$out"; rm -f "$out"`, context);
-  const [status, ...body] = result.output.split("\n");
-  return { exitCode: result.exitCode, status: Number(status), output: body.join("\n") };
 }
 
 const QUOTES = `"'\u201c\u201d\u2018\u2019\``;
@@ -194,21 +181,6 @@ export function judgePrefix(asked: unknown): string {
 export function critiqueReason(reason: string): string {
   const probe = /^the (\S+) probe /.exec(reason)?.[1];
   return probe === undefined ? "a step did not observe what the scenario expects" : `the ${probe} probe did not observe what the scenario expects`;
-}
-
-/**
- * rig の launch で製品を起動し、ready の検査が通るまで待つ。judge と、Outer の回帰を確かめる採点する Job が同じやり方で起動する。
- */
-export async function launchProduct(env: ExecutionEnv, rig: RigManifest, ctx: Context): Promise<void> {
-  if (rig.launch === undefined) return;
-  const log = `/tmp/formica-launch-${randomUUID()}.log`;
-  await sh(env, `nohup sh -c ${quote(rig.launch.command)} > ${log} 2>&1 &`, ctx);
-  if (rig.launch.ready === undefined) return;
-  const deadline = Date.now() + (rig.launch.timeoutSeconds ?? 60) * 1000;
-  while ((await sh(env, rig.launch.ready, ctx)).exitCode !== 0) {
-    if (Date.now() > deadline) throw new Error(`The product did not become ready: ${tail((await sh(env, `cat ${log}`, ctx)).output, 1000)}`);
-    await new Promise((resolve) => setTimeout(resolve, 200));
-  }
 }
 
 /** holdout の置き場から scenario と step definition を読む。 */
