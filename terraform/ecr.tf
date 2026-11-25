@@ -55,14 +55,25 @@ resource "aws_ecr_repository" "fixed" {
 resource "aws_ecr_repository_policy" "fixed" {
   for_each   = aws_ecr_repository.fixed
   repository = each.value.name
+  # イメージを書けるのは apply role だけ。置き場そのものの管理は、Terraform を流す人間にも残す。人間も締め出すと、ECR は二度と
+  # policy を変えられなくなる設定として拒む。
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [{
-      Sid       = "OnlyTheApplyRolePushes"
-      Effect    = "Deny"
-      Principal = "*"
-      Action    = local.image_writes
-      Condition = { ArnNotEquals = { "aws:PrincipalArn" = aws_iam_role.fixed_layer_apply.arn } }
-    }]
+    Statement = [
+      {
+        Sid       = "OnlyTheApplyRolePushes"
+        Effect    = "Deny"
+        Principal = "*"
+        Action    = ["ecr:PutImage", "ecr:InitiateLayerUpload", "ecr:UploadLayerPart", "ecr:CompleteLayerUpload", "ecr:BatchDeleteImage"]
+        Condition = { ArnNotEquals = { "aws:PrincipalArn" = aws_iam_role.fixed_layer_apply.arn } }
+      },
+      {
+        Sid       = "OnlyHumansManageTheRepository"
+        Effect    = "Deny"
+        Principal = "*"
+        Action    = ["ecr:DeleteRepository", "ecr:SetRepositoryPolicy"]
+        Condition = { ArnNotEquals = { "aws:PrincipalArn" = concat([aws_iam_role.fixed_layer_apply.arn], var.image_push_principals) } }
+      },
+    ]
   })
 }

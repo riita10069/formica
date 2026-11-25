@@ -306,9 +306,9 @@ run "vpc_endpoints_and_dns_reach_only_what_formica_uses" {
   assert {
     condition = alltrue([
       for p in [aws_vpc_endpoint.s3.policy, aws_vpc_endpoint.s3_interface.policy] :
-      alltrue([for st in jsondecode(p).Statement : try(st.Condition.StringEquals["aws:ResourceAccount"], "") == "000000000000" || (st.Action == "s3:GetObject" && endswith(st.Resource, "-starport-layer-bucket/*"))])
+      alltrue([for st in jsondecode(p).Statement : try(st.Condition.StringEquals["aws:ResourceAccount"], "") == "000000000000" || (st.Action == "s3:GetObject" && (endswith(st.Resource, "-starport-layer-bucket/*") || startswith(st.Resource, "arn:aws:s3:::prod-registry-k8s-io-")))])
     ])
-    error_message = "S3 must reach only this account's buckets and ECR's image layers"
+    error_message = "S3 must reach only this account's buckets and the image layers of ECR and registry.k8s.io, read-only"
   }
   assert {
     condition     = aws_route53_resolver_firewall_rule.block.action == "BLOCK" && aws_route53_resolver_firewall_rule.allow.priority < aws_route53_resolver_firewall_rule.block.priority

@@ -278,7 +278,8 @@ resource "aws_iam_role_policy" "fixed_layer_apply" {
     Statement = [
       { Effect = "Allow", Action = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:ListBucket"], Resource = [local.bucket_arn["fixed"], "${local.bucket_arn["fixed"]}/*"] },
       { Effect = "Allow", Action = ["s3:GetObject", "s3:PutObject", "s3:ListBucket"], Resource = [local.bucket_arn["holdout"], "${local.bucket_arn["holdout"]}/*"] },
-      { Effect = "Allow", Action = ["ecr:PutImage", "ecr:InitiateLayerUpload", "ecr:UploadLayerPart", "ecr:CompleteLayerUpload", "ecr:BatchCheckLayerAvailability"], Resource = [for r in aws_ecr_repository.fixed : r.arn] },
+      # push の前に、同じ tag の manifest があるかを確かめるので、読み取りも要る。
+      { Effect = "Allow", Action = ["ecr:PutImage", "ecr:InitiateLayerUpload", "ecr:UploadLayerPart", "ecr:CompleteLayerUpload", "ecr:BatchCheckLayerAvailability", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"], Resource = [for r in aws_ecr_repository.fixed : r.arn] },
       # push の前に registry にログインする token。この操作は repository を選べず、Resource は * しか取れない。
       { Effect = "Allow", Action = "ecr:GetAuthorizationToken", Resource = "*" },
       local.kms_use,
