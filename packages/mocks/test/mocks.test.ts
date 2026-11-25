@@ -396,3 +396,30 @@ describe("mock-github's collaboration between role apps", () => {
     }
   });
 });
+
+describe("mock-github の人の操作", () => {
+  it("人のコメントと、人が Issue を閉じることを、admin の API から本物と同じ webhook にする", async () => {
+    const github = new MockGitHub({ token: "ghs_app", adminToken: "admin", webhookUrl: `${webhookUrl}/webhooks/github`, webhookSecret: "whsec", appLogin: "formica[bot]" });
+    const seed = mkdtempSync(join(tmpdir(), "seed-"));
+    writeFileSync(join(seed, "README.md"), "shop\n");
+    github.createRepo("acme/shop", seed);
+    const server = await github.listen(0);
+    try {
+      const number = await github.openIssue("acme/shop", { title: "show prices", body: "please", user: "alice" });
+      await events(1);
+      const admin = (path: string, body: unknown, token = "admin") =>
+        fetch(`http://127.0.0.1:${port(server)}${path}`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(body) });
+      expect((await admin(`/_mock/issues/${number}/comments`, { repo: "acme/shop", body: "no prices yet", user: "alice" }, "wrong")).status).toBe(401);
+      expect((await admin(`/_mock/issues/${number}/comments`, { repo: "acme/shop", body: "no prices yet", user: "alice" })).status).toBe(201);
+      expect((await admin(`/_mock/issues/${number}/close`, { repo: "acme/shop", user: "alice" })).status).toBe(201);
+      const seen = await events(2);
+      expect(seen.map((e) => [e.type, e.actor])).toEqual([
+        ["github.issue_comment.created", { kind: "person", github: "alice" }],
+        ["github.issues.closed", { kind: "person", github: "alice" }],
+      ]);
+      expect(github.issues("acme/shop").find((i) => i.number === number)?.state).toBe("closed");
+    } finally {
+      await github.close();
+    }
+  });
+});

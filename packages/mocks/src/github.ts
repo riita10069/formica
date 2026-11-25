@@ -328,6 +328,15 @@ export class MockGitHub {
     this.#persist();
   }
 
+  /** 人が Issue を閉じる。やらないと決めた Issue を、人が GitHub で閉じるときと同じ知らせを送る。 */
+  async closeIssue(repo: string, number: number, by: string): Promise<void> {
+    const issue = this.#issue(repo, number);
+    if (issue.pull_request !== undefined) throw new Error(`#${number} is a pull request; close it with a review`);
+    issue.state = "closed";
+    this.#persist();
+    await this.#webhook("issues", { action: "closed", issue: this.#issuePayload(repo, issue), sender: { login: by }, repository: this.#repoPayload(repo) });
+  }
+
   /** 人間がレビューを付けて PR を閉じる。直さずに閉じるのが formica への関わり方。 */
   async closeWithReview(repo: string, number: number, review: string, by: string): Promise<void> {
     const pr = this.#issue(repo, number);
@@ -728,6 +737,19 @@ export class MockGitHub {
         // number を渡すと、その番号で開く。mock を初めからにしたあと、formica が前に覚えた番号を避けて開き直すため。
         const { repo, title, body, user, number } = request.json<{ repo: string; title: string; body: string; user: string; number?: number }>();
         return { status: 201, body: { number: await this.openIssue(repo, { title, body, user, ...(typeof number === "number" ? { number } : {}) }) } };
+      })
+      // 人が GitHub で書くコメントと、人が閉じる Issue。動いている formica に、人の答えと判断を渡す。
+      .on("POST", "/_mock/issues/:number/comments", async (request, p) => {
+        if (!authorized(request.headers, adminToken)) return unauthorized;
+        const { repo, body, user } = request.json<{ repo: string; body: string; user: string }>();
+        await this.comment(repo, Number(p.number), body, user);
+        return { status: 201 };
+      })
+      .on("POST", "/_mock/issues/:number/close", async (request, p) => {
+        if (!authorized(request.headers, adminToken)) return unauthorized;
+        const { repo, user } = request.json<{ repo: string; user: string }>();
+        await this.closeIssue(repo, Number(p.number), user);
+        return { status: 201 };
       })
       .on("POST", "/_mock/issues/:number/labels", async (request, p) => {
         if (!authorized(request.headers, adminToken)) return unauthorized;
