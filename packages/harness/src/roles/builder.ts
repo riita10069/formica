@@ -183,6 +183,8 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
 
   const allowed = (repo: string) => {
     const rules = deps.rules();
+    // formica 自身のリポジトリを書き換えるのは Meta の改善役だけ。builder はそこに push しない。
+    if (repo === deps.formicaRepo) return `${repo} is formica itself; only the Harness Improvement Loop changes it.`;
     if (isStopped(rules, "inner")) return "The Inner Loop is stopped.";
     if (!rules.allowlist.repos.includes(repo)) return `${repo} is not on the allowlist.`;
     return undefined;
