@@ -60,6 +60,14 @@ package formica
 	}]
 	// エージェントが web_fetch で読んでよいサイトの名前。*.example.com は下の名前すべてに当たる。書かなければ web_fetch は使えない。
 	web?: fetchDomains: [...string & =~"^(\\*\\.)?[a-z0-9-]+(\\.[a-z0-9-]+)+$"]
+	// スケールの上限。役割の Pod は仕事の量に合わせて増やすが、Bedrock の TPM の quota、sandbox の数、Aurora の接続を越えては増やさない。
+	scaling?: {
+		models: [string]: {tpm: int & >0, concurrency: int & >=1}
+		sandboxes:       int & >=0
+		connectionShare: number & >0 & <=1
+		tpmPerSession:   int & >0
+		headroom:        number & >0 & <=1
+	}
 	candidateKinds: {
 		trustedPerson: [...#CandidateKind]
 		system: [...#CandidateKind]

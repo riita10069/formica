@@ -201,6 +201,82 @@ export const MIGRATIONS: readonly { readonly version: number; readonly statement
     version: 9,
     statements: [`ALTER TABLE memories ADD COLUMN retired_at timestamptz`],
   },
+  {
+    // スケールの指標。worker が heartbeat で自分の負荷を書き、LLM の呼び出しを記録し、固定層の上限を置く。KEDA は
+    // desired_replicas で役割ごとの Pod の数を読む。
+    version: 10,
+    statements: [
+      `CREATE TABLE worker_status (
+        holder text PRIMARY KEY,
+        role text NOT NULL,
+        model text,
+        capacity integer NOT NULL,
+        running integer NOT NULL,
+        sandboxes integer NOT NULL,
+        tools integer NOT NULL,
+        updated_at timestamptz NOT NULL DEFAULT clock_timestamp()
+      )`,
+      `CREATE INDEX worker_status_by_role ON worker_status (role, updated_at)`,
+      // 役割が最後に使ったモデル。Pod が 0 の役割の上限も計算できるよう、worker が起動したときに書く。
+      `CREATE TABLE role_models (role text PRIMARY KEY, model text NOT NULL, updated_at timestamptz NOT NULL DEFAULT clock_timestamp())`,
+      `CREATE TABLE llm_calls (
+        id bigserial PRIMARY KEY,
+        model text NOT NULL,
+        role text NOT NULL,
+        holder text NOT NULL,
+        started_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+        finished_at timestamptz,
+        reserved integer NOT NULL,
+        used integer
+      )`,
+      `CREATE INDEX llm_calls_by_model ON llm_calls (model, started_at)`,
+      `CREATE INDEX llm_calls_by_role ON llm_calls (role, started_at)`,
+      `CREATE TABLE scaling_limits (id boolean PRIMARY KEY DEFAULT true CHECK (id), rules jsonb NOT NULL, updated_at timestamptz NOT NULL DEFAULT clock_timestamp())`,
+      // 役割の Pod の数。仕事のある session と動いている session を Pod の同時数で割った数を、Bedrock の TPM、Aurora の接続、
+      // sandbox の数で増やしすぎないよう抑える。上限は増やすときだけに効き、動いている Pod を上限のために減らすことはしない。
+      `CREATE FUNCTION desired_replicas(p_role text, p_capacity integer, p_connections integer, p_sandboxes boolean) RETURNS integer
+       LANGUAGE sql STABLE SET search_path FROM CURRENT AS $fn$
+       WITH limits AS (SELECT rules FROM scaling_limits WHERE id),
+       live AS (
+         SELECT count(*)::integer AS pods FROM worker_status WHERE role = p_role AND updated_at > now() - interval '60 seconds'
+       ),
+       queued AS (
+         SELECT count(*)::integer AS n FROM sessions s LEFT JOIN leases l ON l.session_id = s.session_id
+         WHERE s.role = p_role AND s.status = 'open' AND (l.session_id IS NULL OR l.expires_at <= now())
+           AND (s.active OR s.wake_at <= now() OR EXISTS (SELECT 1 FROM mailbox m WHERE m.session_id = s.session_id AND m.acked_at IS NULL))
+       ),
+       held AS (
+         SELECT count(*)::integer AS n FROM sessions s JOIN leases l ON l.session_id = s.session_id
+         WHERE s.role = p_role AND s.status = 'open' AND l.expires_at > now()
+       ),
+       demand AS (SELECT ceil((queued.n + held.n)::numeric / greatest(p_capacity, 1))::integer AS pods FROM queued, held),
+       model AS (SELECT model FROM role_models WHERE role = p_role),
+       tpm AS (
+         SELECT
+           (SELECT (l.rules -> 'models' -> m.model ->> 'tpm')::numeric * (l.rules ->> 'headroom')::numeric FROM limits l, model m) AS quota,
+           (SELECT coalesce(sum(coalesce(c.used, c.reserved)), 0) FROM llm_calls c, model m WHERE c.model = m.model AND c.role <> p_role AND c.started_at > now() - interval '60 seconds') AS others,
+           (SELECT coalesce(sum(coalesce(c.used, c.reserved)), 0) / 10.0 FROM llm_calls c WHERE c.role = p_role AND c.started_at > now() - interval '10 minutes') AS mine,
+           (SELECT (l.rules ->> 'tpmPerSession')::numeric FROM limits l) AS per_session
+       ),
+       caps AS (
+         SELECT
+           CASE WHEN tpm.quota IS NULL THEN NULL ELSE
+             floor((tpm.quota - tpm.others) / greatest(
+               CASE WHEN tpm.mine > 0 AND live.pods > 0 THEN tpm.mine / live.pods ELSE coalesce(tpm.per_session, 1) * greatest(p_capacity, 1) END, 1))
+           END AS by_tpm,
+           (SELECT floor(((SELECT setting::numeric FROM pg_settings WHERE name = 'max_connections') * (l.rules ->> 'connectionShare')::numeric
+                     - (SELECT count(*) FROM pg_stat_activity)) / greatest(p_connections, 1)) + live.pods FROM limits l) AS by_connections,
+           CASE WHEN NOT p_sandboxes THEN NULL ELSE
+             (SELECT floor(((l.rules ->> 'sandboxes')::numeric
+                      - (SELECT coalesce(sum(w.sandboxes), 0) FROM worker_status w WHERE w.updated_at > now() - interval '60 seconds')) / greatest(p_capacity, 1)) + live.pods FROM limits l)
+           END AS by_sandboxes
+         FROM tpm, live
+       )
+       SELECT least(demand.pods, greatest(coalesce(least(caps.by_tpm, caps.by_connections, caps.by_sandboxes), demand.pods), live.pods))::integer
+       FROM demand, caps, live
+       $fn$`,
+    ],
+  },
 ];
 
 /** 何台の Pod が同時に起動しても migration が一度だけ流れるよう、transaction の advisory lock で順に並べる。 */
@@ -438,6 +514,18 @@ async function confineInTransaction(client: PoolClient, schema: string, confined
   await opened("memories");
   await policy("memories", "see", `FOR SELECT TO ${who} USING (true)`);
   await policy("memories", "write", `FOR INSERT TO ${who} WITH CHECK (${mine("memories.source_session")})`);
+  // スケールの指標は、自分の役割の行だけを書ける。ほかの役割の負荷や LLM の呼び出しを装って、その役割を縮めたり待たせたりは
+  // できない。固定層の上限は読むだけで、書けるのは formica_app で動く dispatcher だけ。
+  for (const table of ["worker_status", "role_models", "llm_calls"]) {
+    await client.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON ${name}.${table} TO ${who}`);
+    await opened(table);
+    await policy(table, "see", `FOR SELECT TO ${who} USING (true)`);
+    await policy(table, "write", `FOR INSERT TO ${who} WITH CHECK (role = '${role}')`);
+    await policy(table, "change", `FOR UPDATE TO ${who} USING (role = '${role}') WITH CHECK (role = '${role}')`);
+    await policy(table, "remove", `FOR DELETE TO ${who} USING (role = '${role}')`);
+  }
+  await client.query(`REVOKE ALL ON ${name}.scaling_limits FROM ${who}`);
+  await client.query(`GRANT SELECT ON ${name}.scaling_limits TO ${who}`);
   await client.query(`GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA ${name} TO ${who}`);
 }
 

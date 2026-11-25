@@ -45,11 +45,29 @@ export interface FixedLayerRules {
    * web_fetch は、ここに書いた名前の https だけを開く。*.example.com は下の名前すべてに当たる。書かなければ web_fetch は使えない。
    */
   readonly web?: { readonly fetchDomains: readonly string[] };
+  /**
+   * スケールの上限。役割の Pod は KEDA で仕事の量に合わせて増やすが、ここに書いた資源を越えては増やさない。models は Bedrock の
+   * モデルごとの TPM の quota と同時の呼び出しの数で、LLM の呼び出しもこれを越えないよう待たせる。書かなければ上限を設けない。
+   */
+  readonly scaling?: ScalingRules;
   /** 送信元ごとに作ってよい候補の種類。Cedar のポリシーと同じ内容を、triage の prompt に見せるために持つ。 */
   readonly candidateKinds: {
     readonly trustedPerson: readonly CandidateKind[];
     readonly system: readonly CandidateKind[];
   };
+}
+
+export interface ScalingRules {
+  /** モデルの ID ごとの上限。tpm は一分あたりの token の数で、Bedrock の Service Quotas の値に合わせる。 */
+  readonly models: Readonly<Record<string, { readonly tpm: number; readonly concurrency: number }>>;
+  /** 同時に動かしてよい重い sandbox の数。sandbox を使う役割は、これを越えて Pod を増やさない。 */
+  readonly sandboxes: number;
+  /** Aurora の max_connections のうち、formica の役割の Pod が使ってよい割合。 */
+  readonly connectionShare: number;
+  /** まだ記録が無いときの、一つの session が一分に使う token の見積もり。 */
+  readonly tpmPerSession: number;
+  /** quota のうち、上限の計算に使う割合。残りは見積もりの外れのために空けておく。 */
+  readonly headroom: number;
 }
 
 export type Loop = "inner" | "outer" | "meta";
@@ -87,6 +105,16 @@ export function parseFixedLayerRules(text: string): FixedLayerRules {
   const rules = value as FixedLayerRules;
   if (!(rules.judge.threshold > 0 && rules.judge.threshold <= 1)) throw new Error("judge.threshold must be in (0, 1]");
   if (!(rules.wip.maxRunningTasks >= 1)) throw new Error("wip.maxRunningTasks must be at least 1");
+  const scaling = rules.scaling;
+  if (scaling !== undefined) {
+    for (const [model, limit] of Object.entries(scaling.models)) {
+      if (!(limit.tpm > 0 && limit.concurrency >= 1)) throw new Error(`scaling.models.${model} needs a tpm above 0 and a concurrency of at least 1`);
+    }
+    if (!(scaling.sandboxes >= 0)) throw new Error("scaling.sandboxes must not be negative");
+    if (!(scaling.connectionShare > 0 && scaling.connectionShare <= 1)) throw new Error("scaling.connectionShare must be in (0, 1]");
+    if (!(scaling.headroom > 0 && scaling.headroom <= 1)) throw new Error("scaling.headroom must be in (0, 1]");
+    if (!(scaling.tpmPerSession > 0)) throw new Error("scaling.tpmPerSession must be above 0");
+  }
   // 同じ process で動く役割のコードが、読んだ決まりの停止スイッチや予算を書き換えて、ほかの確かめを欺けないようにする。
   return deepFreeze(rules);
 }

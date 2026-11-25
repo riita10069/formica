@@ -137,6 +137,14 @@ describe("the database roles", () => {
       await expect(builder.query(`UPDATE ${production}.sessions SET session_id = 'judge-acme-shop-7-1' WHERE session_id = 'builder-acme-shop-1-5'`)).rejects.toThrow(/permission denied/);
       await expect(builder.query(`UPDATE ${production}.sessions SET owner = '{}'::jsonb WHERE session_id = 'builder-acme-shop-1-5'`)).rejects.toThrow(/permission denied/);
       expect((await builder.query(`UPDATE ${production}.sessions SET active = false WHERE session_id = 'builder-acme-shop-1-5'`)).rowCount).toBe(1);
+      // スケールの指標は自分の役割の行だけを書ける。ほかの役割の負荷を装って縮めたり、LLM の呼び出しを装って待たせたりはできない。
+      await builder.query(`INSERT INTO ${production}.worker_status (holder, role, capacity, running, sandboxes, tools) VALUES ('pod-b', 'builder', 2, 1, 1, 0)`);
+      await builder.query(`INSERT INTO ${production}.llm_calls (model, role, holder, reserved) VALUES ('m', 'builder', 'pod-b', 10)`);
+      await expect(builder.query(`INSERT INTO ${production}.worker_status (holder, role, capacity, running, sandboxes, tools) VALUES ('pod-j', 'judge', 2, 0, 0, 0)`)).rejects.toThrow(/row-level security/);
+      await expect(builder.query(`INSERT INTO ${production}.llm_calls (model, role, holder, reserved) VALUES ('m', 'pm', 'pod-b', 1000000)`)).rejects.toThrow(/row-level security/);
+      // 固定層の上限は読めるが、書き換えられない。
+      await builder.query(`SELECT * FROM ${production}.scaling_limits`);
+      await expect(builder.query(`INSERT INTO ${production}.scaling_limits (id, rules) VALUES (true, '{}')`)).rejects.toThrow(/permission denied/);
     } finally {
       await builder.end();
     }

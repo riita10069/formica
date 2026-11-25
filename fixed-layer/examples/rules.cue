@@ -28,6 +28,18 @@ rules: {
 		"docs.aws.amazon.com", "docs.github.com", "github.com", "raw.githubusercontent.com",
 		"pkg.go.dev", "go.dev", "docs.python.org", "*.readthedocs.io", "www.typescriptlang.org",
 	]
+	// Bedrock の Service Quotas で確かめた、モデルごとの一分あたりの token の数と同時の呼び出しの数。quota を上げたらここも上げる。
+	// sandbox の数は、EKS Auto Mode が Nitro Sandbox の node を出せる数と、作業領域の EBS の費用から決める。
+	scaling: {
+		models: {
+			"global.anthropic.claude-opus-5-5": {tpm: 2000000, concurrency: 50}
+			"global.anthropic.claude-haiku-5-5": {tpm: 4000000, concurrency: 100}
+		}
+		sandboxes:       24
+		connectionShare: 0.8
+		tpmPerSession:   60000
+		headroom:        0.8
+	}
 	candidateKinds: {
 		trustedPerson: ["feature", "fix", "investigation", "ops", "docs", "coordination"]
 		system: ["fix", "investigation"]

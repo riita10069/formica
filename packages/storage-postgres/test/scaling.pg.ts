@@ -1,0 +1,111 @@
+import { randomUUID } from "node:crypto";
+import { afterAll, beforeAll, beforeEach, describe, expect, inject, it } from "vitest";
+import { createPool, LeaseManager, migrate, PostgresSessionDirectory, ScalingStore } from "../src/index.ts";
+
+const pool = createPool({ connectionString: inject("pgUrl") });
+const schema = "formica_scaling_test";
+const scaling = new ScalingStore(pool, schema);
+const directory = new PostgresSessionDirectory(pool, schema);
+const leases = new LeaseManager({ pool, schema, ttlMs: 60_000 });
+const MODEL = "global.anthropic.claude-opus-5-5";
+
+beforeAll(async () => {
+  const client = await pool.connect();
+  try {
+    await migrate(client, schema);
+  } finally {
+    client.release();
+  }
+});
+afterAll(() => pool.end());
+beforeEach(async () => {
+  for (const table of ["worker_status", "role_models", "llm_calls", "scaling_limits", "leases", "mailbox", "sessions"]) await pool.query(`DELETE FROM ${schema}.${table}`);
+});
+
+const limits = (over: Record<string, unknown> = {}) => ({ models: { [MODEL]: { tpm: 100_000, concurrency: 4 } }, sandboxes: 100, connectionShare: 1, tpmPerSession: 1_000, headroom: 1, ...over });
+
+/** 仕事のある session を n 個置く。 */
+async function work(role: string, n: number): Promise<string[]> {
+  const ids: string[] = [];
+  for (let i = 0; i < n; i++) {
+    const id = `${role}-${randomUUID()}`;
+    await directory.create({ sessionId: id, role: role as never });
+    await directory.setWake(id, { active: true });
+    ids.push(id);
+  }
+  return ids;
+}
+
+describe("desired replicas", () => {
+  it("asks for as many pods as the sessions with work need, and for none when there is no work", async () => {
+    await scaling.publish(limits());
+    expect(await scaling.desiredReplicas("builder", 4, 20, true)).toBe(0);
+    await work("builder", 9);
+    expect(await scaling.desiredReplicas("builder", 4, 20, true)).toBe(3);
+  });
+
+  it("keeps the pods whose sessions are running, so it never scales down work in progress", async () => {
+    await scaling.publish(limits());
+    const ids = await work("builder", 2);
+    for (const id of ids) await leases.acquire(id, "pod-a");
+    // 動いている session は lease を持ち、仕事の知らせが消えても Pod の数に数える。
+    for (const id of ids) await directory.setWake(id, { active: false });
+    expect(await scaling.desiredReplicas("builder", 1, 20, true)).toBe(2);
+  });
+
+  it("does not grow past the Bedrock TPM quota the role's pods would use", async () => {
+    // 一つの Pod は一分に 30,000 token を使う。quota の 100,000 では、増やせるのは三つまで。
+    await scaling.publish(limits({ tpmPerSession: 30_000 }));
+    await scaling.report({ holder: "pod-0", role: "builder", model: MODEL, capacity: 1, running: 0, sandboxes: 0, tools: 0 });
+    await scaling.leave("pod-0");
+    await work("builder", 10);
+    expect(await scaling.desiredReplicas("builder", 1, 20, true)).toBe(3);
+    // ほかの役割が同じモデルの quota を使っていれば、その分だけ少なくする。
+    await pool.query(`INSERT INTO ${schema}.llm_calls (model, role, holder, reserved, used) VALUES ($1, 'pm', 'pm-pod', 40000, 40000)`, [MODEL]);
+    expect(await scaling.desiredReplicas("builder", 1, 20, true)).toBe(2);
+  });
+
+  it("does not grow past the sandboxes the fixed layer allows, but keeps the pods already running", async () => {
+    await scaling.publish(limits({ sandboxes: 4 }));
+    await scaling.report({ holder: "pod-a", role: "builder", model: MODEL, capacity: 2, running: 2, sandboxes: 2, tools: 1 });
+    await scaling.report({ holder: "pod-b", role: "builder", model: MODEL, capacity: 2, running: 2, sandboxes: 2, tools: 0 });
+    await work("builder", 10);
+    // sandbox はもう四つ使われている。Pod は増やさず、動いている二つは保つ。
+    expect(await scaling.desiredReplicas("builder", 2, 20, true)).toBe(2);
+    // sandbox を使わない役割は、この上限を受けない。
+    await work("pm", 4);
+    expect(await scaling.desiredReplicas("pm", 2, 20, false)).toBe(2);
+  });
+
+  it("does not grow past the Aurora connections the fixed layer leaves for formica", async () => {
+    const max = Number((await pool.query<{ setting: string }>("SELECT setting FROM pg_settings WHERE name = 'max_connections'")).rows[0]!.setting);
+    const now = Number((await pool.query<{ n: string }>("SELECT count(*) AS n FROM pg_stat_activity")).rows[0]!.n);
+    // 残りの接続で開ける Pod は一つ分だけになるよう、割合を決める。
+    await scaling.publish(limits({ connectionShare: (now + 25) / max }));
+    await work("builder", 10);
+    expect(await scaling.desiredReplicas("builder", 1, 20, false)).toBe(1);
+  });
+});
+
+describe("LLM call window", () => {
+  it("starts a call only while the model's TPM and concurrency allow, and counts the tokens a call really used", async () => {
+    const limit = { tpm: 10_000, concurrency: 2 };
+    const call = (estimate: number) => scaling.tryReserve({ model: MODEL, role: "builder", holder: "pod-a", estimate }, limit);
+    const first = await call(4_000);
+    const second = await call(4_000);
+    expect(first).toBeDefined();
+    expect(second).toBeDefined();
+    // 同時の呼び出しの数に届いた。
+    expect(await call(100)).toBeUndefined();
+    await scaling.finish(first!, 1_000);
+    // 一つ終わり、使った token は見積もりより少なかった。直近の一分は 5,000 なので、4,000 は入り、6,000 は入らない。
+    expect(await call(6_000)).toBeUndefined();
+    expect(await call(4_000)).toBeDefined();
+  });
+
+  it("lets many pods ask at once without going past the limit", async () => {
+    const limit = { tpm: 1_000_000, concurrency: 5 };
+    const results = await Promise.all(Array.from({ length: 20 }, (_, i) => scaling.tryReserve({ model: MODEL, role: "builder", holder: `pod-${i}`, estimate: 10 }, limit)));
+    expect(results.filter((r) => r !== undefined)).toHaveLength(5);
+  });
+});

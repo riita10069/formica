@@ -7,3 +7,4 @@ export { PostgresConfigRegistry } from "./configs.ts";
 export { createPool, type PoolOptions } from "./pool.ts";
 export { PostgresStorage, StorageReadOnly, type PostgresStorageOptions } from "./storage.ts";
 export { tablesOf, type Tables } from "./tables.ts";
+export { ScalingStore, type ModelLimit, type WorkerLoad } from "./scaling.ts";
