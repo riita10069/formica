@@ -19,6 +19,8 @@ interface Issue {
   comments: { id: number; body: string; user: User; edited?: boolean }[];
   /** 本文を最後に書き換えた人。GraphQL の editor で返す。 */
   editedBy?: string;
+  /** 題を最後に変えた人。GraphQL の RenamedTitleEvent で返す。 */
+  renamedBy?: string;
   assignees?: User[];
   pull_request?: {
     head: string;
@@ -202,6 +204,13 @@ export class MockGitHub {
     const issue = this.#issue(repo, number);
     issue.body = body;
     issue.editedBy = by;
+  }
+
+  /** 書き込める人が Issue か PR の題を変える。 */
+  rename(repo: string, number: number, title: string, by: string): void {
+    const issue = this.#issue(repo, number);
+    issue.title = title;
+    issue.renamedBy = by;
   }
 
   /** 書き込める人がコメントを書き換える。REST には書き換えた人が載らず、updated_at だけが進む。 */
@@ -471,7 +480,14 @@ export class MockGitHub {
         const { query, variables } = request.json<{ query: string; variables?: { id?: string; owner?: string; name?: string; number?: number } }>();
         if (query.includes("issueOrPullRequest")) {
           const found = this.#issues.get(`${variables?.owner}/${variables?.name}`)?.find((i) => i.number === variables?.number);
-          const node = found === undefined ? null : { lastEditedAt: found.editedBy === undefined ? null : "2026-01-02T00:00:00Z", editor: found.editedBy === undefined ? null : { login: found.editedBy } };
+          const node =
+            found === undefined
+              ? null
+              : {
+                  lastEditedAt: found.editedBy === undefined ? null : "2026-01-02T00:00:00Z",
+                  editor: found.editedBy === undefined ? null : { login: found.editedBy },
+                  timelineItems: { nodes: found.renamedBy === undefined ? [] : [{ actor: { login: found.renamedBy } }] },
+                };
           return { status: 200, body: { data: { repository: { issueOrPullRequest: node } } } };
         }
         if (!query.includes("enablePullRequestAutoMerge")) return { status: 200, body: { errors: [{ message: "unsupported query" }] } };
