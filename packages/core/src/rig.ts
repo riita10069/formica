@@ -64,7 +64,7 @@ export function parseRigManifest(value: unknown): RigManifest {
   if (!Array.isArray(rig.setup) || !Array.isArray(rig.checks) || !Array.isArray(rig.probes)) {
     throw new Error("rig needs setup, checks and probes");
   }
-  for (const check of rig.checks) {
+  for (const check of rig.checks as readonly RigManifest["checks"][number][]) {
     const t = check.timeoutSeconds;
     if (t !== undefined && !(Number.isInteger(t) && t > 0 && t <= 3600)) throw new Error(`rig check ${check.name} needs a timeoutSeconds from 1 to 3600`);
   }
