@@ -62,6 +62,7 @@ export const TOOL_CATALOG: readonly ToolDescriptor[] = [
   { name: "mark_ready", group: "pm", location: "harness", readsHoldout: false },
   { name: "wait_for_harness", group: "pm", location: "harness", readsHoldout: false },
   { name: "resume_issue", group: "pm", location: "harness", readsHoldout: false },
+  { name: "check_progress", group: "pm", location: "harness", readsHoldout: false },
   { name: "slack_post", group: "pm", location: "harness", readsHoldout: false },
   { name: "recent_signals", group: "pm", location: "harness", readsHoldout: false },
   // Outer の改善役の道具。書けるのは planner と builder の設定の新しい版だけ。

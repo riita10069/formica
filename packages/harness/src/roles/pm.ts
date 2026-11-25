@@ -15,8 +15,11 @@ import { nextHour, nextWeekday } from "./schedule.ts";
 
 const text = (value: string) => [{ type: "text" as const, text: value }];
 
-/** PM が自分で起きるための task の ID。session を開くたびに一つだけあるようにする。 */
-const PmDoc = defineDoc<{ morning: number; weekly: number }>({
+/**
+ * PM が自分で起きるための task の ID と、担当の付いた Issue の進み具合の覚え書き。人間の PM が「昨日から動いていない」と気づくのと
+ * 同じく、builder の PR の head が最後に変わった時刻を覚える。
+ */
+const PmDoc = defineDoc<{ morning: number; weekly: number; watch?: Record<string, { at: number; head: string }> }>({
   kind: "formica.pm",
   version: 1,
   scope: "session",
@@ -26,6 +29,9 @@ const PmDoc = defineDoc<{ morning: number; weekly: number }>({
 
 type Wakeup = { kind: "morning" | "weekly" };
 type WakeState = { phase: "wait" } | { phase: "fire"; at: number };
+
+/** builder の PR がこれだけ動かなければ、PM が担当を外す。 */
+export const STALE_HOURS = 24;
 
 /** Outer Loop か Harness Improvement Loop が、改善した harness で取り直してよいと書くコメントの印。 */
 export const HARNESS_IMPROVED_MARK = "<!-- formica:harness-improved -->";
@@ -177,6 +183,45 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
         },
       });
 
+      const checkProgress = defineTool({
+        name: "check_progress",
+        description: `Look at an issue the builder holds. If its pull request has not moved for ${STALE_HOURS} hours since you first looked, take the builder off it and say why, so the work can be split or tried again.`,
+        parameters: obj({ repo: str(), number: int({ minimum: 1 }) }),
+        execute: async (args, api, ctx) => {
+          const refusal = allowed(args.repo);
+          if (refusal !== undefined) return { output: text(refusal), isError: true };
+          const key = `${args.repo}#${args.number}`;
+          const builder = deps.colleagues?.builder;
+          const issue = await identity.github.getIssue(args.repo, args.number);
+          const held = builder !== undefined && issue.state === "open" && (issue.assignees ?? []).some((a) => a.login === builder);
+          const owner = args.repo.split("/")[0]!;
+          const head = held ? ((await identity.github.listPullRequests(args.repo, `${owner}:formica/issue-${args.number}`))[0]?.head.sha ?? "none") : "";
+          const seen = (await api.snapshot(PmDoc, ctx))?.watch?.[key];
+          const now = api.now();
+          if (!held || seen === undefined || seen.head !== head) {
+            await api.commit(async (tx) => {
+              const doc = await tx.doc(PmDoc);
+              const watch = { ...(doc.watch ?? {}) };
+              if (held) watch[key] = { at: now, head };
+              else delete watch[key];
+              doc.watch = watch;
+            }, ctx);
+            return { output: text(held ? `Noted the state of ${key}; look again later.` : `${key} is not held by the builder.`) };
+          }
+          if (now - seen.at < STALE_HOURS * 3_600_000) return { output: text(`${key} last moved ${((now - seen.at) / 3_600_000).toFixed(1)} hours ago.`) };
+          // 担当を外すと、役割の外の worker がその Issue の builder の作業を止める。
+          await identity.github.removeAssignees(args.repo, args.number, [builder]);
+          await commentOnce(identity.github, args.repo, args.number, `The builder's work on this issue did not move for ${STALE_HOURS} hours, so the PM took the builder off it. Split it or label it ready again.`, `stale:${key}:${seen.at}`, identity.login);
+          await api.commit(async (tx) => {
+            const doc = await tx.doc(PmDoc);
+            const watch = { ...(doc.watch ?? {}) };
+            delete watch[key];
+            doc.watch = watch;
+          }, ctx);
+          return { output: text(`Took the builder off ${key}.`) };
+        },
+      });
+
       const slackPost = defineTool({
         name: "slack_post",
         description: "Post to an allowlisted Slack channel: the weekly progress, a reply in a thread you started, or a new thread to consult people.",
@@ -217,7 +262,7 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
         role: "pm",
         loop: "inner",
         rules: deps.rules,
-        prompt: "Patrol: look at the triaged issues without a spec, the ready issues, the open pull requests and the blocked issues of the allowlisted repositories, and do what is yours to do.",
+        prompt: "Patrol: look at the triaged issues without a spec, the ready issues, the open pull requests and the blocked issues of the allowlisted repositories, call check_progress on every issue the builder holds, and do what is yours to do.",
         ...(deps.log === undefined ? {} : { log: deps.log }),
       });
       const opened = await openRole(
@@ -230,7 +275,7 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
           tasks: [Wake],
           extensions: [
             githubExtension(deps, "pm", ["comment", "label", "open_issue"]),
-            defineExtension({ name: "formica.pm", tools: [writeSpec, markReady, waitForHarness, resume, slackPost, recentSignals] }),
+            defineExtension({ name: "formica.pm", tools: [writeSpec, markReady, waitForHarness, resume, checkProgress, slackPost, recentSignals] }),
             defineExtension({
               name: "formica.pm-context",
               // 固定層の vision と constitution と KPI を読む。書き換える道具は持たない。
