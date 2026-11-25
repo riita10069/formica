@@ -248,6 +248,16 @@ async function main(): Promise<void> {
   const stop = new AbortController();
   for (const signal of ["SIGTERM", "SIGINT"] as const) process.once(signal, () => stop.abort());
 
+  if (config.command === "dispatch") {
+    // Aurora の mailbox と眠りの期限を、役割ごとの namespace の session の workflow への知らせに変える。常に一つ以上動かし、役割の
+    // Pod が 0 のときも知らせを Temporal に積む。KEDA はその滞留で役割の Pod を起こす。
+    const temporal = config.temporal;
+    if (temporal === undefined) throw new Error("dispatch needs FORMICA_TEMPORAL_ADDRESS");
+    const roles = (process.env.FORMICA_DISPATCH_ROLES ?? "").split(",").map((r) => r.trim()).filter((r) => r !== "");
+    await runDispatcher({ pool, schema: config.schema, roles, address: temporal.address, ...(temporal.namespacePrefix === undefined ? {} : { namespacePrefix: temporal.namespacePrefix }), ...(temporal.tokenFile === undefined ? {} : { tokenFile: temporal.tokenFile }), signal: stop.signal, log });
+    await pool.end();
+    return;
+  }
   if (config.command === "connector") {
     // connector は取り込みだけをする。Slack は Socket Mode で、Outlook は delta query で formica から外へつなぐ。
     const target = await bus(config);
@@ -573,7 +583,19 @@ async function main(): Promise<void> {
   const sandboxes = await sandboxProvider(config);
   const holdout = config.holdout === undefined ? undefined : store(config.holdout);
   const github = config.github;
+  const temporal = config.temporal;
   const formica = await startFormica({
+    ...(temporal === undefined
+      ? {}
+      : {
+          orchestration: {
+            address: temporal.address,
+            ...(temporal.namespacePrefix === undefined ? {} : { namespacePrefix: temporal.namespacePrefix }),
+            ...(temporal.tokenFile === undefined ? {} : { token: () => readFileSync(temporal.tokenFile!, "utf8").trim() }),
+            ...(temporal.capacity === undefined ? {} : { capacity: temporal.capacity }),
+            ...(temporal.shutdownGraceMs === undefined ? {} : { shutdownGraceMs: temporal.shutdownGraceMs }),
+          },
+        }),
     ...(config.formicaRepo === undefined ? {} : { formicaRepo: config.formicaRepo }),
     pool,
     schema: config.schema,
@@ -646,6 +668,61 @@ async function main(): Promise<void> {
   await formica.run(stop.signal);
   await mcp?.close();
   await pool.end();
+}
+
+/**
+ * dispatcher の巡回。NOTIFY で起こされるか一秒ごとに、仕事のある session を workflow に知らせる。Temporal の接続は token を
+ * 読み直してつなぎ直す。
+ */
+async function runDispatcher(options: { pool: ReturnType<typeof createPool>; schema: string; roles: readonly string[]; address: string; namespacePrefix?: string; tokenFile?: string; signal: AbortSignal; log: typeof log }): Promise<void> {
+  const { Client, Connection } = await import("@temporalio/client");
+  const { Dispatcher, namespaceOf } = await import("@formica/orchestration");
+  const { PostgresSessionDirectory, MAILBOX_CHANNEL } = await import("@formica/storage-postgres");
+  const token = () => (options.tokenFile === undefined ? undefined : readFileSync(options.tokenFile, "utf8").trim());
+  const first = token();
+  const connection = await Connection.connect({ address: options.address, ...(first === undefined ? {} : { apiKey: first }) });
+  const clients = new Map<string, InstanceType<typeof Client>>();
+  const directory = new PostgresSessionDirectory(options.pool, options.schema);
+  const dispatcher = new Dispatcher({
+    client: (role) => {
+      let c = clients.get(role);
+      if (c === undefined) {
+        c = new Client({ connection, namespace: namespaceOf(role, options.namespacePrefix) });
+        clients.set(role, c);
+      }
+      return c;
+    },
+    roles: options.roles,
+    claimable: (role) => directory.claimable(role as Role, 500, [], "all"),
+    log: options.log,
+  });
+  let wake: (() => void) | undefined;
+  const listener = await options.pool.connect();
+  listener.on("notification", () => wake?.());
+  await listener.query(`LISTEN ${MAILBOX_CHANNEL}`);
+  // token は kubelet が入れ替えるので、一定の間隔で読み直して接続に渡す。
+  const refresh = setInterval(() => {
+    const next = token();
+    if (next !== undefined) connection.setApiKey(next);
+  }, 5 * 60_000);
+  options.log("dispatcher started", { roles: options.roles });
+  try {
+    while (!options.signal.aborted) {
+      await dispatcher.tick().catch((error: unknown) => options.log("dispatch round failed", { error: String(error) }));
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, 1_000);
+        wake = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+        options.signal.addEventListener("abort", () => resolve(), { once: true });
+      });
+    }
+  } finally {
+    clearInterval(refresh);
+    listener.release();
+    await connection.close();
+  }
 }
 
 /** 止める印を置いてから、候補を止める見張りが印に気づいて止め終えるまでの時間。見張りの間隔より長くする。 */

@@ -13,7 +13,8 @@ export {
   type SessionServices,
 } from "./remote.ts";
 export { RemoteSettled, SIGNALS } from "./signals.ts";
-export { Worker, type OpenedSession, type RoleRuntime, type SessionContext, type WorkerOptions } from "./worker.ts";
+export { SessionBusyError, SessionHandedOffError, Worker, type DriveHooks, type OpenedSession, type RoleRuntime, type SessionContext, type WorkerOptions } from "./worker.ts";
+export { driveActivities } from "./orchestrated.ts";
 export { Inbox, isReaction, type InboxOptions } from "./inbox.ts";
 export { LOOP_SESSIONS, startFormica, WELL_KNOWN_SESSIONS, type Formica, type FormicaOptions } from "./runtime.ts";
 export { TOOL_CATALOG } from "./catalog.ts";

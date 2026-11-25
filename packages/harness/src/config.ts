@@ -49,7 +49,9 @@ export type BusLocation =
   | { readonly kind: "none" };
 
 export interface ProcessConfig {
-  readonly command: "worker" | "connector" | "benchmark" | "replay" | "score" | "watch" | "mcp-proxy" | "mock";
+  readonly command: "worker" | "connector" | "benchmark" | "replay" | "score" | "watch" | "mcp-proxy" | "mock" | "dispatch";
+  /** session を Temporal で配るときの接続。渡さなければ、worker が Aurora の lease を見て自分で拾う。 */
+  readonly temporal?: { readonly address: string; readonly namespacePrefix?: string; readonly tokenFile?: string; readonly capacity?: number; readonly shutdownGraceMs?: number };
   readonly databaseUrl: string;
   readonly schema: string;
   readonly holder: string;
@@ -120,7 +122,7 @@ function sandboxFrom(env: Readonly<Record<string, string | undefined>>): Process
 
 export function parseProcessConfig(argv: readonly string[], env: Env): ProcessConfig {
   const command = (argv[0] ?? "worker") as ProcessConfig["command"];
-  if (!["worker", "connector", "benchmark", "replay", "score", "watch", "mcp-proxy", "mock"].includes(command)) throw new Error(`Unknown command ${command}`);
+  if (!["worker", "connector", "benchmark", "replay", "score", "watch", "mcp-proxy", "mock", "dispatch"].includes(command)) throw new Error(`Unknown command ${command}`);
   const busKind = env.FORMICA_BUS ?? "none";
   const bus: BusLocation =
     busKind === "eventbridge"
@@ -142,8 +144,20 @@ export function parseProcessConfig(argv: readonly string[], env: Env): ProcessCo
       : busKind === "nats"
         ? { kind: "nats", servers: required(env, "FORMICA_NATS_URL"), stream: env.FORMICA_NATS_STREAM ?? "formica" }
         : { kind: "none" };
+  const temporalAddress = env.FORMICA_TEMPORAL_ADDRESS;
   return {
     command,
+    ...(temporalAddress === undefined || temporalAddress === ""
+      ? {}
+      : {
+          temporal: {
+            address: temporalAddress,
+            ...(env.FORMICA_TEMPORAL_NAMESPACE_PREFIX === undefined ? {} : { namespacePrefix: env.FORMICA_TEMPORAL_NAMESPACE_PREFIX }),
+            ...(env.FORMICA_TEMPORAL_TOKEN_FILE === undefined ? {} : { tokenFile: env.FORMICA_TEMPORAL_TOKEN_FILE }),
+            ...(env.FORMICA_CAPACITY === undefined ? {} : { capacity: Number(env.FORMICA_CAPACITY) }),
+            ...(env.FORMICA_SHUTDOWN_GRACE_MS === undefined ? {} : { shutdownGraceMs: Number(env.FORMICA_SHUTDOWN_GRACE_MS) }),
+          },
+        }),
     databaseUrl: verifiedDatabaseUrl(secretOrFile(env, "DATABASE_URL")),
     schema: env.FORMICA_SCHEMA ?? "formica",
     holder: env.POD_NAME ?? `local-${process.pid}`,

@@ -46,6 +46,8 @@
           kubernetes-helm
           # sandbox の browser の試験で動かす。sandbox のイメージは Playwright の版に合う Chromium を入れる。
           chromium
+          # session の workflow の試験で、手元に Temporal の dev server を立てる。
+          temporal-cli
         ];
         GOPROXY = "direct";
       };

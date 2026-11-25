@@ -66,6 +66,12 @@ export class PostgresSessionDirectory implements SessionDirectory {
     return result.rows.map(toInfo);
   }
 
+  /** session が開いているか閉じたか。無い session は undefined。 */
+  async status(sessionId: string): Promise<"open" | "closed" | undefined> {
+    const result = await this.#pool.query<{ status: "open" | "closed" }>(`SELECT status FROM ${this.#sessions} WHERE session_id = $1`, [sessionId]);
+    return result.rows[0]?.status;
+  }
+
   async close(sessionId: string): Promise<void> {
     await this.#pool.query(`UPDATE ${this.#sessions} SET status = 'closed', active = false WHERE session_id = $1`, [
       sessionId,

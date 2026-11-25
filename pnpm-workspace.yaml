@@ -9,9 +9,19 @@ allowBuilds:
   protobufjs: false
   "@mongodb-js/zstd": false
   node-liblzma: false
+  # Temporal の worker が workflow を束ねる swc は、platform ごとの optional の package に native の部品を持つので、postinstall は要らない。
+  "@swc/core": false
 
 minimumReleaseAgeExclude:
   - "@aws-sdk/client-eventbridge@3.1176.0"
   - "@aws-sdk/client-s3@3.1176.0"
   - "@aws-sdk/client-sqs@3.1176.0"
   - "@aws-sdk/client-secrets-manager@3.1176.0"
+  - "@temporalio/activity@1.27.0"
+  - "@temporalio/client@1.27.0"
+  - "@temporalio/common@1.27.0"
+  - "@temporalio/core-bridge@1.27.0"
+  - "@temporalio/nexus@1.27.0"
+  - "@temporalio/proto@1.27.0"
+  - "@temporalio/worker@1.27.0"
+  - "@temporalio/workflow@1.27.0"

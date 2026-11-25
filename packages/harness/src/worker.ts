@@ -13,6 +13,28 @@ import { deliverMailbox, type MailboxHandlers } from "./mailbox.ts";
 import { sessionCost } from "./loops/costs.ts";
 import { createRemoteReplyTask, type RemoteReplyInput, type SessionServices } from "./remote.ts";
 
+/** session を動かす activity から渡す、heartbeat とキャンセル。 */
+export interface DriveHooks {
+  heartbeat(details: Record<string, unknown>): void;
+  readonly signal: AbortSignal;
+}
+
+/** 別の worker がまだ lease を持っている。Temporal が間を空けて試し直す。 */
+export class SessionBusyError extends Error {
+  constructor(sessionId: string) {
+    super(`session ${sessionId} is held by another worker`);
+    this.name = "SessionBusyError";
+  }
+}
+
+/** 閉じて lease を手放した。Temporal は別の worker に配り直す。 */
+export class SessionHandedOffError extends Error {
+  constructor(sessionId: string, why: string) {
+    super(`session ${sessionId} was handed off: ${why}`);
+    this.name = "SessionHandedOffError";
+  }
+}
+
 /** worker が開いた一つの session。役割ごとの部品は role.open が組み立てる。 */
 export interface OpenedSession {
   readonly harness: Harness;
@@ -206,6 +228,67 @@ export class Worker {
         await this.#drop(entry, false, context);
       }
     }
+  }
+
+  /**
+   * 一つの session を、仕事が無くなって手放すまで動かす。Temporal の session の workflow が出す activity から呼ぶ。どの worker が
+   * どの session を動かすかは Temporal が決め、ここでは lease を取って Pi Durable の session を開き、巡回と同じく mailbox の指示を
+   * 渡し続ける。動いている間は heartbeat を送り、キャンセルを受けたら今の呼び出しが終わったところで閉じて lease を手放す。
+   * 別の worker が lease を持っていれば、取れるまで Temporal に試し直させるため投げる。
+   */
+  async drive(sessionId: string, hooks: DriveHooks, context: Context): Promise<"idle" | "closed"> {
+    // 固定層の停止スイッチが入っていれば開かない。Temporal が間を空けて試し直し、外したあとで開く。
+    const halted = this.#options.halted?.();
+    if (halted !== undefined) throw new SessionHandedOffError(sessionId, halted);
+    const lease = await this.#leases.acquire(sessionId, this.#options.holder);
+    if (lease === undefined) throw new SessionBusyError(sessionId);
+    try {
+      await this.#openSession(sessionId, lease, context);
+    } catch (error) {
+      await this.#leases.release(lease);
+      throw error;
+    }
+    const entry = this.#open.get(sessionId)!;
+    const started = this.#now();
+    try {
+      while (this.#open.get(sessionId) === entry) {
+        const stopNow = this.#options.halted?.();
+        if (stopNow !== undefined) {
+          this.#log("session halted", { sessionId, reason: stopNow });
+          await this.#drop(entry, true, context);
+          throw new SessionHandedOffError(sessionId, stopNow);
+        }
+        await this.#checkReleased();
+        if (this.#open.get(sessionId) !== entry) break;
+        if (hooks.signal.aborted || this.#stopped) {
+          // 縮めるときと止めるときは、閉じて lease を手放す。Temporal は別の worker に配り直し、その worker が続きから開く。
+          await this.#drop(entry, true, context);
+          throw new SessionHandedOffError(sessionId, this.#stopped ? "the worker is stopping" : "the drive was cancelled");
+        }
+        try {
+          await this.#serve(entry, context);
+        } catch (error) {
+          this.#log("session failed", { sessionId, error: String(error) });
+          if (this.#open.get(sessionId) === entry) await this.#drop(entry, false, context);
+          throw error;
+        }
+        hooks.heartbeat({ sessionId, holder: this.#options.holder, runningForMs: this.#now() - started, active: entry.wake.active });
+        if (this.#open.get(sessionId) !== entry) break;
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, this.#options.pollMs ?? 1_000);
+          hooks.signal.addEventListener("abort", () => {
+            clearTimeout(timer);
+            resolve();
+          }, { once: true });
+        });
+      }
+    } finally {
+      if (this.#open.get(sessionId) === entry) await this.#drop(entry, true, context);
+    }
+    // 止まる worker が閉じた session は、仕事が残っていても手放しただけなので、別の worker に配り直させる。
+    if (this.#stopped) throw new SessionHandedOffError(sessionId, "the worker is stopping");
+    const status = await this.#directory.status(sessionId).catch(() => undefined);
+    return status === "closed" ? "closed" : "idle";
   }
 
   async #renewAll(context: Context): Promise<void> {

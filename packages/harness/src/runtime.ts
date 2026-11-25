@@ -1,3 +1,5 @@
+import { namespaceOf, runRoleWorker } from "@formica/orchestration";
+import { driveActivities } from "./orchestrated.ts";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { Models } from "@earendil-works/pi-ai";
 import type { ModelRef } from "@earendil-works/pi-durable";
@@ -36,7 +38,20 @@ export const WELL_KNOWN_SESSIONS: Readonly<Record<(typeof COLLEAGUE_ROLES)[numbe
 /** 改善のループの session。どちらも一つの会話で、毎日と毎週の task を持つ。 */
 export const LOOP_SESSIONS = { outer: "outer", meta: "meta" } as const;
 
+/** session を Temporal で配るときの接続。渡さなければ、worker が Aurora の lease を見て自分で拾う。 */
+export interface OrchestrationOptions {
+  readonly address: string;
+  /** 役割ごとの namespace の頭。評価では本番に触れない頭にする。 */
+  readonly namespacePrefix?: string;
+  readonly token?: () => string;
+  /** 一つの Pod が同時に動かす session の数。 */
+  readonly capacity?: number;
+  /** 止めるときに、動いている session を閉じ終えるのを待つ時間。 */
+  readonly shutdownGraceMs?: number;
+}
+
 export interface FormicaOptions {
+  readonly orchestration?: OrchestrationOptions;
   readonly pool: Pool;
   readonly schema: string;
   /** Pod の名前。 */
@@ -284,7 +299,24 @@ export async function startFormica(options: FormicaOptions): Promise<Formica> {
       }
     },
     async run(signal) {
-      const loops: Promise<void>[] = [...workers.values()].map((worker) => worker.run(signal));
+      const orchestration = options.orchestration;
+      // Temporal で配るときは、どの session をどの Pod が動かすかを Temporal が決め、worker は配られた session だけを動かす。
+      const loops: Promise<void>[] =
+        orchestration === undefined
+          ? [...workers.values()].map((worker) => worker.run(signal))
+          : [...workers.entries()].map(([role, worker]) =>
+              runRoleWorker({
+                address: orchestration.address,
+                namespace: namespaceOf(role, orchestration.namespacePrefix),
+                role,
+                activities: driveActivities(worker),
+                capacity: orchestration.capacity ?? 8,
+                ...(orchestration.shutdownGraceMs === undefined ? {} : { shutdownGraceMs: orchestration.shutdownGraceMs }),
+                ...(orchestration.token === undefined ? {} : { token: orchestration.token }),
+                signal,
+                beforeShutdown: () => worker.stop(),
+              }),
+            );
       // SQS や Kubernetes の API が一度落ちても process を終わらせない。誤りを記録し、間を空けて続ける。
       const keepGoing = async (name: string, round: () => Promise<void>, pauseMs: number) => {
         let backoff = 0;
