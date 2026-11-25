@@ -50,10 +50,13 @@ describe("Inbox", () => {
     await bus.publish({ ...base, id: "closed", type: "github.pull_request.closed", actor: person("alice"), refs: { repo: "acme/shop", pullRequest: 3, author: logins.builder } });
     // builder が自分の PR に書いたコメントは、builder 自身には知らせない。
     await bus.publish({ ...base, id: "own", type: "github.pr_comment.created", actor: app(logins.builder), refs: { repo: "acme/shop", pullRequest: 3, author: logins.builder } });
-    expect(await inbox.pump()).toBe(8);
+    // 信頼する人が、信頼しない人の Issue にラベルを付けたら、triage が受けられる。信頼しない人が付けても知らせない。
+    await bus.publish({ ...base, id: "vouched", type: "github.issues.labeled", actor: person("alice"), refs: { repo: "acme/shop", issue: 1, author: "mallory" }, labels: [{ name: "bug", by: person("alice") }] });
+    await bus.publish({ ...base, id: "self-vouched", type: "github.issues.labeled", actor: person("mallory"), refs: { repo: "acme/shop", issue: 1, author: "mallory" }, labels: [{ name: "bug", by: person("mallory") }] });
+    expect(await inbox.pump()).toBe(10);
 
     const heard = (sessionId: string) => f.sent.filter((s) => s.sessionId === sessionId).map((s) => (s.message as { requestId: string }).requestId);
-    expect(heard("triage")).toEqual(["notice:stranger"]);
+    expect(heard("triage")).toEqual(["notice:stranger", "notice:vouched"]);
     expect(heard("planner")).toEqual(["notice:ready"]);
     expect(heard("qa")).toEqual(["notice:ready", "notice:closed"]);
     expect(heard("judge")).toEqual(["notice:asked"]);

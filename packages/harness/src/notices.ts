@@ -23,7 +23,7 @@ export function roleOfLogin(logins: RoleLogins, login: string | undefined): Role
  * のと同じく、役割ごとに受ける動きを決める。どの役割も自分の発言は受けない。知らせは合図にすぎず、何をするかは役割が GitHub
  * を読み直して決める。知らせが落ちても、見回りで拾い直す。
  */
-export function noticeRoles(event: FormicaEvent, logins: RoleLogins, ciApps: readonly string[]): ColleagueRole[] {
+export function noticeRoles(event: FormicaEvent, logins: RoleLogins, ciApps: readonly string[], trusted: (actor: FormicaEvent["actor"]) => boolean = () => false): ColleagueRole[] {
   if (event.source !== "github") return [];
   const { type, refs } = event;
   const label = event.labels?.[0]?.name;
@@ -34,6 +34,10 @@ export function noticeRoles(event: FormicaEvent, logins: RoleLogins, ciApps: rea
     if (label === LABELS.triaged) out.add("pm");
     if (label === LABELS.ready) for (const role of ["planner", "qa"] as const) out.add(role);
     if (label === LABELS.planned || label === LABELS.scenarios || label === LABELS.blocked || label === LABELS.gaveUp) out.add("builder");
+    // 信頼する人が formica のものではないラベルを付けたら、triage に知らせる。trust.md のとおり、信頼しない人の Issue も、信頼する人が
+    // ラベルを付けた時点で受けられる。
+    const labeler = event.labels?.[0]?.by;
+    if (label !== undefined && !label.startsWith("formica:") && labeler !== undefined && trusted(labeler)) out.add("triage");
   }
   // 閉じた Issue は、PM が進み具合に数え、triage が報告をくれたスレッドに返し、builder が手を引く。
   if (type === "github.issues.closed") for (const role of ["pm", "triage", "builder"] as const) out.add(role);

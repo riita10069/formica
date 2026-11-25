@@ -107,7 +107,8 @@ export class Inbox {
 
   /** GitHub の動きを、受ける役割の会話に知らせる。同じイベントの知らせは、役割ごとに一度しか入らない。 */
   async #notify(event: FormicaEvent): Promise<void> {
-    const roles = noticeRoles(event, this.#options.logins?.() ?? {}, this.#options.ciApps?.() ?? []);
+    const policy = this.#options.policy();
+    const roles = noticeRoles(event, this.#options.logins?.() ?? {}, this.#options.ciApps?.() ?? [], (actor) => policy.isTrusted(actor));
     for (const role of roles) {
       await this.#options.directory.send(`notice:${event.id}:${role}`, colleagueSession(role), {
         kind: "submit",
