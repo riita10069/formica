@@ -263,6 +263,62 @@ func TestKEDAScalesIdleRolesToZero(t *testing.T) {
 	if len(triggers) != 1 || triggers[0].(map[string]any)["type"] != "postgresql" {
 		t.Fatalf("triggers = %v", triggers)
 	}
+	// 値は Aurora の desired_replicas が決める Pod の数で、固定層の上限で抑えた数。judge は sandbox を使うので、sandbox の上限も効く。
+	metadata := triggers[0].(map[string]any)["metadata"].(map[string]any)
+	if metadata["query"] != "SELECT formica.desired_replicas('judge', 8, 20, true)" || metadata["targetQueryValue"] != "1" || metadata["activationTargetQueryValue"] != "0" {
+		t.Fatalf("metadata = %v", metadata)
+	}
+	// 減らすときは一分に一つずつ、五分続けて少ないときだけ。
+	down, _, _ := unstructured.NestedMap(scaled.Object, "spec", "advanced", "horizontalPodAutoscalerConfig", "behavior", "scaleDown")
+	if down["stabilizationWindowSeconds"] != int64(300) {
+		t.Fatalf("scaleDown = %v", down)
+	}
+	policies := down["policies"].([]any)
+	if len(policies) != 1 || policies[0].(map[string]any)["value"] != int64(1) || policies[0].(map[string]any)["periodSeconds"] != int64(60) {
+		t.Fatalf("scaleDown policies = %v", policies)
+	}
+	// sandbox で長いツール呼び出しを動かす役割は、止まる前に session を閉じて引き継ぐ猶予を十五分とる。
+	var deployment appsv1.Deployment
+	eventually(t, "the deployment", func() bool {
+		return k8s.Get(ctx, types.NamespacedName{Namespace: "default", Name: "formica-judge"}, &deployment) == nil
+	})
+	if grace := deployment.Spec.Template.Spec.TerminationGracePeriodSeconds; grace == nil || *grace != 900 {
+		t.Fatalf("grace = %v", grace)
+	}
+	env := map[string]string{}
+	for _, e := range deployment.Spec.Template.Spec.Containers[0].Env {
+		env[e.Name] = e.Value
+	}
+	if env["FORMICA_CAPACITY"] != "8" || env["FORMICA_SHUTDOWN_GRACE_MS"] != "870000" {
+		t.Fatalf("env = %v", env)
+	}
+}
+
+// Temporal の接続を渡した operator は、役割の harness に Temporal の frontend と、役割の namespace の頭と、Temporal の server が
+// 確かめる専用の audience の token を渡す。
+func TestHarnessTakesItsSessionsFromTemporalWhenTheOperatorIsGivenOne(t *testing.T) {
+	var agentObject = agent("pm", "pm")
+	deployment := &appsv1.Deployment{}
+	mutateDeployment(deployment, agentObject, "formica-pm", true, TemporalConfig{Address: "temporal-frontend.temporal.svc:7233", NamespacePrefix: "formica"})
+	env := map[string]string{}
+	for _, e := range deployment.Spec.Template.Spec.Containers[0].Env {
+		env[e.Name] = e.Value
+	}
+	if env["FORMICA_TEMPORAL_ADDRESS"] != "temporal-frontend.temporal.svc:7233" || env["FORMICA_TEMPORAL_NAMESPACE_PREFIX"] != "formica" || env["FORMICA_TEMPORAL_TOKEN_FILE"] == "" {
+		t.Fatalf("env = %v", env)
+	}
+	found := false
+	for _, v := range deployment.Spec.Template.Spec.Volumes {
+		if v.Projected != nil && len(v.Projected.Sources) == 1 && v.Projected.Sources[0].ServiceAccountToken != nil && v.Projected.Sources[0].ServiceAccountToken.Audience == "formica-temporal" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("the harness has no token for the Temporal server")
+	}
+	if grace := deployment.Spec.Template.Spec.TerminationGracePeriodSeconds; grace == nil || *grace != 120 {
+		t.Fatalf("grace = %v", grace)
+	}
 }
 
 // 人間が builder を確実に止めるときは、ScaledObject に paused-replicas の annotation を付けて KEDA ごと 0 にする。operator が

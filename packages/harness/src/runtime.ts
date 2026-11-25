@@ -1,4 +1,5 @@
 import { namespaceOf, runRoleWorker } from "@formica/orchestration";
+import { ScalingStore } from "@formica/storage-postgres";
 import { driveActivities } from "./orchestrated.ts";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { Models } from "@earendil-works/pi-ai";
@@ -216,7 +217,10 @@ export async function startFormica(options: FormicaOptions): Promise<Formica> {
     idleMs: options.sandboxIdleMs ?? 10 * 60_000,
     ...(options.log === undefined ? {} : { onLog: (text: string) => options.log?.(text) }),
   });
+  const scaling = new ScalingStore(options.pool, options.schema);
   const deps: RoleDeps = {
+    callWindow: scaling,
+    holder: options.holder,
     models: options.models,
     model: options.model,
     ...(options.smallModel === undefined ? {} : { smallModel: options.smallModel }),
@@ -334,7 +338,18 @@ export async function startFormica(options: FormicaOptions): Promise<Formica> {
       };
       if (inbox !== undefined) loops.push(keepGoing("inbox pump", () => inbox.pump(10, 1_000).then(() => undefined), 0));
       loops.push(keepGoing("sandbox sweep", () => router.sweep().then(() => undefined), 30_000));
+      // 自分の負荷を十五秒ごとに書く。KEDA は動いている session を持つ Pod を減らさず、sandbox の上限もこの数から計算する。
+      const capacity = options.orchestration?.capacity ?? 8;
+      const heartbeat = async () => {
+        const load = router.load;
+        for (const [role, worker] of workers) {
+          await scaling.report({ holder: `${options.holder}/${role}`, role, model: options.model.modelId, capacity, running: worker.openSessions.length, sandboxes: load.sandboxes, tools: load.tools });
+        }
+      };
+      loops.push(keepGoing("heartbeat", heartbeat, 15_000));
       await Promise.all(loops);
+      // 止まった Pod は、Pod の数から外れる。
+      for (const role of workers.keys()) await scaling.leave(`${options.holder}/${role}`).catch(() => undefined);
     },
     async stop() {
       for (const worker of workers.values()) await worker.stop();

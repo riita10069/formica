@@ -51,6 +51,13 @@ spec:
             description: AgentSpec は一つの役割のエージェント。operator はこれを読んで、Pi Durable の harness
               の Deployment を作る。
             properties:
+              capacity:
+                description: 一つの Pod が同時に動かす session の数。KEDA はこの数で仕事のある session を割って
+                  Pod の数を決める。省けば 8。
+                format: int32
+                maximum: 64
+                minimum: 1
+                type: integer
               contextWindow:
                 format: int32
                 minimum: 8192

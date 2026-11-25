@@ -20,7 +20,7 @@ import (
 )
 
 func main() {
-	var metricsAddr, probeAddr, watchNamespace, clusterName, roleARNs string
+	var metricsAddr, probeAddr, watchNamespace, clusterName, roleARNs, temporalAddress, temporalPrefix string
 	var leaderElection bool
 	// metrics は既定では loopback にだけ出す。health probe は kubelet が Pod の IP に来るので Pod の中で待ち受けるが、Service は作らない。
 	flag.StringVar(&metricsAddr, "metrics-bind-address", "127.0.0.1:8080", "metrics endpoint")
@@ -30,6 +30,9 @@ func main() {
 	// 二つとも渡したときだけ、Agent の ServiceAccount に役割の IAM role を ACK の PodIdentityAssociation で関連付ける。
 	flag.StringVar(&clusterName, "cluster-name", "", "the EKS cluster whose Pod Identity associations the operator creates through ACK")
 	flag.StringVar(&roleARNs, "agent-role-arns", "", "a JSON object from each role to its IAM role ARN, Terraform's agent_role_arns")
+	// 渡したときだけ、役割の harness は session を Temporal で受ける。役割ごとの namespace は、この頭に役割の名前を付けたもの。
+	flag.StringVar(&temporalAddress, "temporal-address", "", "the Temporal frontend the harnesses take their sessions from")
+	flag.StringVar(&temporalPrefix, "temporal-namespace-prefix", "formica", "the prefix of the per-role Temporal namespaces")
 	opts := zap.Options{}
 	opts.BindFlags(flag.CommandLine)
 	flag.Parse()
@@ -52,7 +55,7 @@ func main() {
 		ctrl.Log.Error(err, "could not create the manager")
 		os.Exit(1)
 	}
-	reconciler := &controller.AgentReconciler{Client: mgr.GetClient(), Scheme: mgr.GetScheme()}
+	reconciler := &controller.AgentReconciler{Client: mgr.GetClient(), Scheme: mgr.GetScheme(), Temporal: controller.TemporalConfig{Address: temporalAddress, NamespacePrefix: temporalPrefix}}
 	if clusterName != "" && roleARNs != "" {
 		identity := &controller.PodIdentity{ClusterName: clusterName}
 		if err := json.Unmarshal([]byte(roleARNs), &identity.RoleARNs); err != nil {

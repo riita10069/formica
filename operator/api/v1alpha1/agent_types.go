@@ -88,6 +88,11 @@ type AgentSpec struct {
 	// +kubebuilder:validation:Enum=off;minimal;low;medium;high;xhigh;max
 	ThinkingLevel string      `json:"thinkingLevel,omitempty"`
 	Replicas      ReplicaSpec `json:"replicas"`
+	// 一つの Pod が同時に動かす session の数。KEDA はこの数で仕事のある session を割って Pod の数を決める。省けば 8。
+	// +optional
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=64
+	Capacity *int32 `json:"capacity,omitempty"`
 	// +optional
 	Resources corev1.ResourceRequirements `json:"resources,omitempty"`
 	// 秘密ではない設定。場所や URL を渡す。

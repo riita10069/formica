@@ -254,7 +254,8 @@ async function main(): Promise<void> {
     const temporal = config.temporal;
     if (temporal === undefined) throw new Error("dispatch needs FORMICA_TEMPORAL_ADDRESS");
     const roles = (process.env.FORMICA_DISPATCH_ROLES ?? "").split(",").map((r) => r.trim()).filter((r) => r !== "");
-    await runDispatcher({ pool, schema: config.schema, roles, address: temporal.address, ...(temporal.namespacePrefix === undefined ? {} : { namespacePrefix: temporal.namespacePrefix }), ...(temporal.tokenFile === undefined ? {} : { tokenFile: temporal.tokenFile }), signal: stop.signal, log });
+    const layer = await fixedLayer(fixed, TOOL_CATALOG);
+    await runDispatcher({ pool, schema: config.schema, roles, scaling: () => layer.rules().scaling ?? {}, address: temporal.address, ...(temporal.namespacePrefix === undefined ? {} : { namespacePrefix: temporal.namespacePrefix }), ...(temporal.tokenFile === undefined ? {} : { tokenFile: temporal.tokenFile }), signal: stop.signal, log });
     await pool.end();
     return;
   }
@@ -674,7 +675,7 @@ async function main(): Promise<void> {
  * dispatcher の巡回。NOTIFY で起こされるか一秒ごとに、仕事のある session を workflow に知らせる。Temporal の接続は token を
  * 読み直してつなぎ直す。
  */
-async function runDispatcher(options: { pool: ReturnType<typeof createPool>; schema: string; roles: readonly string[]; address: string; namespacePrefix?: string; tokenFile?: string; signal: AbortSignal; log: typeof log }): Promise<void> {
+async function runDispatcher(options: { pool: ReturnType<typeof createPool>; schema: string; roles: readonly string[]; scaling: () => unknown; address: string; namespacePrefix?: string; tokenFile?: string; signal: AbortSignal; log: typeof log }): Promise<void> {
   const { Client, Connection } = await import("@temporalio/client");
   const { Dispatcher, namespaceOf, runRoleWorker } = await import("@formica/orchestration");
   const { PostgresSessionDirectory, MAILBOX_CHANNEL } = await import("@formica/storage-postgres");
@@ -709,6 +710,12 @@ async function runDispatcher(options: { pool: ReturnType<typeof createPool>; sch
   const workflowWorkers = options.roles.map((role) =>
     runRoleWorker({ address: options.address, namespace: namespaceOf(role, options.namespacePrefix), role, workflows: true, signal: options.signal, ...(options.tokenFile === undefined ? {} : { token: () => token()! }) }),
   );
+  // 固定層の scaling の上限を Aurora に置く。KEDA が読む desired_replicas はこれで Pod の数を抑える。役割の利用者は書けない。
+  const { ScalingStore } = await import("@formica/storage-postgres");
+  const scaling = new ScalingStore(options.pool, options.schema);
+  const publish = () => scaling.publish(options.scaling()).then(() => scaling.prune()).catch((error: unknown) => options.log("could not publish the scaling limits", { error: String(error) }));
+  await publish();
+  const published = setInterval(() => void publish(), 60_000);
   options.log("dispatcher started", { roles: options.roles });
   try {
     while (!options.signal.aborted) {
@@ -724,6 +731,7 @@ async function runDispatcher(options: { pool: ReturnType<typeof createPool>; sch
     }
   } finally {
     clearInterval(refresh);
+    clearInterval(published);
     listener.release();
     await Promise.all(workflowWorkers);
     await connection.close();

@@ -33,6 +33,7 @@ import type { SandboxRouter } from "@formica/sandbox";
 import { createGitHubExtension, type GitHubExtensionOptions } from "../extensions/github.ts";
 import { createGuardExtension } from "../extensions/guard.ts";
 import { SteadyExtension } from "../extensions/steady.ts";
+import { createRateExtension, type CallWindow } from "../extensions/rate.ts";
 import { createTenetsExtension, productTenetsKey } from "../extensions/tenets.ts";
 import { createWebExtension } from "../extensions/web.ts";
 import { createEnvFactory } from "../sandbox-env.ts";
@@ -105,6 +106,10 @@ export interface RoleDeps {
   readonly slack?: SlackClient;
   /** Agent の YAML で足した extension。MCP の道具など。 */
   readonly extraExtensions?: readonly Extension[];
+  /** LLM の呼び出しの窓。渡せば、どの役割の呼び出しも固定層の上限に収める。 */
+  readonly callWindow?: CallWindow;
+  /** Pod の名前。LLM の呼び出しの記録に残す。 */
+  readonly holder?: string;
   /**
    * Agent の YAML で選んだ extension の名前。選べる extension のうち、ここに無いものは入れない。
    * guard と設定の節と返事の task は、選ばなくても必ず入れる。省けば役割の既定のすべてを入れる。
@@ -206,6 +211,10 @@ export async function openRole(session: SessionContext, deps: RoleDeps, spec: Ro
   // 自律して動く決まりは役割の指示より前に置き、予告したまま止まった答えの onYield は、ralph の確かめより先に見る。最初に答えを
   // 決めた hook が勝つので、後ろに置くと ralph がいつも先に決め、steady の戻しが働かない。
   registry.install(SteadyExtension);
+  // LLM の呼び出しを、固定層のモデルごとの TPM と同時の数に収める。どの役割のコードが何をしても、この extension は役割の外で入る。
+  if (deps.callWindow !== undefined) {
+    registry.install(createRateExtension({ window: deps.callWindow, role: spec.role, holder: deps.holder ?? spec.role, limits: () => deps.rules().scaling?.models, ...(deps.log === undefined ? {} : { log: deps.log }) }));
+  }
   const web = deps.web !== undefined && WEB_ROLES.includes(spec.role) ? [createWebExtension({ ...deps.web, rules: deps.rules })] : [];
   for (const extension of selectExtensions([...spec.extensions, ...web, ...(deps.extraExtensions ?? [])], deps.selectedExtensions)) registry.install(extension);
   const fixedPrompt = spec.instructions === undefined ? await fixedInstructions(deps, spec.role) : ((await fixedInstructions(deps, spec.role, true)) ?? spec.instructions);

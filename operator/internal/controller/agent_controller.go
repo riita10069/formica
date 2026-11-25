@@ -56,12 +56,43 @@ var rolesUsingWeb = []string{"pm", "planner", "builder", "outer", "meta"}
 // ほかの役割の Pod には ServiceAccount のトークンをつながない。
 var rolesUsingKubernetes = []string{"builder", "judge", "outer", "meta"}
 
+// 一つの Pod が開く Aurora の接続の数。harness の pool の上限と同じにする。
+const connectionsPerPod = 20
+
+// 省いたときの、一つの Pod が同時に動かす session の数。
+const defaultCapacity = 8
+
+// capacityOf は、一つの Pod が同時に動かす session の数。
+func capacityOf(agent *formicav1alpha1.Agent) int32 {
+	if agent.Spec.Capacity != nil {
+		return *agent.Spec.Capacity
+	}
+	return defaultCapacity
+}
+
+// gracePeriodOf は、止める Pod が session を閉じて引き継ぐまでに待つ秒数。sandbox で長いツール呼び出しを動かす役割は、
+// ツール呼び出しの上限より長くとる。
+func gracePeriodOf(agent *formicav1alpha1.Agent) int64 {
+	if slices.Contains(rolesUsingKubernetes, agent.Spec.Role) {
+		return 900
+	}
+	return 120
+}
+
+// TemporalConfig は、session を Temporal で配るときの接続。Address が空なら、harness は Aurora の lease を見て自分で拾う。
+type TemporalConfig struct {
+	Address         string
+	NamespacePrefix string
+}
+
 // AgentReconciler は Agent を読み、役割ごとの harness を動かす。
 type AgentReconciler struct {
 	client.Client
 	Scheme *runtime.Scheme
 	// PodIdentity が nil なら、関連付けは作らない。手元の cluster や、Terraform が関連付けを作る環境で使う。
 	PodIdentity *PodIdentity
+	// Temporal の接続。空なら harness は Aurora の lease を見て自分で拾う。
+	Temporal TemporalConfig
 }
 
 // +kubebuilder:rbac:groups=formica.dev,resources=agents,verbs=get;list;watch,namespace=formica
@@ -109,7 +140,7 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 	}
 	deployment := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "formica-" + agent.Name, Namespace: agent.Namespace}}
 	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, deployment, func() error {
-		mutateDeployment(deployment, &agent, configMap.Name, keda)
+		mutateDeployment(deployment, &agent, configMap.Name, keda, r.Temporal)
 		return controllerutil.SetControllerReference(&agent, deployment, r.Scheme)
 	}); err != nil {
 		return ctrl.Result{}, fmt.Errorf("deployment: %w", err)
@@ -205,8 +236,10 @@ func (r *AgentReconciler) kedaInstalled() (bool, error) {
 	return err == nil, err
 }
 
-// reconcileScaledObject は、その役割の開くべき session の数で Pod を増減させる ScaledObject を作る。
-// 仕事が無ければ min まで縮め、min が 0 なら Pod を手放す。
+// reconcileScaledObject は、その役割の Pod の数を KEDA に決めさせる ScaledObject を作る。数は Aurora の desired_replicas が、
+// 仕事のある session と動いている session から決め、固定層の scaling の上限 (Bedrock の TPM、Aurora の接続、sandbox の数) で
+// 抑える。増やすときは速く、減らすときは一分に一つずつ、五分続けて仕事が少ないときだけ減らし、仕事が無くなれば 0 にする。
+// 止まる Pod は session を閉じて lease を手放し、別の Pod が続きから開く。
 func (r *AgentReconciler) reconcileScaledObject(ctx context.Context, agent *formicav1alpha1.Agent, deployment string) error {
 	scaled := &unstructured.Unstructured{}
 	scaled.SetGroupVersionKind(scaledObjectGVK)
@@ -218,15 +251,32 @@ func (r *AgentReconciler) reconcileScaledObject(ctx context.Context, agent *form
 			"scaleTargetRef":  map[string]any{"name": deployment},
 			"minReplicaCount": int64(agent.Spec.Replicas.Min),
 			"maxReplicaCount": int64(agent.Spec.Replicas.Max),
+			"pollingInterval": int64(15),
 			"cooldownPeriod":  int64(300),
+			"advanced": map[string]any{
+				"horizontalPodAutoscalerConfig": map[string]any{
+					"behavior": map[string]any{
+						"scaleUp": map[string]any{
+							"stabilizationWindowSeconds": int64(0),
+							"policies":                   []any{map[string]any{"type": "Pods", "value": int64(4), "periodSeconds": int64(30)}},
+						},
+						"scaleDown": map[string]any{
+							"stabilizationWindowSeconds": int64(300),
+							"policies":                   []any{map[string]any{"type": "Pods", "value": int64(1), "periodSeconds": int64(60)}},
+						},
+					},
+				},
+			},
 			"triggers": []any{map[string]any{
 				"type": "postgresql",
 				"metadata": map[string]any{
 					"query": fmt.Sprintf(
-						"SELECT count(*) FROM formica.sessions s LEFT JOIN formica.leases l USING (session_id) WHERE s.role = '%s' AND s.status = 'open' AND (s.active OR s.wake_at <= now() OR EXISTS (SELECT 1 FROM formica.mailbox m WHERE m.session_id = s.session_id AND m.acked_at IS NULL))",
-						agent.Spec.Role,
+						"SELECT formica.desired_replicas('%s', %d, %d, %t)",
+						agent.Spec.Role, capacityOf(agent), connectionsPerPod, slices.Contains(rolesUsingKubernetes, agent.Spec.Role),
 					),
-					"targetQueryValue": "10",
+					// 値は Pod の数そのものなので、一つの Pod あたり 1 を目標にする。0 なら 0 まで縮め、1 以上で 0 から起こす。
+					"targetQueryValue":           "1",
+					"activationTargetQueryValue": "0",
 				},
 				"authenticationRef": map[string]any{"name": "formica-database"},
 			}},
@@ -290,7 +340,7 @@ func labels(agent *formicav1alpha1.Agent) map[string]string {
 
 // mutateDeployment は harness の Deployment の形を決める。状態を持たない Pod で、root で動かさず、
 // 書き込めるのは一時ディレクトリだけにする。rolling update では一つずつ入れ替え、止まる Pod は lease を手放す。
-func mutateDeployment(deployment *appsv1.Deployment, agent *formicav1alpha1.Agent, configMap string, keda bool) {
+func mutateDeployment(deployment *appsv1.Deployment, agent *formicav1alpha1.Agent, configMap string, keda bool, temporal TemporalConfig) {
 	deployment.Labels = labels(agent)
 	if !keda || deployment.Spec.Replicas == nil {
 		// KEDA が入っていれば Pod の数は KEDA が決める。無ければ min と 1 の大きい方で動かす。
@@ -310,6 +360,19 @@ func mutateDeployment(deployment *appsv1.Deployment, agent *formicav1alpha1.Agen
 		{Name: "FORMICA_SECRETS_DIR", Value: secretsMountPath},
 		{Name: "DATABASE_URL_FILE", Value: secretsMountPath + "/database-url"},
 		{Name: "HOME", Value: "/tmp"},
+	}
+	grace := gracePeriodOf(agent)
+	env = append(env,
+		corev1.EnvVar{Name: "FORMICA_CAPACITY", Value: fmt.Sprint(capacityOf(agent))},
+		// 止まる Pod は、猶予が尽きる三十秒前までに session を閉じ終える。
+		corev1.EnvVar{Name: "FORMICA_SHUTDOWN_GRACE_MS", Value: fmt.Sprint((grace - 30) * 1000)},
+	)
+	if temporal.Address != "" {
+		env = append(env,
+			corev1.EnvVar{Name: "FORMICA_TEMPORAL_ADDRESS", Value: temporal.Address},
+			corev1.EnvVar{Name: "FORMICA_TEMPORAL_NAMESPACE_PREFIX", Value: temporal.NamespacePrefix},
+			corev1.EnvVar{Name: "FORMICA_TEMPORAL_TOKEN_FILE", Value: "/var/run/secrets/formica-temporal/temporal-token"},
+		)
 	}
 	env = append(env, agent.Spec.Env...)
 	volumes := []corev1.Volume{
@@ -342,12 +405,19 @@ func mutateDeployment(deployment *appsv1.Deployment, agent *formicav1alpha1.Agen
 		}}})
 		mounts = append(mounts, corev1.VolumeMount{Name: "web-token", MountPath: "/var/run/secrets/formica-web", ReadOnly: true})
 	}
+	if temporal.Address != "" {
+		// Temporal の server は、この token を TokenReview で確かめ、役割の namespace の権限だけを与える。
+		volumes = append(volumes, corev1.Volume{Name: "temporal-token", VolumeSource: corev1.VolumeSource{Projected: &corev1.ProjectedVolumeSource{
+			Sources: []corev1.VolumeProjection{{ServiceAccountToken: &corev1.ServiceAccountTokenProjection{Audience: "formica-temporal", ExpirationSeconds: ptr.To[int64](3600), Path: "temporal-token"}}},
+		}}})
+		mounts = append(mounts, corev1.VolumeMount{Name: "temporal-token", MountPath: "/var/run/secrets/formica-temporal", ReadOnly: true})
+	}
 	template := &deployment.Spec.Template
 	template.Labels = labels(agent)
 	template.Spec.ServiceAccountName = serviceAccountName(agent)
 	template.Spec.AutomountServiceAccountToken = ptr.To(slices.Contains(rolesUsingKubernetes, agent.Spec.Role))
 	// 止まる Pod は session を閉じて lease を手放すので、別の Pod が期限を待たずに続きを拾える。
-	template.Spec.TerminationGracePeriodSeconds = ptr.To[int64](60)
+	template.Spec.TerminationGracePeriodSeconds = ptr.To(grace)
 	template.Spec.SecurityContext = &corev1.PodSecurityContext{
 		RunAsNonRoot:   ptr.To(true),
 		RunAsUser:      ptr.To[int64](10001),

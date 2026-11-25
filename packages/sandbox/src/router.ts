@@ -186,6 +186,13 @@ export class SandboxRouter {
     });
   }
 
+  /** 今持っている重い sandbox と、動いているツール呼び出しの数。worker が heartbeat に載せ、KEDA が sandbox の上限の計算に使う。 */
+  get load(): { readonly sandboxes: number; readonly tools: number } {
+    let tools = 0;
+    for (const entry of this.#heavy.values()) tools += entry.inflight;
+    return { sandboxes: this.#heavy.size, tools };
+  }
+
   /** 使われていない重い sandbox を pause する。worker が定期的に呼ぶ。 */
   /** sandbox を眠らせる。眠らせている間は、同じ key の取り直しを待たせる。 */
   async #pause(key: string): Promise<void> {
