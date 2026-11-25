@@ -94,15 +94,16 @@ describe("the rules that keep the fixed layer for humans", () => {
     // できない。bypass できるのは人間の admin の role だけで、formica の App は入れない。
     for (const path of [".github/rulesets/branches.json", "fixed-layer/examples/rulesets/branches.json"]) {
       const branches = JSON.parse(read(path)) as { conditions: { ref_name: { include: string[]; exclude: string[] } }; bypass_actors: { actor_type: string }[]; rules: { type: string }[] };
-      expect(branches.conditions.ref_name, path).toEqual({ include: ["~ALL"], exclude: ["~DEFAULT_BRANCH", "refs/heads/formica/**", "refs/heads/revert-*"] });
+      expect(branches.conditions.ref_name, path).toEqual({ include: ["~ALL"], exclude: ["~DEFAULT_BRANCH", "refs/heads/formica/**", "refs/heads/revert-**"] });
       expect(branches.rules.map((x) => x.type).sort(), path).toEqual(["creation", "deletion", "update"]);
       expect(branches.bypass_actors.every((a) => a.actor_type === "RepositoryRole"), path).toBe(true);
     }
+    // GitHub の Revert のボタンは revert-<番号>-<head の branch> を作り、builder の PR なら / を含む。** で / をまたいで当てる。
     // GitHub の Revert のボタンが作る revert- の branch は、書き込める人間の role だけが作れる。branches.json はこの branch を
     // 止めないので、ここで formica の App が作ったり書き換えたりできないようにする。App は repository の role を持たない。
     for (const path of [".github/rulesets/reverts.json", "fixed-layer/examples/rulesets/reverts.json"]) {
       const reverts = JSON.parse(read(path)) as { conditions: { ref_name: { include: string[] } }; bypass_actors: { actor_type: string }[]; rules: { type: string }[] };
-      expect(reverts.conditions.ref_name.include, path).toEqual(["refs/heads/revert-*"]);
+      expect(reverts.conditions.ref_name.include, path).toEqual(["refs/heads/revert-**"]);
       expect(reverts.rules.map((x) => x.type).sort(), path).toEqual(["creation", "deletion", "update"]);
       expect(reverts.bypass_actors.every((a) => a.actor_type === "RepositoryRole"), path).toBe(true);
     }

@@ -10,7 +10,7 @@
       "exclude": [
         "~DEFAULT_BRANCH",
         "refs/heads/formica/**",
-        "refs/heads/revert-*"
+        "refs/heads/revert-**"
       ]
     }
   },
