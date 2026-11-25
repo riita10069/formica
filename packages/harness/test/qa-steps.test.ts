@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { describeProbe, parseRigManifest, probeArity } from "@formica/core";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { MemoryObjectStore } from "@formica/core";
-import { missingProbeComment, missingProbeCount, missingProbeTool, probeList, stepsProblem } from "../src/roles/qa.ts";
+import { missingProbeComment, missingProbeCount, missingProbeOnce, missingProbeTool, probeList, stepsProblem } from "../src/roles/qa.ts";
 
 const rig = parseRigManifest({
   name: "shop",
@@ -101,5 +101,10 @@ describe("probe の足りない振る舞いの知らせ", () => {
     expect(comment).toContain("2 behavior(s)");
     expect(comment).toContain("holdout/tasks/acme/shop/9/missing-probes/");
     expect(comment).toContain("rigs/acme__shop.json in the fixed layer");
+  });
+
+  it("知らせは Issue ごとに一度で、巡回のたびに QA が書き直しても増えない", () => {
+    expect(missingProbeOnce("acme/shop", 9)).toBe(missingProbeOnce("acme/shop", 9));
+    expect(missingProbeOnce("acme/shop", 9)).not.toBe(missingProbeOnce("acme/shop", 10));
   });
 });

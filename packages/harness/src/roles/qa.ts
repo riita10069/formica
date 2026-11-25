@@ -117,6 +117,14 @@ export function missingProbeCount(result: Record<string, unknown> | undefined): 
 }
 
 /**
+ * probe の足りない知らせを Issue ごとに一度にする印。scenario を一つも書けなかった Issue は formica:scenarios が付かず、巡回の
+ * たびに QA が書き直す。書き直すたびに振る舞いの言い方が変わるので、task ごとの印では巡回のたびに同じ知らせが増える。
+ */
+export function missingProbeOnce(repo: string, number: number): string {
+  return `missing-probes:${repo}#${number}`;
+}
+
+/**
  * probe の足りない振る舞いを人に知らせるコメント。builder も Issue を読むので、振る舞いの文は書かず、数と holdout の置き場と、
  * probe を足す固定層の rig だけを書く。
  */
@@ -284,7 +292,7 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
           input.repo,
           input.number,
           missingProbeComment(input.repo, missing, input.prefix),
-          `missing-probes:${taskId}`,
+          missingProbeOnce(input.repo, input.number),
           identity.login,
         );
       }
