@@ -11,6 +11,7 @@ import type { GitHubClient } from "@formica/connectors";
 import { ciKey, originKey, prKey } from "../inbox.ts";
 import { replyToRemote, type RemoteReply, type RemoteReplyInput } from "../remote.ts";
 import { commitSha } from "@formica/sandbox";
+import { ciConclusion } from "../ci.ts";
 import { withRetries } from "../phases.ts";
 import { CiFinished } from "../signals.ts";
 import type { RoleRuntime } from "../worker.ts";
@@ -20,26 +21,12 @@ const run = promisify(execFile);
 const HOUR = 60 * 60 * 1000;
 const MINUTE = 60 * 1000;
 
-/**
- * commit の CI の結果を、決めた App の check suite すべてから決める。一つでも終わっていなければ pending、どれかが
- * success、skipped、neutral のほかで終われば failure、全部が通れば success。決めた App の suite が一つも無ければ pending。
- */
-export async function ciConclusion(
-  github: Pick<GitHubClient, "checkSuites">,
-  repo: string,
-  sha: string,
-  apps: readonly string[],
-): Promise<"success" | "failure" | "cancelled" | "pending"> {
-  const suites = (await github.checkSuites(repo, sha)).check_suites.filter((s) => s.app !== null && apps.includes(s.app.slug));
-  if (suites.length === 0 || suites.some((s) => s.status !== "completed")) return "pending";
-  if (suites.some((s) => s.conclusion === "cancelled")) return "cancelled";
-  return suites.every((s) => s.conclusion === "success" || s.conclusion === "skipped" || s.conclusion === "neutral") ? "success" : "failure";
-}
-
 /** 採点する Job の採否の置き場は、点の置き場の decision.json だけ。ほかの場所を指させない。 */
 const DECISION_KEY = /^evaluations\/scores\/[a-z0-9-]{1,40}\/decision\.json$/;
 
 /** Meta の候補を merge してよいか。採点する Job の決定がこの commit を採るとなっていれば undefined を返す。 */
+export { ciConclusion };
+
 export async function mergeRefusal(objects: ObjectStore, decisionKey: string, sha: string, files: readonly string[]): Promise<string | undefined> {
   if (!DECISION_KEY.test(decisionKey)) return `${decisionKey} is not where the scorer writes its decisions`;
   const text = textOf(await objects.get(decisionKey));
