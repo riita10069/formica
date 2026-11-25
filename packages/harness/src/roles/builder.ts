@@ -9,7 +9,7 @@ import { createPatrol } from "../colleague.ts";
 import { createDeskTask, working } from "../desk.ts";
 import { CodingExtension } from "../extensions/coding.ts";
 import { createContextExtension } from "../extensions/context.ts";
-import { claimIssue, commentOnce, exposureOfAuthor, LABELS, latestMarked, MARKS, quoteFor, signaledBy } from "../extensions/github.ts";
+import { claimIssue, commentOnce, exposureOfAuthor, pushedByBuilder, LABELS, latestMarked, MARKS, quoteFor, signaledBy } from "../extensions/github.ts";
 import { createLspExtension, type LspServerConfig } from "../extensions/lsp.ts";
 import { createMemoryExtension } from "../extensions/memory.ts";
 import { createRalphExtension } from "../extensions/ralph.ts";
@@ -256,6 +256,9 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       const pr = await identity.github.getPullRequest(args.repo, args.number);
       const issue = issueOfBranch(pr.head.ref);
       if (pr.state !== "open" || pr.user?.login !== identity.login || issue === undefined) return { output: text(`#${args.number} is not one of your open pull requests.`), isError: true };
+      // 直すのは、builder が push したと印を残した commit の上だけ。書き込める協力者が積んだ commit の上で直すと、その人のコードが
+      // builder の印の commit に入り、judge の approve で merge されてしまう。
+      if (!(await pushedByBuilder(identity.github, args.repo, args.number, identity.login, pr.head.sha))) return { output: text(`The head of #${args.number} was not pushed by you; ask a person to look at it.`), isError: true };
       const formica = Object.values(deps.colleagues ?? {}).filter((l): l is string => typeof l === "string");
       // 頼まれたことは、今の head へのレビューと CI の結果から決める。judge の講評は formica の役割の文章なので引用として渡し、
       // 信頼しない人のレビューは渡さない。

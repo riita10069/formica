@@ -51,6 +51,12 @@ export async function signaledBy(github: Pick<GitHubClient, "labelers">, repo: s
   return login !== undefined && (await github.labelers(repo, number))[label] === login;
 }
 
+/** PR の head が、builder の App が push したと印を残した最後の commit か。書き換えた印は数えない。 */
+export async function pushedByBuilder(github: Pick<GitHubClient, "issueComments">, repo: string, number: number, builder: string | undefined, head: string): Promise<boolean> {
+  const pushed = await latestMarked(github, repo, number, builder, MARKS.pushed);
+  return pushed !== undefined && pushed.includes(`Pushed ${head}.`);
+}
+
 /**
  * Issue を名乗る。自分に割り当ててから読み直し、同じ時にほかの誰かも名乗っていれば手を引く。名乗りは GitHub に残るので、手を
  * 引いた方は次の見回りで取り直す。
@@ -116,7 +122,8 @@ export const quoteFor = (exposure: Exposure, body: string): string => shown(expo
 function issueLine(issue: GitHubIssue, title: { readonly exposure: Exposure; readonly renamedByOther: boolean } | undefined): string {
   const kind = issue.pull_request === undefined ? "issue" : "pr";
   // ラベルの名前は書き込める人なら誰でも作れるので、formica の合図のラベルだけを名前で出し、ほかは数だけにする。
-  const signals = issue.labels.map((l) => l.name).filter((n) => n.startsWith("formica:"));
+  const known = new Set<string>(Object.values(LABELS));
+  const signals = issue.labels.map((l) => l.name).filter((n) => known.has(n));
   const others = issue.labels.length - signals.length;
   const labels = [...signals, ...(others > 0 ? [`${others} other label(s)`] : [])].join(",") || "-";
   const assignees = (issue.assignees ?? []).map((a) => a.login).join(",") || "-";
