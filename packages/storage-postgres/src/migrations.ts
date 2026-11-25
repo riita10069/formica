@@ -277,6 +277,12 @@ export const MIGRATIONS: readonly { readonly version: number; readonly statement
        $fn$`,
     ],
   },
+  {
+    // mailbox の id を宛先の session ごとに数える。id が表全体で一つだと、自分の session にしか書けない役割でも、ほかの役割に
+    // 届くはずの id を先に自分の session で取り、その指示を届かなくできた。期限と定期実行の知らせの id は名前と時刻から読める。
+    version: 11,
+    statements: [`ALTER TABLE mailbox DROP CONSTRAINT mailbox_pkey`, `ALTER TABLE mailbox ADD PRIMARY KEY (session_id, id)`],
+  },
 ];
 
 /** 何台の Pod が同時に起動しても migration が一度だけ流れるよう、transaction の advisory lock で順に並べる。 */

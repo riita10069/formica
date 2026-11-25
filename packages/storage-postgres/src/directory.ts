@@ -26,6 +26,14 @@ const toInfo = (row: SessionRow): SessionInfo => ({
 /** mailbox の指示を試す回数の上限。超えた指示は dead letter に移す。 */
 export const MAX_MAILBOX_ATTEMPTS = 5;
 
+/** 同じ session に同じ id で、別の中身の指示がもうある。試し直しても変わらない。 */
+export class MailboxIdTakenError extends Error {
+  constructor(id: string, sessionId: string) {
+    super(`The mailbox id ${id} of session ${sessionId} is already taken by another message`);
+    this.name = "MailboxIdTakenError";
+  }
+}
+
 export class PostgresSessionDirectory implements SessionDirectory {
   readonly #pool: Pool;
   readonly #sessions: string;
@@ -83,19 +91,19 @@ export class PostgresSessionDirectory implements SessionDirectory {
     try {
       await client.query("BEGIN");
       const inserted = await client.query(
-        `INSERT INTO ${this.#mailbox} (id, session_id, message) VALUES ($1, $2, $3) ON CONFLICT (id) DO NOTHING`,
+        `INSERT INTO ${this.#mailbox} (id, session_id, message) VALUES ($1, $2, $3) ON CONFLICT (session_id, id) DO NOTHING`,
         [id, sessionId, JSON.stringify(message)],
       );
       if (inserted.rowCount !== 1) {
         // 同じ id の指示が既にあるなら、同じ宛先の同じ指示のときだけ、届け直しとして黙って済ませる。別の中身で id を先に取られて
         // いたら、依頼や停止を握りつぶされないよう、黙らずに失敗にする。
-        const existing = await client.query<{ session_id: string; message: string }>(`SELECT session_id, message FROM ${this.#mailbox} WHERE id = $1`, [id]);
+        const existing = await client.query<{ session_id: string; message: string }>(`SELECT session_id, message FROM ${this.#mailbox} WHERE session_id = $1 AND id = $2`, [sessionId, id]);
         const row = existing.rows[0];
         // 止める知らせは理由だけが違っても同じ知らせとみなす。task はやり直しの途中で別の理由を付けて止め直すことがあり、
         // 止める先はどちらでも同じなので、二度目を失敗にすると task が報告の段から進めなくなる。
         const sameAbort = row !== undefined && message.kind === "abort" && (JSON.parse(row.message) as MailboxMessage).kind === "abort";
         if (row !== undefined && (row.session_id !== sessionId || (row.message !== JSON.stringify(message) && !sameAbort))) {
-          throw new Error(`The mailbox id ${id} is already taken by another message`);
+          throw new MailboxIdTakenError(id, sessionId);
         }
       }
       if (inserted.rowCount === 1) {
@@ -129,18 +137,18 @@ export class PostgresSessionDirectory implements SessionDirectory {
     }));
   }
 
-  async fail(id: string, error: string): Promise<boolean> {
+  async fail(message: Pick<PendingMessage, "id" | "sessionId">, error: string): Promise<boolean> {
     const result = await this.#pool.query<{ dead: boolean }>(
-      `UPDATE ${this.#mailbox} SET attempts = attempts + 1, last_error = $2,
-         dead_at = CASE WHEN attempts + 1 >= $3 THEN now() ELSE NULL END
-       WHERE id = $1 AND acked_at IS NULL RETURNING dead_at IS NOT NULL AS dead`,
-      [id, error.slice(0, 2000), MAX_MAILBOX_ATTEMPTS],
+      `UPDATE ${this.#mailbox} SET attempts = attempts + 1, last_error = $3,
+         dead_at = CASE WHEN attempts + 1 >= $4 THEN now() ELSE NULL END
+       WHERE session_id = $1 AND id = $2 AND acked_at IS NULL RETURNING dead_at IS NOT NULL AS dead`,
+      [message.sessionId, message.id, error.slice(0, 2000), MAX_MAILBOX_ATTEMPTS],
     );
     return result.rows[0]?.dead === true;
   }
 
-  async ack(id: string): Promise<void> {
-    await this.#pool.query(`UPDATE ${this.#mailbox} SET acked_at = now() WHERE id = $1 AND acked_at IS NULL`, [id]);
+  async ack(message: Pick<PendingMessage, "id" | "sessionId">): Promise<void> {
+    await this.#pool.query(`UPDATE ${this.#mailbox} SET acked_at = now() WHERE session_id = $1 AND id = $2 AND acked_at IS NULL`, [message.sessionId, message.id]);
   }
 
   /**

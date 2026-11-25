@@ -70,13 +70,16 @@ export interface SessionDirectory {
   get(sessionId: string): Promise<SessionInfo | undefined>;
   ownedBy(owner: SessionOwner): Promise<readonly SessionInfo[]>;
   close(sessionId: string): Promise<void>;
-  /** 同じ id で二度送っても一度しか届かない。 */
+  /**
+   * 同じ session に同じ id で二度送っても一度しか届かない。id は宛先の session ごとに数え、ほかの session に先に同じ id を
+   * 取られて届かなくなることはない。
+   */
   send(id: string, sessionId: string, message: MailboxMessage): Promise<void>;
   pending(sessionId: string, limit: number): Promise<readonly PendingMessage[]>;
-  ack(id: string): Promise<void>;
+  ack(message: Pick<PendingMessage, "id" | "sessionId">): Promise<void>;
   /**
    * 処理できなかった指示を数える。決まった回数を超えたら dead letter に移し、true を返す。待ちから外すのは、受け手が
    * 依頼した task への返事を送ってから ack したとき。後ろに並んだ指示を一つの壊れた指示が塞がないようにする。
    */
-  fail(id: string, error: string): Promise<boolean>;
+  fail(message: Pick<PendingMessage, "id" | "sessionId">, error: string): Promise<boolean>;
 }

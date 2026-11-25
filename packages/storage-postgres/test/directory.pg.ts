@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
-import { createPool, LeaseManager, MAX_MAILBOX_ATTEMPTS, migrate, PostgresSessionDirectory } from "../src/index.ts";
+import { createPool, LeaseManager, MailboxIdTakenError, MAX_MAILBOX_ATTEMPTS, migrate, PostgresSessionDirectory } from "../src/index.ts";
 
 const pool = createPool({ connectionString: inject("pgUrl") });
 const schema = "formica_directory_test";
@@ -31,12 +31,12 @@ describe("PostgresSessionDirectory", () => {
     await directory.create({ sessionId, role: "planner" });
     await directory.send("poison", sessionId, { kind: "signal", taskId: 1, signal: "nope", key: "k", value: null });
     await directory.send("next", sessionId, { kind: "submit", requestId: "r", content: "c" });
-    for (let i = 1; i < MAX_MAILBOX_ATTEMPTS; i++) expect(await directory.fail("poison", "Unknown signal nope")).toBe(false);
+    for (let i = 1; i < MAX_MAILBOX_ATTEMPTS; i++) expect(await directory.fail({ id: "poison", sessionId }, "Unknown signal nope")).toBe(false);
     expect((await directory.pending(sessionId, 10)).map((p) => p.id)).toEqual(["poison", "next"]);
-    expect(await directory.fail("poison", "Unknown signal nope")).toBe(true);
+    expect(await directory.fail({ id: "poison", sessionId }, "Unknown signal nope")).toBe(true);
     // dead letter に移しても、受け手が依頼した task に返事を送って ack するまでは待ちに残し、返事を送り損ねない。
     expect((await directory.pending(sessionId, 10)).map((p) => [p.id, p.dead ?? false])).toEqual([["poison", true], ["next", false]]);
-    await directory.ack("poison");
+    await directory.ack({ id: "poison", sessionId });
     expect((await directory.pending(sessionId, 10)).map((p) => p.id)).toEqual(["next"]);
     const dead = await pool.query<{ last_error: string }>(`SELECT last_error FROM ${schema}.mailbox WHERE id = 'poison' AND dead_at IS NOT NULL`);
     expect(dead.rows).toEqual([{ last_error: "Unknown signal nope" }]);
@@ -61,19 +61,38 @@ describe("PostgresSessionDirectory", () => {
     await directory.send("m1", sessionId, message);
     const pending = await directory.pending(sessionId, 10);
     expect(pending).toEqual([{ id: "m1", sessionId, message }]);
-    await directory.ack("m1");
+    await directory.ack({ id: "m1", sessionId });
     expect(await directory.pending(sessionId, 10)).toEqual([]);
   });
 
-  it("refuses to drop a message whose id another message already took", async () => {
+  it("counts mailbox ids per session, so one session taking an id first does not keep the message from another", async () => {
+    const builder = randomUUID();
+    const pm = randomUUID();
+    await directory.create({ sessionId: builder, role: "builder" });
+    await directory.create({ sessionId: pm, role: "pm" });
+    const message = { kind: "submit" as const, requestId: "schedule:pm-morning", content: "plan the day" };
+    await directory.send("control:schedule:pm-morning", builder, { ...message, content: "forged" });
+    await directory.send("control:schedule:pm-morning", pm, message);
+    expect((await directory.pending(pm, 10)).map((p) => p.message)).toEqual([message]);
+    // 片方を ack しても、もう片方は待ちに残る。
+    await directory.ack({ id: "control:schedule:pm-morning", sessionId: builder });
+    expect(await directory.pending(pm, 10)).toHaveLength(1);
+    // 同じ session の同じ id に別の中身を送れば、黙らずに試し直しても変わらない失敗にする。
+    await expect(directory.send("control:schedule:pm-morning", pm, { ...message, content: "other" })).rejects.toBeInstanceOf(MailboxIdTakenError);
+  });
+
+  it("never drops a message because another session took its id first", async () => {
     const sessionId = randomUUID();
     const other = randomUUID();
     await directory.create({ sessionId, role: "judge" });
     await directory.create({ sessionId: other, role: "pm" });
     const id = `request:${sessionId}:judge:1`;
-    // 先に同じ id で別の宛先の別の指示が入っていたら、依頼を黙って捨てずに失敗にする。
+    // 別の宛先が同じ id を先に取っていても、id は宛先ごとなので、依頼は捨てられずに届く。
     await directory.send(id, other, { kind: "signal", taskId: 1, signal: "formica.remote-settled", key: "build-1", value: {} });
-    await expect(directory.send(id, sessionId, { kind: "submit", requestId: "judge:1", content: "judge it" })).rejects.toThrow(/already taken/);
+    await directory.send(id, sessionId, { kind: "submit", requestId: "judge:1", content: "judge it" });
+    expect((await directory.pending(sessionId, 10)).map((p) => p.id)).toEqual([id]);
+    // 同じ宛先に同じ id で別の中身が来たら、黙って捨てずに失敗にする。
+    await expect(directory.send(id, sessionId, { kind: "submit", requestId: "judge:1", content: "something else" })).rejects.toThrow(/already taken/);
   });
 
   it("offers a session to its role only while its lease is free and it has something to do", async () => {
@@ -97,7 +116,7 @@ describe("PostgresSessionDirectory", () => {
     expect(await directory.claimable("judge", 100, [])).not.toContain(sessionId);
     await directory.send(`wake-${sessionId}`, sessionId, { kind: "abort", reason: "test" });
     expect(await directory.claimable("judge", 100, [])).toContain(sessionId);
-    await directory.ack(`wake-${sessionId}`);
+    await directory.ack({ id: `wake-${sessionId}`, sessionId });
     await directory.setWake(sessionId, { active: false, at: Date.now() - 1 });
     expect(await directory.claimable("judge", 100, [])).toContain(sessionId);
 

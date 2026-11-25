@@ -51,7 +51,7 @@ export async function deliverMailbox(
         value: { status: "unanswered", reason: `The request could not be delivered: ${reason.slice(0, 500)}` },
       });
     }
-    await services.directory.ack(item.id);
+    await services.directory.ack(item);
   };
   for (const item of pending) {
     const { message } = item;
@@ -117,11 +117,11 @@ export async function deliverMailbox(
         }
         case "abort": {
           await handlers.abort(message.reason, context);
-          await services.directory.ack(item.id);
+          await services.directory.ack(item);
           return { delivered: delivered + 1, aborted: true };
         }
       }
-      await services.directory.ack(item.id);
+      await services.directory.ack(item);
       delivered++;
     } catch (error) {
       handlers.report(error, item);
@@ -130,7 +130,7 @@ export async function deliverMailbox(
       // 残り続けるので、回数を数えず、届くまで試し続ける。
       // signal も、捨てると待っている task が二度と起きず、予算の確かめも走らないまま WIP の枠を占め続けるので、届くまで試す。
       if (message.kind === "abort" || message.kind === "signal") break;
-      if (await services.directory.fail(item.id, String(error))) {
+      if (await services.directory.fail(item, String(error))) {
         await bury(item, String(error));
         continue;
       }
