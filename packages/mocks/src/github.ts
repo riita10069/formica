@@ -609,6 +609,17 @@ export class MockGitHub {
         await this.#maybeMerge(repo, pr);
         return { status: 200, body: { data: { enablePullRequestAutoMerge: { pullRequest: { number: pr.number } } } } };
       }))
+      .on("PATCH", "/repos/:owner/:repo/issues/comments/:id", write((request, p, app) => {
+        const repo = `${p.owner}/${p.repo}`;
+        const comment = (this.#issues.get(repo) ?? []).flatMap((i) => i.comments).find((c) => c.id === Number(p.id));
+        if (comment === undefined) return { status: 404, body: { message: "Not Found" } };
+        // App は自分のコメントだけを書き換えられる。本物では書き込める人もほかの人のコメントを書き換えられるが、formica は使わない。
+        if (comment.user.login !== app.login) return { status: 403, body: { message: "Resource not accessible by integration" } };
+        comment.body = request.json<{ body: string }>().body;
+        comment.edited = true;
+        this.#record("issue.comment.edit", repo, { id: comment.id });
+        return { status: 200, body: { id: comment.id } };
+      }))
       .on("POST", "/repos/:owner/:repo/issues/:number/comments", write(async (request, p, app) => {
         const repo = `${p.owner}/${p.repo}`;
         const { body } = request.json<{ body: string }>();

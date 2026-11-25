@@ -78,6 +78,11 @@ export class GitHubClient {
     return this.#request<{ id: number }>("POST", `/repos/${repo}/issues/${issue}/comments`, { body });
   }
 
+  /** 自分のコメントを書き換える。GitHub は書き換えに通知を出さない。 */
+  updateIssueComment(repo: string, id: number, body: string) {
+    return this.#request<{ id: number }>("PATCH", `/repos/${repo}/issues/comments/${id}`, { body });
+  }
+
   /** Issue と PR のコメント。やり直したときに、もう書いたコメントを本文の印で探すのに使う。 */
   async issueComments(repo: string, issue: number): Promise<{ id: number; body: string; login: string; edited: boolean }[]> {
     const out: { id: number; body: string; login: string; edited: boolean }[] = [];
