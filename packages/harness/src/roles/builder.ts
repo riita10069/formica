@@ -195,8 +195,11 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
         const result = reply.reply?.result ?? {};
         const step = afterBuild(progress, result);
         const failure = result.status === "done" ? undefined : typeof result.reason === "string" ? result.reason : "the run did not finish the item";
-        const pad = (state: string, p: WorkMemo) =>
-          upsertWorkpad(identity.github, identity.login, input.repo, input.number, renderWorkpad({ items: input.items, index: p.index, builds: input.buildsBefore + p.builds, failures: p.failures, ...(p.last === undefined ? {} : { sha: p.last.sha }), ...(failure === undefined ? {} : { lastFailure: failure }), state }));
+        // workpad も Issue へのコメントなので、ほかの書き込みと同じく停止スイッチと信頼ポリシーの出力の決まりを通す。
+        const pad = async (state: string, p: WorkMemo) => {
+          if (isStopped(deps.rules(), "inner") || outputRefusal(deps, "builder", "github_comment", input.repo) !== undefined) return;
+          await upsertWorkpad(identity.github, identity.login, input.repo, input.number, renderWorkpad({ items: input.items, index: p.index, builds: input.buildsBefore + p.builds, failures: p.failures, ...(p.last === undefined ? {} : { sha: p.last.sha }), ...(failure === undefined ? {} : { lastFailure: failure }), state }));
+        };
         if (step.replan !== undefined) {
           await pad(`stopped, ${step.replan}`, step.progress);
           return { done: `Stopped working on ${input.repo}#${input.number}: ${step.replan}. Release the issue so the PM can split it.` };
@@ -234,6 +237,7 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       const pr = await identity.github.getPullRequest(input.repo, number);
       // push した commit を、builder の App の印のコメントで残す。judge は、この印が指す commit だけを採点する。
       await commentOnce(identity.github, input.repo, number, `${MARKS.pushed}\nPushed ${progress.last.sha}.`, `pushed:${progress.last.sha}`, identity.login);
+      assertOutput(deps, "builder", "github_comment", input.repo);
       await commentOnce(identity.github, input.repo, number, renderVerified(progress.last.sha, rig), `verified:${progress.last.sha}`, identity.login);
       if (judge !== undefined) await identity.github.requestReviewers(input.repo, number, [judge]);
       // merge の判断は builder ではなく ruleset がする。CI と judge の approve がそろったら GitHub が merge する。
