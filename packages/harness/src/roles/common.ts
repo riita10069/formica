@@ -33,7 +33,7 @@ import type { SandboxRouter } from "@formica/sandbox";
 import { createGitHubExtension, type GitHubExtensionOptions } from "../extensions/github.ts";
 import { createGuardExtension } from "../extensions/guard.ts";
 import { SteadyExtension } from "../extensions/steady.ts";
-import { createTenetsExtension } from "../extensions/tenets.ts";
+import { createTenetsExtension, productTenetsKey } from "../extensions/tenets.ts";
 import { createWebExtension } from "../extensions/web.ts";
 import { createEnvFactory } from "../sandbox-env.ts";
 import type { OpenedSession, SessionContext } from "../worker.ts";
@@ -293,10 +293,15 @@ export function githubExtension(deps: RoleDeps, role: Role, writes: GitHubExtens
   return createGitHubExtension({ role, github: deps.identity.github, policy: deps.policy, formicaLogins, self: deps.identity.login, writes });
 }
 
-/** 固定層にあるリポジトリの rig。rig の無いリポジトリでは、役割は作業を始めない。 */
+/**
+ * 固定層にあるリポジトリの rig。rig の無いリポジトリでは、役割は作業を始めない。製品の tenets が無いリポジトリでも始めない。
+ * どの役割も tenets を最優先に守るので、守るものが書かれていない製品で仕事を進めない。
+ */
 export async function rigFor(deps: Pick<RoleDeps, "fixed">, repo: string): Promise<RigManifest> {
   const raw = textOf(await deps.fixed?.get(`rigs/${repo.replace("/", "__")}.json`));
   if (raw === undefined) throw new Error(`No rig for ${repo} in the fixed layer`);
+  const tenets = textOf(await deps.fixed?.get(productTenetsKey(repo)));
+  if (tenets === undefined || tenets.trim() === "") throw new Error(`No tenets for ${repo} in the fixed layer; a human writes ${productTenetsKey(repo)} first`);
   return parseRigManifest(JSON.parse(raw));
 }
 

@@ -6,7 +6,8 @@ import { FIXED_PROMPT_ROLES } from "./roles/common.ts";
 
 /**
  * 固定層が harness の読める形かを確かめ、見つけた誤りを返す。instance の CI が、S3 に置く前に .formica に向けて流す。
- * harness が開くときに拒むもの (規則、信頼ポリシー、固定層の prompt、allowlist のリポジトリの rig) は、ここで先に見つける。
+ * harness が開くときや仕事を始めるときに拒むもの (規則、信頼ポリシー、固定層の prompt、allowlist のリポジトリの rig と tenets) は、
+ * ここで先に見つける。
  */
 export async function checkFixedLayer(fixed: ObjectStore, options: { readonly formicaRepo?: string } = {}): Promise<string[]> {
   const problems: string[] = [];
