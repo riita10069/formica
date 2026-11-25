@@ -110,7 +110,7 @@ for name in ["coding  hashline", "lsp", "mcp", "subagent", "memory", "context  a
     px += s.pill(px, 818, name, 11.5) + 7
 
 # row 4: in-process pieces
-s.card(338, 876, 252, 110, "publisher", ["sandbox から bundle を受け取り", "harness 側で push と PR"], "#FFFFFF", "#C7D2FE", "#312E81", SUB, 15, 12)
+s.card(338, 876, 252, 110, "git の道具", ["役割の App で branch を取り", "bundle を formica/ に push"], "#FFFFFF", "#C7D2FE", "#312E81", SUB, 15, 12)
 s.card(604, 876, 252, 110, "just-bash", ["軽い sandbox。harness の中で", "メモリ上のファイルシステム"], "#FFFFFF", "#C7D2FE", "#312E81", SUB, 15, 12)
 s.card(870, 876, 248, 110, "MCP proxy", ["認証情報が要る MCP は", "sandbox ではなくここで動かす"], "#FFFFFF", "#C7D2FE", "#312E81", SUB, 15, 12)
 s.arrow([(338, 931), (300, 931)], "#4F46E5")
