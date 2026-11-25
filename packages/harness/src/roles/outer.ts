@@ -184,15 +184,20 @@ export function outerRole(deps: OuterDeps): RoleRuntime {
             // 停止スイッチが入ったら、QA に回帰 scenario を頼まず、次の日を待つ。
             if (isStopped(deps.rules(), "outer") || isStopped(deps.rules(), "inner")) return void (await runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), ctx));
             const at = task.state.checkpoint.at;
-            const doc = await runtime.snapshot(OuterDoc, ctx);
-            const evidence = [...new Set((doc?.hypotheses ?? []).filter((h) => h.at >= at).flatMap((h) => h.evidence))];
-            const proposals = (doc?.proposals ?? []).filter((p) => p.at >= at);
-            if (proposals.length === 0) return void (await finish(runtime, at, ctx));
+            // その日に読んだ反応は、提案があったかどうかや、モデルが仮説の根拠に挙げたかどうかによらず、すべて QA に渡す。
+            // 何を回帰 scenario にするかを評価される側のモデルに選ばせると、見落としが見つかっても評価が厳しくならない日ができ、
+            // since が進むとその反応は二度と QA に届かない。信頼しない送り手の反応は文章が無いので渡さない。
+            const since = (await runtime.snapshot(OuterDoc, ctx))?.since ?? "1970-01-01T00:00:00.000Z";
             const views: string[] = [];
-            for (const id of evidence) {
-              const event = await events.get(id);
-              if (event !== undefined) views.push(viewForAgent(deps.policy(), event, event.bodyRef === undefined ? undefined : textOf(await deps.objects.get(event.bodyRef))).text);
+            for (let page = 0; page < 20; page++) {
+              const batch = await events.since(since, REACTIONS_PAGE, page * REACTIONS_PAGE);
+              for (const event of batch) {
+                const view = viewForAgent(deps.policy(), event, event.bodyRef === undefined ? undefined : textOf(await deps.objects.get(event.bodyRef)));
+                if (view.exposure !== "counts") views.push(view.text);
+              }
+              if (batch.length < REACTIONS_PAGE) break;
             }
+            if (views.length === 0) return void (await finish(runtime, at, ctx));
             // 反応は QA に渡し、QA が回帰 scenario に直して holdout に足す。Outer Loop は scenario を書けない。
             await sendRemote(session.services, task.id, {
               role: "qa",
@@ -223,6 +228,8 @@ export function outerRole(deps: OuterDeps): RoleRuntime {
             const regress = await readRemote(runtime, `regress-${at}`, ctx);
             if (regress?.status !== "done" || Number(regress.result?.scenarios ?? 0) === 0) return void (await finish(runtime, at, ctx));
             const proposals = ((await runtime.snapshot(OuterDoc, ctx))?.proposals ?? []).filter((p) => p.at >= at);
+            // 回帰 scenario は足したが、その日に提案が無ければ、評価は流さずに終える。
+            if (proposals.length === 0) return void (await finish(runtime, at, ctx));
             for (const p of proposals) {
               // 同じ回帰 scenario と同じ固定のベンチマークで、新しい版と今の版を比べる。
               const regressionPrefix = `holdout/regression/${at}/`;
