@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -101,6 +101,13 @@ export class MockGitHub {
     mkdirSync(bare, { recursive: true });
     git(bare, "init", "-q", "--bare", "-b", "main");
     git(bare, "config", "http.receivepack", "true");
+    // 本物の ruleset と同じく、App は formica/ の下の branch にしか push できない。main を書き換えられるのは、条件がそろった
+    // ときの merge だけ。REMOTE_USER は smart HTTP で来た push にだけ付くので、mock 自身の merge は止めない。
+    writeFileSync(
+      join(bare, "hooks", "pre-receive"),
+      '#!/bin/sh\n[ -z "$REMOTE_USER" ] && exit 0\nwhile read -r old new ref; do\n  case "$ref" in refs/heads/formica/*) ;; *) echo "push to $ref is refused by the ruleset" >&2; exit 1 ;; esac\ndone\n',
+      { mode: 0o755 },
+    );
     const work = mkdtempSync(join(tmpdir(), "mock-seed-"));
     cpSync(files, work, { recursive: true });
     git(work, "init", "-q", "-b", "main");

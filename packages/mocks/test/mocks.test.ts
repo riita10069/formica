@@ -252,6 +252,9 @@ describe("mock-github's collaboration between role apps", () => {
       await g("add", "-A");
       await g("commit", "-qm", "search");
       await g("push", "-q", "origin", "formica/search");
+      // App は main に直接 push できない。merge は ruleset の条件がそろったときだけ。
+      await expect(g("push", "-q", "origin", "HEAD:main")).rejects.toThrow(/refused by the ruleset/);
+      await expect(g("push", "-q", "--force", "origin", "HEAD:refs/heads/release")).rejects.toThrow(/refused by the ruleset/);
       const pr = await as("ghs_builder").createPullRequest("acme/shop", { title: "Add search", head: "formica/search", base: "main", body: `Closes #${issue}` });
       await as("ghs_builder").requestReviewers("acme/shop", pr.number, ["formica-judge[bot]"]);
       await as("ghs_builder").enableAutoMerge(pr.node_id!);
