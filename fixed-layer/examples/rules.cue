@@ -20,6 +20,8 @@ rules: {
 	ci: apps: ["github-actions"]
 	schedule: {pmMorningHourUtc: 0, progressWeekday: 5, outerHourUtc: 18, metaWeekday: 6}
 	stop: {}
+	// products.json はほかの店舗の取り込みが読み、.github は CI と merge の条件を決めるので、人間が確かめる。
+	humanReview: [{repo: "acme/shop", paths: ["products.json", ".github/**"]}]
 	candidateKinds: {
 		trustedPerson: ["feature", "fix", "investigation", "ops", "docs", "coordination"]
 		system: ["fix", "investigation"]

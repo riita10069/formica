@@ -7,7 +7,7 @@ import type { JsonValue } from "@earendil-works/chord/json";
 import { defineDoc, defineExtension, defineTool, type ToolExecutionApi } from "@earendil-works/pi-durable";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { arr, bool, int, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
-import { isStopped, parseRigManifest, textOf, type ObjectStore, type RigManifest } from "@formica/core";
+import { isStopped, needsHumanReview, parseRigManifest, textOf, type FixedLayerRules, type ObjectStore, type RigManifest } from "@formica/core";
 import { runChecks, tail } from "../checks.ts";
 import { findTool, grepTool, readTool } from "../extensions/coding.ts";
 import { launchProduct, runPlaybook, runProbe } from "../rig-run.ts";
@@ -475,6 +475,41 @@ export function finalVerdict(result: Readonly<Record<string, JsonValue | undefin
   return { passed, summary, critique: lines.join("\n") };
 }
 
+/** 人間の Code Owner に回したレビューの印。同じ commit に二度書かないために見る。 */
+export const NEEDS_HUMAN_MARK = "<!-- formica:needs-human -->";
+
+/**
+ * judge が出すレビューと status。本文は、何を確かめ、何を根拠にしたかの記録にする。Addy Osmani の Own the Outer Loop が勧める、
+ * 受け入れたときのチェックリストと根拠と、どの決まりに照らしたかを変更ごとに残す形に倣う。固定層が人間の承認を求めるパスに
+ * 触る PR は、確かめが通っても approve せず、記録だけを残して人間の Code Owner に回す。judge の確かめが通ったことは status で示す。
+ */
+export function reviewDecision(
+  result: Readonly<Record<string, JsonValue | undefined>>,
+  rules: FixedLayerRules,
+  repo: string,
+  files: readonly string[],
+  sha: string,
+): { readonly event: "APPROVE" | "REQUEST_CHANGES" | "COMMENT"; readonly body: string; readonly status: "success" | "failure"; readonly summary: string } {
+  const verdict = finalVerdict(result, rules.judge.threshold);
+  const human = needsHumanReview(rules, repo, files);
+  const record = [
+    `Reviewed ${sha.slice(0, 12)} against the fixed layer ${rules.version}.`,
+    "",
+    verdict.summary,
+    `Changed files: ${files.length}.`,
+  ];
+  if (!verdict.passed) return { event: "REQUEST_CHANGES", body: [...record, "", verdict.critique].join("\n"), status: "failure", summary: verdict.summary };
+  if (human.length > 0) {
+    return {
+      event: "COMMENT",
+      body: [NEEDS_HUMAN_MARK, ...record, "", "The fixed layer asks a human Code Owner to approve changes to these files, so the judge does not approve them:", ...human.map((f) => `- ${f}`)].join("\n"),
+      status: "success",
+      summary: verdict.summary,
+    };
+  }
+  return { event: "APPROVE", body: record.join("\n"), status: "success", summary: verdict.summary };
+}
+
 /** 作業の session への依頼。固定層の tenets と constitution と、PR が変えたファイルを渡し、最終確認の手順を頼む。 */
 async function reviewRequest(deps: RoleDeps, identity: NonNullable<RoleDeps["identity"]>, repo: string, number: number): Promise<string> {
   const tenets = textOf(await deps.fixed?.get("tenets.md")) ?? "";
@@ -568,18 +603,19 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       if (isStopped(deps.rules(), "inner")) return { done: `The Inner Loop is stopped; the review of #${input.number} was not submitted.` };
       const sha = typeof memo === "string" ? memo : input.sha;
       // やり直しで同じ commit に二つ目のレビューを出さない。
-      if ((await identity.github.listReviews(input.repo, input.number)).some((r) => r.user?.login === identity.login && r.commit_id === sha && r.state !== "COMMENTED")) return { done: `Already reviewed ${sha.slice(0, 12)} of #${input.number}.` };
+      const reviewed = (await identity.github.listReviews(input.repo, input.number)).some(
+        (r) => r.user?.login === identity.login && r.commit_id === sha && (r.state !== "COMMENTED" || (r.body ?? "").startsWith(NEEDS_HUMAN_MARK)),
+      );
+      if (reviewed) return { done: `Already reviewed ${sha.slice(0, 12)} of #${input.number}.` };
       const satisfaction = Number(result.satisfaction ?? 0);
-      const verdict = finalVerdict(result, deps.rules().judge.threshold);
-      const passed = verdict.passed;
-      const summary = verdict.summary;
-      const critique = verdict.critique;
+      const decision = reviewDecision(result, deps.rules(), input.repo, await identity.github.pullRequestFiles(input.repo, input.number), sha);
       assertOutput(deps, "judge", "github_review", input.repo);
-      await identity.github.createReview(input.repo, input.number, { event: passed ? "APPROVE" : "REQUEST_CHANGES", body: passed ? summary : `${summary}\n\n${critique}`, commitId: sha });
+      await identity.github.createReview(input.repo, input.number, { event: decision.event, body: decision.body, commitId: sha });
       // approve は書き込める人なら誰でも付けられるので、製品のリポジトリの ruleset は、judge の App だけが付けられる status を
       // merge の条件にする。
-      await identity.github.createStatus(input.repo, sha, { state: passed ? "success" : "failure", context: JUDGE_STATUS, description: summary });
-      return { done: `${passed ? "Approved" : "Requested changes on"} ${input.repo}#${input.number} at ${sha.slice(0, 12)} (satisfaction ${satisfaction.toFixed(2)}).` };
+      await identity.github.createStatus(input.repo, sha, { state: decision.status, context: JUDGE_STATUS, description: decision.summary });
+      const did = decision.event === "APPROVE" ? "Approved" : decision.event === "COMMENT" ? "Checked and handed to a human Code Owner" : "Requested changes on";
+      return { done: `${did} ${input.repo}#${input.number} at ${sha.slice(0, 12)} (satisfaction ${satisfaction.toFixed(2)}).` };
     },
     ...(deps.log === undefined ? {} : { log: deps.log }),
   });

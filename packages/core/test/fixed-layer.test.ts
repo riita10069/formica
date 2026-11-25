@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
-import { parseFixedLayerRules, parseRigManifest } from "../src/index.ts";
+import { globPattern, needsHumanReview, parseFixedLayerRules, parseRigManifest } from "../src/index.ts";
+import { exampleRules } from "./rules.ts";
 
 const run = promisify(execFile);
 const root = fileURLToPath(new URL("../../../fixed-layer/", import.meta.url));
@@ -45,5 +46,20 @@ describe("fixed layer schema", () => {
     await expect(run("cue", ["vet", "-c", "-d", "#Rig", `${root}schema/rig.cue`, join(dir, "bad.json")])).rejects.toThrow();
     // 動作確認の手順は、rig にある probe だけを名指せる。
     expect(() => parseRigManifest({ name: "x", pool: "node", setup: [], checks: [{ name: "t", command: "true" }], probes: [], playbook: [{ name: "s", probe: "missing", expect: {} }] })).toThrow(/unknown probe/);
+  });
+});
+
+describe("human review paths", () => {
+  it("match globs the way CODEOWNERS reads them, only in their repository", () => {
+    expect(globPattern(".github/**").test(".github/workflows/ci.yml")).toBe(true);
+    expect(globPattern("src/*.ts").test("src/a.ts")).toBe(true);
+    expect(globPattern("src/*.ts").test("src/x/a.ts")).toBe(false);
+    expect(globPattern("**/migrations/*.sql").test("db/migrations/1.sql")).toBe(true);
+    expect(globPattern("**/migrations/*.sql").test("migrations/1.sql")).toBe(true);
+    expect(globPattern("products.json").test("products_json")).toBe(false);
+    const rules = { ...exampleRules, humanReview: [{ repo: "acme/shop", paths: ["products.json"] }] };
+    expect(needsHumanReview(rules, "acme/shop", ["cli.js", "products.json"])).toEqual(["products.json"]);
+    expect(needsHumanReview(rules, "acme/other", ["products.json"])).toEqual([]);
+    expect(needsHumanReview(exampleRules, "acme/shop", ["products.json"])).toEqual([]);
   });
 });

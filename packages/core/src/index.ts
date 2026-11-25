@@ -10,7 +10,7 @@ export {
   type SessionOwner,
 } from "./directory.ts";
 export type { Actor, EventRefs, EventSource, FormicaEvent } from "./events.ts";
-export { isStopped, parseFixedLayerRules, type FixedLayerRules, type Loop } from "./fixed-layer.ts";
+export { globPattern, isStopped, needsHumanReview, parseFixedLayerRules, type FixedLayerRules, type Loop } from "./fixed-layer.ts";
 export type { JsonValue } from "./json.ts";
 export { MemoryBus, MemoryObjectStore } from "./memory.ts";
 export type { MemoryStore } from "./memory-store.ts";

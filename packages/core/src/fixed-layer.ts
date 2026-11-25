@@ -34,6 +34,12 @@ export interface FixedLayerRules {
   };
   /** 停止スイッチ。止めたループは新しい仕事を始めず、動いているツール呼び出しも次から拒む。 */
   readonly stop: { readonly all: boolean; readonly inner: boolean; readonly outer: boolean; readonly meta: boolean };
+  /**
+   * 人間の Code Owner の承認が要るパス。認証、課金、ほかのシステムが読むデータの形のように、誤りが高くつき、安く確かめられない
+   * ところに置く。judge はこのパスに触る PR を確かめても approve せず、人間に回す。Addy Osmani の Software Factories, Light and
+   * Dark の、明かりを残す場所を決める考え方に倣う。
+   */
+  readonly humanReview?: readonly { readonly repo: string; readonly paths: readonly string[] }[];
   /** 送信元ごとに作ってよい候補の種類。Cedar のポリシーと同じ内容を、triage の prompt に見せるために持つ。 */
   readonly candidateKinds: {
     readonly trustedPerson: readonly CandidateKind[];
@@ -42,6 +48,27 @@ export interface FixedLayerRules {
 }
 
 export type Loop = "inner" | "outer" | "meta";
+
+/** glob を正規表現にする。** は / をまたぎ、* と ? はまたがない。 */
+export function globPattern(glob: string): RegExp {
+  let out = "";
+  for (let i = 0; i < glob.length; i++) {
+    const c = glob[i]!;
+    if (c === "*" && glob[i + 1] === "*") {
+      out += glob[i + 2] === "/" ? "(?:.*/)?" : ".*";
+      i += glob[i + 2] === "/" ? 2 : 1;
+    } else if (c === "*") out += "[^/]*";
+    else if (c === "?") out += "[^/]";
+    else out += c.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+  }
+  return new RegExp(`^${out}$`);
+}
+
+/** PR が変えたファイルのうち、固定層が人間の承認を求めるもの。 */
+export function needsHumanReview(rules: FixedLayerRules, repo: string, files: readonly string[]): string[] {
+  const patterns = (rules.humanReview ?? []).filter((r) => r.repo === repo).flatMap((r) => r.paths.map(globPattern));
+  return files.filter((file) => patterns.some((p) => p.test(file)));
+}
 
 export const isStopped = (rules: FixedLayerRules, loop: Loop): boolean => rules.stop.all || rules.stop[loop];
 

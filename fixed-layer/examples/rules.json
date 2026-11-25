@@ -63,6 +63,15 @@
         "outer": false,
         "meta": false
     },
+    "humanReview": [
+        {
+            "repo": "acme/shop",
+            "paths": [
+                "products.json",
+                ".github/**"
+            ]
+        }
+    ],
     "candidateKinds": {
         "trustedPerson": [
             "feature",

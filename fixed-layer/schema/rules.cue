@@ -52,6 +52,12 @@ package formica
 		outer: bool | *false
 		meta:  bool | *false
 	}
+	// 人間の Code Owner の承認が要るパス。judge はここに触る PR を確かめても approve せず、人間に回す。
+	// 製品のリポジトリの CODEOWNERS にも同じパスを書き、ruleset で Code Owner のレビューを求める。
+	humanReview?: [...{
+		repo: string & =~"^[\\w.-]+/[\\w.-]+$"
+		paths: [string & !="", ...string & !=""]
+	}]
 	candidateKinds: {
 		trustedPerson: [...#CandidateKind]
 		system: [...#CandidateKind]

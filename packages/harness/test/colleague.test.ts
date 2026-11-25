@@ -4,7 +4,8 @@ import { dependenciesOf } from "../src/roles/builder.ts";
 import { issueOfBranch } from "../src/roles/judge.ts";
 import { deskSession, parsePlan, renderPlan } from "../src/roles/planner.ts";
 import { attemptRecord, budgetedTasks, withTask } from "../src/roles/builder-doc.ts";
-import { finalVerdict } from "../src/roles/judge.ts";
+import { finalVerdict, NEEDS_HUMAN_MARK, reviewDecision } from "../src/roles/judge.ts";
+import { exampleRules } from "../../core/test/rules.ts";
 import { triageDecision } from "../src/roles/triage.ts";
 import { attemptOf, HARNESS_IMPROVED_MARK, improvedSinceWaiting, WAITING_MARK } from "../src/roles/pm.ts";
 
@@ -101,5 +102,25 @@ describe("the signals the roles leave each other on GitHub", () => {
     expect([broken.passed, broken.critique.includes("talk to each other")]).toEqual([false, true]);
     const unreviewed = finalVerdict({ total: 2, satisfaction: 1 }, 0.9);
     expect([unreviewed.passed, unreviewed.critique.includes("not reviewed against the tenets")]).toEqual([false, true]);
+  });
+
+  it("leave a record of what the judge checked, and hand changes the fixed layer keeps for humans to a Code Owner", () => {
+    const good = { total: 2, satisfaction: 1, checksPassed: true, checksFailed: [], tenets: "upheld", tenetsReasons: [] };
+    const rules = { ...exampleRules, humanReview: [{ repo: "acme/shop", paths: ["products.json", ".github/**"] }] };
+    const sha = "a".repeat(40);
+    const approve = reviewDecision(good, rules, "acme/shop", ["cli.js", "test.js"], sha);
+    expect(approve).toMatchObject({ event: "APPROVE", status: "success" });
+    expect(approve.body).toContain(`Reviewed ${"a".repeat(12)} against the fixed layer test.`);
+    expect(approve.body).toContain("Checks and playbook: passed.");
+    expect(approve.body).toContain("Changed files: 2.");
+    // 人間の承認が要るパスに触れば、確かめが通っても approve せず、judge の status だけを付ける。
+    const human = reviewDecision(good, rules, "acme/shop", ["cli.js", ".github/workflows/ci.yml"], sha);
+    expect(human).toMatchObject({ event: "COMMENT", status: "success" });
+    expect(human.body.startsWith(NEEDS_HUMAN_MARK)).toBe(true);
+    expect(human.body).toContain("- .github/workflows/ci.yml");
+    expect(human.body).not.toContain("- cli.js");
+    // ほかのリポジトリの決まりは当てない。通らなければ、どのパスでも changes requested にする。
+    expect(reviewDecision(good, rules, "acme/other", ["products.json"], sha).event).toBe("APPROVE");
+    expect(reviewDecision({ ...good, checksPassed: false }, rules, "acme/shop", ["products.json"], sha)).toMatchObject({ event: "REQUEST_CHANGES", status: "failure" });
   });
 });
