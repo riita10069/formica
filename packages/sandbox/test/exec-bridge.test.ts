@@ -26,9 +26,13 @@ describe("exec bridge", () => {
     expect(codes).toEqual([1]);
   });
 
-  it("ends with an error when exec itself fails", async () => {
+  it("ends with an error when exec itself fails, and says why on stderr so a refused exec shows in the logs", async () => {
     const codes: number[] = [];
-    await bridge({ exec: () => Promise.reject(new Error("no such pod")) }, target, io(), (c) => codes.push(c));
+    const streams = io();
+    let said = "";
+    streams.stderr.on("data", (chunk: Buffer) => (said += chunk.toString()));
+    await bridge({ exec: () => Promise.reject(new Error("Unexpected server response: 403")) }, target, streams, (c) => codes.push(c));
     expect(codes).toEqual([1]);
+    expect(said).toBe("exec into formica-sandbox/p failed: Unexpected server response: 403\n");
   });
 });

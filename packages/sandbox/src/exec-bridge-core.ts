@@ -33,6 +33,7 @@ export async function bridge(
     done = true;
     exit(code);
   };
+  const say = (line: string) => io.stderr.write(`${line.slice(0, 300)}\n`);
   const stdin = new PassThrough();
   io.stdin.pipe(stdin);
   try {
@@ -40,8 +41,15 @@ export async function bridge(
       finish(status.status === "Success" ? 0 : 1),
     );
     socket.on("close", () => finish(1));
-    socket.on("error", () => finish(1));
-  } catch {
+    socket.on("error", (error: unknown) => {
+      say(`exec into ${target.namespace}/${target.pod} dropped: ${messageOf(error)}`);
+      finish(1);
+    });
+  } catch (error) {
+    // 理由を stderr に書く。pi-env の Connection は起動の誤りに stderr の終わりを添えるので、権限の不足や Pod の不在がログに出る。
+    say(`exec into ${target.namespace}/${target.pod} failed: ${messageOf(error)}`);
     finish(1);
   }
 }
+
+const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));

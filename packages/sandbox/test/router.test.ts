@@ -177,6 +177,25 @@ describe("SandboxRouter", () => {
     for (const { env } of again) expect(getOrThrow(await env.exec(["true"], undefined, context)).exitCode).toBe(0);
   });
 
+  it("logs why a sandbox counts as gone, so a refused exec can be told apart from a vanished pod", async () => {
+    const inner = new LocalDaemonProvider();
+    const logs: string[] = [];
+    const refusing: SandboxProvider = {
+      async claim(key, options) {
+        const handle = await inner.claim(key, options);
+        return { ...handle, daemonCommand: () => Promise.resolve(["sh", "-c", "echo 'exec into formica-sandbox/p failed: Unexpected server response: 403' >&2; exit 1"]) } satisfies SandboxHandle;
+      },
+      pause: (key) => inner.pause(key),
+      release: (key) => inner.release(key),
+    };
+    const router = new SandboxRouter({ provider: refusing, pool: "node", idleMs: 1000, onLog: (line) => logs.push(line) });
+    routers.push(router);
+    const { env } = await router.heavy("task-refused");
+    expect((await env.exec(["true"], undefined, context)).ok).toBe(false);
+    const gone = logs.find((line) => line.startsWith("sandbox task-refused is gone"));
+    expect(gone).toContain("403");
+  });
+
   it("claims a sandbox again only after the sweep finished removing the broken one", async () => {
     let now = 0;
     const inner = new LocalDaemonProvider();

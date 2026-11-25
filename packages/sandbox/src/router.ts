@@ -136,7 +136,8 @@ export class SandboxRouter {
           entry.broken = true;
         }
       }
-      if (entry.broken) this.#options.onLog?.(`sandbox ${key} is gone; the next call claims a new one`);
+      // 理由を添える。exec の権限が足りないときも Pod が消えたときも同じ形で壊れるので、理由がないと見分けられない。
+      if (entry.broken) this.#options.onLog?.(`sandbox ${key} is gone (${reasonOf(failure)}); the next call claims a new one`);
     };
     const touch = () => (entry.lastUsed = this.#now());
     const done = () => {
@@ -271,3 +272,6 @@ export class SandboxRouter {
     return Promise.resolve();
   }
 }
+
+/** 壊れた理由の短い文。ツールの結果の誤りは文字列のこともある。 */
+const reasonOf = (failure: unknown): string => (failure instanceof Error ? failure.message : String(failure)).replace(/\s+/g, " ").slice(0, 300);
