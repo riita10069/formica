@@ -50,8 +50,8 @@ spec:
             - { name: FORMICA_SCHEDULES_FILE, value: /etc/formica-schedules/schedules.json }
             - { name: HOME, value: /tmp }
           resources:
-            requests: { cpu: 100m, memory: 256Mi }
-            limits: { memory: 512Mi }
+            requests: { cpu: 100m, memory: 768Mi }
+            limits: { memory: 1536Mi }
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

@@ -51,6 +51,9 @@ export async function runRoleWorker(options: RoleWorkerOptions): Promise<void> {
       ...(control !== undefined ? { activities: control } : options.activities === undefined ? {} : { activities: options.activities }),
       // 空きが無ければ poll しないので、Temporal は空きのある worker にだけ配る。
       ...(options.capacity === undefined ? {} : { maxConcurrentActivityTaskExecutions: options.capacity }),
+      // dispatcher の Pod は役割の数だけ control の worker を持つ。既定は heap の大きさから cache を決め、worker ごとに V8 の
+      // thread を持つので、役割が増えると Pod の memory を超える。workflow は信号を待つ間ほとんど眠るので、cache は小さくてよい。
+      ...(control === undefined ? {} : { maxCachedWorkflows: 100, workflowThreadPoolSize: 1 }),
       shutdownGraceTime: options.shutdownGraceMs ?? 60_000,
     });
     const stop = () => {
