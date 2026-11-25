@@ -24,7 +24,7 @@ import { COLLEAGUE_ROLES, colleagueSession } from "./colleague.ts";
 import { LABELS } from "./extensions/github.ts";
 import { digestSession } from "./loops/inner-log.ts";
 import type { RoleLogins } from "./notices.ts";
-import { BuilderDoc } from "./roles/builder.ts";
+import { BuilderDoc } from "./roles/builder-doc.ts";
 import { PlannerDoc } from "./roles/planner.ts";
 import type { InnerResult } from "./roles/outer.ts";
 import type { RoleDeps } from "./roles/common.ts";

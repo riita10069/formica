@@ -1,6 +1,6 @@
 import type { Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
-import { defineDoc, defineExtension, defineTool, type ToolExecutionApi } from "@earendil-works/pi-durable";
+import { defineExtension, defineTool, type ToolExecutionApi } from "@earendil-works/pi-durable";
 import { int, obj, str } from "@earendil-works/pi-schema";
 import { isStopped, type FixedLayerRules } from "@formica/core";
 import { ciConclusion } from "../ci.ts";
@@ -18,6 +18,7 @@ import { fetchBranch, pushBundle } from "../git-remote.ts";
 import { ownedCost } from "../remote.ts";
 import { ProvisionExtension } from "../sandbox-env.ts";
 import type { RoleRuntime } from "../worker.ts";
+import { BuilderDoc } from "./builder-doc.ts";
 import { asSession, githubExtension, issueKey, openRole, rigFor, type RoleDeps } from "./common.ts";
 import { issueOfBranch } from "./judge.ts";
 import { deskSession, parsePlan, type PlanItem } from "./planner.ts";
@@ -57,15 +58,6 @@ export function overBudget(rules: FixedLayerRules, spent: { readonly cost: numbe
   if (isStopped(rules, "inner")) return "the Inner Loop was stopped by the fixed layer";
   return undefined;
 }
-
-/** builder が受け持つ Issue と、その Issue に使った回数とお金。上限は Issue のすべての作業を合わせて数える。 */
-export const BuilderDoc = defineDoc<{ current?: { key: string; task: number }; issues: Record<string, { builds: number; tasks: number[] }> }>({
-  kind: "formica.builder",
-  version: 1,
-  scope: "session",
-  initial: () => ({ issues: {} }),
-  checkpointWhen: () => false,
-});
 
 type WorkInput = { repo: string; number: number; title: string; branch: string; from: string; items: PlanItem[]; spentBefore: number; buildsBefore: number };
 type WorkMemo = { index: number; builds: number; failures: number; cost: number; base?: Snapshot; last?: Snapshot };
