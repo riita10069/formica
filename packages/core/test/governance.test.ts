@@ -85,7 +85,7 @@ describe("the rules that keep the fixed layer for humans", () => {
     expect(review?.dismiss_stale_reviews_on_push).toBe(true);
     // ruleset が待つ check は、formica のリポジトリの CI の job の名前と同じ。CI は make check をそのまま流す。
     const workflow = read(".github/workflows/check.yml");
-    expect(workflow).toMatch(/^jobs:\n  check:\n/m);
+    expect(workflow).toMatch(/^jobs:\n {2}check:\n/m);
     expect(workflow).toContain("nix develop -c make check");
     // mock の GitHub も、同じ条件で merge する。
     const mocks = read("deploy/mocks/mocks.yaml");
