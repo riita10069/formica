@@ -25,10 +25,17 @@ resources:
   - web-proxy/web-proxy.yaml
   - mocks/mocks.yaml
   - agents/agents.yaml
+  - temporal/temporal.yaml
+  - dispatcher/dispatcher.yaml
 configMapGenerator:
   # KEDA が Aurora の証明書を確かめる RDS の CA の束。tools/install/keda-values.yaml が KEDA の Pod の /etc/formica-ca に載せる。
   - name: formica-database-ca
     namespace: keda
+    files:
+      - rds-ca.pem=database/rds-ca.pem
+  # Temporal の server が Aurora の証明書を確かめる RDS の CA の束。tools/install/temporal-values.yaml が server の Pod に載せる。
+  - name: formica-database-ca
+    namespace: temporal
     files:
       - rds-ca.pem=database/rds-ca.pem
 generatorOptions:

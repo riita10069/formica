@@ -675,3 +675,16 @@ run "an_asked_for_bastion_has_no_public_ip_and_no_inbound_rule" {
     error_message = "the bastion accepts no inbound traffic; Session Manager reaches it from the inside"
   }
 }
+
+run "the_dispatcher_only_reads_the_fixed_layer" {
+  command = apply
+
+  assert {
+    condition = alltrue([
+      for st in jsondecode(aws_iam_role_policy.pod["dispatcher"].policy).Statement :
+      alltrue([for a in flatten([st.Action]) : contains(["kms:Decrypt", "kms:GenerateDataKey", "s3:GetObject", "s3:ListBucket"], a)]) &&
+      alltrue([for r in flatten([st.Resource]) : r == aws_kms_key.this.arn || startswith(r, aws_s3_bucket.this["fixed"].arn)])
+    ])
+    error_message = "the dispatcher may only read the fixed layer"
+  }
+}

@@ -102,7 +102,7 @@ export function initInstance(options: InitOptions): string[] {
   put(".formica-version", `${options.version}\n${registry}\n`);
 
   // 運用者の手元で流す導入の script。この版のイメージから写し、instance のリポジトリの根から読むように直す。
-  for (const script of ["cluster.sh", "kube-tunnel.sh", "dev-secrets.mjs", "keda-values.yaml", "mirror-images.sh", "deploy.sh"]) {
+  for (const script of ["cluster.sh", "kube-tunnel.sh", "dev-secrets.mjs", "keda-values.yaml", "mirror-images.sh", "deploy.sh", "temporal.sh", "temporal-values.yaml"]) {
     const text = readFileSync(join(root, "tools/install", script), "utf8").replace('cd "$(dirname "$0")/../.."', 'cd "$(dirname "$0")/.."').replaceAll("tools/install/", "scripts/");
     put(`scripts/${script}`, text);
   }

@@ -49,6 +49,8 @@ spec:
       remoteRef: { key: "${NAME}/database-roles", property: evaluation-password }
     - secretKey: candidate-password
       remoteRef: { key: "${NAME}/database-roles", property: candidate-password }
+    - secretKey: temporal-password
+      remoteRef: { key: "${NAME}/database-roles", property: temporal-password }
 ---
 apiVersion: batch/v1
 kind: Job
@@ -73,7 +75,7 @@ spec:
           args:
             - >-
               psql "host=${DATABASE_ENDPOINT} dbname=formica sslmode=verify-full sslrootcert=/etc/formica-database-ca/rds-ca.pem" -v ON_ERROR_STOP=1
-              -v app_password="$APP_PASSWORD" -v outer_password="$OUTER_PASSWORD" -v builder_password="$BUILDER_PASSWORD" -v evaluation_password="$EVALUATION_PASSWORD" -v candidate_password="$CANDIDATE_PASSWORD"
+              -v app_password="$APP_PASSWORD" -v outer_password="$OUTER_PASSWORD" -v builder_password="$BUILDER_PASSWORD" -v evaluation_password="$EVALUATION_PASSWORD" -v candidate_password="$CANDIDATE_PASSWORD" -v temporal_password="$TEMPORAL_PASSWORD"
               -f /etc/formica-database/setup.sql
           env:
             - { name: PGUSER, valueFrom: { secretKeyRef: { name: formica-database-admin, key: username } } }
@@ -83,6 +85,7 @@ spec:
             - { name: OUTER_PASSWORD, valueFrom: { secretKeyRef: { name: formica-database-admin, key: outer-password } } }
             - { name: EVALUATION_PASSWORD, valueFrom: { secretKeyRef: { name: formica-database-admin, key: evaluation-password } } }
             - { name: CANDIDATE_PASSWORD, valueFrom: { secretKeyRef: { name: formica-database-admin, key: candidate-password } } }
+            - { name: TEMPORAL_PASSWORD, valueFrom: { secretKeyRef: { name: formica-database-admin, key: temporal-password } } }
           volumeMounts:
             - { name: sql, mountPath: /etc/formica-database, readOnly: true }
             - { name: ca, mountPath: /etc/formica-database-ca, readOnly: true }

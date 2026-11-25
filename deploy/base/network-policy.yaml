@@ -52,6 +52,13 @@ spec:
               app.kubernetes.io/name: formica-web
       ports:
         - { protocol: TCP, port: 8080 }
+    # 役割の worker と dispatcher は、Temporal の frontend にだけつなぐ。internal-frontend の 7236 には届かない。
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: temporal
+      ports:
+        - { protocol: TCP, port: 7233 }
     # Kubernetes の API。VPC CNI の NetworkPolicy は、kube-proxy が宛先を変える前の Service の IP で通すかを決めるので、VPC の
     # CIDR を許すだけでは届かない。operator、sandbox を取る役割、TokenReview を使う proxy が使う。
     - to:

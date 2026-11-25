@@ -236,6 +236,18 @@ describe("the deploy manifests", () => {
     expect(deployment.spec.strategy?.type).toBe("Recreate");
   });
 
+  it("let formica's pods reach only Temporal's frontend, never the internal frontend that grants admin, and keep sandboxes out", () => {
+    const ingress = find("NetworkPolicy", "temporal-ingress", "temporal") as { spec: { ingress: { from: { namespaceSelector?: { matchLabels: Record<string, string> }; podSelector?: unknown }[]; ports?: { port: number }[] }[] } };
+    const outside = ingress.spec.ingress.filter((rule) => rule.from.some((f) => f.namespaceSelector !== undefined));
+    expect(outside.map((r) => [r.from[0]!.namespaceSelector!.matchLabels["kubernetes.io/metadata.name"], r.ports?.map((p) => p.port)])).toEqual([["formica", [7233]]]);
+    const egress = find("NetworkPolicy", "default-egress", "formica") as { spec: { egress: { to: { namespaceSelector?: { matchLabels: Record<string, string> } }[]; ports?: { port: number }[] }[] } };
+    const toTemporal = egress.spec.egress.filter((r) => r.to.some((t) => t.namespaceSelector?.matchLabels["kubernetes.io/metadata.name"] === "temporal"));
+    expect(toTemporal.map((r) => r.ports?.map((p) => p.port))).toEqual([[7233]]);
+    // dispatcher は Temporal の server が確かめる audience の token で名乗る。
+    const dispatcher = find("Deployment", "formica-dispatcher", "formica") as { spec: { template: { spec: { volumes: { projected?: { sources: { serviceAccountToken?: { audience: string } }[] } }[] } } } };
+    expect(dispatcher.spec.template.spec.volumes.flatMap((v) => v.projected?.sources.map((src) => src.serviceAccountToken?.audience) ?? [])).toEqual(["formica-temporal"]);
+  });
+
   it("keep Auto Mode from evicting a sandbox in the middle of its work", () => {
     const templates = all.filter((d) => d.kind === "SandboxTemplate");
     expect(templates.length).toBeGreaterThanOrEqual(5);

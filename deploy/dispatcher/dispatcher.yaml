@@ -1,0 +1,75 @@
+# dispatcher。Aurora の mailbox と眠りの期限を、役割ごとの namespace の session の workflow への知らせに変え、session の workflow と
+# 制御の activity を進め、Agent の schedules を Temporal の Schedule にそろえ、滞留と落ちを見張る。役割の Pod が 0 でも動き続ける。
+# Temporal ではすべての役割の namespace の writer で、AWS では固定層を読むことしかできない。
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: formica-dispatcher
+  namespace: formica
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: formica-dispatcher
+  namespace: formica
+  labels:
+    app.kubernetes.io/name: formica-dispatcher
+spec:
+  # 二つ動かしても、workflow の ID が session ごとに一つなので、知らせは重ならない。
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: formica-dispatcher
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: formica-dispatcher
+    spec:
+      serviceAccountName: formica-dispatcher
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: dispatcher
+          image: ${IMAGE_HARNESS}
+          args: ["dispatch"]
+          env:
+            - { name: POD_NAME, valueFrom: { fieldRef: { fieldPath: metadata.name } } }
+            - { name: DATABASE_URL_FILE, value: /var/run/formica/secrets/database-url }
+            - { name: FORMICA_OBJECTS, value: "s3://${OBJECTS_BUCKET}" }
+            - { name: FORMICA_FIXED, value: "s3://${FIXED_BUCKET}" }
+            - { name: AWS_REGION, value: "${AWS_REGION}" }
+            - { name: FORMICA_TEMPORAL_ADDRESS, value: "temporal-frontend.temporal.svc:7233" }
+            - { name: FORMICA_TEMPORAL_NAMESPACE_PREFIX, value: formica }
+            - { name: FORMICA_TEMPORAL_TOKEN_FILE, value: /var/run/secrets/formica-temporal/temporal-token }
+            - { name: FORMICA_DISPATCH_ROLES, value: "triage,pm,qa,planner,builder,judge,outer,meta" }
+            - { name: FORMICA_SCHEDULES_FILE, value: /etc/formica-schedules/schedules.json }
+            - { name: HOME, value: /tmp }
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { memory: 512Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: secrets, mountPath: /var/run/formica/secrets, readOnly: true }
+            - { name: schedules, mountPath: /etc/formica-schedules, readOnly: true }
+            - { name: temporal-token, mountPath: /var/run/secrets/formica-temporal, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: secrets
+          secret: { secretName: formica-database, defaultMode: 0400 }
+        - name: schedules
+          configMap: { name: formica-schedules, optional: true }
+        # Temporal の server は、この token を TokenReview で確かめ、dispatcher の権限を与える。
+        - name: temporal-token
+          projected:
+            sources:
+              - serviceAccountToken: { audience: formica-temporal, expirationSeconds: 3600, path: temporal-token }
+        - name: tmp
+          emptyDir: {}

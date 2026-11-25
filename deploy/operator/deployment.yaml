@@ -25,7 +25,8 @@ spec:
         - name: operator
           image: ${IMAGE_OPERATOR}
           # Agent の ServiceAccount に役割の IAM role を、EKS Capabilities の ACK の PodIdentityAssociation で関連付ける。
-          args: ["--leader-elect=true", "--cluster-name=${CLUSTER_NAME}", '--agent-role-arns=${AGENT_ROLE_ARNS}']
+          # Temporal の frontend を渡し、役割の harness は session を Temporal から受ける。権限の対応は temporal の namespace に書く。
+          args: ["--leader-elect=true", "--cluster-name=${CLUSTER_NAME}", '--agent-role-arns=${AGENT_ROLE_ARNS}', "--temporal-address=temporal-frontend.temporal.svc:7233", "--temporal-permissions-namespace=temporal"]
           ports:
             - name: health
               containerPort: 8081

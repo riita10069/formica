@@ -6,18 +6,19 @@
 -- formica_outer は Outer の改善役だけが使い、設定の版の schema を持つ。ほかの役割の formica_app は設定の版を読むことしかできない。
 -- formica_builder は builder だけが使い、builder の session の行と、builder の作業の session と、その間の依頼と返事しか書けない。
 -- Meta が自動で merge できるコードは builder の process で動くので、その process から judge やほかの役割を騙れないようにする。
--- パスワードは、流す側が formica.app_password、formica.outer_password、formica.builder_password、formica.evaluation_password、formica.candidate_password の設定で渡す。
+-- formica_temporal は Temporal の server だけが使い、Temporal の永続化と検索の database を持つ。formica の schema には触れない。
+-- パスワードは、流す側が formica.app_password、formica.outer_password、formica.builder_password、formica.evaluation_password、formica.candidate_password、formica.temporal_password の設定で渡す。
 DO $$
 DECLARE
   name text;
 BEGIN
-  FOREACH name IN ARRAY ARRAY['formica_app', 'formica_outer', 'formica_builder', 'formica_evaluation', 'formica_candidate'] LOOP
+  FOREACH name IN ARRAY ARRAY['formica_app', 'formica_outer', 'formica_builder', 'formica_evaluation', 'formica_candidate', 'formica_temporal'] LOOP
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = name) THEN
       EXECUTE format('CREATE ROLE %I LOGIN', name);
     END IF;
     -- SUPERUSER と BYPASSRLS は既定で無く、Aurora の管理者は superuser ではないのでこの二つを書けない。書けるものだけを決める。
     EXECUTE format('ALTER ROLE %I NOCREATEDB NOCREATEROLE LOGIN PASSWORD %L', name,
-      current_setting(CASE name WHEN 'formica_app' THEN 'formica.app_password' WHEN 'formica_outer' THEN 'formica.outer_password' WHEN 'formica_builder' THEN 'formica.builder_password' WHEN 'formica_evaluation' THEN 'formica.evaluation_password' ELSE 'formica.candidate_password' END));
+      current_setting(CASE name WHEN 'formica_app' THEN 'formica.app_password' WHEN 'formica_outer' THEN 'formica.outer_password' WHEN 'formica_builder' THEN 'formica.builder_password' WHEN 'formica_evaluation' THEN 'formica.evaluation_password' WHEN 'formica_temporal' THEN 'formica.temporal_password' ELSE 'formica.candidate_password' END));
     -- schema を作れるのは、評価の一回ごとに schema を作る formica_evaluation だけ。本番の schema と設定の版の schema は、
     -- 下でそれぞれの持ち主に作っておく。どの Pod が先に起きても、持ち主が変わらないようにする。
     IF name = 'formica_evaluation' THEN

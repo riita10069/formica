@@ -84,6 +84,8 @@ func gracePeriodOf(agent *formicav1alpha1.Agent) int64 {
 type TemporalConfig struct {
 	Address         string
 	NamespacePrefix string
+	// PermissionsNamespace は、Temporal の server が読む権限の対応の ConfigMap を置く namespace。
+	PermissionsNamespace string
 }
 
 // AgentReconciler は Agent を読み、役割ごとの harness を動かす。
@@ -94,11 +96,14 @@ type AgentReconciler struct {
 	PodIdentity *PodIdentity
 	// Temporal の接続。空なら harness は Aurora の lease を見て自分で拾う。
 	Temporal TemporalConfig
+	// Direct は cache を通さない client。cache は formica の namespace しか見ないので、Temporal の namespace の権限の対応はこれで書く。
+	Direct client.Client
 }
 
 // +kubebuilder:rbac:groups=formica.dev,resources=agents,verbs=get;list;watch,namespace=formica
 // +kubebuilder:rbac:groups=formica.dev,resources=agents/status,verbs=get;update;patch,namespace=formica
 // +kubebuilder:rbac:groups="",resources=configmaps;serviceaccounts,verbs=get;list;watch;create;update;patch,namespace=formica
+// +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;create;update;patch,namespace=temporal
 // +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch;create;update;patch,namespace=formica
 // +kubebuilder:rbac:groups=policy,resources=poddisruptionbudgets,verbs=get;list;watch;create;update;patch,namespace=formica
 // +kubebuilder:rbac:groups=keda.sh,resources=scaledobjects,verbs=get;list;watch;create;update;patch,namespace=formica
@@ -110,8 +115,11 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 	var agent formicav1alpha1.Agent
 	if err := r.Get(ctx, req.NamespacedName, &agent); err != nil {
 		if apierrors.IsNotFound(err) {
-			// 消えた Agent の定期実行も、集めた ConfigMap から外す。
-			return ctrl.Result{}, r.reconcileSchedules(ctx, req.Namespace)
+			// 消えた Agent の定期実行と Temporal の権限も、集めた ConfigMap から外す。
+			if err := r.reconcileSchedules(ctx, req.Namespace); err != nil {
+				return ctrl.Result{}, err
+			}
+			return ctrl.Result{}, r.reconcileTemporalPermissions(ctx, req.Namespace)
 		}
 		return ctrl.Result{}, err
 	}
@@ -164,6 +172,9 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 
 	if keda {
 		if err := r.reconcileSchedules(ctx, agent.Namespace); err != nil {
+			return ctrl.Result{}, err
+		}
+		if err := r.reconcileTemporalPermissions(ctx, agent.Namespace); err != nil {
 			return ctrl.Result{}, err
 		}
 		if err := r.reconcileScaledObject(ctx, &agent, deployment.Name); err != nil {
@@ -296,6 +307,54 @@ func (r *AgentReconciler) reconcileScaledObject(ctx context.Context, agent *form
 	})
 	if err != nil {
 		return fmt.Errorf("scaled object: %w", err)
+	}
+	return nil
+}
+
+// temporalPermissionsConfigMap は、Temporal の server の ClaimMapper が読む、ServiceAccount と namespace の権限の対応。
+const temporalPermissionsConfigMap = "formica-temporal-permissions"
+
+// reconcileTemporalPermissions は、Agent から Temporal の権限の対応を作る。役割の ServiceAccount は自分の役割の namespace で
+// activity を受けるだけの worker、dispatcher はすべての役割の namespace で workflow を始めて知らせる writer、運用者の
+// ServiceAccount はすべての役割の namespace の admin。Agent を足せば、その役割の namespace と権限も Agent の YAML から決まる。
+func (r *AgentReconciler) reconcileTemporalPermissions(ctx context.Context, namespace string) error {
+	if r.Temporal.Address == "" || r.Temporal.PermissionsNamespace == "" {
+		return nil
+	}
+	var agents formicav1alpha1.AgentList
+	if err := r.List(ctx, &agents, client.InNamespace(namespace)); err != nil {
+		return fmt.Errorf("list agents: %w", err)
+	}
+	permissions := map[string]map[string]string{}
+	all := map[string]string{}
+	admin := map[string]string{}
+	for _, agent := range agents.Items {
+		if !agent.DeletionTimestamp.IsZero() {
+			continue
+		}
+		temporalNamespace := r.Temporal.NamespacePrefix + "-" + agent.Spec.Role
+		permissions[namespace+"/"+serviceAccountName(&agent)] = map[string]string{temporalNamespace: "worker"}
+		all[temporalNamespace] = "writer"
+		admin[temporalNamespace] = "admin"
+	}
+	permissions[namespace+"/formica-dispatcher"] = all
+	permissions[namespace+"/formica-ops"] = admin
+	data, err := json.Marshal(permissions)
+	if err != nil {
+		return err
+	}
+	writer := r.Direct
+	if writer == nil {
+		writer = r.Client
+	}
+	configMap := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: temporalPermissionsConfigMap, Namespace: r.Temporal.PermissionsNamespace}}
+	_, err = controllerutil.CreateOrUpdate(ctx, writer, configMap, func() error {
+		configMap.Labels = map[string]string{"app.kubernetes.io/managed-by": "formica-operator"}
+		configMap.Data = map[string]string{"permissions.json": string(data)}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("temporal permissions: %w", err)
 	}
 	return nil
 }

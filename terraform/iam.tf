@@ -143,6 +143,8 @@ locals {
     meta  = { service_account = "formica-meta", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw] }
     # web の proxy。AgentCore の検索とブラウザを呼べる唯一の role。
     web = { service_account = "formica-web", statements = [local.kms_use, local.read_fixed, local.web, local.browser] }
+    # dispatcher は固定層の scaling の上限を読むだけ。session の中身にも置き場にも触れない。
+    dispatcher = { service_account = "formica-dispatcher", statements = [local.kms_use, local.read_fixed] }
     connector = {
       service_account = "formica-connector"
       statements = [local.kms_use, local.objects_rw,

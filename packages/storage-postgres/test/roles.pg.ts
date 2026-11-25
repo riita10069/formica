@@ -25,7 +25,7 @@ async function runRolesSql(passwords: { app: string; evaluation: string }): Prom
   const rds = as("formica_rds_admin", "r");
   await rds.connect();
   try {
-    await rds.query(`SET formica.app_password = '${passwords.app}'; SET formica.outer_password = 'o'; SET formica.builder_password = 'b'; SET formica.evaluation_password = '${passwords.evaluation}'; SET formica.candidate_password = 'c'`);
+    await rds.query(`SET formica.app_password = '${passwords.app}'; SET formica.outer_password = 'o'; SET formica.builder_password = 'b'; SET formica.evaluation_password = '${passwords.evaluation}'; SET formica.candidate_password = 'c'; SET formica.temporal_password = 't'`);
     await rds.query(readFileSync(new URL("../../../deploy/database/roles.sql", import.meta.url), "utf8"));
   } finally {
     await rds.end();

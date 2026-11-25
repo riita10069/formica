@@ -1,3 +1,4 @@
 agent-sandbox v1.0.12
 keda v2.21.1
 external-secrets helm-chart-2.15.0
+temporal-chart 1.8.0

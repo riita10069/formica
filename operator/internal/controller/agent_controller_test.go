@@ -425,3 +425,37 @@ func TestAgentSchedulesGatherIntoOneConfigMapForTheDispatcher(t *testing.T) {
 		return k8s.Get(ctx, key, &configMap) == nil && configMap.Data["schedules.json"] == "[]"
 	})
 }
+
+// operator に Temporal の接続を渡すと、Agent から Temporal の権限の対応を作る。役割は自分の namespace の worker だけで、
+// dispatcher はすべての役割の namespace の writer。
+func TestTemporalPermissionsFollowTheAgents(t *testing.T) {
+	k8s, stop := startEnv(t, true)
+	defer stop()
+	ctx := context.Background()
+	if err := k8s.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "temporal"}}); err != nil {
+		t.Fatal(err)
+	}
+	reconciler := &AgentReconciler{Client: k8s, Scheme: k8s.Scheme(), Temporal: TemporalConfig{Address: "temporal:7233", NamespacePrefix: "formica", PermissionsNamespace: "temporal"}}
+	for _, a := range []*formicav1alpha1.Agent{agent("builder", "builder"), agent("judge", "judge")} {
+		if err := k8s.Create(ctx, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := reconciler.reconcileTemporalPermissions(ctx, "default"); err != nil {
+		t.Fatal(err)
+	}
+	var configMap corev1.ConfigMap
+	if err := k8s.Get(ctx, types.NamespacedName{Namespace: "temporal", Name: temporalPermissionsConfigMap}, &configMap); err != nil {
+		t.Fatal(err)
+	}
+	var permissions map[string]map[string]string
+	if err := json.Unmarshal([]byte(configMap.Data["permissions.json"]), &permissions); err != nil {
+		t.Fatal(err)
+	}
+	if len(permissions["default/formica-builder"]) != 1 || permissions["default/formica-builder"]["formica-builder"] != "worker" {
+		t.Fatalf("builder = %v", permissions["default/formica-builder"])
+	}
+	if permissions["default/formica-dispatcher"]["formica-judge"] != "writer" || permissions["default/formica-dispatcher"]["formica-builder"] != "writer" {
+		t.Fatalf("dispatcher = %v", permissions["default/formica-dispatcher"])
+	}
+}

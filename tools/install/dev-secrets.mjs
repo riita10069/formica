@@ -51,11 +51,14 @@ const hasValue = (id) => {
 const existing = (id) => JSON.parse(aws(["secretsmanager", "get-secret-value", "--secret-id", id, "--query", "SecretString", "--output", "text"]));
 
 const ROLES = ["triage", "pm", "qa", "planner", "builder", "judge", "outer", "meta", "scorer"];
-const users = { app: "formica_app", outer: "formica_outer", builder: "formica_builder", evaluation: "formica_evaluation", candidate: "formica_candidate" };
+const users = { app: "formica_app", outer: "formica_outer", builder: "formica_builder", evaluation: "formica_evaluation", candidate: "formica_candidate", temporal: "formica_temporal" };
 
 // --rotate-database を付けると、利用者のパスワードを作り直し、接続の URL も書き直す。database の Job を流し直すと Aurora にも届く。
 const rotate = process.argv.includes("--rotate-database");
-const passwords = hasValue(`${name}/database-roles`) && !rotate ? existing(`${name}/database-roles`) : Object.fromEntries(Object.keys(users).map((u) => [`${u}-password`, random()]));
+const kept = hasValue(`${name}/database-roles`) && !rotate ? existing(`${name}/database-roles`) : {};
+// 前からある利用者のパスワードは残し、新しく足した利用者のパスワードだけを作る。
+const passwords = Object.fromEntries(Object.keys(users).map((u) => [`${u}-password`, kept[`${u}-password`] ?? random()]));
+const added = Object.keys(users).some((u) => kept[`${u}-password`] === undefined);
 const url = (user) => `postgresql://${users[user]}:${encodeURIComponent(passwords[`${user}-password`])}@${endpoint}:5432/formica?sslmode=verify-full&sslrootcert=/etc/formica-ca/rds-ca.pem`;
 
 const mocks = hasValue(`${name}/mocks`)
@@ -90,7 +93,7 @@ const values = {
 
 for (const [key, value] of Object.entries(values)) {
   const id = `${name}/${key}`;
-  if (hasValue(id) && !(rotate && key.startsWith("database"))) {
+  if (hasValue(id) && !(rotate && key.startsWith("database")) && !(added && key === "database-roles")) {
     console.log(`${id}: already set, left as it is`);
     continue;
   }

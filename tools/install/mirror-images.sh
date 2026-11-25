@@ -10,8 +10,8 @@ region=$(jq -r .region.value "${outputs}")
 registry=$(jq -r .images.value.harness "${outputs}" | cut -d/ -f1)
 login() { aws ecr get-login-password --region "${region}" | sudo finch login --username AWS --password-stdin "${registry}" >/dev/null; }
 login
-for name in harness sandbox operator; do
-  image=$(jq -r ".images.value.${name}" "${outputs}")
+for name in harness sandbox operator temporal-server; do
+  image=$(jq -r ".images.value[\"${name}\"]" "${outputs}")
   sudo finch pull -q "${source_registry}/${name}:${version}"
   sudo finch tag "${source_registry}/${name}:${version}" "${image}:${version}"
   sudo finch push -q "${image}:${version}"

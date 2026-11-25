@@ -12,7 +12,7 @@ jobs:
     strategy:
       matrix:
         arch: [amd64, arm64]
-        name: [harness, sandbox, operator]
+        name: [harness, sandbox, operator, temporal-server]
     # 各アーキテクチャのイメージは、そのアーキテクチャの runner で作る。
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     steps:
@@ -30,7 +30,7 @@ jobs:
     runs-on: ubuntu-24.04
     strategy:
       matrix:
-        name: [harness, sandbox, operator]
+        name: [harness, sandbox, operator, temporal-server]
     steps:
       - name: one tag for both architectures
         env:

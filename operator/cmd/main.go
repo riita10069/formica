@@ -11,6 +11,7 @@ import (
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
@@ -20,7 +21,7 @@ import (
 )
 
 func main() {
-	var metricsAddr, probeAddr, watchNamespace, clusterName, roleARNs, temporalAddress, temporalPrefix string
+	var metricsAddr, probeAddr, watchNamespace, clusterName, roleARNs, temporalAddress, temporalPrefix, temporalPermissions string
 	var leaderElection bool
 	// metrics は既定では loopback にだけ出す。health probe は kubelet が Pod の IP に来るので Pod の中で待ち受けるが、Service は作らない。
 	flag.StringVar(&metricsAddr, "metrics-bind-address", "127.0.0.1:8080", "metrics endpoint")
@@ -33,6 +34,7 @@ func main() {
 	// 渡したときだけ、役割の harness は session を Temporal で受ける。役割ごとの namespace は、この頭に役割の名前を付けたもの。
 	flag.StringVar(&temporalAddress, "temporal-address", "", "the Temporal frontend the harnesses take their sessions from")
 	flag.StringVar(&temporalPrefix, "temporal-namespace-prefix", "formica", "the prefix of the per-role Temporal namespaces")
+	flag.StringVar(&temporalPermissions, "temporal-permissions-namespace", "temporal", "the namespace of the Temporal server, where the operator writes who may use which Temporal namespace")
 	opts := zap.Options{}
 	opts.BindFlags(flag.CommandLine)
 	flag.Parse()
@@ -55,7 +57,7 @@ func main() {
 		ctrl.Log.Error(err, "could not create the manager")
 		os.Exit(1)
 	}
-	reconciler := &controller.AgentReconciler{Client: mgr.GetClient(), Scheme: mgr.GetScheme(), Temporal: controller.TemporalConfig{Address: temporalAddress, NamespacePrefix: temporalPrefix}}
+	reconciler := &controller.AgentReconciler{Client: mgr.GetClient(), Scheme: mgr.GetScheme(), Temporal: controller.TemporalConfig{Address: temporalAddress, NamespacePrefix: temporalPrefix, PermissionsNamespace: temporalPermissions}}
 	if clusterName != "" && roleARNs != "" {
 		identity := &controller.PodIdentity{ClusterName: clusterName}
 		if err := json.Unmarshal([]byte(roleARNs), &identity.RoleARNs); err != nil {
@@ -63,6 +65,14 @@ func main() {
 			os.Exit(1)
 		}
 		reconciler.PodIdentity = identity
+	}
+	if temporalAddress != "" {
+		direct, err := client.New(mgr.GetConfig(), client.Options{Scheme: mgr.GetScheme()})
+		if err != nil {
+			ctrl.Log.Error(err, "could not create the client for the Temporal namespace")
+			os.Exit(1)
+		}
+		reconciler.Direct = direct
 	}
 	if err := reconciler.SetupWithManager(mgr); err != nil {
 		ctrl.Log.Error(err, "could not set up the agent controller")

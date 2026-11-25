@@ -1,0 +1,106 @@
+# Temporal の Helm の chart に渡す値。${...} は tools/install/temporal.sh が Terraform の出力から差し込む。
+# server のイメージは formica の ClaimMapper を足したもの。永続化と検索の store は Aurora の別の database に置き、TLS で証明書を確かめる。
+# internal-frontend は Temporal の中の行き来だけに使う。admin-tools と UI は internal-frontend を通して admin になるので置かない。
+serviceAccount:
+  create: false
+  name: temporal
+server:
+  image:
+    repository: ${TEMPORAL_IMAGE}
+    tag: ${VERSION}
+  securityContext:
+    fsGroup: 1000
+    runAsUser: 1000
+  additionalVolumes:
+    - name: rds-ca
+      configMap: { name: formica-database-ca }
+    - name: permissions
+      configMap: { name: formica-temporal-permissions, optional: true }
+  additionalVolumeMounts:
+    - { name: rds-ca, mountPath: /etc/formica-ca, readOnly: true }
+    - { name: permissions, mountPath: /etc/formica-temporal, readOnly: true }
+  config:
+    logLevel: "warn,error"
+    authorization:
+      authorizer: default
+      claimMapper: default
+    persistence:
+      defaultStore: default
+      visibilityStore: visibility
+      numHistoryShards: 128
+      datastores:
+        default:
+          sql:
+            createDatabase: false
+            manageSchema: true
+            pluginName: postgres12
+            driverName: postgres12
+            databaseName: temporal
+            connectAddr: "${DATABASE_ENDPOINT}:5432"
+            connectProtocol: tcp
+            user: formica_temporal
+            existingSecret: temporal-database
+            secretKey: password
+            maxConns: 20
+            maxIdleConns: 5
+            tls:
+              enabled: true
+              caFile: /etc/formica-ca/rds-ca.pem
+              enableHostVerification: true
+              serverName: ${DATABASE_ENDPOINT}
+        visibility:
+          sql:
+            createDatabase: false
+            manageSchema: true
+            pluginName: postgres12
+            driverName: postgres12
+            databaseName: temporal_visibility
+            connectAddr: "${DATABASE_ENDPOINT}:5432"
+            connectProtocol: tcp
+            user: formica_temporal
+            existingSecret: temporal-database
+            secretKey: password
+            maxConns: 10
+            maxIdleConns: 2
+            tls:
+              enabled: true
+              caFile: /etc/formica-ca/rds-ca.pem
+              enableHostVerification: true
+              serverName: ${DATABASE_ENDPOINT}
+    namespaces:
+      create: true
+      namespace:
+        - { name: formica-triage, retention: 7d }
+        - { name: formica-pm, retention: 7d }
+        - { name: formica-qa, retention: 7d }
+        - { name: formica-planner, retention: 7d }
+        - { name: formica-builder, retention: 7d }
+        - { name: formica-judge, retention: 7d }
+        - { name: formica-outer, retention: 7d }
+        - { name: formica-meta, retention: 7d }
+  dynamicConfig:
+    # 作業の session はリポジトリごとに公平に配る。
+    matching.enableFairness:
+      - value: true
+  frontend:
+    additionalEnv:
+      # formica の ClaimMapper。Pod の token を TokenReview で確かめ、operator が Agent から作る対応で役割の namespace の権限を与える。
+      - { name: FORMICA_TEMPORAL_PERMISSIONS, value: /etc/formica-temporal/permissions.json }
+      - { name: FORMICA_TEMPORAL_AUDIENCE, value: formica-temporal }
+    resources:
+      requests: { cpu: 100m, memory: 256Mi }
+  internal-frontend:
+    enabled: true
+  history:
+    resources:
+      requests: { cpu: 100m, memory: 512Mi }
+  matching:
+    resources:
+      requests: { cpu: 100m, memory: 256Mi }
+  worker:
+    resources:
+      requests: { cpu: 50m, memory: 256Mi }
+admintools:
+  enabled: false
+web:
+  enabled: false
