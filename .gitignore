@@ -8,3 +8,10 @@ __pycache__/
 .direnv/
 /bin/
 /tmp/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+*.tfbackend
+!*.tfbackend.example
+.terraform.lock.hcl.bak

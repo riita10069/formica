@@ -44,6 +44,7 @@ step "Terraform の fmt と validate と test と tflint"
   terraform fmt -check -recursive
   terraform init -backend=false -input=false >/dev/null
   terraform validate
+  (cd bootstrap && terraform init -backend=false -input=false >/dev/null && terraform validate)
   # provider を偽物に差し替えて、固定層と holdout の境界と、公開の口が既定で無いことを確かめる。AWS は呼ばない。
   terraform test
   # tflint は ruleset を GitHub の release から取る。認証なしでは rate limit に当たるので gh のトークンを環境変数で渡す。
