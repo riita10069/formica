@@ -1,9 +1,12 @@
 // 外部サービスを mock で代える開発の instance の秘密を、Secrets Manager に入れる。本物の GitHub、Slack、Sentry の
-// トークンは使わない。値は乱数で作り、表示も引数にも出さず、AWS CLI の標準入力で渡す。値がもう入っている秘密は書き換えない。
+// トークンは使わない。値は乱数で作り、表示も引数にも出さない。AWS CLI には、自分だけが読める一時ファイルで渡してすぐ消す。
+// 値がもう入っている秘密は書き換えない。
 // 使い方: node tools/install/dev-secrets.mjs <terraform output -json の結果>
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const outputs = JSON.parse(readFileSync(process.argv[2], "utf8"));
 const out = (name) => {
@@ -15,7 +18,24 @@ const name = out("name");
 const region = out("region");
 const endpoint = out("database_endpoint");
 const random = (prefix = "") => `${prefix}${randomBytes(24).toString("base64url")}`;
-const aws = (args, input) => execFileSync("aws", ["--region", region, ...args], { input, stdio: ["pipe", "pipe", "pipe"] }).toString();
+const aws = (args) => {
+  try {
+    return execFileSync("aws", ["--region", region, ...args], { stdio: ["ignore", "pipe", "pipe"] }).toString();
+  } catch (error) {
+    // 誤りの文だけを返す。呼び出しの中身は出さない。
+    throw new Error(`aws ${args.slice(0, 2).join(" ")} failed: ${String(error.stderr ?? "").slice(0, 300)}`);
+  }
+};
+const put = (id, value) => {
+  const dir = mkdtempSync(join(tmpdir(), "formica-secret-"));
+  const file = join(dir, "value.json");
+  try {
+    writeFileSync(file, JSON.stringify(value), { mode: 0o600 });
+    aws(["secretsmanager", "put-secret-value", "--secret-id", id, "--secret-string", `file://${file}`, "--query", "VersionId", "--output", "text"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
 
 const hasValue = (id) => {
   try {
@@ -71,6 +91,6 @@ for (const [key, value] of Object.entries(values)) {
     console.log(`${id}: already set, left as it is`);
     continue;
   }
-  aws(["secretsmanager", "put-secret-value", "--secret-id", id, "--secret-string", "file:///dev/stdin"], JSON.stringify(value));
+  put(id, value);
   console.log(`${id}: set`);
 }
