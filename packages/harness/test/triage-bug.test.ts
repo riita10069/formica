@@ -97,3 +97,55 @@ describe("triage and formica's own bugs", () => {
     }
   });
 });
+
+describe("triage and incidents", () => {
+  it("files one issue for incidents it grouped, and notes on that issue when only one of them comes back", async () => {
+    const files = await loadPolicyFiles();
+    const policy = TrustPolicy.load({ policies: files.examplePolicies, schema: files.schema, rules: exampleRules, tools: TOOL_CATALOG });
+    const faux = fauxProvider({ provider: "faux-triage-incident" });
+    const models = createModels();
+    models.setProvider(faux.provider);
+    const router = new SandboxRouter({ provider: new LocalDaemonProvider(), pool: "node", idleMs: 1000 });
+    const at = "2026-11-26T00:00:00Z";
+    const known = new Map([
+      ["sentry-a", { id: "sentry-a", source: "sentry", type: "sentry.issue.created", occurredAt: at, actor: { kind: "system", name: "sentry" }, refs: { repo: "acme/shop", incident: "sentry:a" } }],
+      ["alarm-b", { id: "alarm-b", source: "cloudwatch", type: "cloudwatch.alarm.alarm", occurredAt: at, actor: { kind: "system", name: "cloudwatch" }, refs: { repo: "acme/shop", incident: "alarm:b" } }],
+      ["sentry-a-2", { id: "sentry-a-2", source: "sentry", type: "sentry.issue.created", occurredAt: at, actor: { kind: "system", name: "sentry" }, refs: { repo: "acme/shop", incident: "sentry:a" } }],
+    ]);
+    const store = { put: () => Promise.resolve(), get: (id: string) => Promise.resolve(known.get(id)), record: () => Promise.resolve(), since: () => Promise.resolve([]), expect: () => Promise.resolve(), find: () => Promise.resolve(undefined) };
+    const deps: RoleDeps = {
+      models,
+      model: { provider: "faux-triage-incident", modelId: faux.getModel().id },
+      rules: () => exampleRules,
+      policy: () => policy,
+      objects: new MemoryObjectStore(),
+      fixed: new DirectoryObjectStore(fileURLToPath(new URL("../../../fixed-layer/examples/", import.meta.url))),
+      router,
+      configs: { active: () => Promise.resolve(undefined), history: () => Promise.resolve([]) } as never,
+      events: store as never,
+      identity: { login: "formica-triage[bot]", github: new GitHubClient({ baseUrl: base, token: () => Promise.resolve("ghs_triage") }), git: { baseUrl: base, token: () => Promise.resolve("ghs_triage") } },
+    };
+    const directory = { create: () => Promise.resolve(), send: () => Promise.resolve() } as never;
+    const services = { sessionId: "triage-incidents", directory };
+    const opened = await triageRole(deps).open({ sessionId: "triage-incidents", storage: new MemoryStorage() as never, services, replyTask: createRemoteReplyTask(services), onWake: () => undefined }, context);
+    const root = await opened.harness.root(context);
+    const incident = { repo: "acme/shop", kind: "fix", title: "Checkout fails", summary: "The checkout errors and its alarm fire together." };
+    const before = github.issues("acme/shop").length;
+    try {
+      faux.setResponses([
+        // Sentry の A と alarm の B を一つの障害にまとめる。鍵は並べて先の alarm:b になる。
+        fauxAssistantMessage(fauxToolCall("open_incident_issue", { ...incident, eventIds: ["sentry-a", "alarm-b"] }), { stopReason: "toolUse" }),
+        // A だけがまた届いても、同じ Issue に書く。
+        fauxAssistantMessage(fauxToolCall("open_incident_issue", { ...incident, eventIds: ["sentry-a-2"] }), { stopReason: "toolUse" }),
+        fauxAssistantMessage("Filed."),
+      ]);
+      await (await root.submit({ type: "input", content: "Checkout is failing." }, context)).wait(context);
+      const issues = github.issues("acme/shop").slice(before);
+      expect(issues).toHaveLength(1);
+      expect(issues[0]!.comments.map((c) => c.body).join("\n")).toContain("seen again");
+    } finally {
+      await opened.harness.close(context);
+      await router.close(context);
+    }
+  });
+});

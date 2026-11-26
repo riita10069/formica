@@ -199,7 +199,11 @@ export function triageRole(deps: RoleDeps): RoleRuntime {
           const candidate = candidateFrom(deps.policy(), found, args);
           if (typeof candidate === "string") return { output: text(candidate), isError: true };
           if (candidate.incident === undefined) return { output: text("These events name no incident; use mark_triaged for issues and open_issue_from_thread for Slack."), isError: true };
-          const known = (await api.snapshot(TriageDoc, ctx))?.incidents[candidate.key];
+          // まとめた障害のどれか一つでも Issue を持っていれば、その Issue に書く。一つの鍵にしか結び付けないと、まとめた障害の
+          // 別の一つだけがまた届いたときに、同じ障害の Issue をもう一つ立ててしまう。
+          const incidents = candidate.incidents ?? [candidate.key];
+          const doc = await api.snapshot(TriageDoc, ctx);
+          const known = incidents.map((i) => doc?.incidents[i]).find((issue) => issue !== undefined);
           const digest = createHash("sha256").update([...args.eventIds].sort().join("\n")).digest("hex").slice(0, 16);
           if (known !== undefined) {
             const [repo, number] = [known.slice(0, known.lastIndexOf("#")), Number(known.slice(known.lastIndexOf("#") + 1))];
@@ -212,7 +216,8 @@ export function triageRole(deps: RoleDeps): RoleRuntime {
           const created = await openIssueOnce(identity.github, args.repo, { title: args.title, body: `${args.summary}\n\n${INCIDENTS_MARK}\n${(candidate.incidents ?? [candidate.key]).map((i) => `Incident: ${i}`).join("\n")}\nEvents: ${args.eventIds.join(", ")}` }, `incident:${candidate.key}:${digest}`, identity.login);
           await label(args.repo, created.number, args.kind);
           await api.commit(async (tx) => {
-            (await tx.doc(TriageDoc)).incidents[candidate.key] = issueKey(args.repo, created.number);
+            const doc = await tx.doc(TriageDoc);
+            for (const incident of incidents) doc.incidents[incident] = issueKey(args.repo, created.number);
           }, ctx);
           return { output: text(`Opened #${created.number} for ${candidate.key}.`) };
         },
