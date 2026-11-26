@@ -14,7 +14,7 @@ import { commentOnce, LABELS, latestMarked, MARKS, signal, signaledBy } from "..
 import { fetchBranch } from "../git-remote.ts";
 import type { RoleRuntime } from "../worker.ts";
 import { asSession, assertOutput, githubExtension, openRole, type RoleDeps } from "./common.ts";
-import { specDigest } from "./spec.ts";
+import { SPEC_DIGEST_LINE, specDigest } from "./spec.ts";
 
 export type PlanItem = {
   title: string;
@@ -164,7 +164,12 @@ export function plannerRole(deps: RoleDeps): RoleRuntime {
           // 最後の plan が書き換えられていれば、builder は plan が無いとして止まるので、合図が在っても立て直す。自分の planned の合図が
           // 在るなら、書き換えられた plan は確かな plan だったので、低い確信度の plan のあとの待ちにも当たらない。
           const plannedByMe = labels.includes(LABELS.planned) && (await signaledBy(identity.github, args.repo, args.number, LABELS.planned, identity.login));
-          if (plannedByMe && (await latestMarked(identity.github, args.repo, args.number, identity.login, MARKS.plan)) !== undefined) {
+          // plan が元にした spec が最新の spec と食い違えば、立て直す。PM が消された spec を書き戻したあとは、古い spec の plan が
+          // 残っている。judge はそのままでは採点しない。
+          const lastPlan = plannedByMe ? await latestMarked(identity.github, args.repo, args.number, identity.login, MARKS.plan) : undefined;
+          const latestSpec = await latestMarked(identity.github, args.repo, args.number, deps.colleagues?.pm, MARKS.spec);
+          const planDigest = lastPlan === undefined ? undefined : SPEC_DIGEST_LINE.exec(lastPlan)?.[1];
+          if (lastPlan !== undefined && (planDigest === undefined || latestSpec === undefined || planDigest === specDigest(latestSpec))) {
             return { output: text(`#${args.number} already has a plan.`), isError: true };
           }
           if (labels.includes(LABELS.lowConfidence) && (await signaledBy(identity.github, args.repo, args.number, LABELS.lowConfidence, identity.login))) return { output: text(`#${args.number} waits for the PM to fill the gaps in the spec.`), isError: true };
@@ -188,7 +193,7 @@ export function plannerRole(deps: RoleDeps): RoleRuntime {
         role: "planner",
         loop: "inner",
         rules: deps.rules,
-        prompt: "Patrol: list the formica:ready issues of the allowlisted repositories and plan those that have a spec but no plan, or whose last plan was edited by someone; make_plan plans those again.",
+        prompt: "Patrol: list the formica:ready issues of the allowlisted repositories and plan those that have a spec but no plan, whose last plan was edited by someone, or whose spec the PM wrote again after the plan; make_plan plans those again and refuses the rest.",
         ...(deps.log === undefined ? {} : { log: deps.log }),
       });
       const opened = await openRole(

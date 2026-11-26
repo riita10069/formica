@@ -550,10 +550,11 @@ export const humanFiles = (rules: FixedLayerRules, repo: string, files: readonly
 };
 
 /**
- * PR の Issue の、builder が作った plan の元になった spec の Ask first のパス。planner は plan に元にした spec の digest を
- * 書くので、PM の App が書いて誰も書き換えていない spec のうち、それと同じ digest のものから読む。見つからなければ undefined を
- * 返し、PM が書き直すまで採点しない。書き込める人が最新の spec を書き換えるか消すと、Ask first のパスの無い古い spec に戻して、
- * 人の Code Owner を通さずに merge させられるため。digest の無い古い plan では、最新の spec が書き換えられていないときだけ読む。
+ * PR の Issue の spec の Ask first のパス。planner は plan に元にした spec の digest を書くので、PM の App の最新の spec が
+ * 誰にも書き換えられておらず、その digest が plan と同じときだけ読む。食い違えば undefined を返し、PM が書き戻して planner が
+ * 立て直すまで採点しない。書き込める人が最新の spec を書き換えるか消すと、Ask first のパスの無い古い spec に戻せる。plan の
+ * 前に消されれば plan も古い spec から立つので、plan に合う spec を探すだけでは足りない。digest の無い古い plan では、最新の
+ * spec が書き換えられていないときだけ読む。
  */
 export async function askFirstOf(
   github: Pick<GitHubClient, "issueComments">,
@@ -568,11 +569,8 @@ export async function askFirstOf(
   const plan = planner === undefined ? undefined : comments.filter((c) => c.login === planner && c.body.startsWith(MARKS.plan)).at(-1);
   if (plan?.edited === true) return undefined;
   const digest = plan === undefined ? undefined : SPEC_DIGEST_LINE.exec(plan.body)?.[1];
-  if (digest !== undefined) {
-    const planned = specs.find((c) => !c.edited && specDigest(c.body) === digest);
-    return planned === undefined ? undefined : askFirstPathsOf(planned.body);
-  }
   const latest = specs.at(-1);
+  if (digest !== undefined) return latest === undefined || latest.edited || specDigest(latest.body) !== digest ? undefined : askFirstPathsOf(latest.body);
   if (latest === undefined) return [];
   return latest.edited ? undefined : askFirstPathsOf(latest.body);
 }

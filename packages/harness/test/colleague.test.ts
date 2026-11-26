@@ -245,6 +245,14 @@ describe("the planner's confidence", () => {
     expect(noticeRoles(event("github.issues.unlabeled", logins.pm) as never, logins, [])).toEqual(["planner"]);
   });
 
+  it("tells the planner when the PM writes on an issue, so a plan made from an older spec is made again", async () => {
+    const { noticeRoles } = await import("../src/notices.ts");
+    const logins = { pm: "formica-pm[bot]", planner: "formica-planner[bot]" };
+    const comment = (login: string) => ({ id: "c", source: "github" as const, type: "github.issue_comment.created", occurredAt: "", actor: { kind: "system" as const, name: "github" as const, login }, refs: { repo: "acme/shop", issue: 1 } });
+    expect(noticeRoles(comment(logins.pm) as never, logins, [])).toEqual(["planner"]);
+    expect(noticeRoles(comment("alice") as never, logins, [])).toEqual(["pm"]);
+  });
+
   it("tells the builder that its pull request merged even when GitHub sends the auto-merge in the builder's name", async () => {
     const { noticeRoles } = await import("../src/notices.ts");
     const logins = { pm: "formica-pm[bot]", builder: "formica-builder[bot]" };
@@ -409,6 +417,11 @@ describe("spec の Ask first のパス", () => {
     // PM が同じ本文を書き戻せば、once の印が違っても同じ spec として読む。
     const restored = { login: pm, body: `${spec(["products.json"])}\n\n<!-- formica:once:spec-restored:9 -->`, edited: false };
     expect(await read([v1, plan, restored])).toEqual(["products.json"]);
+    // plan の前に最新の spec を消されると、plan は古い spec から立つ。PM が書き戻しても、plan と最新の spec が食い違うので、
+    // planner が立て直すまで読まない。
+    const fromOld = { login: planner, body: renderPlan(1, [{ title: "x", detail: "" }], { level: "high", gaps: [] }, v1.body), edited: false };
+    expect(await read([v1, fromOld])).toEqual([]);
+    expect(await read([v1, fromOld, restored])).toBeUndefined();
     // plan が書き換えられていれば、元の spec を決められないので読まない。
     expect(await read([v1, v2, { ...plan, edited: true }])).toBeUndefined();
   });

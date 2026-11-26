@@ -50,6 +50,8 @@ export function noticeRoles(event: FormicaEvent, logins: RoleLogins, ciApps: rea
   if (type === "github.issues.closed") for (const role of ["pm", "triage", "builder"] as const) out.add(role);
   // Issue のコメントは PM が読む。人間が spec に口を出したり、改善の知らせが来たりするのは Issue のコメントだから。
   if (type === "github.issue_comment.created") out.add("pm");
+  // PM が spec を書き直すか書き戻したら、planner が plan の元の spec と食い違っていないかを見る。食い違えば make_plan が立て直す。
+  if (type === "github.issue_comment.created" && githubLogin(event) === logins.pm) out.add("planner");
   if ((type === "github.pr_comment.created" || type.startsWith("github.pull_request_review.")) && byBuilder) out.add("builder");
   // judge は、builder が自分の PR に印のコメントを書いたら見る。GitHub はレビューの依頼先に App の bot を受けないので、
   // review_requested では頼めない。builder の App のコメントだけを数え、ほかの人のコメントでは judge を起こさない。
