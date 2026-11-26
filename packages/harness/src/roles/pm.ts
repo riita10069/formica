@@ -129,6 +129,13 @@ export function harnessWaitTools(deps: RoleDeps, identity: NonNullable<RoleDeps[
       if (refusal !== undefined) return { output: text(refusal), isError: true };
       const improvers = [deps.colleagues?.outer, deps.colleagues?.meta].filter((l): l is string => l !== undefined);
       if (!improvedSinceWaiting(await identity.github.issueComments(args.repo, args.number), identity.login, improvers)) return { output: text(`#${args.number} has no harness improvement since it started waiting.`), isError: true };
+      // 待っている間は WIP に数えないので、ready のまま戻すと上限を越えることがある。越えるなら戻さず、ほかが閉じるのを待たせる。
+      const issue = await identity.github.getIssue(args.repo, args.number);
+      if (issue.labels.some((l) => l.name === LABELS.ready)) {
+        const products = deps.rules().allowlist.repos.filter((r) => r !== deps.formicaRepo);
+        const over = await overWip(identity.github, products, deps.rules().wip.maxRunningTasks, args.repo, args.number, identity.login);
+        if (over !== undefined) return { output: text(`#${args.number} stays blocked for now: ${over}`), isError: true };
+      }
       await identity.github.removeLabel(args.repo, args.number, LABELS.blocked);
       return { output: text(`#${args.number} is unblocked.`) };
     },
