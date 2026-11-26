@@ -556,6 +556,35 @@ async function main(): Promise<void> {
         // 報告が来たら、まず流す側を止めさせる。候補は報告を書いたあとも Bedrock を呼び続けられ、このあとの記録の待ちのあいだは
         // 使いすぎの見張りが止まるので、ここで止めないと上限の無いまま使い続けられる。
         await run.put("stop.json", JSON.stringify({ at: Date.now(), reason: REPORTED }));
+        // 流す Job が使ったお金は、流す Job が書ける報告ではなく、Bedrock が AWS の側で書いた呼び出しの記録から数える。記録が
+        // 置き場に届くまで待ってから読む。数える区間は、始めた側が流す Job を作る前に置いた評価の印の時刻から、記録が届き終える
+        // まで。印は Outer と Meta のほかは書けず、評価は一つずつ流れるので、この区間に流す Job の役割が呼んだものはすべてこの回の
+        // もの。流す Job には Meta が自動で merge できる builder のコードが入るので、Outer の今の版と候補の費用も同じく数える。
+        const meterRun = async (): Promise<number> => {
+          const usageBucket = process.env.FORMICA_USAGE_BUCKET;
+          const usagePrefix = process.env.FORMICA_USAGE_PREFIX;
+          const runnerRole = process.env.FORMICA_RUNNER_ROLE_NAME;
+          if (usageBucket === undefined || usagePrefix === undefined || runnerRole === undefined) throw new Error("the scorer needs FORMICA_USAGE_BUCKET, FORMICA_USAGE_PREFIX and FORMICA_RUNNER_ROLE_NAME");
+          const candidate = flag(argv, "adopt") === "meta";
+          const mark = JSON.parse(textOf(await objects.get(`evaluations/locks/${candidate ? "candidate" : "trusted"}/${id}.json`)) ?? "{}") as { at?: number };
+          if (typeof mark.at !== "number") throw new Error("the evaluation mark is missing; its spending cannot be counted");
+          const settleMs = Number(process.env.FORMICA_USAGE_SETTLE_MS ?? 15 * 60_000);
+          const meter = new BedrockInvocationLogMeter({
+            logs: store({ kind: "s3", bucket: usageBucket, prefix: "" }),
+            prefix: usagePrefix,
+            roleName: runnerRole,
+            prices: parsePrices(textOf(await fixed.get("prices.json"))),
+            settleMs,
+            pollMs: 5 * 60_000,
+            maxWaitMs: 60 * 60_000,
+          });
+          const metered = await meter.cost({ from: mark.at, to: Date.now() + settleMs });
+          // 数えられなければ採らない。報告より少なく数えたときは報告の方を使う。報告は流す側が書けるが、大きい方を取る限り、
+          // 流す側は自分の費用を下げられない。
+          return metered === undefined ? Number.POSITIVE_INFINITY : Math.max(metered, Number(finished?.cost ?? 0));
+        };
+        const meteredCostOfRun = await meterRun();
+        if (finished !== undefined) finished = { ...finished, cost: meteredCostOfRun };
         await objects.put(`evaluations/scores/${id}/report.json`, JSON.stringify(finished));
         // 流す Job の置き場は、評価される側が読み書きできる。採点が済んだら作業ツリーの bundle ごと消し、あとで流れる Meta の
         // 候補が今の版の成果を自分の置き場に写して、自分の点として採点させられないようにする。
@@ -581,33 +610,7 @@ async function main(): Promise<void> {
           const sha = flag(argv, "sha");
           const base = flag(argv, "base");
           if (against === undefined || bundleKey === undefined || sha === undefined || base === undefined) throw new Error("--adopt meta needs --against, --bundle, --sha and --base");
-          // 候補が使ったお金は、候補が書ける報告ではなく、Bedrock が AWS の側で書いた呼び出しの記録から数える。記録が
-          // 置き場に届くまで待ってから読む。
-          const usageBucket = process.env.FORMICA_USAGE_BUCKET;
-          const usagePrefix = process.env.FORMICA_USAGE_PREFIX;
-          const runnerRole = process.env.FORMICA_RUNNER_ROLE_NAME;
-          if (usageBucket === undefined || usagePrefix === undefined || runnerRole === undefined) throw new Error("the Meta scorer needs FORMICA_USAGE_BUCKET, FORMICA_USAGE_PREFIX and FORMICA_RUNNER_ROLE_NAME");
-          // 数える区間は、Meta が流す Job を作る前に置いた評価の印の時刻から、記録が届き終えるまで。Pod の起動の順に頼らず、
-          // 候補が報告を書いたあとで呼んだ分も数える。印は Outer と Meta のほかは書けず、候補はほかの評価と同じ時には流れない
-          // ので、この区間に流す Job の役割が呼んだものはすべて候補のもの。
-          const mark = JSON.parse(textOf(await objects.get(`evaluations/locks/candidate/${id}.json`)) ?? "{}") as { at?: number };
-          if (typeof mark.at !== "number") throw new Error("the candidate's evaluation mark is missing; its spending cannot be counted");
-          const scoringFrom = mark.at;
-          const settleMs = Number(process.env.FORMICA_USAGE_SETTLE_MS ?? 15 * 60_000);
-          const scoringTo = Date.now() + settleMs;
-          const meter = new BedrockInvocationLogMeter({
-            logs: store({ kind: "s3", bucket: usageBucket, prefix: "" }),
-            prefix: usagePrefix,
-            roleName: runnerRole,
-            prices: parsePrices(textOf(await fixed.get("prices.json"))),
-            settleMs,
-            pollMs: 5 * 60_000,
-            maxWaitMs: 60 * 60_000,
-          });
-          const metered = await meter.cost({ from: scoringFrom, to: scoringTo });
-          // 数えられなければ採らない。候補の報告より少なく数えたときは報告の方を使う。報告は候補が書けるが、大きい方を取る限り、
-          // 候補は自分の費用を下げられない。
-          const candidateCost = metered === undefined ? Number.POSITIVE_INFINITY : Math.max(metered, Number(finished?.cost ?? 0));
+          const candidateCost = meteredCostOfRun;
           const decision = await decideMeta({
             candidateCost,
             objects,
