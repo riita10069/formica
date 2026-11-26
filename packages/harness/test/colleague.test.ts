@@ -162,6 +162,8 @@ describe("the signals the roles leave each other on GitHub", () => {
     // Enterprise Managed Users の username は _ を含む。
     expect(ownedByCodeOwners("/.github/ @alice_acme\n", ".github/workflows/ci.yml")).toBe(true);
     expect(ownedByCodeOwners("/.github/ @org_x/team\n", ".github/workflows/ci.yml")).toBe(true);
+    // 雛形の名前のままの持ち主は、GitHub が Code Owner と扱わないので持ち主に数えない。
+    expect(ownedByCodeOwners("/.github/ @<owner>/formica-maintainers\n", ".github/workflows/ci.yml")).toBe(false);
     for (const codeowners of [undefined, "*.md @acme/docs\n", "/.github/ @acme/maintainers\n/.github/workflows/\n", { text: "/.github/ @bob\n", invalidLines: new Set([1]) }]) {
       const unowned = reviewDecision(good, rules, "acme/shop", ["cli.js", ".github/workflows/ci.yml"], sha, undefined, codeowners);
       expect(unowned, JSON.stringify(codeowners)).toMatchObject({ event: "COMMENT", status: "failure" });
