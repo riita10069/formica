@@ -65,6 +65,16 @@ export function prefixFrom(data: Record<string, unknown> | undefined, scoring = 
  * 引くので、同じ名前が二つあると、片方の判定がもう片方を覆う。QA は holdout を読めないので、既にある名前を読んで確かめる代わりに
  * 印を置く。取れなかった名前があれば、それを返す。
  */
+/**
+ * scenario の名前を予約する置き場。回帰 scenario は PR ごとの置き場に書くが、Outer の採点は <owner>/<repo>:<名前> で新旧の
+ * 結果を比べるので、名前はリポジトリの中で一つにする。PR ごとに予約すると、別の PR が同じ名前を書き、読む順で同じ鍵が別の
+ * scenario を指してしまう。ほかの置き場は、その置き場ごとに予約する。
+ */
+export function namesPrefixOf(prefix: string): string {
+  const regression = /^(holdout\/regression\/[^/]+\/[^/]+\/)/.exec(prefix);
+  return regression === null ? prefix : regression[1]!;
+}
+
 export async function reserveScenarioNames(holdout: ObjectStore, prefix: string, names: readonly string[]): Promise<string | undefined> {
   const seen = new Set<string>();
   for (const scenario of names) {
@@ -230,7 +240,7 @@ export function qaRole(deps: RoleDeps): RoleRuntime {
           const prefix = prefixFrom((await api.snapshot(RequestDoc, api.conversationId, ctx))?.data, deps.scoringQa === true);
           if (prefix === undefined) return { output: [{ type: "text", text: "This request names a place QA may not write to." }], isError: true };
           const key = `${prefix}${name(args.name)}.feature`;
-          const taken = await reserveScenarioNames(holdout, prefix, parsed.scenarios);
+          const taken = await reserveScenarioNames(holdout, namesPrefixOf(prefix), parsed.scenarios);
           if (taken !== undefined) {
             return { output: [{ type: "text", text: `A scenario named "${taken}" already exists here; give every scenario a new name.` }], isError: true };
           }

@@ -60,6 +60,15 @@ describe("the work a replay should produce", () => {
 });
 
 describe("where QA may write", () => {
+  it("reserves regression scenario names per repository, so two pull requests cannot give one result key to two scenarios", async () => {
+    const { namesPrefixOf, reserveScenarioNames } = await import("../src/roles/qa.ts");
+    expect(namesPrefixOf("holdout/regression/acme/shop/9/")).toBe("holdout/regression/acme/shop/");
+    expect(namesPrefixOf("holdout/tasks/acme/shop/3/")).toBe("holdout/tasks/acme/shop/3/");
+    const holdout = new MemoryObjectStore();
+    expect(await reserveScenarioNames(holdout, namesPrefixOf("holdout/regression/acme/shop/9/"), ["X"])).toBeUndefined();
+    expect(await reserveScenarioNames(holdout, namesPrefixOf("holdout/regression/acme/shop/100/"), ["X"])).toBe("X");
+  });
+
   it("lets a request name only task and regression places, and keeps the scoring place for the scorer's own QA", async () => {
     const { prefixFrom } = await import("../src/roles/qa.ts");
     expect(prefixFrom({ scenarioPrefix: "holdout/tasks/acme/shop/acme/shop#1/" })).toBe("holdout/tasks/acme/shop/acme/shop#1/");
