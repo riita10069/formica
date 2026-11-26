@@ -256,11 +256,14 @@ export class SandboxRouter {
     this.dropLight(key);
     const entry = this.#heavy.get(key);
     if (entry === undefined) return;
+    // まだ動いているツールの呼び出しがあれば、手元に残し、終わって使われなくなったところで sweep に眠らせる。手元から外すと、
+    // どの Pod の sweep も眠らせず、load にも数えないので、KEDA の sandbox の上限が少なく数えられる。
+    if (pause && !entry.broken && entry.inflight > 0) return;
     this.#heavy.delete(key);
     entry.connection.close();
     // 壊れた sandbox は、手放す前に消す。眠らせて残すと、次に開いた Pod が壊れたものを取り直す。
     if (entry.broken && pause) await this.#remove(key);
-    else if (pause && entry.inflight === 0) await this.#pause(key);
+    else if (pause) await this.#pause(key);
   }
 
   /** task が終わったとき、その task の sandbox をすべて消す。軽い sandbox は会話ごとに key の後ろに会話の ID を付けて作るので、それも消す。 */

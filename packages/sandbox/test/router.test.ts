@@ -288,6 +288,15 @@ describe("SandboxRouter", () => {
     await router.heavy("task-idle");
     await router.detach("task-idle", true);
     expect(provider.isPaused("task-idle")).toBe(true);
+    // ツールの呼び出しが動いている間に手放すときは、手元に残して数え、終わって使われなくなったところで sweep が眠らせる。
+    const busy = await router.heavy("task-busy");
+    const running = busy.env.exec(["sleep", "0.3"], undefined, context);
+    await router.detach("task-busy", true);
+    expect(router.load.sandboxes).toBe(1);
+    await running;
+    now = 20_000;
+    expect(await router.sweep()).toEqual(["task-busy"]);
+    expect(provider.isPaused("task-busy")).toBe(true);
   });
 
   it("pauses heavy sandboxes nobody used for a while", async () => {
