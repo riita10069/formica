@@ -75,6 +75,9 @@ describe("human review paths", () => {
       ["docs", "docs/a.md", true],
       ["*.md", "a/b.md", true],
       ["/docs/*.md", "docs/x/a.md", false],
+      ["docs/*", "docs/a.md", true],
+      ["docs/*", "docs/a/b.md", false],
+      ["docs/**", "docs/a/b.md", true],
     ];
     for (const [path, file, matches] of cases) expect(codeownersPattern(path).test(file), `${path} ${file}`).toBe(matches);
     const rules = { ...exampleRules, humanReview: [{ repo: "acme/shop", paths: ["/src/auth/"] }] };

@@ -90,7 +90,7 @@ export function globPattern(glob: string): RegExp {
 /**
  * CODEOWNERS のパスの書き方を正規表現にする。humanReview には製品の CODEOWNERS と同じパスを書くので、同じ意味で読む。先頭の
  * / はリポジトリの根に固定し、末尾の / はその下のすべてに当て、途中に / の無いパスはどの深さにも当てる。ディレクトリの名前は、
- * その下のファイルにも当たる。
+ * その下のファイルにも当たる。最後の段に * か ? を書いたパスは、その段の名前にだけ当たる。
  */
 export function codeownersPattern(path: string): RegExp {
   const directory = path.endsWith("/");
@@ -100,6 +100,9 @@ export function codeownersPattern(path: string): RegExp {
   const glob = anchored ? body : `**/${body}`;
   const self = globPattern(glob).source.slice(1, -1);
   const below = globPattern(`${glob}/**`).source.slice(1, -1);
+  // 最後の段に * か ? があれば、当たるのはその段の名前だけで、その下には当てない。CODEOWNERS の docs/* は docs/a/b.md に当たらない。
+  const last = body.split("/").at(-1) ?? "";
+  if (!directory && /[*?]/.test(last) && !last.includes("**")) return new RegExp(`^${self}$`);
   return new RegExp(directory ? `^${below}$` : `^(?:${self}|${below})$`);
 }
 
