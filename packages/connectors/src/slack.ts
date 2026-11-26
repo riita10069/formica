@@ -139,11 +139,17 @@ const NEGATIVE = new Set(["-1", "thumbsdown", "x", "no_entry", "rotating_light"]
 export const reactionKind = (name: string): "positive" | "negative" | "other" =>
   POSITIVE.has(name.replace(/::skin-tone-\d$/, "")) ? "positive" : NEGATIVE.has(name.replace(/::skin-tone-\d$/, "")) ? "negative" : "other";
 
+/**
+ * 人が書いた発言として受ける subtype。添付付きの発言 (file_share) と、スレッドの返信をチャンネルにも出したもの
+ * (thread_broadcast) は、人の発言そのもの。編集、削除、参加のような system の subtype は人の新しい発言ではないので落とす。
+ */
+const PERSON_SUBTYPES = new Set(["file_share", "thread_broadcast"]);
+
 /** Slack のイベントをそろえる。formica 自身の bot の発言は自分への反応ではないので落とす。 */
 export function normalizeSlack(eventId: string, event: Record<string, unknown>, now: string): FormicaEvent | undefined {
   const type = event.type as string;
   if (type === "message") {
-    if (event.bot_id !== undefined || event.subtype !== undefined) return undefined;
+    if (event.bot_id !== undefined || (event.subtype !== undefined && !PERSON_SUBTYPES.has(event.subtype as string))) return undefined;
     const channel = event.channel as string;
     const thread = (event.thread_ts as string | undefined) ?? (event.ts as string);
     return {

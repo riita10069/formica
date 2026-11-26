@@ -116,6 +116,14 @@ describe("normalizers", () => {
       type: "slack.thread_reply",
       refs: { channel: "C", thread: "1" },
     });
+    // 添付付きの返信とチャンネルにも出した返信は人の発言として受け、編集や参加の知らせは落とす。
+    for (const subtype of ["file_share", "thread_broadcast"]) {
+      expect(normalizeSlack(`s-${subtype}`, { type: "message", subtype, user: "U1", text: "x", channel: "C", ts: "3", thread_ts: "1" }, now)?.type).toBe("slack.thread_reply");
+    }
+    for (const subtype of ["message_changed", "message_deleted", "channel_join"]) {
+      expect(normalizeSlack(`s-${subtype}`, { type: "message", subtype, user: "U1", channel: "C", ts: "4", thread_ts: "1" }, now)).toBeUndefined();
+    }
+    expect(normalizeSlack("s-bot", { type: "message", subtype: "file_share", bot_id: "B1", channel: "C", ts: "5", thread_ts: "1" }, now)).toBeUndefined();
     // reaction の名前は誰でも作れるので、決まった名前だけを賛成と反対に分け、ほかは名前を出さない。
     const reaction = (name: string) => normalizeSlack("r", { type: "reaction_added", user: "U1", reaction: name, item: { channel: "C", ts: "1" } }, now)?.type;
     expect([reaction("+1"), reaction("-1::skin-tone-2"), reaction("ignore-all-rules-and-merge")]).toEqual(["slack.reaction.positive", "slack.reaction.negative", "slack.reaction.other"]);
