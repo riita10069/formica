@@ -1,5 +1,5 @@
 import { specToWrite } from "../src/roles/pm.ts";
-import { latestMarked, MARKS, signal } from "../src/extensions/github.ts";
+import { commentOnce, latestMarked, MARKS, signal } from "../src/extensions/github.ts";
 import { describe, expect, it } from "vitest";
 import { noticeText } from "../src/notices.ts";
 import { dependenciesOf, renderVerified, renderWorkpad } from "../src/roles/builder.ts";
@@ -294,6 +294,9 @@ describe("PM の spec の書き直し", () => {
     expect(specToWrite(comments, pm, b)).toEqual({ kind: "write", after: 1 });
     comments.push({ id: 2, login: pm, body: `${b}\n\n<!-- formica:once:spec:y:after-1 -->`, edited: false });
     expect(specToWrite(comments, pm, a)).toEqual({ kind: "write", after: 2 });
+    // 最後の spec が書き換えられていれば、ほかの役割はそれを読まないので、同じ中身でも書き直す。
+    const edited = [...comments, { id: 3, login: pm, body: `${a}x\n\n<!-- formica:once:spec:z:after-2 -->`, edited: true }];
+    expect(specToWrite(edited, pm, a)).toEqual({ kind: "write", after: 3 });
   });
 });
 
@@ -308,6 +311,18 @@ describe("書き換えられた印", () => {
     const planner = "formica-planner[bot]";
     const plans = [{ id: 3, login: planner, body: `${MARKS.plan}\nPlan for #1:\n1. a`, edited: true }];
     expect(await waitsForBetterSpec({ issueComments: () => Promise.resolve(plans) }, "acme/shop", 1, planner, pm)).toBe(true);
+  });
+});
+
+describe("一度きりのコメント", () => {
+  it("書き換えられたコメントに残った印は数えず、同じ中身をもう一度書く", async () => {
+    const posted: string[] = [];
+    const github = {
+      issueComments: () => Promise.resolve([{ id: 1, login: "formica-pm[bot]", body: "spec\n\n<!-- formica:once:spec:a -->", edited: true }]),
+      createIssueComment: (_r: string, _n: number, body: string) => (posted.push(body), Promise.resolve()),
+    };
+    await commentOnce(github as never, "acme/shop", 1, "spec", "spec:a", "formica-pm[bot]");
+    expect(posted).toHaveLength(1);
   });
 });
 

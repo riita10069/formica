@@ -41,8 +41,10 @@ type WakeState = { phase: "wait" } | { phase: "fire"; at: number };
  * コメントの ID を足して書く。A、B、A と書き直したときも三つ目の A を書き、同じ書き直しを試し直しても一つだけ書く。
  */
 export function specToWrite(comments: readonly { readonly id: number; readonly login: string; readonly body: string; readonly edited: boolean }[], self: string, body: string): { kind: "same" } | { kind: "write"; after: number } {
-  const latest = comments.filter((c) => c.login === self && !c.edited && c.body.startsWith(MARKS.spec)).at(-1);
-  if (latest !== undefined && (latest.body === body || latest.body.startsWith(`${body}\n\n<!-- formica:once:`))) return { kind: "same" };
+  // 書き換えられたものも含めて最後の spec と比べる。最後の spec が書き換えられていれば、ほかの役割は spec が無いとして止まるので、
+  // 同じ中身でも書き直す。
+  const latest = comments.filter((c) => c.login === self && c.body.startsWith(MARKS.spec)).at(-1);
+  if (latest !== undefined && !latest.edited && (latest.body === body || latest.body.startsWith(`${body}\n\n<!-- formica:once:`))) return { kind: "same" };
   return { kind: "write", after: latest?.id ?? 0 };
 }
 

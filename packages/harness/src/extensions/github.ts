@@ -98,7 +98,9 @@ export async function claimIssue(github: Pick<GitHubClient, "getIssue" | "addAss
  */
 export async function commentOnce(github: Pick<GitHubClient, "issueComments" | "createIssueComment">, repo: string, number: number, body: string, once: string, self: string): Promise<void> {
   const mark = `<!-- formica:once:${once} -->`;
-  if ((await github.issueComments(repo, number)).some((c) => c.login === self && c.body.includes(mark))) return;
+  // 書き換えられたコメントに残った印は数えない。書き換えられた印付きのコメントはどの役割も読まないので、同じ中身を書き直せる
+  // ようにする。
+  if ((await github.issueComments(repo, number)).some((c) => c.login === self && !c.edited && c.body.includes(mark))) return;
   await github.createIssueComment(repo, number, `${body}\n\n${mark}`);
 }
 
