@@ -57,7 +57,7 @@ Pod の数は、未処理の session と動いている session を Agent の ca
 
 縮めるときは、持っている session を引き継いでから止めます。KEDA が Pod を減らすと、その Pod は SIGTERM を受けて新しい activity の poll をやめ、動いている activity にキャンセルを送ります。activity は Pi Durable の session を、今のモデル呼び出しかツール呼び出しが終わったところで閉じ、lease を手放し、キャンセルとして終わります。Temporal はすぐに別の worker に配り直し、その worker が storage から続けます。役割の Pod の terminationGracePeriodSeconds は、その役割のツール呼び出しの上限より長くとり、builder と judge は十五分にします。減らす速さは一分に一つまでにし、五分続けて仕事が少ないときだけ減らします。増やすときは三十秒に四つまで速く増やします。仕事が無い役割は、動いている session も未処理の session も無くなってから五分で 0 になります。session の workflow は常に動く dispatcher の Pod が進めるので、役割の Pod が 0 でも仕事の知らせは失われず、activity が役割の task queue に積まれて待ちます。
 
-Temporal の本体は Helm の chart で cluster の中に置き、永続化と検索の store は Aurora の別の database に置きます。frontend は ClusterIP の Service だけで外には開けず、NetworkPolicy で formica の worker とコントローラと KEDA の Pod だけを通します。sandbox の Pod からは届きません。Temporal の namespace、検索の属性、dynamic config は、ほかの manifest と同じく YAML で置きます。
+Temporal の本体は Helm の chart で cluster の中に置き、永続化と検索の store は Aurora の別の database に置きます。frontend は ClusterIP の Service だけで外には開けず、NetworkPolicy で formica の namespace の Pod だけを 7233 に通します。KEDA は Aurora の desired_replicas を読むので、Temporal には届きません。formica の namespace のほかの Pod が届いても、ServiceAccount に Temporal の権限が無ければ、ClaimMapper は何も与えません。sandbox の Pod からは届きません。Temporal の namespace、検索の属性、dynamic config は、ほかの manifest と同じく YAML で置きます。
 
 | 層の境目 | 決めたこと |
 |---|---|
