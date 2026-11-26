@@ -440,7 +440,7 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
     role: "builder",
     loop: "inner",
     rules: deps.rules,
-    prompt: "Patrol: check your open pull requests for requested changes or failed CI, then, if you hold no issue, take one open issue that carries formica:planned and formica:scenarios and has no assignee.",
+    prompt: "Patrol: check your open pull requests for requested changes or failed CI, then, if you hold no issue, take one open issue that carries formica:ready, formica:planned and formica:scenarios and has no assignee.",
     ...(deps.log === undefined ? {} : { log: deps.log }),
   });
   const opened = await openRole(
