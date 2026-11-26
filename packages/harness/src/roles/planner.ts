@@ -156,7 +156,10 @@ export function plannerRole(deps: RoleDeps): RoleRuntime {
           if (!(await signaledBy(identity.github, args.repo, args.number, LABELS.ready, deps.colleagues?.pm))) return { output: text(`${LABELS.ready} on #${args.number} was not set by the PM.`), isError: true };
           // 合図は自分の App が付けたものだけを数える。書き込める協力者が先に付けたラベルで止まらないよう、ほかの人のラベルは無い
           // ものとして進み、signal が付け直す。
-          if (labels.includes(LABELS.planned) && (await signaledBy(identity.github, args.repo, args.number, LABELS.planned, identity.login))) return { output: text(`#${args.number} already has a plan.`), isError: true };
+          // 最後の plan が書き換えられていれば、builder は plan が無いとして止まるので、合図が在っても立て直す。
+          if (labels.includes(LABELS.planned) && (await signaledBy(identity.github, args.repo, args.number, LABELS.planned, identity.login)) && (await latestMarked(identity.github, args.repo, args.number, identity.login, MARKS.plan)) !== undefined) {
+            return { output: text(`#${args.number} already has a plan.`), isError: true };
+          }
           if (labels.includes(LABELS.lowConfidence) && (await signaledBy(identity.github, args.repo, args.number, LABELS.lowConfidence, identity.login))) return { output: text(`#${args.number} waits for the PM to fill the gaps in the spec.`), isError: true };
           // spec は PM の App が書いた印の付いたコメントだけを読む。ほかの人が spec を名乗って書いても、plan のもとにしない。
           const spec = await latestMarked(identity.github, args.repo, args.number, deps.colleagues?.pm, MARKS.spec);
@@ -178,7 +181,7 @@ export function plannerRole(deps: RoleDeps): RoleRuntime {
         role: "planner",
         loop: "inner",
         rules: deps.rules,
-        prompt: "Patrol: list the formica:ready issues of the allowlisted repositories and plan those that have a spec but no plan.",
+        prompt: "Patrol: list the formica:ready issues of the allowlisted repositories and plan those that have a spec but no plan, or whose last plan was edited by someone; make_plan plans those again.",
         ...(deps.log === undefined ? {} : { log: deps.log }),
       });
       const opened = await openRole(
