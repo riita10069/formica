@@ -217,7 +217,7 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
       const writeSpec = defineTool({
         name: "write_spec",
         description:
-          "Write the spec of an issue as a comment: why it matters (intent), user stories, functional requirements, success criteria, what is out of scope (nonGoals), the boundaries of the work (always, askFirst for changes that need a human Code Owner, never), and the issues it depends on. Never acceptance scenarios. The issue must be triaged, or one you opened.",
+          "Write the spec of an issue as a comment: why it matters (intent), user stories, functional requirements, success criteria, what is out of scope (nonGoals), the boundaries of the work (always, askFirst for changes that need a human Code Owner, never), and the issues it depends on. Never acceptance scenarios. The issue must be triaged, or one you opened. If someone edited your last spec comment, write the same spec again; the other roles stop until you do.",
         parameters: obj({
           repo: str(),
           number: int({ minimum: 1 }),
@@ -252,7 +252,11 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
           // planner と QA の App が付けた合図だけで spec を固める。書き込める協力者がラベルを先に付けても、spec は固まらない。
           const planned = labels.includes(LABELS.planned) && (await signaledBy(identity.github, args.repo, args.number, LABELS.planned, deps.colleagues?.planner));
           const scenarios = labels.includes(LABELS.scenarios) && (await signaledBy(identity.github, args.repo, args.number, LABELS.scenarios, deps.colleagues?.qa));
-          if (!clarifying && (planned || scenarios)) return { output: text(`#${args.number} is already planned; its spec cannot change now.`), isError: true };
+          // 最後の spec を誰かが書き換えていれば、planner、QA、builder は spec が無いとして止まる。plan が立ったあとでも、PM が自分の
+          // spec を書き直して戻せるようにする。書き換えた人が誰でも、GitHub にはその記録しか残らないので、PM は自分の会話にある spec
+          // をそのまま書き直す。
+          const restoring = (planned || scenarios) && (await latestMarked(identity.github, args.repo, args.number, identity.login, MARKS.spec)) === undefined;
+          if (!clarifying && !restoring && (planned || scenarios)) return { output: text(`#${args.number} is already planned; its spec cannot change now.`), isError: true };
           const body = [MARKS.spec, renderSpec(args.title, args), ...(args.dependsOn ?? []).map((n) => `Depends on #${n}`)].join("\n");
           const digest = createHash("sha256").update(body).digest("hex").slice(0, 16);
           const plan = specToWrite(await identity.github.issueComments(args.repo, args.number), identity.login, body);
@@ -376,7 +380,7 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
         role: "pm",
         loop: "inner",
         rules: deps.rules,
-        prompt: "Patrol: look at the triaged issues without a spec, the ready issues, the open pull requests and the blocked issues of the allowlisted repositories, call check_progress on every issue the builder holds, and do what is yours to do.",
+        prompt: "Patrol: look at the triaged issues without a spec, the ready issues, the open pull requests and the blocked issues of the allowlisted repositories, call check_progress on every issue the builder holds, and do what is yours to do. If someone edited your last spec comment on an issue, write the same spec again with write_spec; the other roles do not read an edited spec.",
         ...(deps.log === undefined ? {} : { log: deps.log }),
       });
       const opened = await openRole(
