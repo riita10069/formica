@@ -115,6 +115,8 @@ export class SandboxRouter {
         return this.#claim(key, labels, prepare, pool);
       })().finally(() => this.#claiming.delete(key));
       this.#claiming.set(key, claiming);
+      // 取り直すと決めた sandbox は、眠らせ損ねた印を外す。sweep がこのあと試し直して、取っている途中で眠らせないため。
+      this.#unsettled.delete(key);
     }
     const entry = await claiming;
     return { env: this.#guard(key, entry), fresh: true };
@@ -248,7 +250,9 @@ export class SandboxRouter {
   async #retryUnsettled(): Promise<string[]> {
     const paused: string[] = [];
     for (const [key, { op, reserve }] of [...this.#unsettled]) {
-      if (this.#heavy.has(key)) {
+      // 取り直している途中の sandbox は、この Pod がまた使うので眠らせない。取り終えるまでは #heavy に無いので、それだけを
+      // 見ると、準備の途中で眠らせ、取り終えた entry が眠った sandbox を指す。
+      if (this.#heavy.has(key) || this.#claiming.has(key)) {
         this.#unsettled.delete(key);
         continue;
       }

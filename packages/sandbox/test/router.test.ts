@@ -365,6 +365,30 @@ describe("SandboxRouter", () => {
     expect(router.load.sandboxes).toBe(0);
   });
 
+  it("does not retry a failed pause on a sandbox the pod is claiming again", async () => {
+    let now = 0;
+    const provider = new LocalDaemonProvider();
+    const pause = provider.pause.bind(provider);
+    let refuse = true;
+    provider.pause = (key) => (refuse ? Promise.reject(new Error("503 from the API server")) : pause(key));
+    const router = new SandboxRouter({ provider, pool: "node", idleMs: 1000, now: () => now });
+    routers.push(router);
+    await router.heavy("task-again");
+    now = 5000;
+    expect(await router.sweep()).toEqual([]);
+    refuse = false;
+    // 準備に時間の掛かる取り直しの間に sweep が来ても、眠らせない。
+    let ready!: () => void;
+    const prepared = new Promise<void>((resolve) => (ready = resolve));
+    const again = router.heavy("task-again", {}, () => prepared);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(await router.sweep()).toEqual([]);
+    ready();
+    const { env } = await again;
+    expect(provider.isPaused("task-again")).toBe(false);
+    expect((await sh(env, "echo awake")).out.trim()).toBe("awake");
+  });
+
   it("pauses a sandbox it failed to pause while closing its session, after taking the session's lease", async () => {
     const provider = new LocalDaemonProvider();
     const pause = provider.pause.bind(provider);
