@@ -4,7 +4,7 @@ import { dependenciesOf, renderVerified, renderWorkpad } from "../src/roles/buil
 import { issueOfBranch } from "../src/roles/judge.ts";
 import { deskSession, parsePlan, renderPlan } from "../src/roles/planner.ts";
 import { attemptRecord, budgetedTasks, withTask } from "../src/roles/builder-doc.ts";
-import { compareCritiques, finalVerdict, NEEDS_HUMAN_MARK, reviewDecision } from "../src/roles/judge.ts";
+import { compareCritiques, explorationEvidence, finalVerdict, NEEDS_HUMAN_MARK, reviewDecision } from "../src/roles/judge.ts";
 import { exampleRules } from "../../core/test/rules.ts";
 import { triageDecision } from "../src/roles/triage.ts";
 import { attemptOf, HARNESS_IMPROVED_MARK, improvedSinceWaiting, WAITING_MARK } from "../src/roles/pm.ts";
@@ -118,6 +118,19 @@ describe("the signals the roles leave each other on GitHub", () => {
     expect([failed.passed, failed.critique.includes("the results page is blank")]).toEqual([false, true]);
     const walked = finalVerdict({ ...good, explored: { checkout: { verdict: "passed", observed: "paid" }, search: { verdict: "passed", observed: "3 results" } } }, 0.9);
     expect([walked.passed, walked.summary.includes("2 of 2 charter(s) passed")]).toEqual([true, true]);
+  });
+
+  it("show on the pull request what the judge checked in the browser, with its own words but no screenshots", () => {
+    const result = {
+      total: 2, satisfaction: 1, checksPassed: true, checksFailed: [], tenets: "upheld", tenetsReasons: [], charters: ["checkout", "search"],
+      explored: { checkout: { verdict: "passed", observed: "The order\nwent through and the total matched.", screenshots: ["/tmp/a.png", "/tmp/b.png"] } },
+    };
+    const decision = reviewDecision(result, exampleRules, "acme/shop", ["cli.js"], "b".repeat(40));
+    expect(decision.body).toContain("What the judge checked in the browser");
+    expect(decision.body).toContain("- checkout: passed, 2 screenshot(s). The order went through and the total matched.");
+    expect(decision.body).toContain("- search: not explored.");
+    expect(decision.body).not.toContain("/tmp/a.png");
+    expect(explorationEvidence({ total: 1 })).toEqual([]);
   });
 
   it("leave a record of what the judge checked, and hand changes the fixed layer keeps for humans to a Code Owner", () => {

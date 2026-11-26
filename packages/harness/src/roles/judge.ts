@@ -501,6 +501,30 @@ export function finalVerdict(result: Readonly<Record<string, JsonValue | undefin
 }
 
 /**
+ * judge が自分の sandbox のブラウザで charter を歩いて見たことを、PR のレビューに載せる形にする。Devin が確かめの録画を PR に
+ * 付けるのに倣い、人間が PR を見るときに、judge が何を確かめたかを読めるようにする。見たことの文は、記録するときに holdout の
+ * scenario の文面と値を取り除いてある。スクショは holdout の値を写しているかもしれないので、PR にも共有の置き場にも出さず、
+ * 撮った数だけを書く。
+ */
+export function explorationEvidence(result: Readonly<Record<string, JsonValue | undefined>>): string[] {
+  const charters = Array.isArray(result.charters) ? result.charters.filter((c): c is string => typeof c === "string") : [];
+  if (charters.length === 0) return [];
+  const explored = (result.explored ?? {}) as Record<string, { verdict?: string; observed?: string; screenshots?: unknown[] } | undefined>;
+  const lines = ["What the judge checked in the browser, in its own sandbox:"];
+  for (const charter of charters) {
+    const seen = explored[charter];
+    if (seen?.verdict === undefined) {
+      lines.push(`- ${charter}: not explored.`);
+      continue;
+    }
+    const shots = Array.isArray(seen.screenshots) ? seen.screenshots.length : 0;
+    const observed = (seen.observed ?? "").replace(/\s+/g, " ").trim().slice(0, 300);
+    lines.push(`- ${charter}: ${seen.verdict}, ${shots} screenshot(s).${observed === "" ? "" : ` ${observed}`}`);
+  }
+  return lines;
+}
+
+/**
  * judge が changes requested にしたレビューの印。書き込める協力者や builder の App はレビューを取り下げられ、取り下げると state は
  * DISMISSED になるが、本文は残り、書いた judge のほかは書き換えられない。講評の回数は state ではなくこの印で数える。
  */
@@ -547,11 +571,13 @@ export function reviewDecision(
   const verdict = finalVerdict(result, rules.judge.threshold);
   // 製品の tenets のファイルに触る変更は、固定層の設定にかかわらず人間が決める。
   const human = [...new Set([...needsHumanReview(rules, repo, files), ...files.filter((f) => TENETS_FILE.test(f))])];
+  const evidence = explorationEvidence(result);
   const record = [
     `Reviewed ${sha.slice(0, 12)} against the fixed layer ${rules.version}.`,
     "",
     verdict.summary,
     `Changed files: ${files.length}.`,
+    ...(evidence.length === 0 ? [] : ["", ...evidence]),
   ];
   if (!verdict.passed) {
     const progress = compareCritiques(previousCritique, verdict.critique);
