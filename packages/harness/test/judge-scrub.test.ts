@@ -1,0 +1,42 @@
+import { describe, expect, it } from "vitest";
+import { critiqueReason, scrub, stepValues, verdictRefusal } from "../src/roles/judge.ts";
+
+const scenarios = [{ name: "Search finds products by part of their name", steps: ['Given the catalog has "running shoe"', 'Then searching for "shoe" shows "running shoe"'] }];
+const steps = [{ pattern: '^searching for "(.*)" shows "(.*)"$', probe: "search", args: ["$1"], expect: { contains: "$2" } }];
+
+describe("the judge's critique", () => {
+  it("drops the scenario's name, steps and quoted values whatever their case, spacing and quotes", () => {
+    const text = [
+      "The test SEARCH finds   products by part of their name failed.",
+      "Step: then Searching for “shoe” shows 'running shoe'.",
+      "It printed Running  Shoe twice.",
+    ].join("\n");
+    const out = scrub(text, scenarios);
+    expect(out).not.toMatch(/search finds/i);
+    expect(out).not.toMatch(/searching for/i);
+    expect(out).not.toMatch(/running\s+shoe/i);
+    expect(out).toContain("[scenario text removed]");
+    expect(out).toContain("[value removed]");
+  });
+
+  it("also drops the values a step definition takes out of a step and expects from the probe", () => {
+    // 引用符の外の値も、probe の引数と期待値として製品の出力に返ってくる。
+    const values = stepValues([{ name: "x", steps: ['searching for "boot" shows "hiking boot"'] }], steps);
+    expect(values).toEqual(expect.arrayContaining(["boot", "hiking boot"]));
+    expect(scrub("the output lacked hiking boot", [], values)).toBe("the output lacked [value removed]");
+    // 壊れた pattern の step definition は飛ばす。
+    expect(stepValues(scenarios, [{ pattern: "(", probe: "x" }])).toEqual([]);
+  });
+
+  it("keeps only the probe's name from an observed failure, so the product's output cannot carry holdout values", () => {
+    expect(critiqueReason("the search probe observed exit 0, output: running shoe")).toBe("the search probe did not observe what the scenario expects");
+    expect(critiqueReason("something else entirely: 115 104 111 101")).toBe("a step did not observe what the scenario expects");
+  });
+
+  it("lets the model decide only the scenarios run_scenarios left undecided, and never one the step definitions decided", () => {
+    const verdicts = { a: { satisfied: false, reason: "r", observed: true } };
+    expect(verdictRefusal(verdicts, "a", ["a"])).toMatch(/decided by its step definitions/);
+    expect(verdictRefusal({}, "b", [])).toMatch(/run it first/);
+    expect(verdictRefusal({}, "b", ["b"])).toBeUndefined();
+  });
+});
