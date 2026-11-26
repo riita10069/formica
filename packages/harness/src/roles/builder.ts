@@ -131,6 +131,14 @@ export function dependenciesOf(spec: string): number[] {
   return [...spec.matchAll(/^\s*-?\s*Depends on #(\d+)\s*$/gim)].map((m) => Number(m[1]));
 }
 
+/** spec が依存する Issue のうち、まだ開いているものがあれば、取らない理由を返す。 */
+export async function openDependency(github: { getIssue(repo: string, number: number): Promise<{ state: string }> }, repo: string, number: number, spec: string): Promise<string | undefined> {
+  for (const dependency of dependenciesOf(spec)) {
+    if ((await github.getIssue(repo, dependency)).state !== "closed") return `#${number} depends on #${dependency}, which is still open.`;
+  }
+  return undefined;
+}
+
 /**
  * builder の役割。役割の会話は GitHub で plan と scenario のそろった Issue を見つけて自分に割り当て、builder の作業の session に
  * plan を一件ずつ実装させる。通った作業ツリーは builder の App で formica/ の branch に push し、PR を出して judge にレビューを
@@ -322,9 +330,8 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       if (spec === undefined || plan === undefined) return { output: text(`#${args.number} has no spec from the PM or no plan from the planner.`), isError: true };
       // 最新の plan が低い確信度なら、planned の合図が残っていても作らない。PM が spec を埋めて planner が立て直すのを待つ。
       if (planText?.includes("\nConfidence: low.") === true) return { output: text(`The latest plan on #${args.number} has low confidence; wait for the planner to plan it again.`), isError: true };
-      for (const dependency of dependenciesOf(spec)) {
-        if ((await identity.github.getIssue(args.repo, dependency)).state !== "closed") return { output: text(`#${args.number} depends on #${dependency}, which is still open.`), isError: true };
-      }
+      const waiting = await openDependency(identity.github, args.repo, args.number, spec);
+      if (waiting !== undefined) return { output: text(waiting), isError: true };
       // 名乗ってから読み直し、同じ時にほかの誰かが名乗っていれば手を引く。
       const assignRefusal = outputRefusal(deps, "builder", "github_assign", args.repo);
       if (assignRefusal !== undefined) return { output: text(assignRefusal), isError: true };

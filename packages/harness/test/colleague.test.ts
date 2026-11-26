@@ -2,14 +2,14 @@ import { specToWrite } from "../src/roles/pm.ts";
 import { commentOnce, latestMarked, MARKS, signal } from "../src/extensions/github.ts";
 import { describe, expect, it } from "vitest";
 import { noticeText } from "../src/notices.ts";
-import { dependenciesOf, renderVerified, renderWorkpad } from "../src/roles/builder.ts";
+import { dependenciesOf, openDependency, renderVerified, renderWorkpad } from "../src/roles/builder.ts";
 import { issueOfBranch } from "../src/roles/judge.ts";
 import { deskSession, parsePlan, renderPlan, waitsForBetterSpec } from "../src/roles/planner.ts";
 import { attemptRecord, budgetedTasks, withTask } from "../src/roles/builder-doc.ts";
 import { compareCritiques, countsAsReview, explorationEvidence, NEEDS_CODEOWNERS_MARK, ownedByCodeOwners, finalVerdict, NEEDS_HUMAN_MARK, reviewDecision } from "../src/roles/judge.ts";
 import { exampleRules } from "../../core/test/rules.ts";
 import { triageDecision } from "../src/roles/triage.ts";
-import { attemptOf, HARNESS_IMPROVED_MARK, improvedSinceWaiting, WAITING_MARK } from "../src/roles/pm.ts";
+import { attemptOf, HARNESS_IMPROVED_MARK, improvedSinceWaiting, overWip, WAITING_MARK } from "../src/roles/pm.ts";
 
 describe("the signals the roles leave each other on GitHub", () => {
   it("carry a plan the builder can read back, and nothing more", () => {
@@ -329,3 +329,24 @@ describe("一度きりのコメント", () => {
   });
 });
 
+
+describe("WIP と依存", () => {
+  it("PM は許されたリポジトリで開いている ready の Issue が上限に届いていれば ready にせず、PR と同じ Issue は数えない", async () => {
+    const ready: Record<string, { number: number; pull_request?: unknown }[]> = { "acme/shop": [{ number: 1 }, { number: 9, pull_request: {} }], "acme/api": [{ number: 2 }] };
+    const github = { listIssues: (repo: string) => Promise.resolve(ready[repo] ?? []) };
+    const repos = ["acme/shop", "acme/api"];
+    expect(await overWip(github, repos, 2, "acme/shop", 3)).toMatch(/2 issues are already ready, the WIP limit is 2/);
+    expect(await overWip(github, repos, 3, "acme/shop", 3)).toBeUndefined();
+    // ready にしようとしている Issue そのものは数えない。別のリポジトリの同じ番号は数える。
+    expect(await overWip(github, repos, 2, "acme/shop", 1)).toBeUndefined();
+    expect(await overWip(github, repos, 2, "acme/api", 1)).toMatch(/already ready/);
+  });
+
+  it("builder は spec の Depends on の Issue が閉じるまで取らない", async () => {
+    const states: Record<number, string> = { 4: "closed", 7: "open" };
+    const github = { getIssue: (_repo: string, number: number) => Promise.resolve({ state: states[number] ?? "open" }) };
+    expect(await openDependency(github, "acme/shop", 8, "# Spec\nDepends on #4\nDepends on #7")).toBe("#8 depends on #7, which is still open.");
+    states[7] = "closed";
+    expect(await openDependency(github, "acme/shop", 8, "# Spec\nDepends on #4\nDepends on #7")).toBeUndefined();
+  });
+});

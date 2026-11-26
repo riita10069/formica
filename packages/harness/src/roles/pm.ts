@@ -158,6 +158,22 @@ export const HARNESS_IMPROVED_MARK = "<!-- formica:harness-improved -->";
 export const WAITING_MARK = "<!-- formica:waiting-harness -->";
 
 /**
+ * ready にすると WIP の上限を越えるなら、その理由を返す。WIP は、許されたリポジトリで開いている formica:ready の Issue の数で
+ * 数える。PR と、ready にしようとしている Issue そのものは数えない。数えるのは GitHub の記録なので、誰が見ても同じ。
+ */
+export async function overWip(
+  github: { listIssues(repo: string, query: { state: "open"; labels: readonly string[] }): Promise<readonly { number: number; pull_request?: unknown }[]> },
+  repos: readonly string[],
+  wip: number,
+  repo: string,
+  number: number,
+): Promise<string | undefined> {
+  let open = 0;
+  for (const allowed of repos) open += (await github.listIssues(allowed, { state: "open", labels: [LABELS.ready] })).filter((i) => i.pull_request === undefined && !(allowed === repo && i.number === number)).length;
+  return open >= wip ? `${open} issues are already ready, the WIP limit is ${wip}. Wait for one to close.` : undefined;
+}
+
+/**
  * PM の役割。人間の代わりに開発を回す常駐の会話で、vision と KPI を読んで次に作るものを決め、triage が整えた Issue と自分で立てた
  * Issue に spec を書き、WIP の上限の中で formica:ready を付けて、planner と QA と builder が自分の番に気づけるようにする。ほかの
  * 役割に命令はせず、コードは書かず、scenario も読まない。毎朝の計画と週の進捗は sleepUntil で待つ task が起こし、GitHub の動きは
@@ -317,11 +333,8 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
           const target = await identity.github.getIssue(args.repo, args.number);
           const triaged = target.labels.some((l) => l.name === LABELS.triaged) && (await signaledBy(identity.github, args.repo, args.number, LABELS.triaged, deps.colleagues?.triage));
           if (!triaged && target.user?.login !== identity.login) return { output: text(`#${args.number} is not triaged by formica's triage.`), isError: true };
-          // WIP は、許されたリポジトリで開いている formica:ready の Issue の数で数える。数えるのは GitHub の記録なので、誰が見ても同じ。
-          let open = 0;
-          for (const repo of deps.rules().allowlist.repos) open += (await identity.github.listIssues(repo, { state: "open", labels: [LABELS.ready] })).filter((i) => i.pull_request === undefined && i.number !== args.number).length;
-          const wip = deps.rules().wip.maxRunningTasks;
-          if (open >= wip) return { output: text(`${open} issues are already ready, the WIP limit is ${wip}. Wait for one to close.`), isError: true };
+          const over = await overWip(identity.github, deps.rules().allowlist.repos, deps.rules().wip.maxRunningTasks, args.repo, args.number);
+          if (over !== undefined) return { output: text(over), isError: true };
           await signal(identity.github, args.repo, args.number, LABELS.ready, identity.login);
           return { output: text(`Marked #${args.number} ready.`) };
         },
