@@ -26,6 +26,9 @@ spec:
     limits:
       memory: 1Gi
   env:
+    # formica 自身のリポジトリ。triage は formica の不具合をここに報告し、builder はここの Issue を製品の仕事として取らない。
+    - name: FORMICA_REPO
+      value: ${FORMICA_REPO}
     - name: FORMICA_CONFIGS_SCHEMA
       value: formica_configs
     - name: FORMICA_SHARE_SCHEMA_WITH
@@ -86,6 +89,9 @@ spec:
     limits:
       memory: 1Gi
   env:
+    # formica 自身のリポジトリ。triage は formica の不具合をここに報告し、builder はここの Issue を製品の仕事として取らない。
+    - name: FORMICA_REPO
+      value: ${FORMICA_REPO}
     # web_search と web_fetch は web の proxy を通す。AgentCore を呼ぶ権限は proxy だけが持つ。
     - name: FORMICA_WEB_URL
       value: http://formica-web.formica.svc:8080
@@ -139,6 +145,9 @@ spec:
     limits:
       memory: 1Gi
   env:
+    # formica 自身のリポジトリ。triage は formica の不具合をここに報告し、builder はここの Issue を製品の仕事として取らない。
+    - name: FORMICA_REPO
+      value: ${FORMICA_REPO}
     - name: FORMICA_CONFIGS_SCHEMA
       value: formica_configs
     # judge と QA は固定層の evaluator のイメージで動き、harness と commit が違う。本番の schema の形と権限を
@@ -192,6 +201,9 @@ spec:
     limits:
       memory: 1Gi
   env:
+    # formica 自身のリポジトリ。triage は formica の不具合をここに報告し、builder はここの Issue を製品の仕事として取らない。
+    - name: FORMICA_REPO
+      value: ${FORMICA_REPO}
     # web_search と web_fetch は web の proxy を通す。AgentCore を呼ぶ権限は proxy だけが持つ。
     - name: FORMICA_WEB_URL
       value: http://formica-web.formica.svc:8080
@@ -266,6 +278,9 @@ spec:
     limits:
       memory: 1Gi
   env:
+    # formica 自身のリポジトリ。triage は formica の不具合をここに報告し、builder はここの Issue を製品の仕事として取らない。
+    - name: FORMICA_REPO
+      value: ${FORMICA_REPO}
     # web_search と web_fetch は web の proxy を通す。AgentCore を呼ぶ権限は proxy だけが持つ。
     - name: FORMICA_WEB_URL
       value: http://formica-web.formica.svc:8080
@@ -321,6 +336,9 @@ spec:
     limits:
       memory: 1Gi
   env:
+    # formica 自身のリポジトリ。triage は formica の不具合をここに報告し、builder はここの Issue を製品の仕事として取らない。
+    - name: FORMICA_REPO
+      value: ${FORMICA_REPO}
     - name: FORMICA_CONFIGS_SCHEMA
       value: formica_configs
     # judge と QA は固定層の evaluator のイメージで動き、harness と commit が違う。本番の schema の形と権限を

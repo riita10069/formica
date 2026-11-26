@@ -401,8 +401,9 @@ describe("the deploy manifests", () => {
     for (const agent of all.filter((d) => d.kind === "Agent")) expect((agent.spec as { secretNames?: string[] }).secretNames ?? []).not.toContain("formica-mcp");
   });
 
-  it("tell the improvement loops and the scorer which repository is formica itself", () => {
-    for (const role of ["outer", "meta"]) {
+  it("tell every role and the scorer which repository is formica itself", () => {
+    // triage は formica の不具合をここに報告し、builder はここの Issue を製品の仕事として取らない。渡さないと、どちらの決まりも効かない。
+    for (const role of ["triage", "pm", "qa", "planner", "builder", "judge", "outer", "meta"]) {
       const spec = all.find((d) => d.kind === "Agent" && (d.spec as { role: string }).role === role)!.spec as { env: { name: string; value: string }[] };
       expect(spec.env, role).toContainEqual({ name: "FORMICA_REPO", value: "${FORMICA_REPO}" });
     }
