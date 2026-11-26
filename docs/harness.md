@@ -81,7 +81,7 @@ builder と judge が確かめるのは、コードではなく動いている�
 | checks | level の unit は単体テストと型検査で、周りの部品を待たずに先に流し、すぐに結果を返す。integration は結合テストで、services を起動してから本物の部品や twin につないで流す。一つの確かめは timeoutSeconds で、書かなければ六百秒で止める |
 | files | 固定層の playbooks/<owner>__<repo>/ から sandbox の FORMICA_PLAYBOOK に置く script、twin、データ、手作業のテストの手順書。毎回置き直し、builder が書き換えても固定層の中身に戻る |
 | launch | 製品を起動する command と、起動し終えたことを確かめる ready。コードが変わるたびに起動し直す |
-| probes | 製品の入り口。CLI と script は exec で、API は http で、メソッドと本文も送る。Web アプリの画面は browser で、sandbox のブラウザで開いて操作する。probe ごとに timeoutSeconds を書ける |
+| probes | 製品の入り口。CLI と script は exec で、command の {0}、{1} にその位置の引数を、{*} に残りの引数を一つずつ引用して入れる。API は http で、メソッドと本文も送る。Web アプリの画面は browser で、sandbox のブラウザで開いて操作する。probe ごとに timeoutSeconds を書ける |
 | playbook | probe で流す端から端までの手順と、あるべき結果。browser の手順は操作を並べ、終わりにスクショを撮って証拠に残し、noConsoleErrors で console の誤りと落ちた要求を落ちとする |
 | explore | 探索のテストと手作業のテストの charter。何を確かめるか、どんな崩れを落ちとするか、手順書の file を書く。builder と judge がブラウザで歩き、record_exploration でスクショと一緒に記録する |
 

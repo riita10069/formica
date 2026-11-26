@@ -139,7 +139,8 @@ export function probeArity(probe: Probe): { readonly min: number; readonly max: 
   if (probe.kind === "browser") return { min: 0, max: 1 };
   const indexes = [...probe.command.matchAll(/\{(\d+)\}/g)].map((m) => Number(m[1]));
   const n = indexes.length === 0 ? 0 : Math.max(...indexes) + 1;
-  return { min: n, max: n };
+  // {*} は {0}、{1} のあとに残った引数を、一つずつ引用して並べる。CLI の command と、その引数をまとめて渡せる。
+  return { min: n, max: probe.command.includes("{*}") ? Number.POSITIVE_INFINITY : n };
 }
 
 /**
@@ -149,8 +150,21 @@ export function probeArity(probe: Probe): { readonly min: number; readonly max: 
 export function describeProbe(probe: Probe): string {
   if (probe.kind === "http") return `${probe.name} (http): sends a request to the launched product at ${probe.baseUrl}; args are [path, method, body], method defaults to GET`;
   if (probe.kind === "browser") return `${probe.name} (browser): opens the launched product at ${probe.baseUrl} in a browser; args are [path]`;
-  const { max } = probeArity(probe);
+  const { min, max } = probeArity(probe);
+  if (max === Number.POSITIVE_INFINITY) {
+    return `${probe.name} (exec): runs \`${probe.command}\` in the repository; needs at least ${min} argument(s) for {0}, {1}, and passes every further argument separately in place of {*}, so give a command and its arguments as separate args`;
+  }
   return `${probe.name} (exec): runs \`${probe.command}\` in the repository; needs ${max} argument(s), which fill {0}, {1} in order`;
+}
+
+/**
+ * exec の probe の command に引数を入れる。{0}、{1} にはその位置の引数を、{*} には残りの引数を、どれも一つずつ shell の引用を
+ * して入れる。引数が一つの引用にまとまると、CLI は「add milk」を一つの command と読む。
+ */
+export function execCommand(command: string, args: readonly string[], quote: (value: string) => string): string {
+  const indexes = [...command.matchAll(/\{(\d+)\}/g)].map((m) => Number(m[1]));
+  const rest = args.slice(indexes.length === 0 ? 0 : Math.max(...indexes) + 1);
+  return command.replace(/\{(\d+)\}/g, (_m, i: string) => quote(args[Number(i)] ?? "")).replace("{*}", rest.map(quote).join(" "));
 }
 
 /**

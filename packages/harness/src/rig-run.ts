@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { Context } from "@earendil-works/chord/context";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
-import type { BrowserStep, Launch, Probe, RigManifest } from "@formica/core";
+import { execCommand, type BrowserStep, type Launch, type Probe, type RigManifest } from "@formica/core";
 import { browserTarget, installPlaybook, runBrowserProbe } from "./browser-run.ts";
 import { runChecks, sh, tail } from "./checks.ts";
 
@@ -45,7 +45,7 @@ export async function runProbe(
   browser: { readonly actions?: readonly BrowserStep[]; readonly screenshot?: string } = {},
 ): Promise<ProbeResult> {
   if (probe.kind === "exec") {
-    const command = probe.command.replace(/\{(\d+)\}/g, (_m, i: string) => quote(args[Number(i)] ?? ""));
+    const command = execCommand(probe.command, args, quote);
     const result = await sh(env, withEnv(rig, command, playbookDir(env)), context, undefined, probe.timeoutSeconds ?? PROBE_TIMEOUT_SECONDS);
     return { exitCode: result.exitCode, status: undefined, output: result.output };
   }

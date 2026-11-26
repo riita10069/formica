@@ -1,5 +1,6 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { describeProbe, parseRigManifest, probeArity } from "@formica/core";
+import { describeProbe, execCommand, parseRigManifest, probeArity } from "@formica/core";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { MemoryObjectStore } from "@formica/core";
 import { scoringRequest } from "../src/loops/scorer.ts";
@@ -153,5 +154,22 @@ describe("QA の道具と知らせの通り道", () => {
 
   it("採点する QA への依頼にも、作業の QA と同じ probe の一覧が付く", () => {
     expect(scoringRequest(rig, "the vision", "the spec")).toContain(probeList(rig));
+  });
+});
+
+describe("{*} で引数をまとめて渡す exec の probe", () => {
+  const quote = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`;
+  it("{0} のあとに残った引数を一つずつ引用して並べ、CLI の command と引数を別々の argv にする", () => {
+    expect(execCommand("node cli.js {*}", ["add", "milk tea"], quote)).toBe("node cli.js 'add' 'milk tea'");
+    expect(execCommand("node cli.js --repo {0} {*}", ["acme", "list"], quote)).toBe("node cli.js --repo 'acme' 'list'");
+    expect(execCommand("node cli.js {*}", [], quote)).toBe("node cli.js ");
+  });
+
+  it("{*} の probe は何個でも引数を受け、QA にもそう示す", () => {
+    const cli = { name: "cli", kind: "exec" as const, command: "node cli.js {*}" };
+    expect(probeArity(cli)).toEqual({ min: 0, max: Number.POSITIVE_INFINITY });
+    expect(describeProbe(cli)).toContain("separate args");
+    const example = parseRigManifest(JSON.parse(readFileSync(new URL("../../../fixed-layer/examples/rigs/acme__shop.json", import.meta.url), "utf8")) as unknown);
+    expect(example.probes.find((p) => p.name === "cli")).toMatchObject({ command: "node cli.js {*}" });
   });
 });

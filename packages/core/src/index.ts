@@ -16,7 +16,7 @@ export { MemoryBus, MemoryObjectStore } from "./memory.ts";
 export { looksLikeSecret, type MemoryStore } from "./memory-store.ts";
 export type { CorrelationStore, EventStore, ReactionStore, UsageMeter } from "./stores.ts";
 export { OUTER_WRITABLE, type ConfigRegistry, type ConfigVersion, type RoleConfig } from "./configs.ts";
-export { BROWSER_ACTIONS, describeProbe, parseRigManifest, probeArity, stepArgsProblem, type BrowserStep, type Charter, type Launch, type PlaybookStep, type Probe, type RigCheck, type RigManifest } from "./rig.ts";
+export { BROWSER_ACTIONS, describeProbe, execCommand, parseRigManifest, probeArity, stepArgsProblem, type BrowserStep, type Charter, type Launch, type PlaybookStep, type Probe, type RigCheck, type RigManifest } from "./rig.ts";
 export { PrefixedObjectStore, textOf, type ObjectStore } from "./objects.ts";
 export { FileSecretSource, type SecretSource } from "./secrets.ts";
 export { domainMatches, fetchRefusal, htmlText, type WebFetcher, type WebPage, type WebSearch, type WebSearchResult } from "./web.ts";

@@ -22,7 +22,7 @@
     {
       "name": "cli",
       "kind": "exec",
-      "command": "node cli.js {0}"
+      "command": "node cli.js {*}"
     }
   ],
   "playbook": [
