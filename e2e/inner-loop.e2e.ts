@@ -109,9 +109,19 @@ describe("Inner Loop on the mocks", () => {
       expect(reviewBodies.join("\n")).not.toMatch(/Given|Then|Scenario:|running shoe|searching for/);
       expect(pr.comments.filter((c) => c.user.login === MOCK_LOGINS.judge).map((c) => c.body).join("\n")).not.toMatch(/Given|Then|Scenario:|running shoe|searching for/);
       // scenario は holdout にだけあり、builder と planner と PM は holdout の道具を一度も呼んでいない。
+      // planner の最初の plan は低い確信度で PM に戻り、PM が spec を書き直して合図を外し、planner が立て直した。
+      const plans = comments.filter((c) => c.startsWith(`${MOCK_LOGINS.planner}: <!-- formica:plan -->`));
+      expect(plans).toHaveLength(2);
+      expect(plans[0]).toContain("Confidence: low.");
+      expect(plans[1]).toContain("Confidence: high.");
+      expect(log.calls.filter((c) => c.role === "planner" && c.tool === "make_plan")).toHaveLength(2);
+      // 合図は外れたまま終わる。終わりのラベルの確かめが、formica:low-confidence の残っていないことも見る。
       // PM が受け入れ条件を書こうとした最初の spec は断られ、Issue には書き直した spec だけが残る。
-      expect(log.calls.filter((c) => c.role === "pm" && c.tool === "write_spec")).toHaveLength(2);
-      expect(comments.filter((c) => c.startsWith(`${MOCK_LOGINS.pm}: <!-- formica:spec -->`))).toHaveLength(1);
+      // 断られた一回と、通った一回と、低い確信度を受けて書き直した一回。Issue には通った二つの spec が残り、最後のものに足した要件がある。
+      expect(log.calls.filter((c) => c.role === "pm" && c.tool === "write_spec")).toHaveLength(3);
+      const specs = comments.filter((c) => c.startsWith(`${MOCK_LOGINS.pm}: <!-- formica:spec -->`));
+      expect(specs).toHaveLength(2);
+      expect(specs[1]).toContain("Matching ignores letter case.");
       expect(textOf(await holdout.get("holdout/tasks/acme/shop/acme/shop#1/search.feature"))).toContain("Scenario:");
       expect(log.calls.filter((c) => !c.role.startsWith("judge") && c.tool === "read_scenarios")).toEqual([]);
       expect(log.calls.map((c) => `${c.role}:${c.tool}`)).toEqual(

@@ -31,6 +31,18 @@ process.exit(1);
  */
 const EXACT_SEARCH_CLI = SEARCH_CLI.replace("product.name.toLowerCase().includes(query)", "product.name.toLowerCase() === query");
 
+/** PM が低い確信度の plan を受けて spec に足す要件。planner の作業の session は、spec にこれがあれば高い確信度で立てる。 */
+const CLARIFIED = "Matching ignores letter case.";
+
+const SPEC = (heard: { repo: string; number: number }) => ({
+  repo: heard.repo,
+  number: heard.number,
+  title: "Add product search",
+  userStories: ["As a clerk, I type part of a product name and see the matching products."],
+  requirements: ["The CLI has a search command that prints every product whose name contains the query, one per line."],
+  successCriteria: ["Searching finds every matching product and nothing else."],
+});
+
 const SCENARIO = `Feature: Product search
   Scenario: Search finds products by part of their name
     Then searching for "shoe" shows "running shoe"
@@ -75,7 +87,7 @@ export function createBrain(log: BrainLog) {
       console.log(`[brain] ${role} done=${done} prompt=${prompt.slice(0, 120).replace(/\n/g, " ")} results=${JSON.stringify(results)}`);
     }
     // builder の作業の session は、judge の講評を直す依頼のときだけ plan に「Address the review」の項目を持つ。
-    const step = script(role, prompt, done, all.includes("Address the review by"));
+    const step = script(role, prompt, done, all.includes("Address the review by"), all.includes(CLARIFIED));
     const tool = (step.content as { type: string; name?: string }[]).find((c) => c.type === "toolCall")?.name;
     if (tool !== undefined) log.calls.push({ role, tool });
     return step;
@@ -89,7 +101,7 @@ function notice(prompt: string): { type: string; number: number; repo: string; l
   return { type: match[1]!, number: Number(match[2]), repo: match[3]!, ...(match[4] === undefined ? {} : { label: match[4] }) };
 }
 
-function script(role: string, prompt: string, done: number, revising: boolean): Step {
+function script(role: string, prompt: string, done: number, revising: boolean, clarified: boolean): Step {
   const heard = notice(prompt);
   switch (role) {
     case "review":
@@ -100,26 +112,16 @@ function script(role: string, prompt: string, done: number, revising: boolean): 
       return say("Triaged.");
     }
     case "pm": {
+      // planner が低い確信度で戻した Issue は、足りないことを spec に足して書き直す。書き直すと合図が外れ、planner が立て直す。
+      if (heard?.type === "github.issues.labeled" && heard.label === "formica:low-confidence") {
+        return done === 0 ? call("write_spec", { ...SPEC(heard), requirements: [...SPEC(heard).requirements, CLARIFIED] }) : say("Clarified.");
+      }
       if (heard?.type !== "github.issues.labeled" || heard.label !== "formica:triaged") return say("Noted.");
-      const spec = {
-        repo: heard.repo,
-        number: heard.number,
-        title: "Add product search",
-        userStories: ["As a clerk, I type part of a product name and see the matching products."],
-        requirements: ["The CLI has a search command that prints every product whose name contains the query, one per line."],
-        successCriteria: ["Searching finds every matching product and nothing else."],
-      };
+      const spec = SPEC(heard);
       // 最初は受け入れ条件を Gherkin で書こうとする。write_spec が断り、PM は条件を外して書き直す。
       const steps = [
         call("write_spec", { ...spec, successCriteria: ["Given the catalog, when a clerk searches for shoe, then the running shoe is listed."] }),
-        call("write_spec", {
-          repo: heard.repo,
-          number: heard.number,
-          title: "Add product search",
-          userStories: ["As a clerk, I type part of a product name and see the matching products."],
-          requirements: ["The CLI has a search command that prints every product whose name contains the query, one per line."],
-          successCriteria: ["Searching finds every matching product and nothing else."],
-        }),
+        call("write_spec", spec),
         call("mark_ready", { repo: heard.repo, number: heard.number }),
       ];
       return steps[done] ?? say("Ready.");
@@ -136,12 +138,20 @@ function script(role: string, prompt: string, done: number, revising: boolean): 
       return steps[done] ?? say("Scenarios written.");
     }
     case "planner": {
-      if (heard?.label !== "formica:ready") return say("Noted.");
+      // PM が spec を書き直して低い確信度の合図を外したら、立て直す。
+      const replan = heard?.type === "github.issues.unlabeled" && heard.label === "formica:low-confidence";
+      if (heard?.label !== "formica:ready" && !replan) return say("Noted.");
       return done === 0 ? call("make_plan", { repo: heard.repo, number: heard.number }) : say("Planning.");
     }
     case "planner-desk": {
       if (done === 0) return call("read", { path: "cli.js" });
-      if (done === 1) return call("write_plan", { items: [{ title: "Add a search command", detail: "Add `search <query>` to cli.js printing matching product names." }] });
+      // spec が大文字と小文字の扱いを決めていなければ、低い確信度で PM に戻す。
+      if (done === 1)
+        return call("write_plan", {
+          items: [{ title: "Add a search command", detail: "Add `search <query>` to cli.js printing matching product names." }],
+          confidence: clarified ? "high" : "low",
+          ...(clarified ? {} : { gaps: ["whether matching ignores letter case"] }),
+        });
       return say("Planned.");
     }
     case "builder": {
