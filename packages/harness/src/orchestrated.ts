@@ -3,7 +3,7 @@ import { Context } from "@temporalio/activity";
 import { ApplicationFailure, CancelledFailure } from "@temporalio/common";
 import type { ControlActivities, DriveInput, DriveResult } from "@formica/orchestration";
 import { MailboxIdTakenError, type PostgresSessionDirectory } from "@formica/storage-postgres";
-import { SessionBusyError, SessionHandedOffError, type Worker } from "./worker.ts";
+import { SessionBusyError, SessionHaltedError, SessionHandedOffError, type Worker } from "./worker.ts";
 
 /**
  * session の workflow が出す activity。Temporal が配った session を、この Pod の worker で仕事が無くなるまで動かす。
@@ -19,9 +19,13 @@ export function driveActivities(worker: Worker): { drive(input: DriveInput): Pro
         return { outcome };
       } catch (error) {
         if (ctx.cancellationSignal.aborted) throw new CancelledFailure(error instanceof Error ? error.message : String(error));
-        // 引き継ぎと、別の worker が lease を持っているときは落ちではない。試し直しの間隔を延ばさず、一秒で別の worker に配り直させる。
-        // 見張りは、この二つの型で試し直した activity を試し直しの続く滞りに数えない。
-        if (error instanceof SessionBusyError || error instanceof SessionHandedOffError) throw ApplicationFailure.create({ message: error.message, type: error.name, nextRetryDelay: "1 second" });
+        // 縮めるときの引き継ぎは落ちではないので、activity を正しく終えて workflow に配り直させる。試し直しに数えると、引き継ぎの
+        // たびに試し直しの回数が増え、そのあとの一度の落ちで見張りが試し直しの続く滞りと読む。
+        if (error instanceof SessionHandedOffError) return { outcome: "handed-off" };
+        // 別の worker が lease を持っているときは、少し間を空けて試し直す。停止スイッチは、外すまで間を延ばしながら試し直し、
+        // 多くの session が一秒ごとに Temporal を叩かないようにする。見張りは、この二つを試し直しの続く滞りに数えない。
+        if (error instanceof SessionBusyError) throw ApplicationFailure.create({ message: error.message, type: error.name, nextRetryDelay: "5 seconds" });
+        if (error instanceof SessionHaltedError) throw ApplicationFailure.retryable(error.message, error.name);
         throw error;
       }
     },

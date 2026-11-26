@@ -48,8 +48,8 @@ export interface DriveInput {
 }
 
 export interface DriveResult {
-  /** session に仕事が無くなって手放したか、session が閉じたか。 */
-  readonly outcome: "idle" | "closed" | "busy";
+  /** session に仕事が無くなって手放したか、session が閉じたか、縮める Pod が閉じて手放したか。 */
+  readonly outcome: "idle" | "closed" | "busy" | "handed-off";
 }
 
 /** 制御の activity。dispatcher の Pod が、役割の session の mailbox に知らせを書く。 */

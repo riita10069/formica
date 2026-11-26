@@ -35,6 +35,14 @@ export class SessionHandedOffError extends Error {
   }
 }
 
+/** 固定層の停止スイッチが入っている。外すまで、Temporal が間を空けて試し直す。 */
+export class SessionHaltedError extends Error {
+  constructor(sessionId: string, why: string) {
+    super(`session ${sessionId} is halted: ${why}`);
+    this.name = "SessionHaltedError";
+  }
+}
+
 /** worker が開いた一つの session。役割ごとの部品は role.open が組み立てる。 */
 export interface OpenedSession {
   readonly harness: Harness;
@@ -239,7 +247,7 @@ export class Worker {
   async drive(sessionId: string, hooks: DriveHooks, context: Context): Promise<"idle" | "closed"> {
     // 固定層の停止スイッチが入っていれば開かない。Temporal が間を空けて試し直し、外したあとで開く。
     const halted = this.#options.halted?.();
-    if (halted !== undefined) throw new SessionHandedOffError(sessionId, halted);
+    if (halted !== undefined) throw new SessionHaltedError(sessionId, halted);
     const lease = await this.#leases.acquire(sessionId, this.#options.holder);
     if (lease === undefined) throw new SessionBusyError(sessionId);
     try {
@@ -256,7 +264,7 @@ export class Worker {
         if (stopNow !== undefined) {
           this.#log("session halted", { sessionId, reason: stopNow });
           await this.#drop(entry, true, context);
-          throw new SessionHandedOffError(sessionId, stopNow);
+          throw new SessionHaltedError(sessionId, stopNow);
         }
         await this.#checkReleased();
         if (this.#open.get(sessionId) !== entry) break;

@@ -53,8 +53,8 @@ export interface StuckSession {
 
 /** 印に入れてよい形。run の ID と activity の ID は formica の workflow が決めるが、形の決まったものだけを入れる。 */
 const EPISODE_PART = /^[A-Za-z0-9._-]{1,64}$/;
-/** 縮めるときの引き継ぎと、別の worker が lease を持っているときの誤り。どちらも落ちではないので、試し直しの滞りに数えない。 */
-const HANDOFF_FAILURES = new Set(["SessionHandedOffError", "SessionBusyError"]);
+/** 別の worker が lease を持っているときと、停止スイッチが入っているときの誤り。どちらも落ちではないので、試し直しの滞りに数えない。 */
+const HANDOFF_FAILURES = new Set(["SessionBusyError", "SessionHaltedError"]);
 const part = (value: unknown) => (typeof value === "string" && EPISODE_PART.test(value) ? value : "?");
 
 /** formica が付ける session の名前の形。役割、リポジトリ、番号を - と : でつなぐ。 */

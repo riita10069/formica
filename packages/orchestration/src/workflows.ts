@@ -113,7 +113,8 @@ export async function sessionWorkflow(input: SessionWorkflowInput): Promise<stri
       }
       drives++;
       if (result?.outcome === "closed") break;
-      if (result?.outcome === "busy") pending = true;
+      // 縮める Pod が手放した session は、すぐに次の activity を出して別の worker に配る。
+      if (result?.outcome === "busy" || result?.outcome === "handed-off") pending = true;
       if (drives % DRIVES_PER_RUN === 0 || workflowInfo().continueAsNewSuggested) {
         await continueAsNew<typeof sessionWorkflow>({ ...input, pending, paused, drives });
       }

@@ -142,8 +142,8 @@ describe("inspect", () => {
     } as never);
   const started = { seconds: Math.floor(Date.now() / 1000) };
 
-  it("does not count a session handed to another worker as retrying, however many times it moved", async () => {
-    for (const type of ["SessionHandedOffError", "SessionBusyError"]) {
+  it("does not count a session waiting for a lease or for the halt switch as retrying", async () => {
+    for (const type of ["SessionHaltedError", "SessionBusyError"]) {
       expect(await describing({ attempt: 9, lastStartedTime: started, lastHeartbeatTime: started, lastFailure: { applicationFailureInfo: { type } } }).inspect("builder-1", 60_000)).toBeUndefined();
     }
     expect(await describing({ attempt: 9, lastStartedTime: started, lastHeartbeatTime: started, lastFailure: { applicationFailureInfo: { type: "OpenFailed" } } }).inspect("builder-1", 60_000)).toMatchObject({ kind: "retrying", episode: "run-1:4" });
