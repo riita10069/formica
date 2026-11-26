@@ -7,7 +7,7 @@ Oh My Pi は Pi のコーディングエージェントを fork した MIT ラ�
 | coding | read、edit、write、grep、find。read は中身を要約して返し、edit は hashline で内容のハッシュを目印に書き換える | sandbox か just-bash | Pi Durable の CodingTools と Oh My Pi |
 | lsp | 定義、参照、診断。書き込みのたびに診断を返す | sandbox で LSP サーバーを動かし、pi-env の openProcess で stdio をつなぐ | Oh My Pi |
 | mcp | MCP サーバーの道具をツールとして出す | 認証情報が要らないものは sandbox、要るものは harness 側の proxy | pi-mcp |
-| subagent | 調べものや要約を子の会話に任せ、親の context を空けておく | harness | Pi Durable の subagent の作り方、Oh My Pi の task |
+| subagent | 調べものや要約を子の会話に任せ、親の context を空けておく。fields を渡せば、子はその欄を持つ一つの JSON の object で答え、形が違えば一度だけ答え直させる | harness | Pi Durable の subagent の作り方、Oh My Pi の task と structured subagent |
 | memory | リポジトリごとに学んだことを残し、次の run で呼び出す | harness。Aurora の表に置く。task ごとの session は使い捨てなので、session の document には置かない | Oh My Pi の retain と recall |
 | context | compress、decompress、search_context、acp_status | harness | billion-context の acp-kernel |
 | review | 優先度と確信度を付けたレビューを子の会話で行い、judge に渡す前に自分で直す | harness | Oh My Pi の review |

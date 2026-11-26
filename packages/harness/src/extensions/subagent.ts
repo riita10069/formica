@@ -7,7 +7,7 @@ import {
   type ToolExecutionApi,
 } from "@earendil-works/pi-durable";
 import type { Context } from "@earendil-works/chord/context";
-import { obj, str } from "@earendil-works/pi-schema";
+import { arr, obj, opt, str } from "@earendil-works/pi-schema";
 import { answerText } from "../remote.ts";
 
 const text = (value: string) => [{ type: "text" as const, text: value }];
@@ -29,8 +29,9 @@ export async function runChild(
   prompt: string,
   options: ChildOptions,
   context: Context,
+  key = "answered",
 ): Promise<{ answer?: string; sleep?: true; failed?: string }> {
-  if (api.wake === undefined) {
+  if (api.wake === undefined || (key !== "answered" && (await api.readSignal(SubmissionSettled, key, context)) === undefined)) {
     const child = await api.commit(async (tx) => {
       const existing = (await tx.scanConversations({ ownerTaskId: api.taskId }, 1)).items[0];
       if (existing !== undefined) return existing.id;
@@ -50,14 +51,14 @@ export async function runChild(
         handle.submit(tx, {
           type: "input",
           content: prompt,
-          requestId: `child:${api.taskId}`,
-          notify: { taskId: api.taskId, key: "answered" },
+          requestId: key === "answered" ? `child:${api.taskId}` : `child:${api.taskId}:${key}`,
+          notify: { taskId: api.taskId, key },
         }),
       context,
     );
     return { sleep: true };
   }
-  const state = await api.readSignal(SubmissionSettled, "answered", context);
+  const state = await api.readSignal(SubmissionSettled, key, context);
   const settled = state !== undefined && "value" in state ? state.value : undefined;
   if (settled?.status !== "done" || !("answer" in settled) || settled.answer === undefined) {
     return { failed: settled !== undefined && "reason" in settled ? String(settled.reason) : "no answer" };
@@ -67,17 +68,57 @@ export async function runChild(
   return { answer: answerText(entry) ?? "" };
 }
 
+/**
+ * 子の答えから、決めた欄を持つ一つの JSON の object を読む。Oh My Pi の structured subagent に倣い、親が子の答えを文として読み
+ * 直さずに使えるようにする。``` で囲まれていても読む。欄が足りなければ、何が足りないかを返す。
+ */
+export function structuredAnswer(answer: string, fields: readonly string[]): { value: Record<string, unknown> } | { problem: string } {
+  const body = answer.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+  let value: unknown;
+  try {
+    value = JSON.parse(body);
+  } catch {
+    return { problem: "the answer is not a JSON object" };
+  }
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return { problem: "the answer is not a JSON object" };
+  const missing = fields.filter((field) => !(field in value));
+  if (missing.length > 0) return { problem: `the answer has no ${missing.join(", ")}` };
+  return { value: value as Record<string, unknown> };
+}
+
+const formatOf = (fields: readonly string[]) => `Answer with only one JSON object with exactly these fields: ${fields.join(", ")}. No prose around it.`;
+
 export function createSubagentExtension(options: { readonly model?: ModelRef } = {}) {
   const subagent = defineTool({
     name: "subagent",
     description:
-      "Delegate a self-contained investigation to a child conversation that starts with none of your context, and get its answer back, keeping this context free. Write a full brief: the goal, where to look, what you already ruled out, and the exact answer you need. Call it several times in one response for independent questions. Do not delegate a lookup you could do in two calls.",
-    parameters: obj({ task: str({ minLength: 1 }) }),
+      "Delegate a self-contained investigation to a child conversation that starts with none of your context, and get its answer back, keeping this context free. Write a full brief: the goal, where to look, what you already ruled out, and the exact answer you need. Give fields to get the answer back as one JSON object with those fields. Call it several times in one response for independent questions. Do not delegate a lookup you could do in two calls.",
+    parameters: obj({ task: str({ minLength: 1 }), fields: opt(arr(str({ minLength: 1, maxLength: 60 }), { minItems: 1, maxItems: 20 })) }),
     replay: "safe",
     execute: async (args, api, context) => {
+      const fields = args.fields;
+      const child = {
+        instructions:
+          "You are a focused helper. Keep calling tools until you can answer; never end on a plan or a question. Answer concisely with the facts and file:line references the caller needs, and mark anything you did not verify.",
+        withoutExtensions: ["formica.subagent", "formica.review", "formica.ralph", "formica.todo", "formica.config"],
+        ...(options.model === undefined ? {} : { model: options.model }),
+      };
+      // 欄を決めたときは、答えが決めた形でなければ、一度だけ形を示して答え直させる。
+      if (fields !== undefined && api.wake !== undefined && (await api.readSignal(SubmissionSettled, "answered", context)) !== undefined) {
+        const first = await runChild(api, "", child, context);
+        const parsed = first.answer === undefined ? undefined : structuredAnswer(first.answer, fields);
+        if (parsed !== undefined && "value" in parsed) return { output: text(JSON.stringify(parsed.value, null, 2)) };
+        if (first.failed !== undefined) return { output: text(`The subagent did not answer: ${first.failed}`), isError: true };
+        const retry = await runChild(api, `Your answer could not be used: ${parsed?.problem ?? "no answer"}. ${formatOf(fields)}`, child, context, "answered-again");
+        if (retry.sleep === true) return { sleep: { signals: [SubmissionSettled.key("answered-again")] } };
+        if (retry.failed !== undefined) return { output: text(`The subagent did not answer: ${retry.failed}`), isError: true };
+        const again = structuredAnswer(retry.answer ?? "", fields);
+        if ("value" in again) return { output: text(JSON.stringify(again.value, null, 2)) };
+        return { output: text(`The subagent's answer did not have the asked form: ${again.problem}.\n${retry.answer ?? ""}`), isError: true };
+      }
       const result = await runChild(
         api,
-        args.task,
+        fields === undefined ? args.task : `${args.task}\n\n${formatOf(fields)}`,
         {
           instructions:
             "You are a focused helper. Keep calling tools until you can answer; never end on a plan or a question. Answer concisely with the facts and file:line references the caller needs, and mark anything you did not verify.",

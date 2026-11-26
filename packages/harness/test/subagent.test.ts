@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { blocking, createReviewExtension, parseFindings } from "../src/extensions/review.ts";
-import { createSubagentExtension } from "../src/extensions/subagent.ts";
+import { createSubagentExtension, structuredAnswer } from "../src/extensions/subagent.ts";
 import { fauxAssistantMessage, harnessWith } from "./helpers.ts";
 
 describe("subagent extension", () => {
@@ -15,6 +15,41 @@ describe("subagent extension", () => {
     } finally {
       await h.close();
     }
+  });
+});
+
+describe("subagent extension with fields", () => {
+  it("returns the child's answer as one JSON object with the asked fields", async () => {
+    const h = await harnessWith({ extensions: [createSubagentExtension()] });
+    try {
+      const { results } = await h.call([{ name: "subagent", args: { task: "find the cart total", fields: ["file", "line"] } }], [
+        fauxAssistantMessage('```json\n{"file": "src/cart.ts", "line": 12}\n```'),
+      ]);
+      expect(JSON.parse(results[0]!.text)).toEqual({ file: "src/cart.ts", line: 12 });
+      expect(results[0]!.isError).toBe(false);
+    } finally {
+      await h.close();
+    }
+  });
+
+  it("asks the child once more when the answer misses the form, and uses the second answer", async () => {
+    const h = await harnessWith({ extensions: [createSubagentExtension()] });
+    try {
+      const { results } = await h.call([{ name: "subagent", args: { task: "find the cart total", fields: ["file", "line"] } }], [
+        fauxAssistantMessage("The total is computed in src/cart.ts around line 12."),
+        fauxAssistantMessage('{"file": "src/cart.ts", "line": 12}'),
+      ]);
+      expect(JSON.parse(results[0]!.text)).toEqual({ file: "src/cart.ts", line: 12 });
+    } finally {
+      await h.close();
+    }
+  });
+
+  it("reads only one JSON object that has every field", () => {
+    expect(structuredAnswer('{"a": 1, "b": 2}', ["a", "b"])).toEqual({ value: { a: 1, b: 2 } });
+    expect(structuredAnswer('{"a": 1}', ["a", "b"])).toEqual({ problem: "the answer has no b" });
+    expect(structuredAnswer("[1]", ["a"])).toEqual({ problem: "the answer is not a JSON object" });
+    expect(structuredAnswer("no", ["a"])).toEqual({ problem: "the answer is not a JSON object" });
   });
 });
 
