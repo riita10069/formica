@@ -26,7 +26,11 @@ export const SEARCH_ATTRIBUTES = {
   repo: "FormicaRepo",
 } as const;
 
-export type SessionState = "waiting" | "queued" | "running" | "paused" | "stopped";
+/**
+ * session の workflow の状態。queued は drive の activity を出したあとで、worker が動かしている間も、配られるのを待つ間も
+ * これになる。workflow は activity が始まったことを知らないので、動いているかどうかは見張りが activity の heartbeat で分ける。
+ */
+export type SessionState = "waiting" | "queued" | "paused" | "stopped";
 
 /** priorityKey。小さいほど先に配る。人間との協働はすぐに、Issue の実装はその次、評価と整理は空いたときに。 */
 export const PRIORITY = { realtime: 1, work: 3, batch: 5 } as const;
