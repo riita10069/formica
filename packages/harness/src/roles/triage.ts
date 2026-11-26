@@ -253,7 +253,8 @@ export function triageRole(deps: RoleDeps): RoleRuntime {
           if (refusal !== undefined) return { output: text(refusal), isError: true };
           const forged = forgedIssueText(args.title, [args.observed, args.expected, ...args.steps, args.impact, args.evidence ?? ""].join("\n"));
           if (forged !== undefined) return { output: text(forged), isError: true };
-          const secret = [args.observed, args.evidence ?? ""].find((t) => looksLikeSecret(t));
+          // Issue に載るどの欄も確かめる。手順に curl の Authorization の行を書けば、どの欄からでも token が公開される。
+          const secret = [args.title, args.observed, args.expected, ...args.steps, args.impact, args.evidence ?? ""].find((t) => looksLikeSecret(t));
           if (secret !== undefined) return { output: text("The report looks like it holds a secret or a token; remove it and report again."), isError: true };
           // 題を正規化した指紋で、同じ不具合の Issue を一つに保つ。開いていれば、また起きたことだけを書き足す。
           const fingerprint = createHash("sha256").update(args.title.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()).digest("hex").slice(0, 16);
