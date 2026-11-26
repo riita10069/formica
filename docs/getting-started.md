@@ -117,4 +117,6 @@ kubectl --context formica get agents -n formica
 sudo finch run --rm -u "$(id -u)" -v "$PWD:/out" ghcr.io/riita10069/formica/harness:<新しい版> refresh-scripts /out
 ```
 
+固定層の .formica は init のときに一度だけ写したもので、版を上げても書き換わりません。validate-fixed-layer は形が読めるかしか見ないので、新しい版の固定層の例に足された決まりは、自分の .formica に手で写します。たとえば GitHub の security の alert を Issue にする版では、.formica/policy/trust.cedar の systems-create-fix-and-investigation の permit に `Formica::System::"github-security"` を足します。足さなければ、alert は triage に届いても候補を作れず、どの alert も Issue になりません。
+
 そのあと validate-fixed-layer、terraform apply、mirror-images.sh、dev-secrets.mjs の --database-only、deploy.sh の順に流します。新しい版が Aurora の利用者を足していれば、dev-secrets.mjs がそのパスワードだけを足し、deploy.sh が流す database の Job がその利用者を Aurora に作ります。deploy.sh は、パスワードがそろっていなければ cluster に何も入れずに止まります。固定層の schema が変わった版では、validate-fixed-layer が直すところを示します。Aurora の表の形を古い版が使えない形に変える版もあります。v11 の migration は mailbox の id を宛先の session ごとに数えるよう主キーを変え、古い版の Pod はそのあと mailbox に書けなくなります。表全体で一つの id を残すと、自分の session にしか書けない役割がほかの役割の知らせを止められるので、古い形と並べられる形にはしていません。そうした版に上げるときは、役割の ScaledObject に paused-replicas の 0 を付け、dispatcher を 0 にして古い Pod が session を手放すのを待ってから deploy.sh を流し、新しい Pod が動いてから外します。v11 より前の版へ戻すときは、mailbox に同じ id が二つ無いことを確かめてから、主キーを id だけに戻し、schema_migrations から 11 の行を消します。formica が壊れたら、triage が出会った人の目で formica のリポジトリに Issue を立てます。人間が気づいたときも、同じ formica のリポジトリに Issue を立てます。
