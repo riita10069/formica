@@ -62,5 +62,17 @@ describe("a session workflow that waits", () => {
     expect(await client.workflow.getHandle(workflowIdOf(sessionId)).result()).toBe("an operator stopped it");
     expect(parked).toContain(sessionId);
   }, 150_000);
+
+  it("parks a session whose workflow was cancelled, so it does not start again once Temporal forgets the closed run", async () => {
+    const client = new Client({ connection, namespace: namespaceOf("pm") });
+    const sessionId = `pm-cancelled-${Date.now()}`;
+    const handle = await client.workflow.start("sessionWorkflow", { workflowId: workflowIdOf(sessionId), taskQueue: controlQueueOf("pm"), args: [{ sessionId, role: "pm", pending: false }] });
+    for (const until = Date.now() + 60_000; Date.now() < until; await new Promise((r) => setTimeout(r, 200))) {
+      if ((await handle.query<{ state: string }>("state").catch(() => undefined))?.state === "waiting") break;
+    }
+    await handle.cancel();
+    await expect(handle.result()).rejects.toThrow();
+    expect(parked).toContain(sessionId);
+  }, 150_000);
 });
 

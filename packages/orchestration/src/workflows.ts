@@ -154,6 +154,9 @@ export async function sessionWorkflow(input: SessionWorkflowInput): Promise<stri
   } catch (error) {
     if (isCancellation(error)) {
       mark("stopped");
+      // ops cancel や、task のグラフの親が閉じたときのキャンセルも、止めたのと同じく始め直さない。キャンセルされた scope の
+      // 中では activity を出せないので、キャンセルの届かない scope で印を付ける。
+      await CancellationScope.nonCancellable(() => parkBeforeClosing());
       throw error;
     }
     // continue-as-new は投げて新しい run に移るので、落ちではない。印を付けずにそのまま投げる。
