@@ -169,9 +169,9 @@ export class JobEvaluations implements Evaluations {
 
   async startBenchmark(id: string, variant: { role: Role; version?: number; regressionPrefix?: string; against?: string }): Promise<void> {
     const run = await this.#run(id);
-    await this.#writeConfigs(run, await snapshotConfigs(this.#options.configs, variant));
+    const snapshot = await snapshotConfigs(this.#options.configs, variant);
     // 比べる版は configs.json に写すので、流す Job の引数は評価の一回の名前だけにする。
-    await this.#start(id, ["benchmark", "--run", run], [
+    await this.#start(id, snapshot, ["benchmark", "--run", run], [
       "score",
       "--run",
       run,
@@ -192,7 +192,7 @@ export class JobEvaluations implements Evaluations {
 
   async startReplay(id: string, variant: ReplayTarget & { from: string; to: string; budget: number }): Promise<void> {
     const run = await this.#run(id);
-    await this.#writeConfigs(run, await snapshotConfigs(this.#options.configs));
+    const snapshot = await snapshotConfigs(this.#options.configs);
     const replay = ["replay", "--run", run, "--from", variant.from, "--to", variant.to, "--budget", String(variant.budget)];
     // 提案した commit は、今のイメージの依存を借りて、ソースだけを commit のものに替えて流す。
     const runner = "candidate" in variant ? ["candidate", "--bundle", variant.candidate.bundleKey, "--sha", variant.candidate.sha, "--", ...replay] : replay;
@@ -202,7 +202,7 @@ export class JobEvaluations implements Evaluations {
       const c = variant.candidate;
       scorer.push("--adopt", "meta", "--against", await this.#run(c.against), "--bundle", c.bundleKey, "--sha", c.sha, "--base", c.base);
     }
-    await this.#start(id, runner, scorer);
+    await this.#start(id, snapshot, runner, scorer);
   }
 
   async replayResult(id: string): Promise<ReplayResult | "failed" | undefined> {
@@ -253,7 +253,7 @@ export class JobEvaluations implements Evaluations {
     await this.#options.objects.put(`evaluations/runs/${run}/configs.json`, JSON.stringify(snapshot));
   }
 
-  async #start(id: string, runner: readonly string[], scorer: readonly string[]): Promise<void> {
+  async #start(id: string, snapshot: ConfigSnapshot, runner: readonly string[], scorer: readonly string[]): Promise<void> {
     const run = await this.#run(id);
     const candidate = runner[0] === "candidate";
     // 先に自分の印を置いてから相手の印を見る。Outer と Meta が同じ時に確かめても、どちらかは必ず相手の印に気づく。
@@ -266,6 +266,9 @@ export class JobEvaluations implements Evaluations {
       await this.#mark(run, candidate, false);
       throw new EvaluationBusy("another evaluation is running");
     }
+    // 設定の写しは、ほかの評価が動いていないと確かめてから書く。先に書くと、動いている評価の候補のコードが、この回の置き場を
+    // 見つけて報告を仕込める。採点する側は、configs.json のほかに何かあれば始めない。
+    await this.#writeConfigs(run, snapshot);
     // 採点する側が先に評価の schema を作り、流す側はそれを待つ。
     await this.#options.jobs.start(JobEvaluations.jobName(run, "score"), { image: this.#options.scorerImage, serviceAccountName: this.#options.scorerServiceAccount, args: scorer });
     await this.#options.jobs.start(JobEvaluations.jobName(run, "run"), { image: this.#options.runnerImage, serviceAccountName: this.#options.runnerServiceAccount, args: runner });
@@ -287,4 +290,12 @@ export class JobEvaluations implements Evaluations {
     if (report === undefined || score === undefined) return "failed";
     return { report: JSON.parse(report) as RunnerReport, score: JSON.parse(score) as Score };
   }
+}
+
+/**
+ * 採点する Job が始める前の評価の置き場にある、始めた側が写した configs.json のほかのもの。評価の名前は置き場が作られた
+ * ときに見えるようになるので、ほかの評価で動く候補のコードが、この回の報告を先に仕込めないかを確かめる。
+ */
+export async function plantedIn(run: ObjectStore): Promise<string[]> {
+  return (await run.list("")).filter((key) => key !== "configs.json");
 }

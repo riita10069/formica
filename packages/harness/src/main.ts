@@ -24,7 +24,7 @@ import { checkSchemaVersion, clearRun, markRunFailed, readRunReport, REPORTED, s
 import { releaseRunnerSandboxes } from "./loops/sandbox-cleanup.ts";
 import { runBenchmark, runReplay } from "./loops/benchmark.ts";
 import { readSession } from "./loops/costs.ts";
-import { JobEvaluations, SnapshotConfigs, type ConfigSnapshot } from "./loops/evaluation.ts";
+import { JobEvaluations, plantedIn, SnapshotConfigs, type ConfigSnapshot } from "./loops/evaluation.ts";
 import { KubeJobRunner } from "./loops/jobs.ts";
 import { prepareCandidate } from "./loops/candidate.ts";
 import { decideMeta, decideOuter, reportScorerStatus, runScorer, type RunnerReport } from "./loops/scorer.ts";
@@ -434,6 +434,12 @@ async function main(): Promise<void> {
     let scopedSandboxes: ScopedSandboxProvider | undefined;
     try {
       const run = new PrefixedObjectStore(objects, `evaluations/runs/${id}/`);
+      // 採点する側は、始めた側が写した configs.json のほかに何も無いことを確かめてから始める。評価の名前は前もって分かるので、
+      // ほかの評価で動く候補のコードが、この回の報告を先に仕込めるため。
+      if (config.command === "score") {
+        const planted = await plantedIn(run);
+        if (planted.length > 0) throw new Error(`the evaluation ${id} already holds ${planted.slice(0, 5).join(", ")}; it may have been planted, so it is not scored`);
+      }
       // 採点する Job は、流す Job とは別の namespace から重い sandbox を取る。評価される候補のコードが judge の sandbox に触れないようにする。
       const scorerNamespace = process.env.FORMICA_SCORER_SANDBOX_NAMESPACE;
       const sandboxConfig =

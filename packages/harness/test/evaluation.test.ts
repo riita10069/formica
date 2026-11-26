@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { MemoryObjectStore } from "@formica/core";
 import { describe, expect, it } from "vitest";
-import { EvaluationBusy, JobEvaluations } from "../src/loops/evaluation.ts";
+import { EvaluationBusy, JobEvaluations, plantedIn } from "../src/loops/evaluation.ts";
+import { PrefixedObjectStore } from "@formica/core";
 import { jobManifest, type JobSpec, type JobState } from "../src/loops/jobs.ts";
 
 function setup() {
@@ -66,8 +67,11 @@ describe("JobEvaluations", () => {
     const other = setup();
     await other.objects.put("evaluations/locks/candidate/c.json", JSON.stringify({ at: Date.now(), active: true }));
     await expect(other.evaluations.startBenchmark("outer-6-builder-baseline", { role: "builder" })).rejects.toBeInstanceOf(EvaluationBusy);
+    // 断られた評価は、置き場に何も書かない。書くと、動いている評価の候補のコードがその置き場を見つけて報告を仕込める。
+    expect((await other.objects.list("evaluations/runs/")).filter((key) => key.endsWith("configs.json"))).toEqual([]);
     await other.objects.put("evaluations/locks/candidate/c.json", JSON.stringify({ at: Date.now() - 7 * 60 * 60 * 1000, active: true }));
     await other.evaluations.startBenchmark("outer-6-builder-baseline", { role: "builder" });
+    expect((await other.objects.list("evaluations/runs/")).filter((key) => key.endsWith("configs.json"))).toHaveLength(1);
   });
 
   it("keeps the time of a running evaluation's mark when it is started again, so the scorer counts all the candidate spent", async () => {
@@ -165,5 +169,14 @@ describe("the job the operator test feeds to the admission policy", () => {
       serviceAccountName: "formica-evaluation-scorer",
     });
     expect(JSON.parse(JSON.stringify(job))).toEqual(fixture);
+  });
+
+  it("lets the scorer see anything planted in an evaluation's place before it starts", async () => {
+    const objects = new MemoryObjectStore();
+    const run = new PrefixedObjectStore(objects, "evaluations/runs/outer-1-abcd/");
+    await run.put("configs.json", "{}");
+    expect(await plantedIn(run)).toEqual([]);
+    await run.put("report.json", "{}");
+    expect(await plantedIn(run)).toEqual(["report.json"]);
   });
 });
