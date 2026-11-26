@@ -43,6 +43,12 @@ describe("QA の step definition と rig の probe", () => {
     expect(stepsProblem(rig, [{ pattern: "^I search$", probe: "search", args: [] }])).toContain("passes 0");
   });
 
+  it("args の $N が正規表現に無い捕獲を指していれば断る", () => {
+    expect(stepsProblem(rig, [{ pattern: "^I search for (\\w+)$", probe: "search", args: ["$2"] }])).toContain("captures 1");
+    expect(stepsProblem(rig, [{ pattern: "^I search$", probe: "search", args: ["$1"] }])).toContain("captures 0");
+    expect(stepsProblem(rig, [{ pattern: "^I search for (\\w+)$", probe: "search", args: ["$1"] }])).toBeUndefined();
+  });
+
   it("余る捕獲は断らない。judge は捕獲を expect の $1 にも使う", () => {
     expect(stepsProblem(rig, [{ pattern: "^the list shows (\\w+)$", probe: "list" }])).toBeUndefined();
     expect(stepsProblem(rig, [{ pattern: "^searching for (.*) shows (.*)$", probe: "search" }])).toBeUndefined();

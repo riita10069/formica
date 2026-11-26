@@ -159,7 +159,14 @@ export function describeProbe(probe: Probe): string {
  * 使うので、多いことは断らない。
  */
 export function stepArgsProblem(probe: Probe, pattern: string, args: readonly string[] | undefined): string | undefined {
-  const count = args?.length ?? new RegExp(`${pattern}|`).exec("")!.length - 1;
+  const groups = new RegExp(`${pattern}|`).exec("")!.length - 1;
+  const count = args?.length ?? groups;
+  // args の $N が、正規表現に無い捕獲を指していれば、judge はそこを空の値で埋め、別の command を走らせる。
+  for (const arg of args ?? []) {
+    for (const match of arg.matchAll(/\$(\d+)/g)) {
+      if (Number(match[1]) < 1 || Number(match[1]) > groups) return `The step's args use ${match[0]}, but its pattern captures ${groups} value(s).`;
+    }
+  }
   const { min } = probeArity(probe);
   if (count < min) {
     return `The ${probe.name} probe needs ${min} argument(s), but this step passes ${count}. Capture them in the pattern, or give args such as ["$1"] or fixed values.`;
