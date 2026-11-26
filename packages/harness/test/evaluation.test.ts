@@ -193,4 +193,17 @@ describe("the job the operator test feeds to the admission policy", () => {
     await run.put("report.json", "{}");
     expect(await plantedIn(run)).toEqual(["report.json"]);
   });
+
+  it("gives a candidate's replay the configurations the replay it is compared against ran with", async () => {
+    const { started, states, objects, evaluations, runOf } = setup();
+    await evaluations.startReplay("meta-7-old", { ref: "current", from: "f", to: "t", budget: 30 });
+    for (const name of started.keys()) states.set(name, "succeeded");
+    await evaluations.replayResult("meta-7-old");
+    const old = new TextDecoder().decode(await objects.get(`evaluations/runs/${await runOf("meta-7-old")}/configs.json`));
+    // 新旧の間に今の版の設定が変わっても、候補は今の版の再生と同じ設定で流す。
+    await objects.put(`evaluations/runs/${await runOf("meta-7-old")}/configs.json`, old.replace("one", "pinned"));
+    await evaluations.startReplay("meta-7-new", { candidate: { sha: "a".repeat(40), bundleKey: "bundles/meta/a.bundle", base: "b".repeat(40), against: "meta-7-old" }, from: "f", to: "t", budget: 30 });
+    expect(new TextDecoder().decode(await objects.get(`evaluations/runs/${await runOf("meta-7-new")}/configs.json`))).toContain("pinned");
+  });
 });
+

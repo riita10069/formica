@@ -199,7 +199,11 @@ export class JobEvaluations implements Evaluations {
 
   async startReplay(id: string, variant: ReplayTarget & { from: string; to: string; budget: number }): Promise<void> {
     const run = await this.#run(id);
-    const snapshot = await snapshotConfigs(this.#options.configs);
+    // 候補の再生は、比べる今の版の再生が写した設定をそのまま使う。新旧の間に Outer が planner や builder の新しい版を有効に
+    // すると、候補の点の伸びに Outer の変更が混ざり、code の変更を採るか断るかを取り違える。今の版の再生がまだ写していなければ、
+    // 今の設定を写す。Meta は今の版を流し終えてから候補を流すので、普段は写しがある。
+    const against = "candidate" in variant ? textOf(await this.#options.objects.get(`evaluations/runs/${await this.#run(variant.candidate.against)}/configs.json`)) : undefined;
+    const snapshot = against === undefined ? await snapshotConfigs(this.#options.configs) : (JSON.parse(against) as ConfigSnapshot);
     const replay = ["replay", "--run", run, "--from", variant.from, "--to", variant.to, "--budget", String(variant.budget)];
     // 提案した commit は、今のイメージの依存を借りて、ソースだけを commit のものに替えて流す。
     const runner = "candidate" in variant ? ["candidate", "--bundle", variant.candidate.bundleKey, "--sha", variant.candidate.sha, "--", ...replay] : replay;
