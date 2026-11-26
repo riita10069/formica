@@ -21,8 +21,8 @@ export const LABELS = {
 
 /** 役割ごとに付け外ししてよいラベル。ほかの役割の合図を勝手に立てたり倒したりさせない。 */
 // 合図のラベルは、それを確かめてから付ける専用の道具だけが付ける。triaged は mark_triaged、ready は mark_ready、blocked は
-// wait_for_harness と resume_issue、planned は make_plan、scenarios は write_scenarios。汎用の道具で付けられるのは、確かめの要らない
-// gave-up だけ。
+// wait_for_harness と resume_issue、planned は make_plan、scenarios は write_scenarios。汎用の道具で付けられるのは、付ける前の
+// 確かめの要らない gave-up だけ。gave-up も、付けた人で WIP の数えを決めるので、汎用の道具は signal で付ける。
 export const LABELS_BY_ROLE: Readonly<Partial<Record<Role, readonly string[]>>> = {
   pm: [LABELS.gaveUp],
 };
@@ -246,7 +246,10 @@ export function createGitHubExtension(options: GitHubExtensionOptions) {
       const asked = [...(args.add ?? []), ...(args.remove ?? [])];
       const foreign = asked.filter((l) => !mine.includes(l));
       if (foreign.length > 0) return { output: text(`${options.role} may not change ${foreign.join(", ")}.`), isError: true };
-      if ((args.add ?? []).length > 0) await options.github.addLabels(args.repo, args.number, args.add ?? []);
+      // 付けるときは signal で、ほかの人が先に付けていれば付け直し、付けた人をこの役割の App にする。PM が WIP の数えから外す
+      // gave-up は、PM の App が付けたものだけを数える。先に誰かが付けたラベルにそのまま足すと、付けた人は変わらず、諦めた
+      // Issue が WIP の枠を占め続ける。
+      for (const name of args.add ?? []) await signal(options.github, args.repo, args.number, name, options.self);
       for (const name of args.remove ?? []) await options.github.removeLabel(args.repo, args.number, name);
       return { output: text("Labels updated.") };
     },
