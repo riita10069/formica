@@ -178,6 +178,7 @@ func TestEvaluationJobsKeepTheirFixedShape(t *testing.T) {
 		},
 		"the runner only runs one evaluation run": func(job *batchv1.Job) {
 			job.Spec.Template.Spec.ServiceAccountName = "formica-evaluation-runner"
+			job.Spec.Template.Labels["formica.dev/part"] = "runner"
 			job.Spec.Template.Spec.Containers[0].Image = harnessImage
 			job.Spec.Template.Spec.Containers[0].Args = []string{"candidate", "--bundle", "bundles/builder-pm-1/" + strings.Repeat("a", 40) + ".bundle", "--sha", strings.Repeat("a", 40), "--", "replay", "--run", "x", "--from", "a", "--to", "b", "--budget", "1"}
 			for i := range job.Spec.Template.Spec.Volumes {
@@ -207,20 +208,29 @@ func TestEvaluationJobsKeepTheirFixedShape(t *testing.T) {
 		}
 	}
 
+	// 流す Job は、採点する Pod のラベルを名乗れない。名乗れば mock の GitHub に status を書きに出られる。
+	posing := evaluationJob(t, "posing-runner")
+	posing.Spec.Template.Spec.ServiceAccountName = "formica-evaluation-runner"
+	if err := c.Create(ctx, posing); err == nil || !strings.Contains(err.Error(), "only the scorer's pods carry the scorer label") {
+		t.Errorf("a runner with the scorer label must be refused: %v", err)
+	}
 	runner := evaluationJob(t, "runner")
 	runner.Spec.Template.Spec.ServiceAccountName = "formica-evaluation-runner"
+	runner.Spec.Template.Labels["formica.dev/part"] = "runner"
 	runner.Spec.Template.Spec.Containers[0].Image = evaluatorImage
 	if err := c.Create(ctx, runner); err == nil || !strings.Contains(err.Error(), "the runner runs the harness image") {
 		t.Errorf("the runner must not run the evaluator image: %v", err)
 	}
 	runner = evaluationJob(t, "runner")
 	runner.Spec.Template.Spec.ServiceAccountName = "formica-evaluation-runner"
+	runner.Spec.Template.Labels["formica.dev/part"] = "runner"
 	runner.Spec.Template.Spec.Containers[0].Image = harnessRepository + ":an-older-tag"
 	if err := c.Create(ctx, runner); err == nil || !strings.Contains(err.Error(), "the runner runs the harness image") {
 		t.Errorf("the runner must not run another tag of the harness: %v", err)
 	}
 	runner = evaluationJob(t, "runner")
 	runner.Spec.Template.Spec.ServiceAccountName = "formica-evaluation-runner"
+	runner.Spec.Template.Labels["formica.dev/part"] = "runner"
 	runner.Spec.Template.Spec.Containers[0].Image = harnessImage
 	runner.Spec.Template.Spec.Containers[0].Args = []string{"benchmark", "--run", "x"}
 	// 今の版を流す Job も、採点する Job の judge と QA の記録を読めない利用者でつなぐ。
@@ -238,6 +248,7 @@ func TestEvaluationJobsKeepTheirFixedShape(t *testing.T) {
 	// Meta の候補は候補だけの利用者でつなぎ、ほかの Job はその利用者を使えない。
 	candidate := evaluationJob(t, "candidate")
 	candidate.Spec.Template.Spec.ServiceAccountName = "formica-evaluation-runner"
+	candidate.Spec.Template.Labels["formica.dev/part"] = "runner"
 	candidate.Spec.Template.Spec.Containers[0].Image = harnessImage
 	candidate.Spec.Template.Spec.Containers[0].Args = []string{"candidate", "--bundle", "bundles/meta/" + strings.Repeat("a", 40) + ".bundle", "--sha", strings.Repeat("a", 40), "--", "replay", "--run", "x", "--from", "2026-11-17T00:00:00.000Z", "--to", "2026-11-24T00:00:00.000Z", "--budget", "30"}
 	if err := c.Create(ctx, candidate.DeepCopy()); err == nil || !strings.Contains(err.Error(), "cannot read the scorer's judge and QA") {

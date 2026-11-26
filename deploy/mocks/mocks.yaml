@@ -315,6 +315,29 @@ spec:
     - port: 8080
       targetPort: 8080
 ---
+# mock の GitHub には、評価の namespace の採点する Pod も届く。Meta の候補の採否を commit status として書くため。採点する Pod の
+# ラベルは、admission policy が採点する利用者の Job にだけ許す。
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mock-github-from-scorer
+  namespace: formica-mocks
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: mock-github
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: formica-evaluation
+          podSelector:
+            matchLabels:
+              formica.dev/part: scorer
+      ports:
+        - { protocol: TCP, port: 8080 }
+---
 # mock に届くのは formica の namespace の Pod だけ。mock から出られるのは connector の webhook の受け口だけ。
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

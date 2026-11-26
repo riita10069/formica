@@ -48,7 +48,9 @@ export function jobManifest(name: string, spec: JobSpec): k8s.V1Job {
       ttlSecondsAfterFinished: 3600,
       activeDeadlineSeconds: spec.activeDeadlineSeconds ?? 4 * 3600,
       template: {
-        metadata: { labels: { "app.kubernetes.io/name": "formica-job" } },
+        // 採点する Pod だけが mock の GitHub に status を書きに出られる。NetworkPolicy はこのラベルで分け、admission policy は
+        // 採点する利用者の Job だけにこのラベルを許す。流す Job が名乗っても作れない。
+        metadata: { labels: { "app.kubernetes.io/name": "formica-job", "formica.dev/part": spec.args[0] === "score" ? "scorer" : "runner" } },
         spec: {
           restartPolicy: "Never",
           // 評価をやめて Job を消したとき、採点する Job が止める印を置き、見張りを待って sandbox を消すまでの猶予。既定の三十秒では

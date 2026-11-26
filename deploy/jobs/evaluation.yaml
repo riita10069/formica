@@ -138,6 +138,12 @@ spec:
   validations:
     - expression: variables.pod.serviceAccountName in ['formica-evaluation-runner', 'formica-evaluation-scorer']
       message: evaluation jobs run as the runner or the scorer only
+    # 採点する Pod だけが mock の GitHub に出られる。NetworkPolicy はこのラベルで分けるので、流す Job には名乗らせない。
+    - expression: >-
+        has(object.spec.template.metadata) && has(object.spec.template.metadata.labels) &&
+        'formica.dev/part' in object.spec.template.metadata.labels &&
+        object.spec.template.metadata.labels['formica.dev/part'] == (variables.scorer ? 'scorer' : 'runner')
+      message: only the scorer's pods carry the scorer label
     - expression: "variables.pod.containers.size() == 1 && !has(variables.pod.initContainers) && !has(variables.pod.ephemeralContainers)"
       message: evaluation jobs have exactly one container
     # 評価をやめて Job を消したとき、採点する Job が後片付けを終えるまでの猶予を縮めさせない。
@@ -264,3 +270,26 @@ spec:
         - ipBlock: { cidr: 169.254.170.23/32 }
       ports:
         - { protocol: TCP, port: 80 }
+---
+# 採点する Pod は、Meta の候補の採否を commit status として GitHub に書く。mock の GitHub にだけ出られるようにする。流す Pod は
+# このラベルを名乗れないので、候補のコードは status を書けない。
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: evaluation-scorer-github
+  namespace: formica-evaluation
+spec:
+  podSelector:
+    matchLabels:
+      formica.dev/part: scorer
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: formica-mocks
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: mock-github
+      ports:
+        - { protocol: TCP, port: 8080 }
