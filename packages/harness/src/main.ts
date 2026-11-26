@@ -853,6 +853,7 @@ async function runDispatcher(options: { pool: ReturnType<typeof createPool>; sch
         return undefined;
       });
       if (changed !== undefined && changed.created.length + changed.updated.length + changed.deleted.length > 0) options.log("schedules reconciled", { role, ...changed });
+      if (changed?.failed !== undefined) options.log("some schedules could not be made", { role, failed: changed.failed });
     }
   };
   await syncSchedules();

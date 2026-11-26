@@ -473,6 +473,12 @@ describe("sessions on Temporal", () => {
       await new Promise((r) => setTimeout(r, 200));
     }
     expect(contents).toEqual(["Plan the day from the vision and the KPIs."]);
+    // 書き損じた cron の Schedule は作れなくても、動いていたものを前の式で残し、あとに続く Schedule も作る。
+    const nightly = { ...weekly, name: "nightly-check", cron: "0 3 * * *" };
+    const broken = await reconcileSchedules(client("pm"), "pm", [{ ...morning, cron: "not a cron at all" }, nightly]);
+    expect(broken.created).toEqual(["agent:nightly-check"]);
+    expect(broken.failed?.map((f) => f.id)).toEqual(["agent:morning-plan"]);
+    expect(((await client("pm").schedule.getHandle("agent:morning-plan").describe()).memo as { cron?: string }).cron).toBe("30 0 * * *");
     await reconcileSchedules(client("pm"), "pm", []);
   }, 60_000);
 

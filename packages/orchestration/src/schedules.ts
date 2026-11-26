@@ -29,42 +29,58 @@ function actionOf(schedule: AgentSchedule) {
  * 役割の namespace の Schedule を、Agent に書いた schedules にそろえる。無いものは作り、変わったものは直し、Agent から消えた
  * ものは消す。formica が作った Schedule だけを触り、運用者がほかに作った Schedule には触らない。
  */
-export async function reconcileSchedules(client: Client, role: string, desired: readonly AgentSchedule[]): Promise<{ created: string[]; updated: string[]; deleted: string[] }> {
+export async function reconcileSchedules(
+  client: Client,
+  role: string,
+  desired: readonly AgentSchedule[],
+): Promise<{ created: string[]; updated: string[]; deleted: string[]; failed?: { readonly id: string; readonly error: string }[] }> {
   const mine = desired.filter((s) => s.role === role);
   const existing = new Set<string>();
   for await (const s of client.schedule.list()) if (s.scheduleId.startsWith(PREFIX)) existing.add(s.scheduleId);
   const created: string[] = [];
   const updated: string[] = [];
   const deleted: string[] = [];
+  const failed: { id: string; error: string }[] = [];
+  // 一つの Schedule が作れなくても、ほかの Schedule はそろえ続ける。cron の書き損じが一つあるだけで、あとに続く定期実行が
+  // 作られず、消すべきものも残る。
   for (const schedule of mine) {
     const id = scheduleIdOf(schedule.name);
-    if (!existing.has(id)) {
-      // 前の回がまだ動いていれば、次の回は飛ばす。cron は Temporal が calendar に直すので、比べるために memo にも残す。
-      // Schedule の一覧は検索の索引から読むので、作ったばかりの Schedule が一覧に出ないことがある。すでにあると断られたら、
-      // あるものとして中身を比べる。
-      const made = await client.schedule
-        .create({ scheduleId: id, spec: { cronExpressions: [schedule.cron] }, action: actionOf(schedule), policies: { overlap: "SKIP" }, memo: { cron: schedule.cron } })
-        .then(
-          () => true,
-          (error: unknown) => {
-            if (error instanceof ScheduleAlreadyRunning) return false;
-            throw error;
-          },
-        );
-      if (made) {
-        created.push(id);
-        continue;
+    try {
+      if (!existing.has(id)) {
+        // 前の回がまだ動いていれば、次の回は飛ばす。cron は Temporal が calendar に直すので、比べるために memo にも残す。
+        // Schedule の一覧は検索の索引から読むので、作ったばかりの Schedule が一覧に出ないことがある。すでにあると断られたら、
+        // あるものとして中身を比べる。
+        const made = await client.schedule
+          .create({ scheduleId: id, spec: { cronExpressions: [schedule.cron] }, action: actionOf(schedule), policies: { overlap: "SKIP" }, memo: { cron: schedule.cron } })
+          .then(
+            () => true,
+            (error: unknown) => {
+              if (error instanceof ScheduleAlreadyRunning) return false;
+              throw error;
+            },
+          );
+        if (made) {
+          created.push(id);
+          continue;
+        }
       }
+      const handle = client.schedule.getHandle(id);
+      const described = await handle.describe();
+      const cron = (described.memo as { cron?: string } | undefined)?.cron;
+      const action = described.action as { args?: unknown[] };
+      if (cron === schedule.cron && JSON.stringify(action.args) === JSON.stringify(actionOf(schedule).args)) continue;
+      // memo は update で変えられないので、作り直す。新しい式で作れなければ、前の式で作り直して、動いていた定期実行を失わない。
+      await handle.delete();
+      try {
+        await client.schedule.create({ scheduleId: id, spec: { cronExpressions: [schedule.cron] }, action: actionOf(schedule), policies: { overlap: "SKIP" }, memo: { cron: schedule.cron } });
+      } catch (error) {
+        if (cron !== undefined) await client.schedule.create({ scheduleId: id, spec: { cronExpressions: [cron] }, action: described.action, policies: { overlap: "SKIP" }, memo: { cron } });
+        throw error;
+      }
+      updated.push(id);
+    } catch (error) {
+      failed.push({ id, error: error instanceof Error ? error.message : String(error) });
     }
-    const handle = client.schedule.getHandle(id);
-    const described = await handle.describe();
-    const cron = (described.memo as { cron?: string } | undefined)?.cron;
-    const action = described.action as { args?: unknown[] };
-    if (cron === schedule.cron && JSON.stringify(action.args) === JSON.stringify(actionOf(schedule).args)) continue;
-    // memo は update で変えられないので、作り直す。
-    await handle.delete();
-    await client.schedule.create({ scheduleId: id, spec: { cronExpressions: [schedule.cron] }, action: actionOf(schedule), policies: { overlap: "SKIP" }, memo: { cron: schedule.cron } });
-    updated.push(id);
   }
   const wanted = new Set(mine.map((s) => scheduleIdOf(s.name)));
   for (const id of existing) {
@@ -82,5 +98,5 @@ export async function reconcileSchedules(client: Client, role: string, desired: 
       );
     if (gone) deleted.push(id);
   }
-  return { created, updated, deleted };
+  return { created, updated, deleted, ...(failed.length === 0 ? {} : { failed }) };
 }
