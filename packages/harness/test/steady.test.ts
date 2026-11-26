@@ -5,7 +5,7 @@ import { getOrThrow } from "@earendil-works/pi-durable/env";
 import { obj, str } from "@earendil-works/pi-schema";
 import { JustBashEnv } from "@formica/sandbox";
 import { describe, expect, it } from "vitest";
-import { CodingExtension } from "../src/extensions/coding.ts";
+import { CodingExtension, DEFAULT_BASH_TIMEOUT_SECONDS } from "../src/extensions/coding.ts";
 import { clip, MAX_RESULT_CHARS, OPERATING, promisedMore, REPEAT_LIMIT, STOP_NUDGE, SteadyExtension, trailingErrors, trailingRepeats } from "../src/extensions/steady.ts";
 import { fauxAssistantMessage, fauxToolCall, harnessWith } from "./helpers.ts";
 
@@ -81,6 +81,23 @@ describe("coding extension conventions", () => {
       await (await h.root.submit({ type: "input", content: "go" }, context)).wait(context);
       expect(system).toContain("Run tests with npm test.");
       expect(system).toContain("those win");
+    } finally {
+      await h.close();
+    }
+  });
+
+  it("stops a bash command without a timeout at the default limit, and keeps a longer one the model asks for", async () => {
+    const env = new JustBashEnv();
+    const timeouts: (number | undefined)[] = [];
+    const exec = env.exec.bind(env);
+    env.exec = (command, options, ctx) => {
+      timeouts.push(options?.timeout);
+      return exec(command, options, ctx);
+    };
+    const h = await harnessWith({ extensions: [CodingExtension], env: () => env });
+    try {
+      await h.call([{ name: "bash", args: { command: "echo hi" } }, { name: "bash", args: { command: "echo long", timeout: 1800 } }]);
+      expect(timeouts).toEqual([DEFAULT_BASH_TIMEOUT_SECONDS, 1800]);
     } finally {
       await h.close();
     }
