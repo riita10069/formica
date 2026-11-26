@@ -79,4 +79,24 @@ describe("patrol", () => {
     });
     expect(told).toEqual(["formica's builder session `builder-acme-shop-9-12` failed. Find where with ops failures, fix the cause, then reset it with ops reset."]);
   });
+
+  it("一つの役割が session を増やしても、新しい知らせは一時間に決めた数までで、残りは一つのまとめにする", async () => {
+    const many = Array.from({ length: 30 }, (_, i) => `builder-fake-${String(i).padStart(2, "0")}`);
+    const states = Object.fromEntries(many.map((id) => [id, "waiting" as const]));
+    const memory = { told: new Set<string>(), sent: new Map<string, number[]>() };
+    const told: string[] = [];
+    const notify = (input: { requestId: string }) => (told.push(input.requestId), Promise.resolve());
+    const options = { thresholdMs: 1, sessions: sessionsOf({ builder: many }), memory, perHour: 5, now: 3_600_000 * 10 };
+    await patrol(() => fakeOps(states), ["builder"], notify, options);
+    expect(told.filter((id) => id.startsWith("patrol:stuck:"))).toHaveLength(5);
+    expect(told.filter((id) => id.startsWith("patrol:many:builder:"))).toEqual(["patrol:many:builder:10"]);
+    // 一分後の見張りは、届けた知らせを出し直さず、新しい知らせも上限のまま増やさない。
+    told.length = 0;
+    await patrol(() => fakeOps(states), ["builder"], notify, { ...options, now: 3_600_000 * 10 + 60_000 });
+    expect(told).toEqual(["patrol:many:builder:10"]);
+    // 一時間たてば、また決めた数まで知らせる。
+    told.length = 0;
+    await patrol(() => fakeOps(states), ["builder"], notify, { ...options, now: 3_600_000 * 11 + 1 });
+    expect(told.filter((id) => id.startsWith("patrol:stuck:"))).toHaveLength(5);
+  });
 });

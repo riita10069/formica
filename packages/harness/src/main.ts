@@ -817,11 +817,14 @@ async function runDispatcher(options: { pool: ReturnType<typeof createPool>; sch
   const control = controlActivities(directory, "triage");
   // 見張りは一回に読む数を絞るので、役割ごとにどこまで読んだかを回をまたいで覚える。
   const cursor = new Map<string, number>();
+  // 届けた知らせと、役割ごとに新しく知らせた時刻。一つの役割が triage を知らせで埋めないよう、一時間の数を数える。
+  const memory = { told: new Set<string>(), sent: new Map<string, number[]>() };
   const watch = () =>
     patrol((role) => new SessionOps(dispatcherClient(role)), options.roles, (input) => control.notify({ sessionId: "triage", ...input }), {
       thresholdMs: Number(process.env.FORMICA_STUCK_SECONDS ?? "900") * 1000,
       sessions: (role) => directory.openSessions(role as Role),
       cursor,
+      memory,
       log: options.log,
     }).catch((error: unknown) =>
       options.log("patrol failed", { error: String(error) }),

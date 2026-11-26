@@ -209,6 +209,10 @@ export interface PatrolOptions {
   readonly batch?: number;
   /** 回をまたいで、役割ごとにどこまで読んだかを覚える。 */
   readonly cursor?: Map<string, number>;
+  /** 回をまたいで、届けた知らせの ID と、役割ごとに新しく知らせた時刻を覚える。 */
+  readonly memory?: { readonly told: Set<string>; readonly sent: Map<string, number[]> };
+  /** 役割ごとに一時間に新しく知らせる数の上限。既定は十。越えた分は、役割ごとに一時間に一つのまとめの知らせにする。 */
+  readonly perHour?: number;
   readonly log?: (message: string, fields?: Record<string, unknown>) => void;
 }
 
@@ -243,9 +247,24 @@ async function patrolRole(ops: SessionOps, role: string, notify: (input: { reado
   let sent = 0;
   // 知らせの文は、同じ知らせの ID なら毎回同じにする。mailbox は同じ ID の別の中身を断るので、分や回数を入れると二回目の
   // 見張りから断られる。一つの知らせが断られても、残りの知らせは続ける。
+  // 役割は自分の session の行を好きなだけ作れるので、知らせを session ごとに出し続けると、一つの役割が triage を障害の知らせで
+  // 埋められる。新しく知らせるのは役割ごとに一時間に perHour までにし、越えたら役割ごとに一時間に一つのまとめの知らせにする。
+  const now = options.now ?? Date.now();
+  const limit = options.perHour ?? 10;
+  let flooded = false;
   const tell = async (requestId: string, content: string) => {
+    if (options.memory?.told.has(requestId) === true) return;
+    if (options.memory !== undefined) {
+      const recent = (options.memory.sent.get(role) ?? []).filter((at) => now - at < 3_600_000);
+      if (recent.length >= limit) {
+        flooded = true;
+        return;
+      }
+      options.memory.sent.set(role, [...recent, now]);
+    }
     try {
       await notify({ requestId, content });
+      options.memory?.told.add(requestId);
       sent++;
     } catch (error) {
       options.log?.("telling triage failed", { requestId, error: String(error) });
@@ -266,6 +285,15 @@ async function patrolRole(ops: SessionOps, role: string, notify: (input: { reado
     if (found === undefined) continue;
     if (found.kind === "failed") await tell(`patrol:failed:${sessionId}`, `formica's ${role} session \`${sessionId}\` failed. Find where with ops failures, fix the cause, then reset it with ops reset.`);
     else await tell(`patrol:stuck:${sessionId}:${found.kind}`, `formica's ${role} session \`${sessionId}\` is stuck: it ${STUCK_TEXT[found.kind]}. Find out why with ops stuck, ops failures and the Temporal history, and fix the cause.`);
+  }
+  if (flooded) {
+    const requestId = `patrol:many:${role}:${Math.floor(now / 3_600_000)}`;
+    try {
+      await notify({ requestId, content: `More of formica's ${role} sessions are stuck or failed than the patrol reports one by one in an hour. List them with ops stuck and ops failures for the ${role} role, and look for one cause behind them.` });
+      sent++;
+    } catch (error) {
+      options.log?.("telling triage failed", { requestId, error: String(error) });
+    }
   }
   return sent;
 }
