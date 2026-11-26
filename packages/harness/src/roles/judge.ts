@@ -794,6 +794,10 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
     initialMemo: () => null,
     next: async (input, memo, reply, taskId) => {
       if (reply === undefined) {
+        // 人に回すパスを読めない spec のままなら、評価を流す前にやめる。流してから気づくと、見回りのたびに同じ評価を流しては捨てる。
+        if ((await askFirstOf(identity.github, input.repo, input.issue, deps.colleagues?.pm)) === undefined) {
+          return { done: `The latest spec of ${input.repo}#${input.issue} was edited; wait for the PM to write it again before reviewing #${input.number}.` };
+        }
         const head = await fetchBranch(identity.git, deps.objects, input.repo, input.branch, "judge");
         // 確かめたあとに branch が動いていたら、builder が push したと確かめた commit ではないので採点しない。
         if (head.sha !== input.sha) return { done: `The head of ${input.repo}#${input.number} moved since it was checked; look again on the next notification.` };
@@ -865,7 +869,8 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       const stoppedForOwners = (await identity.github.listReviews(args.repo, args.number)).some(
         (r) => r.user?.login === identity.login && r.commit_id === pr.head.sha && r.state === "COMMENTED" && r.edited !== true && (r.body ?? "").startsWith(NEEDS_CODEOWNERS_MARK),
       );
-      const askFirst = stoppedForOwners ? await askFirstOf(identity.github, args.repo, issue, deps.colleagues?.pm) : [];
+      // 人に回すパスを読めない spec のままなら、採点を始めない。評価を流してから気づくと、その費用を見回りのたびに捨てる。
+      const askFirst = await askFirstOf(identity.github, args.repo, issue, deps.colleagues?.pm);
       if (askFirst === undefined) return { output: text(`The latest spec of #${issue} was edited; wait for the PM to write it again.`), isError: true };
       const needsHuman = stoppedForOwners ? humanFiles(rules, args.repo, await identity.github.pullRequestFiles(args.repo, args.number), askFirst) : [];
       if (stoppedForOwners && needsHuman.length > 0) {
