@@ -321,6 +321,26 @@ const actorOf = (user: User | undefined): Actor =>
 const SECURITY_ACTIONS = ["created", "reopened", "reopened_by_user", "auto_reopened", "reintroduced", "appeared_in_branch"];
 
 /**
+ * security の alert が、リポジトリに書ける人の書いたものから出たか。github-security には修正と調査の候補を許すので、許可の
+ * 外の人が書いたものから出た alert を通すと、trust.md の決まりを回り道で破れる。
+ *
+ * code scanning は、既定のブランチで見つかった alert だけを受ける。fork の PR の refs/pull/N/merge の alert は、PR を開いた人が
+ * 書いたコードから出る。secret scanning は、公開のリポジトリでは、最初に見つかった場所が commit のときだけ受ける。公開の
+ * リポジトリの Issue や PR のコメントには誰でも書ける。dependabot は既定のブランチの依存の記述から出るので、そのまま受ける。
+ */
+export function fromTrustedContent(name: string, payload: Record<string, unknown>): boolean {
+  const repository = payload.repository as { default_branch?: string; private?: boolean } | undefined;
+  const alert = payload.alert as { most_recent_instance?: { ref?: string | null }; first_location_detected?: { commit_sha?: unknown } | null } | undefined;
+  if (name === "code_scanning_alert") {
+    // reopened_by_user の event は ref が空なので、alert の最後に見つかった場所の ref を見る。
+    const ref = typeof payload.ref === "string" && payload.ref !== "" ? payload.ref : alert?.most_recent_instance?.ref;
+    return repository?.default_branch !== undefined && ref === `refs/heads/${repository.default_branch}`;
+  }
+  if (name === "secret_scanning_alert" && repository?.private !== true) return typeof alert?.first_location_detected?.commit_sha === "string";
+  return true;
+}
+
+/**
  * security の alert の本文。severity、package か rule、何が悪いか、GitHub の alert の場所を書く。秘密を見つけた alert は、
  * 秘密の値を payload に載せないが、念のため種類と場所だけを書く。
  */
@@ -437,6 +457,7 @@ export function normalizeGitHub(name: string, delivery: string, payload: Record<
       // GitHub が見つけた脆弱性、コードの問題、漏れた秘密。triage が障害と同じく Issue にする。開いたものと、また出たものだけを受ける。
       const alert = payload.alert as { number?: number } | undefined;
       if (alert?.number === undefined || !SECURITY_ACTIONS.includes(action ?? "")) return undefined;
+      if (!fromTrustedContent(name, payload)) return undefined;
       const kind = name.replace(/_alert$/, "");
       return {
         ...base,
