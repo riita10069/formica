@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -558,5 +559,27 @@ func TestTheRoleOfAnAgentCannotBeChanged(t *testing.T) {
 	a.Spec.Role = "judge"
 	if err := k8s.Update(ctx, a); err == nil || !strings.Contains(err.Error(), "cannot be changed") {
 		t.Fatalf("changing the role was not refused: %v", err)
+	}
+}
+
+func TestAScheduleTakesACronExpressionOrAShortcut(t *testing.T) {
+	k8s, stop := startEnv(t, false)
+	defer stop()
+	ctx := context.Background()
+	for i, cron := range []string{"0 0 * * *", "*/15 9-17 * * MON-FRI", "@daily"} {
+		a := agent(fmt.Sprintf("good-%d", i), "pm")
+		a.Spec.Schedules = []formicav1alpha1.AgentSchedule{{Name: "plan", Cron: cron, Content: "Plan the day."}}
+		if err := k8s.Create(ctx, a); err != nil {
+			t.Errorf("the cron %q was refused: %v", cron, err)
+		}
+		_ = k8s.Delete(ctx, a)
+	}
+	for i, cron := range []string{"every morning", "0 0 * *", "@sometimes", "0 0 * * * ; rm"} {
+		a := agent(fmt.Sprintf("bad-%d", i), "pm")
+		a.Spec.Schedules = []formicav1alpha1.AgentSchedule{{Name: "plan", Cron: cron, Content: "Plan the day."}}
+		if err := k8s.Create(ctx, a); err == nil {
+			t.Errorf("the cron %q was taken", cron)
+			_ = k8s.Delete(ctx, a)
+		}
 	}
 }

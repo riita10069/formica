@@ -465,8 +465,11 @@ spec:
                       minLength: 1
                       type: string
                     cron:
-                      description: UTC の cron の式。
-                      minLength: 9
+                      description: |-
+                        UTC の cron の式。五つの欄か、@daily のような決まった書き方。欄の中身は Temporal が確かめ、作れなければ dispatcher が
+                        前の式のまま残す。
+                      pattern: ^(@(yearly|annually|monthly|weekly|daily|midnight|hourly)|[0-9A-Za-z*/,?#-]+(
+                        [0-9A-Za-z*/,?#-]+){4})$
                       type: string
                     name:
                       pattern: ^[a-z0-9][a-z0-9-]{0,62}$

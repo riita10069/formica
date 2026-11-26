@@ -65,8 +65,9 @@ type ReplicaSpec struct {
 type AgentSchedule struct {
 	// +kubebuilder:validation:Pattern=`^[a-z0-9][a-z0-9-]{0,62}$`
 	Name string `json:"name"`
-	// UTC の cron の式。
-	// +kubebuilder:validation:MinLength=9
+	// UTC の cron の式。五つの欄か、@daily のような決まった書き方。欄の中身は Temporal が確かめ、作れなければ dispatcher が
+	// 前の式のまま残す。
+	// +kubebuilder:validation:Pattern=`^(@(yearly|annually|monthly|weekly|daily|midnight|hourly)|[0-9A-Za-z*/,?#-]+( [0-9A-Za-z*/,?#-]+){4})$`
 	Cron string `json:"cron"`
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=2000
