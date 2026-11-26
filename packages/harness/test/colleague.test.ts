@@ -10,7 +10,7 @@ import { attemptRecord, budgetedTasks, withTask } from "../src/roles/builder-doc
 import { askFirstOf, compareCritiques, countsAsReview, judgeRounds, LIMIT_MARK, stopAtReviewLimit, explorationEvidence, NEEDS_CODEOWNERS_MARK, ownedByCodeOwners, finalVerdict, NEEDS_HUMAN_MARK, reviewDecision } from "../src/roles/judge.ts";
 import { exampleRules } from "../../core/test/rules.ts";
 import { triageDecision } from "../src/roles/triage.ts";
-import { attemptOf, HARNESS_IMPROVED_MARK, improvedSinceWaiting, overWip, WAITING_MARK } from "../src/roles/pm.ts";
+import { attemptOf, HARNESS_IMPROVED_MARK, improvedSinceWaiting, overWip, takeOutOfReady, WAITING_MARK } from "../src/roles/pm.ts";
 
 describe("the signals the roles leave each other on GitHub", () => {
   it("carry a plan the builder can read back, and nothing more", () => {
@@ -387,6 +387,18 @@ describe("WIP と依存", () => {
     // ready にしようとしている Issue そのものは数えない。別のリポジトリの同じ番号は数える。
     expect(await overWip(github, repos, 2, "acme/shop", 1)).toBeUndefined();
     expect(await overWip(github, repos, 2, "acme/api", 1)).toMatch(/already ready/);
+    // 諦めた Issue と harness の改善を待つ Issue は、ready のまま開いていても数えない。
+    const idle = { listIssues: () => Promise.resolve([{ number: 4, labels: [{ name: "formica:gave-up" }] }, { number: 5, labels: [{ name: "formica:blocked" }] }]) };
+    expect(await overWip(idle, ["acme/shop"], 1, "acme/shop", 6)).toBeUndefined();
+  });
+
+  it("PM は答えの来ない Issue を ready から外して WIP の枠を空け、spec は残す", async () => {
+    const labels = [{ name: "formica:triaged" }, { name: "formica:ready" }];
+    const removed: string[] = [];
+    const github = { getIssue: () => Promise.resolve({ labels }), removeLabel: (_r: string, _n: number, label: string) => (removed.push(label), labels.splice(labels.findIndex((l) => l.name === label), 1), Promise.resolve()) };
+    expect(await takeOutOfReady(github as never, "acme/shop", 3)).toBe(true);
+    expect(removed).toEqual(["formica:ready"]);
+    expect(await takeOutOfReady(github as never, "acme/shop", 3)).toBe(false);
   });
 
   it("builder は spec の Depends on の Issue が閉じるまで取らない", async () => {

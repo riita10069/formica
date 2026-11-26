@@ -74,6 +74,7 @@ export const TOOL_CATALOG: readonly ToolDescriptor[] = [
   // PM の道具。scenario は読めない。
   { name: "write_spec", group: "pm", location: "harness", readsHoldout: false },
   { name: "mark_ready", group: "pm", location: "harness", readsHoldout: false },
+  { name: "unmark_ready", group: "pm", location: "harness", readsHoldout: false },
   { name: "wait_for_harness", group: "pm", location: "harness", readsHoldout: false },
   { name: "wait_for_human", group: "pm", location: "harness", readsHoldout: false },
   { name: "stop_waiting", group: "pm", location: "harness", readsHoldout: false },

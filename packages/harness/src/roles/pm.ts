@@ -66,13 +66,13 @@ export function humanWaitTools(deps: RoleDeps, allowed: (repo: string) => string
   const waitForHuman = defineTool({
     name: "wait_for_human",
     description:
-      "After you ask a person to decide something on an issue, start a deadline. If no trusted person has answered by then, you are told so, and you decide whether to ask again on Slack or to take the issue out of ready so it stops holding a WIP slot.",
+      "After you ask a person to decide something on an issue, start a deadline. If no trusted person has answered by then, you are told so, and you decide whether to ask again on Slack or to take the issue out of ready with unmark_ready so it stops holding a WIP slot.",
     parameters: obj({ repo: str(), number: int({ minimum: 1 }), hours: int({ minimum: 1, maximum: 336 }) }),
     execute: async (args) => {
       const refusal = allowed(args.repo);
       if (refusal !== undefined) return { output: text(refusal), isError: true };
       if (waits === undefined) return { output: text("Deadlines need Temporal, which this process is not connected to."), isError: true };
-      const content = `No trusted person has answered your question on ${args.repo}#${args.number} within ${args.hours} hours. Read the issue again. If someone answered, act on it. If not, ask again on Slack, or take the issue out of ready so it does not keep holding a WIP slot.`;
+      const content = `No trusted person has answered your question on ${args.repo}#${args.number} within ${args.hours} hours. Read the issue again. If someone answered, act on it. If not, ask again on Slack, or take the issue out of ready with unmark_ready so it does not keep holding a WIP slot.`;
       const started = await waits.start(humanWaitKey(args.repo, args.number), args.hours * 3600, content);
       return { output: text(started === "started" ? `Waiting up to ${args.hours} hours for an answer on #${args.number}.` : `You are already waiting for an answer on #${args.number}.`) };
     },
@@ -163,15 +163,25 @@ export const WAITING_MARK = "<!-- formica:waiting-harness -->";
  * 数える。PR と、ready にしようとしている Issue そのものは数えない。数えるのは GitHub の記録なので、誰が見ても同じ。
  */
 export async function overWip(
-  github: { listIssues(repo: string, query: { state: "open"; labels: readonly string[] }): Promise<readonly { number: number; pull_request?: unknown }[]> },
+  github: { listIssues(repo: string, query: { state: "open"; labels: readonly string[] }): Promise<readonly { number: number; pull_request?: unknown; labels?: readonly { name: string }[] }[]> },
   repos: readonly string[],
   wip: number,
   repo: string,
   number: number,
 ): Promise<string | undefined> {
   let open = 0;
-  for (const allowed of repos) open += (await github.listIssues(allowed, { state: "open", labels: [LABELS.ready] })).filter((i) => i.pull_request === undefined && !(allowed === repo && i.number === number)).length;
+  // 諦めた Issue と、harness の改善を待つ Issue は、ready のまま開いていても誰も進めないので数えない。
+  const idle = (i: { labels?: readonly { name: string }[] }) => (i.labels ?? []).some((l) => l.name === LABELS.gaveUp || l.name === LABELS.blocked);
+  for (const allowed of repos) open += (await github.listIssues(allowed, { state: "open", labels: [LABELS.ready] })).filter((i) => i.pull_request === undefined && !idle(i) && !(allowed === repo && i.number === number)).length;
   return open >= wip ? `${open} issues are already ready, the WIP limit is ${wip}. Wait for one to close.` : undefined;
+}
+
+/** Issue から ready の合図を外し、WIP の枠を空ける。spec は残すので、あとで ready に戻せる。外したら true を返す。 */
+export async function takeOutOfReady(github: Pick<GitHubClient, "getIssue" | "removeLabel">, repo: string, number: number): Promise<boolean> {
+  const issue = await github.getIssue(repo, number);
+  if (!issue.labels.some((l) => l.name === LABELS.ready)) return false;
+  await github.removeLabel(repo, number, LABELS.ready);
+  return true;
 }
 
 /** 最新の spec のコメントが、その本文を載せたものか。commentOnce は末尾に once の印を足すので、それも同じとみなす。 */
@@ -385,6 +395,18 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
         },
       });
 
+      const unmarkReady = defineTool({
+        name: "unmark_ready",
+        description: "Take formica:ready off an issue that should stop holding a WIP slot: one whose question to a person has gone unanswered, or that you want to hold back. Its spec stays; mark it ready again later.",
+        parameters: obj({ repo: str(), number: int({ minimum: 1 }) }),
+        execute: async (args) => {
+          const refusal = allowed(args.repo);
+          if (refusal !== undefined) return { output: text(refusal), isError: true };
+          const taken = await takeOutOfReady(identity.github, args.repo, args.number);
+          return { output: text(taken ? `Took #${args.number} out of ready; it no longer holds a WIP slot.` : `#${args.number} is not ready.`) };
+        },
+      });
+
       const markReady = defineTool({
         name: "mark_ready",
         description: "Label an issue that has your spec formica:ready, so the planner, QA and the builder pick it up. Refused beyond the WIP limit.",
@@ -504,7 +526,7 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
           tasks: [Wake],
           extensions: [
             githubExtension(deps, "pm", ["comment", "label", "open_issue"]),
-            defineExtension({ name: "formica.pm", tools: [writeSpec, markReady, waitForHarness, resume, waitForHuman, stopWaiting, checkProgress, slackPost, recentSignals] }),
+            defineExtension({ name: "formica.pm", tools: [writeSpec, markReady, unmarkReady, waitForHarness, resume, waitForHuman, stopWaiting, checkProgress, slackPost, recentSignals] }),
             defineExtension({
               name: "formica.pm-context",
               // 固定層の vision と constitution と KPI を読む。書き換える道具は持たない。
