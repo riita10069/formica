@@ -110,7 +110,8 @@ describe("the signals the roles leave each other on GitHub", () => {
     expect([low.passed, low.critique.includes("search probe")]).toEqual([false, true]);
     expect(finalVerdict({ ...good, checksPassed: false, checksFailed: ["the test check failed"] }, 0.9)).toMatchObject({ passed: false, critique: "- the test check failed" });
     const broken = finalVerdict({ ...good, tenets: "broken", tenetsReasons: ["It adds a channel for agents to talk to each other directly."] }, 0.9);
-    expect([broken.passed, broken.critique.includes("talk to each other")]).toEqual([false, true]);
+    // builder が読む講評には、judge のモデルが書いた理由を載せない。言い換えた scenario の値を運べるので、決まった文にする。
+    expect([broken.passed, broken.critique.includes("talk to each other"), broken.critique.includes("breaks formica's tenets")]).toEqual([false, false, true]);
     const unreviewed = finalVerdict({ total: 2, satisfaction: 1 }, 0.9);
     expect([unreviewed.passed, unreviewed.critique.includes("not reviewed against the tenets")]).toEqual([false, true]);
   });
@@ -121,19 +122,20 @@ describe("the signals the roles leave each other on GitHub", () => {
     const unwalked = finalVerdict({ ...good, explored: { checkout: { verdict: "passed", observed: "paid" } } }, 0.9);
     expect([unwalked.passed, unwalked.critique.includes("the charter search was not explored")]).toEqual([false, true]);
     const failed = finalVerdict({ ...good, explored: { checkout: { verdict: "passed", observed: "paid" }, search: { verdict: "failed", observed: "the results page is blank" } } }, 0.9);
-    expect([failed.passed, failed.critique.includes("the results page is blank")]).toEqual([false, true]);
+    expect([failed.passed, failed.critique.includes("the results page is blank"), failed.critique.includes("exploring search failed")]).toEqual([false, false, true]);
     const walked = finalVerdict({ ...good, explored: { checkout: { verdict: "passed", observed: "paid" }, search: { verdict: "passed", observed: "3 results" } } }, 0.9);
     expect([walked.passed, walked.summary.includes("2 of 2 charter(s) passed")]).toEqual([true, true]);
   });
 
-  it("show on the pull request what the judge checked in the browser, with its own words but no screenshots", () => {
+  it("show on the pull request which charters the judge walked in the browser, without its own words or screenshots", () => {
     const result = {
       total: 2, satisfaction: 1, checksPassed: true, checksFailed: [], tenets: "upheld", tenetsReasons: [], charters: ["checkout", "search"],
       explored: { checkout: { verdict: "passed", observed: "The order\nwent through and the total matched.", screenshots: ["/tmp/a.png", "/tmp/b.png"] } },
     };
     const decision = reviewDecision(result, exampleRules, "acme/shop", ["cli.js"], "b".repeat(40));
     expect(decision.body).toContain("What the judge checked in the browser");
-    expect(decision.body).toContain("- checkout: passed, 2 screenshot(s). The order went through and the total matched.");
+    expect(decision.body).toContain("- checkout: passed, 2 screenshot(s).");
+    expect(decision.body).not.toContain("The order");
     expect(decision.body).toContain("- search: not explored.");
     expect(decision.body).not.toContain("/tmp/a.png");
     expect(explorationEvidence({ total: 1 })).toEqual([]);

@@ -496,16 +496,18 @@ export function finalVerdict(result: Readonly<Record<string, JsonValue | undefin
   const lines: string[] = [];
   if (scenarios === 0 || satisfaction < threshold) lines.push(typeof result.critique === "string" && result.critique !== "" ? result.critique : "The build did not satisfy the acceptance scenarios.");
   if (!checks) lines.push(...(Array.isArray(result.checksFailed) ? result.checksFailed.map((f) => `- ${typeof f === "string" ? f : "a check failed"}`) : ["- the checks and the playbook were not run"]));
-  for (const c of unexplored) lines.push(explored[c]?.verdict === "failed" ? `- exploring ${c}: ${explored[c]?.observed ?? "failed"}` : `- the charter ${c} was not explored`);
-  if (!tenets) lines.push(...(Array.isArray(result.tenetsReasons) && result.tenetsReasons.length > 0 ? result.tenetsReasons.map((r) => `- ${typeof r === "string" ? r : "a tenet was broken"}`) : ["- the change was not reviewed against the tenets"]));
+  // 講評は builder が読む。judge のモデルは scenario を読めるので、モデルの文は言い換えや符号で holdout の値を運べる。charter の
+  // 名前は固定層の rig から来て builder も知っているので、名前と合否だけを書く。モデルの文は判定の記録にだけ残す。
+  for (const c of unexplored) lines.push(explored[c]?.verdict === "failed" ? `- exploring ${c} failed; walk it again in the browser after fixing the product` : `- the charter ${c} was not explored`);
+  if (!tenets) lines.push(result.tenets === "broken" ? "- the change breaks formica's tenets or the product's constitution; read them again and change the approach" : "- the change was not reviewed against the tenets");
   return { passed, summary, critique: lines.join("\n") };
 }
 
 /**
  * judge が自分の sandbox のブラウザで charter を歩いて見たことを、PR のレビューに載せる形にする。Devin が確かめの録画を PR に
- * 付けるのに倣い、人間が PR を見るときに、judge が何を確かめたかを読めるようにする。見たことの文は、記録するときに holdout の
- * scenario の文面と値を取り除いてある。スクショは holdout の値を写しているかもしれないので、PR にも共有の置き場にも出さず、
- * 撮った数だけを書く。
+ * 付けるのに倣い、人間が PR を見るときに、judge が何を確かめたかを読めるようにする。PR は builder も読むので、charter の名前と
+ * 合否と撮ったスクショの数だけを書く。judge のモデルが書いた見たことの文は scenario の値を言い換えて運べるので、判定の記録に
+ * だけ残す。スクショも holdout の値を写しているかもしれないので、PR にも共有の置き場にも出さない。
  */
 export function explorationEvidence(result: Readonly<Record<string, JsonValue | undefined>>): string[] {
   const charters = Array.isArray(result.charters) ? result.charters.filter((c): c is string => typeof c === "string") : [];
@@ -519,8 +521,7 @@ export function explorationEvidence(result: Readonly<Record<string, JsonValue | 
       continue;
     }
     const shots = Array.isArray(seen.screenshots) ? seen.screenshots.length : 0;
-    const observed = (seen.observed ?? "").replace(/\s+/g, " ").trim().slice(0, 300);
-    lines.push(`- ${charter}: ${seen.verdict}, ${shots} screenshot(s).${observed === "" ? "" : ` ${observed}`}`);
+    lines.push(`- ${charter}: ${seen.verdict}, ${shots} screenshot(s).`);
   }
   return lines;
 }
