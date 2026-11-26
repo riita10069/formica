@@ -320,13 +320,16 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
             return { output: text(`Restored your last spec on #${args.number}, which someone had edited.`) };
           }
           const plan = specToWrite(await identity.github.issueComments(args.repo, args.number), identity.login, body);
-          // 書き戻すための写しは、コメントを書く前に残す。書いたあとで落ちてやり直すと、specToWrite は同じと答え、写しは前の
-          // 本文のまま残る。見回りの書き戻しが、その前の本文を最新として書き戻してしまう。同じと答えたときも写しをそろえる。
-          await api.commit(async (tx) => {
-            const doc = await tx.doc(PmDoc);
-            doc.specBodies = { ...(doc.specBodies ?? {}), [issueKeyOf]: body };
-          }, ctx);
+          // 書き戻すための写しは、Issue に載った本文だけにする。載る前に写すと、コメントが失敗したときに一度も載っていない spec を
+          // 見回りが plan のあとに書き戻し、plan と scenario が別の spec から立つ。コメントを書いた直後に落ちてやり直したときは、
+          // specToWrite が同じと答えるので、そこで写しをそろえる。
+          const keep = () =>
+            api.commit(async (tx) => {
+              const doc = await tx.doc(PmDoc);
+              doc.specBodies = { ...(doc.specBodies ?? {}), [issueKeyOf]: body };
+            }, ctx);
           if (plan.kind === "same") {
+            await keep();
             // 同じ spec でも、低い確信度の plan のあとに書いたものなら、前の書き直しが合図を外す前に止まっただけ。合図を外して進める。
             if (clarifying && deps.colleagues?.planner !== undefined && !(await waitsForBetterSpec(identity.github, args.repo, args.number, deps.colleagues.planner, identity.login))) {
               await identity.github.removeLabel(args.repo, args.number, LABELS.lowConfidence);
@@ -336,6 +339,7 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
             return { output: text(`#${args.number} already has this spec.`) };
           }
           await commentOnce(identity.github, args.repo, args.number, body, `spec:${digest}:after-${plan.after}`, identity.login);
+          await keep();
           // 新しい spec を書いたら合図を外し、planner に立て直させる。
           if (clarifying) await identity.github.removeLabel(args.repo, args.number, LABELS.lowConfidence);
           return { output: text(`Wrote the spec of #${args.number}. Mark it ready with mark_ready when the WIP limit allows.`) };
