@@ -7,11 +7,12 @@ let server: Awaited<ReturnType<typeof startDevServer>>;
 let connection: Connection;
 const stop = new AbortController();
 let worker: Promise<void>;
+const parked: string[] = [];
 
 beforeAll(async () => {
   server = await startDevServer(["pm"], { dynamicConfig: ["limit.historyCount.suggestContinueAsNew=40"] });
   connection = await Connection.connect({ address: server.address });
-  worker = runRoleWorker({ address: server.address, namespace: namespaceOf("pm"), role: "pm", control: { notify: () => Promise.resolve("sent") } as never, signal: stop.signal });
+  worker = runRoleWorker({ address: server.address, namespace: namespaceOf("pm"), role: "pm", control: { notify: () => Promise.resolve("sent"), park: (input: { sessionId: string }) => (parked.push(input.sessionId), Promise.resolve()) }, signal: stop.signal });
 }, 120_000);
 
 afterAll(async () => {
@@ -27,8 +28,13 @@ describe("a session workflow that waits", () => {
     const sessionId = `pm-history-${Date.now()}`;
     const handle = await client.workflow.start("sessionWorkflow", { workflowId: workflowIdOf(sessionId), taskQueue: controlQueueOf("pm"), args: [{ sessionId, role: "pm", pending: false, paused: true }] });
     const first = (await handle.describe()).runId;
+    // worker は試験の中で workflow を束ねてから受け始めるので、make check の並びの中では始まるまでに時間がかかる。query に
+    // 答えるまで待ってから知らせを送る。
+    for (const until = Date.now() + 60_000; Date.now() < until; await new Promise((r) => setTimeout(r, 200))) {
+      if ((await handle.query<{ state: string }>("state").catch(() => undefined))?.state === "paused") break;
+    }
     for (let i = 0; i < 60; i++) await handle.signal(SIGNALS.work);
-    const deadline = Date.now() + 30_000;
+    const deadline = Date.now() + 60_000;
     let described = await handle.describe();
     while (Date.now() < deadline && described.runId === first) {
       await new Promise((r) => setTimeout(r, 200));
@@ -39,6 +45,8 @@ describe("a session workflow that waits", () => {
     // 新しい run も止めたままで、仕事の知らせを覚えている。
     const state = await client.workflow.getHandle(workflowIdOf(sessionId)).query<{ state: string }>("state");
     expect(state.state).toBe("paused");
+    // continue-as-new は落ちでも止めでもないので、Aurora の session に始め直さない印を付けない。
+    expect(parked).toEqual([]);
     await client.workflow.getHandle(workflowIdOf(sessionId)).signal(SIGNALS.stop, "the test is over");
-  }, 90_000);
+  }, 150_000);
 });

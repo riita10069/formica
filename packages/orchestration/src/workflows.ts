@@ -9,6 +9,7 @@ import {
   executeChild,
   ParentClosePolicy,
   condition,
+  ContinueAsNew,
   continueAsNew,
   defineQuery,
   defineSignal,
@@ -152,6 +153,8 @@ export async function sessionWorkflow(input: SessionWorkflowInput): Promise<stri
       mark("stopped");
       throw error;
     }
+    // continue-as-new は投げて新しい run に移るので、落ちではない。印を付けずにそのまま投げる。
+    if (error instanceof ContinueAsNew) throw error;
     // 落ちた session は ops reset で戻すまで動かさない。
     await parkBeforeClosing();
     throw error;
