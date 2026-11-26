@@ -78,6 +78,9 @@ describe("the signals the roles leave each other on GitHub", () => {
     expect(long.tasks).toHaveLength(20);
     expect(budgetedTasks(long)).toEqual(long.tasks);
     expect(attemptRecord(long, 1)).toBe(long);
+    // 待ちのコメントを書き換えられて試みの番号が下がっても、記録は数え直さず、予算は戻らない。
+    expect(attemptRecord(long, 0)).toBe(long);
+    expect(withTask(long, 200, 1, 0).attempt).toBe(1);
   });
 
   it("let triage accept an untrusted person's issue only when a trusted person labeled it, with a summary of what they saw", async () => {

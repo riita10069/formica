@@ -21,7 +21,10 @@ export const KEPT_TASKS = 20;
 /** 今の試みの記録。試みの番号が前と違えば、回数を零にし、それより前の task は予算に数えない。 */
 export function attemptRecord(previous: IssueRecord | undefined, attempt: number): IssueRecord {
   const record = previous ?? { builds: 0, tasks: [] };
-  return (record.attempt ?? 0) === attempt ? record : { builds: 0, tasks: record.tasks, attempt, since: record.tasks.length };
+  // 試みの番号は下げない。番号は PM の待ちのコメントの数で決まり、書き込める人がそのコメントを書き換えると数が減る。下げると
+  // 予算を数え直す新しい記録になり、使い切った Issue の予算が戻ってしまう。
+  if (attempt <= (record.attempt ?? 0)) return record;
+  return { builds: 0, tasks: record.tasks, attempt, since: record.tasks.length };
 }
 
 /** 予算に数える task。今の試みのものだけ。 */
@@ -31,5 +34,5 @@ export const budgetedTasks = (record: IssueRecord): number[] => record.tasks.sli
 export function withTask(record: IssueRecord, task: number, items: number, attempt: number): IssueRecord {
   const tasks = [...record.tasks, task];
   const dropped = Math.max(0, tasks.length - KEPT_TASKS);
-  return { builds: record.builds + items, tasks: tasks.slice(dropped), attempt, since: Math.max(0, (record.since ?? 0) - dropped) };
+  return { builds: record.builds + items, tasks: tasks.slice(dropped), attempt: Math.max(attempt, record.attempt ?? 0), since: Math.max(0, (record.since ?? 0) - dropped) };
 }
