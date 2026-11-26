@@ -1,0 +1,34 @@
+import { describe, expect, it } from "vitest";
+import { normalizeGitHub, securityAlertBody } from "../src/index.ts";
+
+const repository = { full_name: "acme/shop" };
+
+describe("GitHub の security の alert", () => {
+  it("開いた alert とまた出た alert を、同じ alert なら同じ障害の鍵のイベントにし、閉じた alert は受けない", () => {
+    const opened = normalizeGitHub("dependabot_alert", "d1", { action: "created", alert: { number: 3 }, repository }, "2026-11-26T00:00:00Z");
+    expect(opened).toMatchObject({ type: "github.security_alert.dependabot", actor: { kind: "system", name: "github" }, refs: { repo: "acme/shop", alert: "dependabot#3", incident: "github-dependabot:acme/shop#3" } });
+    const again = normalizeGitHub("dependabot_alert", "d2", { action: "reintroduced", alert: { number: 3 }, repository }, "2026-11-26T00:00:00Z");
+    expect(again?.refs.incident).toBe(opened?.refs.incident);
+    expect(normalizeGitHub("code_scanning_alert", "c1", { action: "appeared_in_branch", alert: { number: 12 }, repository }, "")?.refs.incident).toBe("github-code_scanning:acme/shop#12");
+    expect(normalizeGitHub("secret_scanning_alert", "s1", { action: "created", alert: { number: 1 }, repository }, "")?.type).toBe("github.security_alert.secret_scanning");
+    for (const action of ["dismissed", "fixed", "resolved", "auto_dismissed"]) expect(normalizeGitHub("dependabot_alert", "x", { action, alert: { number: 3 }, repository }, "")).toBeUndefined();
+  });
+
+  it("本文には severity と package か rule と alert の場所を書き、漏れた秘密の値は書かない", () => {
+    const dependabot = securityAlertBody("dependabot_alert", {
+      alert: {
+        html_url: "https://github.com/acme/shop/security/dependabot/3",
+        dependency: { package: { name: "lodash", ecosystem: "npm" }, manifest_path: "package.json" },
+        security_advisory: { ghsa_id: "GHSA-xxxx", summary: "Prototype pollution", severity: "high" },
+        security_vulnerability: { first_patched_version: { identifier: "4.17.21" } },
+      },
+    });
+    expect(dependabot).toContain("high severity in npm package lodash (package.json)");
+    expect(dependabot).toContain("First patched version: 4.17.21.");
+    const scan = securityAlertBody("code_scanning_alert", { alert: { rule: { id: "js/sql-injection", security_severity_level: "critical", description: "SQL built from user input" }, most_recent_instance: { location: { path: "src/db.ts", start_line: 42 } } } });
+    expect(scan).toContain("critical js/sql-injection at src/db.ts:42");
+    const secret = securityAlertBody("secret_scanning_alert", { alert: { secret_type_display_name: "AWS Access Key", secret: "AKIAEXAMPLE" } });
+    expect(secret).toContain("AWS Access Key");
+    expect(secret).not.toContain("AKIAEXAMPLE");
+  });
+});

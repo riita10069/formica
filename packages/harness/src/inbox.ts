@@ -78,7 +78,8 @@ export class Inbox {
     const logins = this.#options.logins?.() ?? {};
     // 役割の発言は、Outer Loop が読む人の反応に数えない。
     if (isReaction(event) && roleOfLogin(logins, githubLogin(event)) === undefined) await this.#options.reactions.record(event);
-    if (event.source === "github") return this.#notify(event);
+    // GitHub の security の alert は、Sentry の障害と同じく triage が最初に読み、Issue にする。ほかの GitHub の動きは知らせにする。
+    if (event.source === "github" && !event.type.startsWith("github.security_alert.")) return this.#notify(event);
     const kpi = event.source === "cloudwatch" && event.refs.alarm !== undefined ? this.#options.kpis?.().find((k) => k.alarm === event.refs.alarm) : undefined;
     if (kpi !== undefined && this.#options.pmSessionId !== undefined) {
       // KPI の変化は障害ではないので triage に回さず、PM を起こして計画を見直させる。渡すのは alarm の状態だけで、文章は渡さない。

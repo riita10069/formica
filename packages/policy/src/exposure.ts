@@ -16,6 +16,9 @@ const SYSTEMS = new Set(["sentry", "cloudwatch"]);
 /** イベントの送信元を信頼してよいか。allowlist にない人の Issue も、allowlist の人がラベルを付ければ信頼する。 */
 export function exposureOf(policy: TrustPolicy, event: FormicaEvent): Exposure {
   if (event.actor.kind === "system" && SYSTEMS.has(event.actor.name)) return "quoted";
+  // GitHub 自身が出す security の alert は、Sentry と同じく引用として渡す。本文は connector が alert の決まった欄から書き、
+  // GitHub の App が名乗る login は無い。App が書いた文は、これまでどおり信頼の判断を通す。
+  if (event.actor.kind === "system" && event.actor.name === "github" && event.actor.login === undefined && event.type.startsWith("github.security_alert.")) return "quoted";
   if (policy.isTrusted(event.actor)) return "body";
   if ((event.labels ?? []).some((label) => policy.isTrusted(label.by))) return "body";
   return "counts";

@@ -187,7 +187,7 @@ export function triageRole(deps: RoleDeps): RoleRuntime {
 
       const openIncident = defineTool({
         name: "open_incident_issue",
-        description: "Open one issue for Sentry errors or alarms about the same incident, or comment on the issue already open for it, and label it formica:triaged.",
+        description: "Open one issue for Sentry errors, alarms or GitHub security alerts about the same incident, or comment on the issue already open for it, and label it formica:triaged.",
         parameters: obj({ repo: str(), kind: oneOf(CANDIDATE_KINDS), title: str({ minLength: 1, maxLength: 200 }), summary: str({ minLength: 1, maxLength: 4000 }), eventIds: arr(str(), { minItems: 1 }) }),
         execute: async (args, api, ctx) => {
           const refusal = allowed(args.repo);

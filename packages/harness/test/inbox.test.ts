@@ -70,6 +70,23 @@ describe("Inbox", () => {
     expect(f.reactions.map((e) => e.id)).toEqual(["closed"]);
   });
 
+  it("gives GitHub's security alerts to triage with their body, like an incident, instead of a notice", async () => {
+    const files = await loadPolicyFiles();
+    const policy = TrustPolicy.load({ policies: files.examplePolicies, schema: files.schema, rules: exampleRules, tools: TOOL_CATALOG });
+    const bus = new MemoryBus();
+    const objects = new MemoryObjectStore();
+    await objects.put("events/alert", "Dependabot: high severity in npm package lodash (package.json).");
+    const f = fakes();
+    const inbox = new Inbox({ bus, objects, directory: f.directory, ...f.stores, policy: () => policy, triageSessionId: "triage", pmSessionId: "pm", ciApps: () => [], logins: () => ({}) });
+    await bus.publish({
+      id: "alert", source: "github", type: "github.security_alert.dependabot", occurredAt: "2026-11-26T00:00:00Z", actor: { kind: "system", name: "github" },
+      refs: { repo: "acme/shop", alert: "dependabot#3", incident: "github-dependabot:acme/shop#3" }, bodyRef: "events/alert",
+    });
+    expect(await inbox.pump(20)).toBe(1);
+    expect(f.sent.map((s) => [s.sessionId, (s.message as { requestId: string }).requestId])).toEqual([["triage", "alert"]]);
+    expect((f.sent[0]!.message as { content: string }).content).toContain("lodash");
+  });
+
   it("hands back what it could not route and tells its caller to wait before the next round", async () => {
     const files = await loadPolicyFiles();
     const policy = TrustPolicy.load({ policies: files.examplePolicies, schema: files.schema, rules: exampleRules, tools: TOOL_CATALOG });

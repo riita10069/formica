@@ -16,7 +16,8 @@ formica はイベントで動きます。Slack、GitHub の Issue と PR、Sentr
 ┌─ inbox  知らせを届ける ──────────────────────────────────────────────────────────────┐
 │ GitHub の動きは、それに関わる役割の会話に、本文を載せない知らせとして届ける          │
 │ 役割は自分の発言の知らせを受けない。requestId で同じ知らせは一度しか入らない         │
-│ Sentry、CloudWatch、Slack は triage に、KPI の alarm は PM に渡す                    │
+│ Sentry、CloudWatch、Slack、GitHub の security の alert は triage に、KPI の alarm は PM │
+│ に渡す                                                                               │
 └──────────────────────────────────────────────────────────────────────────────────────┘
         │ 知らせ。届かなくても、どの役割も十五分ごとに GitHub を見回る
         ▼
@@ -41,6 +42,8 @@ formica はイベントで動きます。Slack、GitHub の Issue と PR、Sentr
 ```
 
 いまは CloudWatch 以外の外部サービスには実際にはつなぎません。mock-slack、mock-github、mock-sentry、mock-outlook をクラスタの中で ClusterIP の Service として動かし、外には公開しません。どの mock も formica が使う API の範囲だけを本物と同じ形で返すので、本物につなぎ替えるときに connector のコードは変わりません。mock-github は git の置き場も兼ね、formica はここに branch を push して PR を作ります。mock には、テストとデモのためにイベントを差し込む API と、formica が書き込んだ内容を記録する仕組みを持たせます。ベンチマークもこの mock の上で流すので、Harness Improvement Loop は本物のサービスなしで formica 全体を試せます。
+
+GitHub の Dependabot、code scanning、secret scanning の alert も webhook で受けます。connector は、開いた alert とまた出た alert だけを、Sentry の障害と同じく triage に渡します。本文は alert の決まった欄から severity、package か rule、場所を書き、漏れた秘密の値は書きません。同じ alert のイベントは同じ障害の鍵にするので、triage は一つの Issue にまとめます。formica の App には、この三つの alert を読むだけの権限を与えます。
 
 本物の GitHub と Sentry は webhook で受ける設計にします。webhook を受けるにはインターネットに公開した HTTPS の口が要るので、Terraform の変数 enable_public_webhooks を既定で false にし、既定では公開口を作りません。true にすると API Gateway と Lambda が作られ、Lambda が GitHub の X-Hub-Signature-256 や Sentry の署名を確かめ、通ったものだけを EventBridge に入れます。署名のない要求はバスに入る前に捨てます。Slack は Socket Mode で formica から外へつなぎ、Outlook は Graph の delta query で取りに行くので、どちらも公開口は要りません。
 

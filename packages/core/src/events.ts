@@ -37,6 +37,8 @@ export interface EventRefs {
   readonly thread?: string;
   readonly sentryIssue?: string;
   readonly alarm?: string;
+  /** GitHub の security の alert。dependabot#3、code_scanning#12 のように、種類と番号で書く。 */
+  readonly alert?: string;
   readonly mailbox?: string;
   /** Issue と PR を立てた人の login。役割は自分の PR の動きだけを知らせとして受ける。 */
   readonly author?: string;

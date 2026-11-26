@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { SecretSource } from "@formica/core";
 import type { Connector } from "./connector.ts";
-import { normalizeGitHub } from "./github.ts";
+import { normalizeGitHub, securityAlertBody } from "./github.ts";
 import { normalizeSentry, sentryBody } from "./sentry.ts";
 import { verifyGitHubSignature, verifySentrySignature } from "./signature.ts";
 
@@ -67,7 +67,8 @@ export async function handleWebhook(
     const event = normalizeGitHub(name, bodyDigest(request.body), payload, now);
     if (event === undefined) return { status: 202, body: "ignored" };
     const actor = event.actor.kind === "person" ? event.actor.github : event.actor.kind === "system" ? event.actor.login : undefined;
-    return { status: 202, body: await deps.connector.ingest(event, githubBody(payload, actor)) };
+    const body = event.type.startsWith("github.security_alert.") ? securityAlertBody(name, payload) : githubBody(payload, actor);
+    return { status: 202, body: await deps.connector.ingest(event, body) };
   }
   if (request.path === "/webhooks/sentry") {
     const secret = await deps.secrets.get("sentry-client-secret").catch(() => "");

@@ -318,6 +318,40 @@ const actorOf = (user: User | undefined): Actor =>
  * GitHub の webhook をイベントにそろえる。id は delivery の ID から作るので、同じ配送の再送は同じイベントになる。
  * formica が使わない種類は undefined を返し、バスに入れない。
  */
+const SECURITY_ACTIONS = ["created", "reopened", "reintroduced", "appeared_in_branch"];
+
+/**
+ * security の alert の本文。severity、package か rule、何が悪いか、GitHub の alert の場所を書く。秘密を見つけた alert は、
+ * 秘密の値を payload に載せないが、念のため種類と場所だけを書く。
+ */
+export function securityAlertBody(name: string, payload: Record<string, unknown>): string | undefined {
+  const alert = payload.alert as Record<string, unknown> | undefined;
+  if (alert === undefined) return undefined;
+  const url = typeof alert.html_url === "string" ? alert.html_url : undefined;
+  if (name === "secret_scanning_alert") {
+    const type = [alert.secret_type_display_name, alert.secret_type].find((v): v is string => typeof v === "string") ?? "unknown";
+    return [`GitHub found a leaked secret of type ${type}.`, ...(url === undefined ? [] : [`Alert: ${url}`])].join("\n");
+  }
+  if (name === "dependabot_alert") {
+    const advisory = (alert.security_advisory ?? {}) as { summary?: string; severity?: string; ghsa_id?: string };
+    const dependency = (alert.dependency ?? {}) as { package?: { name?: string; ecosystem?: string }; manifest_path?: string };
+    const patched = ((alert.security_vulnerability ?? {}) as { first_patched_version?: { identifier?: string } | null }).first_patched_version?.identifier;
+    return [
+      `Dependabot: ${advisory.severity ?? "unknown"} severity in ${dependency.package?.ecosystem ?? "?"} package ${dependency.package?.name ?? "?"} (${dependency.manifest_path ?? "?"}).`,
+      `${advisory.ghsa_id ?? ""} ${advisory.summary ?? ""}`.trim(),
+      ...(patched === undefined ? [] : [`First patched version: ${patched}.`]),
+      ...(url === undefined ? [] : [`Alert: ${url}`]),
+    ].filter((line) => line !== "").join("\n");
+  }
+  const rule = (alert.rule ?? {}) as { id?: string; severity?: string; security_severity_level?: string; description?: string };
+  const where = ((alert.most_recent_instance ?? {}) as { location?: { path?: string; start_line?: number } }).location;
+  return [
+    `Code scanning: ${rule.security_severity_level ?? rule.severity ?? "unknown"} ${rule.id ?? "?"}${where?.path === undefined ? "" : ` at ${where.path}:${where.start_line ?? "?"}`}.`,
+    rule.description ?? "",
+    ...(url === undefined ? [] : [`Alert: ${url}`]),
+  ].filter((line) => line !== "").join("\n");
+}
+
 export function normalizeGitHub(name: string, delivery: string, payload: Record<string, unknown>, now: string): FormicaEvent | undefined {
   const repo = (payload.repository as { full_name?: string } | undefined)?.full_name;
   const action = payload.action as string | undefined;
@@ -395,6 +429,21 @@ export function normalizeGitHub(name: string, delivery: string, payload: Record<
         type: `github.pull_request_review.${review?.state ?? "commented"}`,
         actor: actorOf(sender),
         refs: { ...(repo === undefined ? {} : { repo }), pullRequest: pr.number, ...authored },
+      };
+    }
+    case "dependabot_alert":
+    case "code_scanning_alert":
+    case "secret_scanning_alert": {
+      // GitHub が見つけた脆弱性、コードの問題、漏れた秘密。triage が障害と同じく Issue にする。開いたものと、また出たものだけを受ける。
+      const alert = payload.alert as { number?: number } | undefined;
+      if (alert?.number === undefined || !SECURITY_ACTIONS.includes(action ?? "")) return undefined;
+      const kind = name.replace(/_alert$/, "");
+      return {
+        ...base,
+        type: `github.security_alert.${kind}`,
+        actor: { kind: "system", name: "github" },
+        // 同じ alert のイベントは、triage が同じ障害として一つの Issue にまとめる。
+        refs: { ...(repo === undefined ? {} : { repo }), alert: `${kind}#${alert.number}`, incident: `github-${kind}:${repo ?? "?"}#${alert.number}` },
       };
     }
     case "check_suite": {
