@@ -31,7 +31,7 @@ import type { RoleLogins } from "./notices.ts";
 import { BuilderDoc } from "./roles/builder-doc.ts";
 import { PlannerDoc } from "./roles/planner.ts";
 import type { InnerResult } from "./roles/outer.ts";
-import type { RoleDeps } from "./roles/common.ts";
+import { guardGitHub, type RoleDeps } from "./roles/common.ts";
 import { Worker, type RoleRuntime } from "./worker.ts";
 
 /** 常駐する session の ID。GitHub で協働する役割は、どれも一つの会話を持つ。 */
@@ -271,7 +271,7 @@ export async function startFormica(options: FormicaOptions): Promise<Formica> {
       new Worker({
         pool: options.pool,
         schema: options.schema,
-        role: await runtimeFor(role, { ...deps, ...(options.identities?.[role] === undefined ? {} : { identity: options.identities[role] }) }, options.lsp, options.loops === undefined ? undefined : { ...options.loops, innerResults, innerSession }),
+        role: await runtimeFor(role, { ...deps, ...(options.identities?.[role] === undefined ? {} : { identity: { ...options.identities[role], github: guardGitHub(options.identities[role].github, role, deps.policy) } }) }, options.lsp, options.loops === undefined ? undefined : { ...options.loops, innerResults, innerSession }),
         holder: `${options.holder}/${role}`,
         ...(options.scopes?.[role] === undefined ? {} : { scope: options.scopes[role] }),
         // builder の役割のコードは Meta が自動で merge できるので、guard を入れるかどうかもそのコードが決める。停止スイッチは

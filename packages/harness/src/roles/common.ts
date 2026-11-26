@@ -413,7 +413,52 @@ export const playbookKey = (repo: string, file: string): string => `playbooks/${
 /** Issue の鍵。holdout の置き場と、作業の重なりを見分けるのに使う。 */
 export const issueKey = (repo: string, number: number): string => `${repo}#${number}`;
 
-export type GitHubOutput = "github_push" | "github_create_pr" | "github_create_issue" | "github_label" | "github_assign" | "github_review" | "github_comment" | "github_reopen_issue";
+export type GitHubOutput = "github_push" | "github_create_pr" | "github_merge_pr" | "github_create_issue" | "github_label" | "github_assign" | "github_review" | "github_comment" | "github_reopen_issue";
+
+/**
+ * GitHub の client の書き込みと、それに当たる信頼ポリシーの出力の決まり。どの書き込みも一つ目の引数がリポジトリになる。
+ * enableAutoMerge は PR の node ID しか取らないので、ここでは確かめず、呼ぶ側が直前に作った PR に限る。
+ */
+export const GITHUB_WRITES: Readonly<Record<string, GitHubOutput>> = {
+  createPullRequest: "github_create_pr",
+  requestReviewers: "github_create_pr",
+  mergePullRequest: "github_merge_pr",
+  createIssue: "github_create_issue",
+  reopenIssue: "github_reopen_issue",
+  createIssueComment: "github_comment",
+  updateIssueComment: "github_comment",
+  addLabels: "github_label",
+  removeLabel: "github_label",
+  addAssignees: "github_assign",
+  removeAssignees: "github_assign",
+  createReview: "github_review",
+  createStatus: "github_review",
+};
+
+/** 書き込みでも、リポジトリを引数に取らないので GITHUB_WRITES で確かめられないもの。 */
+export const UNGUARDED_GITHUB_WRITES: ReadonlySet<string> = new Set(["enableAutoMerge"]);
+
+/**
+ * 役割の GitHub の client を包み、どの書き込みも、送る前に信頼ポリシーの出力の決まりで確かめる。呼ぶ側が outputRefusal を
+ * 書き忘れても、決まりの外の書き込みは GitHub に届かない。
+ */
+export function guardGitHub<T extends object>(github: T, role: Role, policy: RoleDeps["policy"]): T {
+  return new Proxy(github, {
+    get(target, property) {
+      const value = Reflect.get(target, property, target) as unknown;
+      if (typeof value !== "function") return value;
+      const action = typeof property === "string" ? GITHUB_WRITES[property] : undefined;
+      if (action === undefined) return (value as (...args: unknown[]) => unknown).bind(target);
+      return (...args: unknown[]) => {
+        const repo = args[0];
+        if (typeof repo !== "string") return Promise.reject(new Error(`${String(property)} needs a repository`));
+        const refusal = outputRefusal({ policy }, role, action, repo);
+        if (refusal !== undefined) return Promise.reject(new Error(refusal));
+        return (value as (...a: unknown[]) => unknown).apply(target, args);
+      };
+    },
+  });
+}
 
 /**
  * 役割が GitHub に書く前に、信頼ポリシーの出力の決まりで確かめる。GitHub App の権限でも絞るが、App の権限は粗いので、役割ごとに
