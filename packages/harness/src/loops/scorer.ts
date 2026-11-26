@@ -124,13 +124,15 @@ export async function runScorer(options: ScoreOptions): Promise<Score> {
   // ベンチマークは固定の case ごとに、再生は再生したイベントから生まれるはずの仕事ごとに数える。どちらも評価される側の
   // spec や backlog には頼らないので、易しい仕事に替えたり、仕事を減らしたりしても点は上がらない。
   const replayed = options.kind === "replay" ? await (options.replayed?.() ?? Promise.resolve([])) : [];
-  const allowlisted = options.rules().allowlist.repos;
+  // 障害の仕事はリポジトリを持たない。Sentry も CloudWatch もリポジトリを名指さないからだ。固定層に rig のある allowlist の製品が
+  // 一つなら、その製品の仕事とみなす。formica 自身のリポジトリは製品の rig を持たないので数えない。
+  const products: string[] = [];
+  for (const repo of options.rules().allowlist.repos) if ((await options.fixed.get(`rigs/${repo.replace("/", "__")}.json`)) !== undefined) products.push(repo);
   const work =
     options.kind === "benchmark"
       ? caseKeys(cases).map((key, i) => ({ repo: cases[i]!.repo, key, event: undefined as FormicaEvent | undefined }))
       : expectedWork(replayed, options.policy(), options.rules()).map((w) => ({
-          // 障害の仕事はリポジトリを持たないので、allowlist のリポジトリが一つならそこの仕事とみなす。決まらなければ 0 点になる。
-          repo: w.repo ?? (allowlisted.length === 1 ? allowlisted[0] : undefined),
+          repo: w.repo ?? (products.length === 1 ? products[0] : undefined),
           key: w.key,
           event: w.event,
         }));
@@ -201,13 +203,12 @@ export async function runScorer(options: ScoreOptions): Promise<Score> {
   }
   if (report === undefined) throw new Error("the run did not finish");
   const observed = await judged(options.verdicts);
-  const works = work.map((w) => ({
-    ...(w.repo === undefined ? {} : { repo: w.repo }),
-    key: w.key,
-    satisfaction: w.repo === undefined ? 0 : scoreOf(names.get(`${w.repo}/${w.key}`) ?? [], observed.get(`${w.repo}/${w.key}`)),
-  }));
+  // どの製品の仕事か決まらない障害は、採点の scenario を書けず、judge の判定とも結び付かない。数に入れると、対応がどれだけ良く
+  // なっても 0 点のまま分母だけを増やすので、数えない。
+  const scored = work.filter((w) => w.repo !== undefined);
+  const works = scored.map((w) => ({ repo: w.repo!, key: w.key, satisfaction: scoreOf(names.get(`${w.repo}/${w.key}`) ?? [], observed.get(`${w.repo}/${w.key}`)) }));
   const total = works.reduce((sum, w) => sum + w.satisfaction, 0);
-  const tasks = work.length;
+  const tasks = scored.length;
   const regression = options.regression === undefined ? { passed: 0, total: 0 } : await checkRegressions(options, cases, report, sandboxes);
   return {
     satisfaction: tasks === 0 ? 0 : total / tasks,
