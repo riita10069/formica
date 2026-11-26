@@ -34,7 +34,7 @@ session を動かす activity は、Pi Durable の session を開いて仕事が
 | 動いている、落ちた、待っている task を横断で探す | workflow に検索の属性を付ける。役割、リポジトリ、Issue、依頼した人、今の状態 |
 | 履歴からどこで落ちたかを追う | Temporal の event の履歴と、Pi Durable の session の記録を、同じ session の ID で引く |
 | 落ちた workflow を指定した履歴の地点からやり直す | Temporal の reset を、formica の運用の CLI から呼ぶ。session の中は Pi Durable の checkpoint から続ける |
-| 運用者が task を止め、キャンセルし、続ける | workflow への pause と resume の signal と、キャンセル。固定層の停止スイッチは今までどおり役割の外で効く。dispatcher は閉じた workflow を始め直さないので、止めた session は仕事が残っていても動かず、落ちた session は ops reset で戻す |
+| 運用者が task を止め、キャンセルし、続ける | workflow への pause と resume の signal と、キャンセル。固定層の停止スイッチは今までどおり役割の外で効く。dispatcher は閉じた workflow を始め直さないので、止めた session は仕事が残っていても動かず、落ちた session は ops reset で戻す。始め直さない session には Aurora で印を付け、KEDA の仕事にも数えないので、Pod を起こしたままにしない。reset で workflow が動き直せば、dispatcher が印を外す |
 | 多数の実行をまとめてキャンセル、終了、再処理する | 検索の属性で選んだ workflow に、Temporal の batch の操作を掛ける |
 | 多数の workflow を見て、滞留と失敗を見つける | dispatcher が一分ごとに、配られずに待つ activity、heartbeat の途切れた activity、試し直しの続く activity と、落ちた workflow を探し、triage の mailbox に障害として知らせる。同じ滞りと同じ落ちの知らせは一度だけで、ops reset で戻したあとにまた落ちるか、直ったあとにまた滞れば、また知らせる |
 

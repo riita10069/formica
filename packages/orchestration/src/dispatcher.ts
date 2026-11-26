@@ -14,6 +14,8 @@ export interface DispatcherOptions {
   readonly now?: () => number;
   readonly log?: (message: string, fields?: Record<string, unknown>) => void;
   readonly timeouts?: SessionWorkflowInput["timeouts"];
+  /** 閉じた workflow の session に、始め直さない印を付ける。印のある session は claimable に出てこない。 */
+  readonly park?: (role: string, sessionId: string) => Promise<void>;
 }
 
 /**
@@ -62,13 +64,34 @@ export class Dispatcher {
           this.#signalled.set(sessionId, now);
           sent++;
         } catch (error) {
-          // 閉じた workflow の session。始め直さず、次の静かな間隔まで知らせない。
+          // 閉じた workflow の session。始め直さず、印を付けて、KEDA の仕事にも次の知らせの先にも数えない。
           this.#signalled.set(sessionId, now);
-          if (error instanceof WorkflowExecutionAlreadyStartedError) continue;
+          if (error instanceof WorkflowExecutionAlreadyStartedError) {
+            await this.#options.park?.(role, sessionId).catch((parkError: unknown) => this.#options.log?.("could not park a session", { role, sessionId, error: String(parkError) }));
+            continue;
+          }
           this.#options.log?.("could not signal a session", { role, sessionId, error: String(error) });
         }
       }
     }
     return sent;
+  }
+
+  /**
+   * 印の付いた session のうち、ops reset などで Temporal の workflow がまた動いているものの印を外す。外せば、また仕事の知らせを
+   * 送り、KEDA も数える。見張りと同じく一分ごとに呼ぶ。
+   */
+  async revive(parked: (role: string) => Promise<readonly string[]>, unpark: (sessionId: string) => Promise<void>): Promise<string[]> {
+    const revived: string[] = [];
+    for (const role of this.#options.roles) {
+      for (const sessionId of await parked(role).catch(() => [] as readonly string[])) {
+        const described = await this.#options.client(role).workflow.getHandle(workflowIdOf(sessionId)).describe().catch(() => undefined);
+        if (described?.status.name !== "RUNNING") continue;
+        await unpark(sessionId);
+        this.#signalled.delete(sessionId);
+        revived.push(sessionId);
+      }
+    }
+    return revived;
   }
 }

@@ -323,13 +323,19 @@ describe("sessions on Temporal", () => {
       expect(failures[0]!.message).toContain("the role could not open the session");
       // dispatcher は落ちた session を新しい run で始め直さない。始め直すと同じ落ちを繰り返し、reset が戻す run も変わる。
       const failedRun = (await handle.describe()).runId;
-      const eager = new Dispatcher({ client, roles: ["planner"], claimable: (role) => directory.claimable(role as never, 100, [], "all"), quietMs: 0, timeouts: { heartbeatSeconds: 5, retrySeconds: 1 } });
+      const eager = new Dispatcher({ client, roles: ["planner"], claimable: (role) => directory.claimable(role as never, 100, [], "all"), quietMs: 0, timeouts: { heartbeatSeconds: 5, retrySeconds: 1 }, park: (_role, id) => directory.park(id, true) });
       await eager.tick();
       expect((await handle.describe()).runId).toBe(failedRun);
       expect((await handle.describe()).status.name).toBe("FAILED");
+      // 始め直さない session には印を付け、KEDA の仕事にも次の知らせの先にも数えない。
+      expect(await directory.claimable("planner", 100, [], "all")).not.toContain(fragileId);
+      const revive = () => eager.revive((role) => directory.parked(role as never, 100), (id) => directory.park(id, false));
+      expect(await revive()).not.toContain(fragileId);
       // 直してから、落ちる前の地点に戻してやり直す。
       broken = false;
       await ops.reset(fragileId, "the role was fixed");
+      // reset で workflow がまた動けば、印を外して、また知らせる。
+      expect(await revive()).toContain(fragileId);
       await until(async () => (await handle.query<{ drives: number }>("state")).drives >= 1, dispatcher);
 
       // 落ちていない session は、検索の属性で探して、まとめて止められる。
@@ -340,6 +346,8 @@ describe("sessions on Temporal", () => {
       for (const id of idle) await directory.setWake(id, { active: true });
       await eager.tick();
       for (const id of idle) expect((await client("planner").workflow.getHandle(workflowIdOf(id)).describe()).status.name).toBe("COMPLETED");
+      const left = await directory.claimable("planner", 100, [], "all");
+      for (const id of idle) expect(left).not.toContain(id);
     } finally {
       await pod1.stop();
     }

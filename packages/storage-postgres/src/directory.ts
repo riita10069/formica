@@ -80,6 +80,23 @@ export class PostgresSessionDirectory implements SessionDirectory {
     return result.rows[0]?.status;
   }
 
+  /**
+   * dispatcher が始め直さない session に印を付けるか外す。運用者が止めた session と落ちた session は、workflow が閉じて
+   * いるので仕事が残っていても動かない。印のある session は、KEDA の仕事にも dispatcher の知らせの先にも数えない。
+   */
+  async park(sessionId: string, parked: boolean): Promise<void> {
+    await this.#pool.query(`UPDATE ${this.#sessions} SET parked = $2 WHERE session_id = $1`, [sessionId, parked]);
+  }
+
+  /** 印の付いた開いている session。dispatcher が、Temporal で workflow が動き直したものの印を外すために読む。 */
+  async parked(role: Role, limit: number): Promise<readonly string[]> {
+    const result = await this.#pool.query<{ session_id: string }>(
+      `SELECT session_id FROM ${this.#sessions} WHERE role = $1 AND status = 'open' AND parked ORDER BY session_id LIMIT $2`,
+      [role, limit],
+    );
+    return result.rows.map((row) => row.session_id);
+  }
+
   async close(sessionId: string): Promise<void> {
     await this.#pool.query(`UPDATE ${this.#sessions} SET status = 'closed', active = false WHERE session_id = $1`, [
       sessionId,
@@ -172,7 +189,7 @@ export class PostgresSessionDirectory implements SessionDirectory {
     const result = await this.#pool.query<{ session_id: string }>(
       `SELECT s.session_id FROM ${this.#sessions} s
        LEFT JOIN ${this.#leases} l ON l.session_id = s.session_id
-       WHERE s.role = $1 AND s.status = 'open' AND (l.session_id IS NULL OR l.expires_at <= now())
+       WHERE s.role = $1 AND s.status = 'open' AND NOT s.parked AND (l.session_id IS NULL OR l.expires_at <= now())
          AND NOT (s.session_id = ANY($3::text[])) ${scoped}
          AND (s.active OR s.wake_at <= now()
               OR EXISTS (SELECT 1 FROM ${this.#mailbox} m WHERE m.session_id = s.session_id AND m.acked_at IS NULL))

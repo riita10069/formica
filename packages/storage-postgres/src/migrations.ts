@@ -1,6 +1,55 @@
 import { createHash } from "node:crypto";
 import type { PoolClient } from "pg";
 
+/** 役割の Pod の数を決める関数。v10 で作った形で、v12 で止めた session を仕事に数えない形に置き換える。 */
+const DESIRED_REPLICAS_V10 = `CREATE FUNCTION desired_replicas(p_role text, p_capacity integer, p_connections integer, p_sandboxes boolean) RETURNS integer
+       LANGUAGE sql STABLE SET search_path FROM CURRENT AS $fn$
+       WITH limits AS (SELECT rules FROM scaling_limits WHERE id),
+       live AS (
+         SELECT count(*)::integer AS pods FROM worker_status WHERE role = p_role AND updated_at > now() - interval '60 seconds'
+       ),
+       queued AS (
+         SELECT count(*)::integer AS n FROM sessions s LEFT JOIN leases l ON l.session_id = s.session_id
+         WHERE s.role = p_role AND s.status = 'open' AND (l.session_id IS NULL OR l.expires_at <= now())
+           AND (s.active OR s.wake_at <= now() OR EXISTS (SELECT 1 FROM mailbox m WHERE m.session_id = s.session_id AND m.acked_at IS NULL))
+       ),
+       held AS (
+         SELECT count(*)::integer AS n FROM sessions s JOIN leases l ON l.session_id = s.session_id
+         WHERE s.role = p_role AND s.status = 'open' AND l.expires_at > now()
+       ),
+       demand AS (SELECT ceil((queued.n + held.n)::numeric / greatest(p_capacity, 1))::integer AS pods FROM queued, held),
+       model AS (SELECT model FROM role_models WHERE role = p_role),
+       tpm AS (
+         SELECT
+           (SELECT (l.rules -> 'models' -> m.model ->> 'tpm')::numeric * (l.rules ->> 'headroom')::numeric FROM limits l, model m) AS quota,
+           (SELECT coalesce(sum(coalesce(c.used, c.reserved)), 0) FROM llm_calls c, model m WHERE c.model = m.model AND c.role <> p_role AND c.started_at > now() - interval '60 seconds') AS others,
+           (SELECT coalesce(sum(coalesce(c.used, c.reserved)), 0) / 10.0 FROM llm_calls c WHERE c.role = p_role AND c.started_at > now() - interval '10 minutes') AS mine,
+           (SELECT (l.rules ->> 'tpmPerSession')::numeric FROM limits l) AS per_session
+       ),
+       caps AS (
+         SELECT
+           CASE WHEN tpm.quota IS NULL THEN NULL ELSE
+             floor((tpm.quota - tpm.others) / greatest(
+               CASE WHEN tpm.mine > 0 AND live.pods > 0 THEN tpm.mine / live.pods ELSE coalesce(tpm.per_session, 1) * greatest(p_capacity, 1) END, 1))
+           END AS by_tpm,
+           (SELECT floor(((SELECT setting::numeric FROM pg_settings WHERE name = 'max_connections') * (l.rules ->> 'connectionShare')::numeric
+                     - (SELECT count(*) FROM pg_stat_activity)) / greatest(p_connections, 1)) + live.pods FROM limits l) AS by_connections,
+           CASE WHEN NOT p_sandboxes THEN NULL ELSE
+             (SELECT floor(((l.rules ->> 'sandboxes')::numeric
+                      - (SELECT coalesce(sum(w.sandboxes), 0) FROM worker_status w WHERE w.updated_at > now() - interval '60 seconds')) / greatest(p_capacity, 1)) + live.pods FROM limits l)
+           END AS by_sandboxes
+         FROM tpm, live
+       )
+       SELECT least(demand.pods, greatest(coalesce(least(caps.by_tpm, caps.by_connections, caps.by_sandboxes), demand.pods), live.pods))::integer
+       FROM demand, caps, live
+       $fn$`;
+
+/** dispatcher が止めた session を、仕事に数えない desired_replicas。 */
+const DESIRED_REPLICAS_V12 = DESIRED_REPLICAS_V10.replace("CREATE FUNCTION", "CREATE OR REPLACE FUNCTION").replace(
+  "s.status = 'open' AND (l.session_id IS NULL OR l.expires_at <= now())\n           AND (s.active",
+  "s.status = 'open' AND NOT s.parked AND (l.session_id IS NULL OR l.expires_at <= now())\n           AND (s.active",
+);
+
 /**
  * formica の schema の履歴。一度入れた版は書き換えず、変えるときは版を足す。
  * どの表も session_id を先頭の列に持ち、一つの database に多くの session を置く。
@@ -234,47 +283,7 @@ export const MIGRATIONS: readonly { readonly version: number; readonly statement
       `CREATE TABLE scaling_limits (id boolean PRIMARY KEY DEFAULT true CHECK (id), rules jsonb NOT NULL, updated_at timestamptz NOT NULL DEFAULT clock_timestamp())`,
       // 役割の Pod の数。仕事のある session と動いている session を Pod の同時数で割った数を、Bedrock の TPM、Aurora の接続、
       // sandbox の数で増やしすぎないよう抑える。上限は増やすときだけに効き、動いている Pod を上限のために減らすことはしない。
-      `CREATE FUNCTION desired_replicas(p_role text, p_capacity integer, p_connections integer, p_sandboxes boolean) RETURNS integer
-       LANGUAGE sql STABLE SET search_path FROM CURRENT AS $fn$
-       WITH limits AS (SELECT rules FROM scaling_limits WHERE id),
-       live AS (
-         SELECT count(*)::integer AS pods FROM worker_status WHERE role = p_role AND updated_at > now() - interval '60 seconds'
-       ),
-       queued AS (
-         SELECT count(*)::integer AS n FROM sessions s LEFT JOIN leases l ON l.session_id = s.session_id
-         WHERE s.role = p_role AND s.status = 'open' AND (l.session_id IS NULL OR l.expires_at <= now())
-           AND (s.active OR s.wake_at <= now() OR EXISTS (SELECT 1 FROM mailbox m WHERE m.session_id = s.session_id AND m.acked_at IS NULL))
-       ),
-       held AS (
-         SELECT count(*)::integer AS n FROM sessions s JOIN leases l ON l.session_id = s.session_id
-         WHERE s.role = p_role AND s.status = 'open' AND l.expires_at > now()
-       ),
-       demand AS (SELECT ceil((queued.n + held.n)::numeric / greatest(p_capacity, 1))::integer AS pods FROM queued, held),
-       model AS (SELECT model FROM role_models WHERE role = p_role),
-       tpm AS (
-         SELECT
-           (SELECT (l.rules -> 'models' -> m.model ->> 'tpm')::numeric * (l.rules ->> 'headroom')::numeric FROM limits l, model m) AS quota,
-           (SELECT coalesce(sum(coalesce(c.used, c.reserved)), 0) FROM llm_calls c, model m WHERE c.model = m.model AND c.role <> p_role AND c.started_at > now() - interval '60 seconds') AS others,
-           (SELECT coalesce(sum(coalesce(c.used, c.reserved)), 0) / 10.0 FROM llm_calls c WHERE c.role = p_role AND c.started_at > now() - interval '10 minutes') AS mine,
-           (SELECT (l.rules ->> 'tpmPerSession')::numeric FROM limits l) AS per_session
-       ),
-       caps AS (
-         SELECT
-           CASE WHEN tpm.quota IS NULL THEN NULL ELSE
-             floor((tpm.quota - tpm.others) / greatest(
-               CASE WHEN tpm.mine > 0 AND live.pods > 0 THEN tpm.mine / live.pods ELSE coalesce(tpm.per_session, 1) * greatest(p_capacity, 1) END, 1))
-           END AS by_tpm,
-           (SELECT floor(((SELECT setting::numeric FROM pg_settings WHERE name = 'max_connections') * (l.rules ->> 'connectionShare')::numeric
-                     - (SELECT count(*) FROM pg_stat_activity)) / greatest(p_connections, 1)) + live.pods FROM limits l) AS by_connections,
-           CASE WHEN NOT p_sandboxes THEN NULL ELSE
-             (SELECT floor(((l.rules ->> 'sandboxes')::numeric
-                      - (SELECT coalesce(sum(w.sandboxes), 0) FROM worker_status w WHERE w.updated_at > now() - interval '60 seconds')) / greatest(p_capacity, 1)) + live.pods FROM limits l)
-           END AS by_sandboxes
-         FROM tpm, live
-       )
-       SELECT least(demand.pods, greatest(coalesce(least(caps.by_tpm, caps.by_connections, caps.by_sandboxes), demand.pods), live.pods))::integer
-       FROM demand, caps, live
-       $fn$`,
+      DESIRED_REPLICAS_V10,
     ],
   },
   {
@@ -282,6 +291,12 @@ export const MIGRATIONS: readonly { readonly version: number; readonly statement
     // 届くはずの id を先に自分の session で取り、その指示を届かなくできた。期限と定期実行の知らせの id は名前と時刻から読める。
     version: 11,
     statements: [`ALTER TABLE mailbox DROP CONSTRAINT mailbox_pkey`, `ALTER TABLE mailbox ADD PRIMARY KEY (session_id, id)`],
+  },
+  {
+    // dispatcher が始め直さない session の印。運用者が止めた session と落ちた session は、仕事が残っていても workflow が
+    // 動かさないので、KEDA の仕事にも dispatcher の知らせの先にも数えない。Temporal に動く workflow が戻れば外す。
+    version: 12,
+    statements: [`ALTER TABLE sessions ADD COLUMN parked boolean NOT NULL DEFAULT false`, DESIRED_REPLICAS_V12],
   },
 ];
 

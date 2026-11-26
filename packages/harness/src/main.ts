@@ -778,8 +778,14 @@ async function runDispatcher(options: { pool: ReturnType<typeof createPool>; sch
     client: dispatcherClient,
     roles: options.roles,
     claimable: (role) => directory.claimable(role as Role, 500, [], "all"),
+    park: (_role, sessionId) => directory.park(sessionId, true),
     log: options.log,
   });
+  const revive = () =>
+    dispatcher
+      .revive((role) => directory.parked(role as Role, 100), (sessionId) => directory.park(sessionId, false))
+      .then((revived) => (revived.length > 0 ? options.log("sessions running again", { sessions: revived }) : undefined))
+      .catch((error: unknown) => options.log("could not revive the parked sessions", { error: String(error) }));
   let wake: (() => void) | undefined;
   const listener = await options.pool.connect();
   listener.on("notification", () => wake?.());
@@ -840,7 +846,7 @@ async function runDispatcher(options: { pool: ReturnType<typeof createPool>; sch
     }).catch((error: unknown) =>
       options.log("patrol failed", { error: String(error) }),
     );
-  const published = setInterval(() => void publish().then(syncSchedules).then(watch), 60_000);
+  const published = setInterval(() => void publish().then(syncSchedules).then(watch).then(revive), 60_000);
   options.log("dispatcher started", { roles: options.roles });
   try {
     while (!options.signal.aborted) {

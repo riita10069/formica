@@ -44,6 +44,18 @@ describe("desired replicas", () => {
     expect(await scaling.desiredReplicas("builder", 4, 20, true)).toBe(3);
   });
 
+  it("does not count the sessions the dispatcher parked, whose workflow will not drive them, so they keep no pod awake", async () => {
+    await scaling.publish(limits());
+    const [stopped] = await work("pm", 1);
+    expect(await scaling.desiredReplicas("pm", 4, 20, false)).toBe(1);
+    await directory.park(stopped!, true);
+    expect(await scaling.desiredReplicas("pm", 4, 20, false)).toBe(0);
+    expect(await directory.claimable("pm", 10, [], "all")).toEqual([]);
+    expect(await directory.parked("pm", 10)).toEqual([stopped]);
+    await directory.park(stopped!, false);
+    expect(await scaling.desiredReplicas("pm", 4, 20, false)).toBe(1);
+  });
+
   it("keeps the pods whose sessions are running, so it never scales down work in progress", async () => {
     await scaling.publish(limits());
     const ids = await work("builder", 2);
