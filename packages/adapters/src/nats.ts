@@ -72,23 +72,26 @@ export class NatsJetStreamBus implements Bus {
       opt_start_time: new Date(range.from).toISOString(),
       inactive_threshold: 60_000_000_000,
     });
+    // stream は届いた順なので、起きた時刻が範囲の後のイベントの後ろにも、範囲の中のイベントが来うる。途中で止めずに最後まで
+    // 読み、範囲の中のものを溜めてから、Bus の決まりどおり起きた順に並べて返す。届いた順のまま返すと、遅れて届いた Issue より
+    // 先にそのコメントが流れ、同じ archive でも EventBridge と採点が変わる。
+    const collected = new Map<string, FormicaEvent>();
     try {
       const consumer = await this.#js.consumers.get(this.#stream, name);
-      while (true) {
+      for (;;) {
         const batch = await consumer.fetch({ max_messages: 100, expires: 1000 });
         let seen = 0;
         for await (const message of batch) {
           seen++;
-          // stream は届いた順なので、起きた時刻が範囲の後のイベントの後ろにも、範囲の中のイベントが来うる。途中で止めずに
-          // 最後まで読み、範囲の中のものだけを返す。
           const event = JSON.parse(message.string()) as FormicaEvent;
-          if (event.occurredAt >= range.from && event.occurredAt <= range.to) yield event;
+          if (event.occurredAt >= range.from && event.occurredAt <= range.to && !collected.has(event.id)) collected.set(event.id, event);
         }
-        if (seen === 0) return;
+        if (seen === 0) break;
       }
     } finally {
       await this.#jsm.consumers.delete(this.#stream, name).catch(() => undefined);
     }
+    yield* [...collected.values()].sort((a, b) => a.occurredAt.localeCompare(b.occurredAt) || a.id.localeCompare(b.id));
   }
 
   async close(): Promise<void> {

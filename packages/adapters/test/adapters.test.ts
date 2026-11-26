@@ -204,7 +204,8 @@ describe("NatsJetStreamBus", () => {
       let started = "";
       const replayed: string[] = [];
       for await (const e of bus.replay(range, { onStart: (name) => ((started = name), Promise.resolve()) })) replayed.push(e.id);
-      expect(replayed).toEqual(["n1", "n0"]);
+      // 遅れて届いても、起きた順に返す。
+      expect(replayed).toEqual(["n0", "n1"]);
       // 始めた側が知らせた名前で join すると、同じ範囲を読む。範囲の違う名前では読まない。
       const joined: string[] = [];
       for await (const e of bus.replay(range, { join: started })) joined.push(e.id);
