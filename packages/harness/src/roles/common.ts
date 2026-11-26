@@ -35,6 +35,7 @@ import { createGuardExtension } from "../extensions/guard.ts";
 import { SteadyExtension } from "../extensions/steady.ts";
 import { createRateExtension, type CallWindow } from "../extensions/rate.ts";
 import { createTenetsExtension, productTenetsKey } from "../extensions/tenets.ts";
+import { PruneExtension } from "../extensions/prune.ts";
 import { createRulesExtension, loadRules, type Rule } from "../extensions/rules.ts";
 import { createWebExtension } from "../extensions/web.ts";
 import { createEnvFactory } from "../sandbox-env.ts";
@@ -249,6 +250,8 @@ export async function openRole(session: SessionContext, deps: RoleDeps, spec: Ro
   // 自律して動く決まりは役割の指示より前に置き、予告したまま止まった答えの onYield は、ralph の確かめより先に見る。最初に答えを
   // 決めた hook が勝つので、後ろに置くと ralph がいつも先に決め、steady の戻しが働かない。
   registry.install(SteadyExtension);
+  // 読み直したファイルの古い結果と、何も見つからなかった検索の結果を request から外し、context を空ける。モデルは呼ばない。
+  registry.install(PruneExtension);
   // LLM の呼び出しを、固定層のモデルごとの TPM と同時の数に収める。どの役割のコードが何をしても、この extension は役割の外で入る。
   if (deps.callWindow !== undefined) {
     registry.install(createRateExtension({ window: deps.callWindow, role: spec.role, holder: deps.holder ?? spec.role, limits: () => deps.rules().scaling?.models, ...(deps.log === undefined ? {} : { log: deps.log }) }));
