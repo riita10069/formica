@@ -80,8 +80,13 @@ describe("starting formica on another project", () => {
     const order = readFileSync(calls, "utf8").trim().split("\n");
     const at = (needle: string) => order.findIndex((line) => line.includes(needle));
     expect(at("render")).toBeGreaterThanOrEqual(0);
-    expect(at("delete job formica-temporal-search-attributes")).toBeLessThan(at("apply"));
-    expect(at("apply")).toBeLessThan(at("helm upgrade"));
+    // database の Job を本体より先に流し、終わるのを待ってから、管理者の秘密を写した namespace を消す。
+    expect(at("kustomize")).toBeLessThan(at("wait --for=condition=complete job/formica-database-roles"));
+    expect(order[at("kustomize")]).toContain("/database");
+    expect(at("wait --for=condition=complete job/formica-database-roles")).toBeLessThan(order.findIndex((line, i) => i > at("wait --for=condition=complete job/formica-database-roles") && line.includes("delete namespace formica-database")));
+    expect(at("wait --for=condition=complete job/formica-database-roles")).toBeLessThan(at("delete job formica-temporal-search-attributes"));
+    expect(at("delete job formica-temporal-search-attributes")).toBeLessThan(order.findIndex((line) => line.includes("kustomize") && !line.includes("/database")));
+    expect(order.findIndex((line) => line.includes("kustomize") && !line.includes("/database"))).toBeLessThan(at("helm upgrade"));
     expect(at("helm upgrade")).toBeLessThan(at("wait --for=condition=complete job/formica-temporal-search-attributes"));
     expect(readFileSync(calls, "utf8")).toContain("--version");
   }, 30_000);

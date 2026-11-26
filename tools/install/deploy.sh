@@ -22,14 +22,17 @@ fi
 cp "${outputs}" "${out}/outputs.json"
 cp deploy/instance.json "${out}/instance.json"
 sudo finch run --rm -v "${out}:/work" "${registry}/harness:${version}" render /work/outputs.json /work/instance.json /work/manifests
-# Job の中身は書き換えられないので、何度流しても同じになる検索の属性の Job は、毎回消してから入れ直す。database の Job は
-# 終わって十分たつと自分で消える。ほかは server-side apply で入れる。
+# database の Job を formica の本体より先に流す。役割の利用者には schema を作らせず、版が足した利用者 (Temporal の利用者と
+# database) もこの Job が作る。何度流しても同じになる Job なので、毎回 namespace ごと作り直し、終わったら管理者の秘密を写した
+# formica-database の namespace を消す。
+kubectl --context formica delete namespace formica-database --ignore-not-found --wait=true --timeout=300s
+kubectl --context formica kustomize "${out}/manifests/database" | kubectl --context formica apply --server-side --force-conflicts -f -
+kubectl --context formica -n formica-database wait --for=condition=complete job/formica-database-roles --timeout=600s
+kubectl --context formica delete namespace formica-database --wait=false
+# Job の中身は書き換えられないので、何度流しても同じになる検索の属性の Job も、毎回消してから入れ直す。ほかは server-side apply
+# で入れる。
 kubectl --context formica -n temporal delete job formica-temporal-search-attributes --ignore-not-found
 kubectl --context formica kustomize "${out}/manifests" | kubectl --context formica apply --server-side --force-conflicts -f -
-# Temporal の server は、database の Job が作る Temporal の database と利用者を使う。Job が終わってから入れる。
-if kubectl --context formica -n formica-database get job formica-database-roles >/dev/null 2>&1; then
-  kubectl --context formica -n formica-database wait --for=condition=complete job/formica-database-roles --timeout=600s
-fi
 # formica の Pod は Temporal の frontend に名乗るので、Temporal の server も同じ版で入れ、上げる。
 "${here}/temporal.sh" "${outputs}" "${version}"
 # 検索の属性の Job は Temporal が起きるまで試し直す。登録が済むまで待ち、欠けたまま終わらせない。
