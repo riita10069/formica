@@ -495,35 +495,53 @@ func TestTemporalPermissionsWithoutKEDA(t *testing.T) {
 	}
 }
 
-// 同じ namespace に同じ役割の Agent を二つ書くと、あとの Agent は何も作らずに理由を status に書き、先の Agent はそのまま動く。
+// 同じ namespace に同じ役割の Agent を二つ書くと、一つが役割を受け持ち、もう一つは何も作らずに理由を status に書く。同じ秒に
+// 作っても、役割の ServiceAccount を持った Agent が受け持ちを続け、受け持たない Agent の定期実行は集めない。
 func TestASecondAgentForTheSameRoleWaitsAndSaysWhy(t *testing.T) {
 	k8s, stop := startEnv(t, false)
 	defer stop()
 	ctx := context.Background()
-	if err := k8s.Create(ctx, agent("builder", "builder")); err != nil {
+	first := agent("builder", "builder")
+	first.Spec.Schedules = []formicav1alpha1.AgentSchedule{{Name: "nightly", Cron: "0 3 * * *", Content: "Look at the night's failures."}}
+	second := agent("a-builder", "builder")
+	second.Spec.Schedules = []formicav1alpha1.AgentSchedule{{Name: "nightly", Cron: "0 9 * * *", Content: "Look at the morning's failures."}}
+	if err := k8s.Create(ctx, first); err != nil {
 		t.Fatal(err)
 	}
-	var first appsv1.Deployment
-	eventually(t, "the first builder's deployment", func() bool {
-		return k8s.Get(ctx, types.NamespacedName{Namespace: "default", Name: "formica-builder"}, &first) == nil
-	})
-	if err := k8s.Create(ctx, agent("builder-two", "builder")); err != nil {
+	if err := k8s.Create(ctx, second); err != nil {
 		t.Fatal(err)
 	}
-	var second formicav1alpha1.Agent
-	eventually(t, "the second builder's status", func() bool {
-		if k8s.Get(ctx, types.NamespacedName{Namespace: "default", Name: "builder-two"}, &second) != nil {
+	var owner, other string
+	eventually(t, "one builder owns the role and the other says why it waits", func() bool {
+		var account corev1.ServiceAccount
+		if k8s.Get(ctx, types.NamespacedName{Namespace: "default", Name: "formica-builder"}, &account) != nil {
 			return false
 		}
-		ready := meta.FindStatusCondition(second.Status.Conditions, "Ready")
-		return ready != nil && ready.Reason == "DuplicateRole" && strings.Contains(ready.Message, "builder")
+		controller := metav1.GetControllerOf(&account)
+		if controller == nil {
+			return false
+		}
+		owner = controller.Name
+		other = map[string]string{"builder": "a-builder", "a-builder": "builder"}[owner]
+		var waiting, running formicav1alpha1.Agent
+		if k8s.Get(ctx, types.NamespacedName{Namespace: "default", Name: other}, &waiting) != nil || k8s.Get(ctx, types.NamespacedName{Namespace: "default", Name: owner}, &running) != nil {
+			return false
+		}
+		w := meta.FindStatusCondition(waiting.Status.Conditions, "Ready")
+		r := meta.FindStatusCondition(running.Status.Conditions, "Ready")
+		return w != nil && w.Reason == "DuplicateRole" && strings.Contains(w.Message, owner) && r != nil && r.Reason != "DuplicateRole"
 	})
 	var configMap corev1.ConfigMap
-	if err := k8s.Get(ctx, types.NamespacedName{Namespace: "default", Name: "formica-agent-builder-two"}, &configMap); !apierrors.IsNotFound(err) {
-		t.Fatalf("the second builder made a config map: %v", err)
+	if err := k8s.Get(ctx, types.NamespacedName{Namespace: "default", Name: "formica-agent-" + other}, &configMap); !apierrors.IsNotFound(err) {
+		t.Fatalf("the waiting builder made a config map: %v", err)
 	}
-	var serviceAccount corev1.ServiceAccount
-	if err := k8s.Get(ctx, types.NamespacedName{Namespace: "default", Name: "formica-builder"}, &serviceAccount); err != nil || serviceAccount.OwnerReferences[0].Name != "builder" {
-		t.Fatalf("service account = %v, %v", serviceAccount.OwnerReferences, err)
-	}
+	want := map[string]string{"builder": "0 3 * * *", "a-builder": "0 9 * * *"}[owner]
+	eventually(t, "only the owner's schedule", func() bool {
+		var schedules corev1.ConfigMap
+		if k8s.Get(ctx, types.NamespacedName{Namespace: "default", Name: schedulesConfigMap}, &schedules) != nil {
+			return false
+		}
+		data := schedules.Data["schedules.json"]
+		return strings.Count(data, "builder-nightly") == 1 && strings.Contains(data, want)
+	})
 }

@@ -18,6 +18,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -354,14 +355,15 @@ func (r *AgentReconciler) reconcileTemporalPermissions(ctx context.Context, name
 	if r.Temporal.Address == "" || r.Temporal.PermissionsNamespace == "" {
 		return nil
 	}
-	var agents formicav1alpha1.AgentList
-	if err := r.List(ctx, &agents, client.InNamespace(namespace)); err != nil {
-		return fmt.Errorf("list agents: %w", err)
+	owners, agents, err := r.roleOwners(ctx, namespace)
+	if err != nil {
+		return err
 	}
 	permissions := map[string]map[string]string{}
 	all := map[string]string{}
-	for _, agent := range agents.Items {
-		if !agent.DeletionTimestamp.IsZero() {
+	for _, agent := range agents {
+		// 役割を受け持たない Agent は何も作らないので、権限も足さない。
+		if owners[agent.Spec.Role] != agent.Name {
 			continue
 		}
 		temporalNamespace := r.Temporal.NamespacePrefix + "-" + agent.Spec.Role
@@ -396,9 +398,9 @@ const schedulesConfigMap = "formica-schedules"
 // reconcileSchedules は、namespace のすべての Agent の schedules を一つの ConfigMap に集める。Agent を足しても消しても、
 // 定期実行は Agent の YAML から決まる。
 func (r *AgentReconciler) reconcileSchedules(ctx context.Context, namespace string) error {
-	var agents formicav1alpha1.AgentList
-	if err := r.List(ctx, &agents, client.InNamespace(namespace)); err != nil {
-		return fmt.Errorf("list agents: %w", err)
+	owners, agents, err := r.roleOwners(ctx, namespace)
+	if err != nil {
+		return err
 	}
 	type entry struct {
 		Role    string `json:"role"`
@@ -407,8 +409,9 @@ func (r *AgentReconciler) reconcileSchedules(ctx context.Context, namespace stri
 		Content string `json:"content"`
 	}
 	entries := []entry{}
-	for _, agent := range agents.Items {
-		if !agent.DeletionTimestamp.IsZero() {
+	for _, agent := range agents {
+		// 役割を受け持たない Agent の定期実行は集めない。同じ名前の Schedule を二つの Agent が奪い合わないようにする。
+		if owners[agent.Spec.Role] != agent.Name {
 			continue
 		}
 		for _, schedule := range agent.Spec.Schedules {
@@ -478,23 +481,62 @@ func agentConfig(agent *formicav1alpha1.Agent) (string, error) {
 	return string(out), err
 }
 
-// roleOwner は、namespace の中でその役割を受け持つ Agent の名前。いちばん先に作った Agent で、同じ時刻なら名前の順で先のもの。
-func (r *AgentReconciler) roleOwner(ctx context.Context, agent *formicav1alpha1.Agent) (string, error) {
+// roleOwners は、namespace の役割ごとに、その役割を受け持つ Agent の名前。役割の ServiceAccount をすでに持つ Agent を先に選ぶ。
+// 作った時刻は一秒の細かさしかないので、同じ秒に作った二つの Agent の名前の順で選ぶと、先に ServiceAccount を作った Agent が
+// あとから DuplicateRole になり、選ばれた Agent は ServiceAccount を持てずに止まる。ServiceAccount がまだ無ければ、先に作った
+// Agent を選び、同じ時刻なら名前の順で先のものにする。
+func (r *AgentReconciler) roleOwners(ctx context.Context, namespace string) (map[string]string, []formicav1alpha1.Agent, error) {
 	var agents formicav1alpha1.AgentList
-	if err := r.List(ctx, &agents, client.InNamespace(agent.Namespace)); err != nil {
-		return "", fmt.Errorf("agents: %w", err)
+	if err := r.List(ctx, &agents, client.InNamespace(namespace)); err != nil {
+		return nil, nil, fmt.Errorf("agents: %w", err)
 	}
-	owner := agent
-	for i := range agents.Items {
-		other := &agents.Items[i]
-		if other.Spec.Role != agent.Spec.Role || !other.DeletionTimestamp.IsZero() {
+	live := []formicav1alpha1.Agent{}
+	for _, agent := range agents.Items {
+		if agent.DeletionTimestamp.IsZero() {
+			live = append(live, agent)
+		}
+	}
+	owners := map[string]string{}
+	chosen := map[string]*formicav1alpha1.Agent{}
+	for i := range live {
+		agent := &live[i]
+		role := agent.Spec.Role
+		if _, ok := owners[role]; ok && chosen[role] == nil {
 			continue
 		}
-		if other.CreationTimestamp.Before(&owner.CreationTimestamp) || (other.CreationTimestamp.Equal(&owner.CreationTimestamp) && other.Name < owner.Name) {
-			owner = other
+		if _, ok := owners[role]; !ok {
+			var account corev1.ServiceAccount
+			err := r.Get(ctx, types.NamespacedName{Namespace: namespace, Name: serviceAccountName(agent)}, &account)
+			if err != nil && !apierrors.IsNotFound(err) {
+				return nil, nil, fmt.Errorf("service account: %w", err)
+			}
+			if controller := metav1.GetControllerOf(&account); err == nil && controller != nil && controller.Kind == "Agent" {
+				for k := range live {
+					if live[k].Name == controller.Name && live[k].Spec.Role == role {
+						owners[role] = controller.Name
+					}
+				}
+				if _, ok := owners[role]; ok {
+					continue
+				}
+			}
+		}
+		current := chosen[role]
+		if current == nil || agent.CreationTimestamp.Before(&current.CreationTimestamp) || (agent.CreationTimestamp.Equal(&current.CreationTimestamp) && agent.Name < current.Name) {
+			chosen[role] = agent
+			owners[role] = agent.Name
 		}
 	}
-	return owner.Name, nil
+	return owners, live, nil
+}
+
+// roleOwner は、namespace の中で Agent の役割を受け持つ Agent の名前。
+func (r *AgentReconciler) roleOwner(ctx context.Context, agent *formicav1alpha1.Agent) (string, error) {
+	owners, _, err := r.roleOwners(ctx, agent.Namespace)
+	if err != nil {
+		return "", err
+	}
+	return owners[agent.Spec.Role], nil
 }
 
 func serviceAccountName(agent *formicav1alpha1.Agent) string {
