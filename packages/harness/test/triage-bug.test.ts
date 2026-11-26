@@ -113,6 +113,7 @@ describe("triage and incidents", () => {
       ["sentry-a-2", { id: "sentry-a-2", source: "sentry", type: "sentry.issue.created", occurredAt: at, actor: { kind: "system", name: "sentry" }, refs: { repo: "acme/shop", incident: "sentry:a" } }],
       ["sentry-c", { id: "sentry-c", source: "sentry", type: "sentry.issue.created", occurredAt: at, actor: { kind: "system", name: "sentry" }, refs: { repo: "acme/shop", incident: "sentry:c" } }],
       ["sentry-d", { id: "sentry-d", source: "sentry", type: "sentry.issue.created", occurredAt: at, actor: { kind: "system", name: "sentry" }, refs: { repo: "acme/shop", incident: "sentry:d" } }],
+      ["sentry-d-2", { id: "sentry-d-2", source: "sentry", type: "sentry.issue.created", occurredAt: at, actor: { kind: "system", name: "sentry" }, refs: { repo: "acme/shop", incident: "sentry:d" } }],
     ]);
     const store = { put: () => Promise.resolve(), get: (id: string) => Promise.resolve(known.get(id)), record: () => Promise.resolve(), since: () => Promise.resolve([]), expect: () => Promise.resolve(), find: () => Promise.resolve(undefined) };
     const deps: RoleDeps = {
@@ -156,6 +157,61 @@ describe("triage and incidents", () => {
       await (await root.submit({ type: "input", content: "Both are failing again." }, context)).wait(context);
       expect(github.issues("acme/shop").slice(before)).toHaveLength(2);
       expect(issues[1]!.comments.map((c) => c.body).join("\n")).toContain("seen again");
+    } finally {
+      await opened.harness.close(context);
+      await router.close(context);
+    }
+  });
+});
+
+describe("triage and Slack threads", () => {
+  it("opens one issue per request in a thread, so a later request in the same thread is not answered with the first, closed issue", async () => {
+    const files = await loadPolicyFiles();
+    const policy = TrustPolicy.load({ policies: files.examplePolicies, schema: files.schema, rules: exampleRules, tools: TOOL_CATALOG });
+    const faux = fauxProvider({ provider: "faux-triage-thread" });
+    const models = createModels();
+    models.setProvider(faux.provider);
+    const router = new SandboxRouter({ provider: new LocalDaemonProvider(), pool: "node", idleMs: 1000 });
+    const at = "2026-11-26T00:00:00Z";
+    const mention = (id: string) => ({ id, source: "slack", type: "slack.app_mention", occurredAt: at, actor: { kind: "person", slack: "U0ALICE" }, refs: { channel: "C1", thread: "100.1" } });
+    const known = new Map([["slack-x", mention("slack-x")], ["slack-y", mention("slack-y")]]);
+    const store = { put: () => Promise.resolve(), get: (id: string) => Promise.resolve(known.get(id)), record: () => Promise.resolve(), since: () => Promise.resolve([]), expect: () => Promise.resolve(), find: () => Promise.resolve(undefined) };
+    const deps: RoleDeps = {
+      models,
+      model: { provider: "faux-triage-thread", modelId: faux.getModel().id },
+      rules: () => exampleRules,
+      policy: () => policy,
+      objects: new MemoryObjectStore(),
+      fixed: new DirectoryObjectStore(fileURLToPath(new URL("../../../fixed-layer/examples/", import.meta.url))),
+      router,
+      configs: { active: () => Promise.resolve(undefined), history: () => Promise.resolve([]) } as never,
+      events: store as never,
+      identity: { login: "formica-triage[bot]", github: new GitHubClient({ baseUrl: base, token: () => Promise.resolve("ghs_triage") }), git: { baseUrl: base, token: () => Promise.resolve("ghs_triage") } },
+    };
+    const directory = { create: () => Promise.resolve(), send: () => Promise.resolve() } as never;
+    const services = { sessionId: "triage-threads", directory };
+    const opened = await triageRole(deps).open({ sessionId: "triage-threads", storage: new MemoryStorage() as never, services, replyTask: createRemoteReplyTask(services), onWake: () => undefined }, context);
+    const root = await opened.harness.root(context);
+    const before = github.issues("acme/shop").length;
+    try {
+      faux.setResponses([
+        fauxAssistantMessage(fauxToolCall("open_issue_from_thread", { repo: "acme/shop", kind: "feature", title: "Fix X", summary: "Alice asked to fix X.", eventId: "slack-x" }), { stopReason: "toolUse" }),
+        // 同じ頼みで試し直しても、Issue は一つのまま。
+        fauxAssistantMessage(fauxToolCall("open_issue_from_thread", { repo: "acme/shop", kind: "feature", title: "Fix X", summary: "Alice asked to fix X.", eventId: "slack-x" }), { stopReason: "toolUse" }),
+        fauxAssistantMessage("Filed."),
+      ]);
+      await (await root.submit({ type: "input", content: "Alice asked in Slack." }, context)).wait(context);
+      const first = github.issues("acme/shop").slice(before);
+      expect(first).toHaveLength(1);
+      first[0]!.state = "closed";
+      // 同じスレッドのあとの頼みは、新しい Issue にする。
+      faux.setResponses([
+        fauxAssistantMessage(fauxToolCall("open_issue_from_thread", { repo: "acme/shop", kind: "feature", title: "Also Y", summary: "Alice now asks for Y.", eventId: "slack-y" }), { stopReason: "toolUse" }),
+        fauxAssistantMessage("Filed."),
+      ]);
+      await (await root.submit({ type: "input", content: "Alice asked again in the same thread." }, context)).wait(context);
+      const issues = github.issues("acme/shop").slice(before);
+      expect(issues.map((i) => i.title)).toEqual(["Fix X", "Also Y"]);
     } finally {
       await opened.harness.close(context);
       await router.close(context);

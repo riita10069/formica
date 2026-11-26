@@ -295,7 +295,9 @@ export function triageRole(deps: RoleDeps): RoleRuntime {
           }
           const candidate = candidateFrom(deps.policy(), [event], args);
           if (typeof candidate === "string") return { output: text(candidate), isError: true };
-          const created = await openIssueOnce(identity.github, args.repo, { title: args.title, body: `${args.summary}\n\nAsked in Slack.` }, `thread:${candidate.key}`, identity.login);
+          // 一度きりの印は、スレッドではなく頼んだ発言で決める。スレッドで決めると、同じスレッドのあとの頼みがどれも最初の Issue
+          // に戻り、閉じた Issue を開いたと答えてしまう。同じ発言で試し直したときだけ、同じ Issue を返す。
+          const created = await openIssueOnce(identity.github, args.repo, { title: args.title, body: `${args.summary}\n\nAsked in Slack.` }, `thread:${candidate.key}:${event.id}`, identity.login);
           await label(args.repo, created.number, args.kind);
           await api.commit(async (tx) => {
             (await tx.doc(TriageDoc)).threads[issueKey(args.repo, created.number)] = { channel: event.refs.channel!, ts: event.refs.thread! };
