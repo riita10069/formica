@@ -277,7 +277,12 @@ export function triageRole(deps: RoleDeps): RoleRuntime {
             await commentOnce(identity.github, repo, known.number, `This happened again:\n\n${args.observed}`, `again:${createHash("sha256").update(args.observed).digest("hex").slice(0, 16)}`, identity.login);
             return { output: text(`Noted on ${repo}#${known.number}, which is open for the same bug.`) };
           }
-          const created = await openIssueOnce(identity.github, repo, { title: args.title, body }, `formica-bug:${fingerprint}`, identity.login);
+          // 直して閉じた不具合がまた起きたら、閉じた Issue を返さずに新しい Issue を立てる。閉じた Issue の番号を印に足すので、
+          // 同じ報告で試し直しても新しい Issue は一つだけになる。
+          let created = await openIssueOnce(identity.github, repo, { title: args.title, body }, `formica-bug:${fingerprint}`, identity.login);
+          for (let tries = 0; tries < 5 && created.state === "closed"; tries++) {
+            created = await openIssueOnce(identity.github, repo, { title: args.title, body }, `formica-bug:${fingerprint}:after-${created.number}`, identity.login);
+          }
           await identity.github.addLabels(repo, created.number, ["formica:bug"]).catch(() => undefined);
           await label(repo, created.number, "fix");
           return { output: text(`Opened ${repo}#${created.number} for the formica bug.`) };

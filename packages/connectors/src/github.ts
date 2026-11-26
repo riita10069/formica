@@ -130,7 +130,7 @@ export class GitHubClient {
 
   /** 新しい順の Issue の一頁。やり直したときに、いま立てたばかりの Issue を本文の印で探すのに使う。 */
   recentIssues(repo: string) {
-    return this.#request<{ number: number; body?: string | null; user?: { login?: string } | null }[]>("GET", `/repos/${repo}/issues?state=all&sort=created&direction=desc&per_page=100`);
+    return this.#request<{ number: number; state?: string; body?: string | null; user?: { login?: string } | null }[]>("GET", `/repos/${repo}/issues?state=all&sort=created&direction=desc&per_page=100`);
   }
 
   createIssue(repo: string, issue: { title: string; body: string }) {

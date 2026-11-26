@@ -94,7 +94,7 @@ export async function commentOnce(github: Pick<GitHubClient, "issueComments" | "
  * まだ立てていなければ Issue を立てる。task や道具がやり直されても同じ Issue を二つ立てないよう、本文に once の印を入れ、自分の
  * App がもう立てていればその Issue を返す。
  */
-export async function openIssueOnce(github: Pick<GitHubClient, "recentIssues" | "createIssue">, repo: string, issue: { readonly title: string; readonly body: string }, once: string, self: string): Promise<{ number: number }> {
+export async function openIssueOnce(github: Pick<GitHubClient, "recentIssues" | "createIssue">, repo: string, issue: { readonly title: string; readonly body: string }, once: string, self: string): Promise<{ number: number; state?: string }> {
   const mark = `<!-- formica:once:${once} -->`;
   const found = (await github.recentIssues(repo)).find((i) => i.user?.login === self && (i.body ?? "").includes(mark));
   return found ?? (await github.createIssue(repo, { title: issue.title, body: `${issue.body}\n\n${mark}` }));

@@ -89,6 +89,11 @@ describe("triage and formica's own bugs", () => {
       expect(formica[0]!.comments.map((c) => c.body).join("\n")).toContain("It happened again on acme/shop#6.");
       // 製品のリポジトリには立てない。
       expect(github.issues("acme/shop")).toHaveLength(0);
+      // 直して閉じた不具合がまた起きたら、閉じた Issue を返さずに新しい Issue を立てる。
+      formica[0]!.state = "closed";
+      faux.setResponses([fauxAssistantMessage(fauxToolCall("report_formica_bug", { ...report, observed: "It came back after the fix on acme/shop#9." }), { stopReason: "toolUse" }), fauxAssistantMessage("Reported.")]);
+      await (await root.submit({ type: "input", content: "The patrol says it is stuck again." }, context)).wait(context);
+      expect(github.issues("acme/formica").map((i) => i.state)).toEqual(["closed", "open"]);
       const { items } = await root.entries({ order: "ascending" }, 500, undefined, context);
       expect(JSON.stringify(items)).toContain("looks like it holds a secret");
     } finally {
