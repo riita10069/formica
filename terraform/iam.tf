@@ -65,11 +65,12 @@ locals {
   list_holdout = { Effect = "Allow", Action = ["s3:ListBucket"], Resource = local.bucket_arn["holdout"] }
 
   # 評価の流す Job は、評価の置き場だけに書き、イベントの本文と提案した commit の bundle を読む。本番の置き場には書けない。
-  # 読める bundle は Meta の session が置く候補のものだけ。本番の builder の成果の bundle を読めると、候補がそれを写して自分の
-  # 成果として返し、本番の点を自分の点にできる。
+  # 読める bundle は Meta の session が置く候補のものと、Meta が取った formica の main の土台だけ。本番の builder の成果の
+  # bundle を読めると、候補がそれを写して自分の成果として返し、本番の点を自分の点にできる。土台は、今の版の再生をイメージ
+  # ではなく土台のソースで流すために読む。
   evaluation_runner_objects = [
     { Effect = "Allow", Action = ["s3:GetObject", "s3:PutObject"], Resource = "${local.bucket_arn["objects"]}/evaluations/runs/*" },
-    { Effect = "Allow", Action = "s3:GetObject", Resource = ["${local.bucket_arn["objects"]}/events/*", "${local.bucket_arn["objects"]}/bundles/meta*"] },
+    { Effect = "Allow", Action = "s3:GetObject", Resource = ["${local.bucket_arn["objects"]}/events/*", "${local.bucket_arn["objects"]}/bundles/meta*", "${local.bucket_arn["objects"]}/bases/meta/*"] },
     { Effect = "Allow", Action = "s3:ListBucket", Resource = local.bucket_arn["objects"], Condition = { StringLike = { "s3:prefix" = ["evaluations/runs/*"] } } },
   ]
   # 採点する Job は、評価の置き場とイベントの本文を読み、点の置き場にだけ書く。

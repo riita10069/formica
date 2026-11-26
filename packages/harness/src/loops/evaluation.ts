@@ -22,7 +22,11 @@ export interface ReplayResult {
  * 採点する Job が採否まで決める。
  */
 export type ReplayTarget =
-  | { readonly ref: "current" }
+  /**
+   * 今の版。source を渡せば、イメージの依存を借りてソースだけをその commit に替えて流す。Meta は候補の土台の commit を渡し、
+   * 変えた path を数える土台と、比べる今の版の中身をそろえる。イメージは土台から作り直されているとは限らない。
+   */
+  | { readonly ref: "current"; readonly source?: { readonly sha: string; readonly bundleKey: string } }
   | { readonly candidate: { readonly sha: string; readonly bundleKey: string; readonly base: string; readonly against: string } };
 
 /** 採点する Job が書いた Meta の候補の採否。 */
@@ -206,7 +210,8 @@ export class JobEvaluations implements Evaluations {
     const snapshot = against === undefined ? await snapshotConfigs(this.#options.configs) : (JSON.parse(against) as ConfigSnapshot);
     const replay = ["replay", "--run", run, "--from", variant.from, "--to", variant.to, "--budget", String(variant.budget)];
     // 提案した commit は、今のイメージの依存を借りて、ソースだけを commit のものに替えて流す。
-    const runner = "candidate" in variant ? ["candidate", "--bundle", variant.candidate.bundleKey, "--sha", variant.candidate.sha, "--", ...replay] : replay;
+    const swapped = "candidate" in variant ? variant.candidate : variant.source;
+    const runner = swapped === undefined ? replay : ["candidate", "--bundle", swapped.bundleKey, "--sha", swapped.sha, "--", ...replay];
     // 予算と範囲は、今の版でも候補でも採点する Job の引数で渡し、点と一緒に記録させる。採否はこの記録で新旧を照らす。
     const scorer = ["score", "--run", run, "--kind", "replay", "--from", variant.from, "--to", variant.to, "--budget", String(variant.budget)];
     if ("candidate" in variant) {

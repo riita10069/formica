@@ -252,8 +252,11 @@ export function metaRole(deps: MetaDeps): RoleRuntime {
             const range = { from: new Date(at - 7 * DAY).toISOString(), to: new Date(at).toISOString() };
             // 同じ一週間のイベントを、同じ予算で新旧の formica に流し直す。今の版を先に流し終えてから候補を流すので、
             // 候補のコードが同じ時に走る今の版の再生を邪魔して、相手の点を下げることはできない。
+            // 今の版は、候補の土台の commit のソースで流す。ジョブのイメージは main から作り直されているとは限らず、イメージで流すと、
+            // 人が main に入れた別の改善も候補の手柄に数え、変えた path は土台から数えるので、小さな変更が大きな改善として採られる。
+            const base = (await runtime.memo<{ sha: string; bundleKey: string } | null>(`base-${at}`, ctx)) ?? undefined;
             try {
-              await deps.evaluations.startReplay(`meta-${at}-old`, { ref: "current", ...range, budget });
+              await deps.evaluations.startReplay(`meta-${at}-old`, { ref: "current", ...(base === undefined ? {} : { source: { sha: base.sha, bundleKey: base.bundleKey } }), ...range, budget });
             } catch (error) {
               if (error instanceof EvaluationBusy) return void (await runtime.sleepUntil(runtime.now() + POLL_MS, { phase: "replay", at }, ctx));
               throw error;
