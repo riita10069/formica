@@ -1,6 +1,7 @@
 import { parseFixedLayerRules, parseRigManifest, textOf, type ObjectStore } from "@formica/core";
 import { loadPolicySchema, TrustPolicy } from "@formica/policy";
 import { loadRules } from "./extensions/rules.ts";
+import { CASE_SCENARIOS } from "./loops/scorer.ts";
 import { TOOL_CATALOG } from "./catalog.ts";
 import { productTenetsKey } from "./extensions/tenets.ts";
 import { FIXED_PROMPT_ROLES, playbookKey } from "./roles/common.ts";
@@ -72,17 +73,19 @@ export async function checkFixedLayer(fixed: ObjectStore, options: { readonly fo
   // Outer の評価は benchmark の case を流し、回帰 scenario も case のあるリポジトリの main でだけ流す。case が allowlist の外の
   // リポジトリを名指すか、製品に case が一つも無ければ、回帰 scenario が数に入らず、Outer はどの候補も採らない。
   const cases = await text("benchmark/cases.json");
+  const products = (rules?.allowlist.repos ?? []).filter((repo) => repo !== options.formicaRepo);
+  if (cases === undefined && products.length > 0) problems.push("benchmark/cases.json is missing; Outer Loop cannot count any product's regression scenarios without cases");
   if (cases !== undefined) {
     try {
       const listed = JSON.parse(cases) as { repo: string; fixture: string; scenarios: string }[];
-      const products = (rules?.allowlist.repos ?? []).filter((repo) => repo !== options.formicaRepo);
       for (const product of products) {
         if (!listed.some((c) => c.repo === product)) problems.push(`benchmark/cases.json has no case for ${product}; Outer Loop cannot count its regression scenarios without one`);
       }
       for (const c of listed) {
         if (rules !== undefined && !rules.allowlist.repos.includes(c.repo)) problems.push(`benchmark/cases.json: the case of ${c.repo} names a repository that is not in the allowlist`);
         if ((await fixed.list(`${c.fixture}/`)).length === 0) problems.push(`benchmark/cases.json: the fixture ${c.fixture} of ${c.repo} is empty`);
-        if ((await fixed.list(`${c.scenarios}/`)).length === 0) problems.push(`benchmark/cases.json: the scenarios ${c.scenarios} of ${c.repo} are empty`);
+        if (!CASE_SCENARIOS.test(c.scenarios)) problems.push(`benchmark/cases.json: the scenarios of ${c.repo} must be one directory under benchmark/scenarios/, not ${c.scenarios}`);
+        else if ((await fixed.list(`${c.scenarios}/`)).length === 0) problems.push(`benchmark/cases.json: the scenarios ${c.scenarios} of ${c.repo} are empty`);
       }
     } catch (error) {
       problems.push(`benchmark/cases.json: ${(error as Error).message}`);

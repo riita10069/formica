@@ -37,6 +37,9 @@ export interface RunnerReport {
 }
 
 /** 採点の結果。固定層のイメージで動く judge の判定だけから出す。 */
+/** benchmark の case の scenario の置き場の形。固定層の検査も同じ形で確かめ、CI を通った case を採点で投げない。 */
+export const CASE_SCENARIOS = /^benchmark\/scenarios\/[\w.-]+$/;
+
 export interface Score {
   readonly satisfaction: number;
   readonly tasks: number;
@@ -139,7 +142,7 @@ export async function runScorer(options: ScoreOptions): Promise<Score> {
       const w = work[index]!;
       const prefix = scoringPrefix(w.repo!, w.key);
       // case の scenario は、採点する Job のほかは読めない置き場の下にあるものだけを使う。
-      if (!/^benchmark\/scenarios\/[\w.-]+$/.test(c.scenarios)) throw new Error(`The case's scenarios must live under benchmark/scenarios/: ${c.scenarios}`);
+      if (!CASE_SCENARIOS.test(c.scenarios)) throw new Error(`The case's scenarios must live under benchmark/scenarios/: ${c.scenarios}`);
       // 採点用の置き場は、この process が書くまで空でなければならない。先に何かあれば、誰かが基準を仕込んだとみなして止める。
       if ((await options.holdout.list(prefix)).length > 0) throw new Error(`${prefix} was not empty before scoring`);
       for (const key of await options.fixed.list(`${c.scenarios}/`)) {

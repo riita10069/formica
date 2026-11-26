@@ -24,12 +24,30 @@ describe("checkFixedLayer", () => {
       const rules = JSON.parse(readFileSync(join(dir, "rules.json"), "utf8")) as { humanReview: { repo: string }[] };
       rules.humanReview[0]!.repo = "someone/else";
       writeFileSync(join(dir, "rules.json"), JSON.stringify(rules));
+      const cases = JSON.parse(readFileSync(join(dir, "benchmark/cases.json"), "utf8")) as { scenarios: string }[];
+      writeFileSync(join(dir, "benchmark/cases.json"), JSON.stringify(cases.map((c) => ({ ...c, scenarios: `${c.scenarios}/v2` }))));
       const problems = await checkFixedLayer(new DirectoryObjectStore(dir), { formicaRepo: "acme/formica" });
       expect(problems.some((p) => p.startsWith("prompts/judge.md is missing"))).toBe(true);
       expect(problems.some((p) => p.startsWith("rigs/acme__shop.json is missing"))).toBe(true);
       expect(problems.some((p) => p.startsWith("tenets/acme__shop.md is missing"))).toBe(true);
       expect(problems.some((p) => p.startsWith("policy/trust.cedar:"))).toBe(true);
       expect(problems.some((p) => p.startsWith("rules.json: humanReview names someone/else"))).toBe(true);
+      // 採点が投げる形の scenario の置き場は、CI で止める。
+      expect(problems.some((p) => p.includes("must be one directory under benchmark/scenarios/"))).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("checkFixedLayer without benchmark cases", () => {
+  it("asks for benchmark/cases.json when the allowlist has a product", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "formica-fixed-"));
+    try {
+      cpSync(examples, dir, { recursive: true });
+      rmSync(join(dir, "benchmark/cases.json"));
+      const problems = await checkFixedLayer(new DirectoryObjectStore(dir), { formicaRepo: "acme/formica" });
+      expect(problems.some((p) => p.startsWith("benchmark/cases.json is missing"))).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
