@@ -1,6 +1,6 @@
 import { WorkflowExecutionAlreadyStartedError, type Client } from "@temporalio/client";
 import { WorkflowIdReusePolicy } from "@temporalio/common";
-import { controlQueueOf, dispatchOf, SIGNALS, workflowIdOf } from "./names.ts";
+import { controlQueueOf, dispatchOf, repoOfDesk, SIGNALS, workflowIdOf } from "./names.ts";
 import type { SessionWorkflowInput } from "./workflows.ts";
 
 export interface DispatcherOptions {
@@ -16,6 +16,8 @@ export interface DispatcherOptions {
   readonly timeouts?: SessionWorkflowInput["timeouts"];
   /** 閉じた workflow の session に、始め直さない印を付ける。印のある session は claimable に出てこない。 */
   readonly park?: (role: string, sessionId: string) => Promise<void>;
+  /** allowlist のリポジトリ。作業の session のリポジトリを決め、リポジトリごとに公平に配る。 */
+  readonly repos?: () => readonly string[];
 }
 
 /**
@@ -51,14 +53,15 @@ export class Dispatcher {
       for (const sessionId of ids) {
         if (this.#signalled.has(sessionId)) continue;
         try {
-          const args: [SessionWorkflowInput] = [{ sessionId, role, ...(this.#options.timeouts === undefined ? {} : { timeouts: this.#options.timeouts }) }];
+          const repo = repoOfDesk(sessionId, this.#options.repos?.() ?? [])?.repo;
+          const args: [SessionWorkflowInput] = [{ sessionId, role, ...(repo === undefined ? {} : { repo }), ...(this.#options.timeouts === undefined ? {} : { timeouts: this.#options.timeouts }) }];
           await this.#options.client(role).workflow.signalWithStart("sessionWorkflow", {
             workflowId: workflowIdOf(sessionId),
             taskQueue: controlQueueOf(role),
             args,
             signal: SIGNALS.work,
             signalArgs: [],
-            priority: dispatchOf(role, sessionId),
+            priority: dispatchOf(role, sessionId, repo),
             workflowIdReusePolicy: WorkflowIdReusePolicy.REJECT_DUPLICATE,
           });
           this.#signalled.set(sessionId, now);

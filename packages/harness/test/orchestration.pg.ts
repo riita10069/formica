@@ -271,7 +271,7 @@ describe("sessions on Temporal", () => {
       await directory.create({ sessionId: id, role: "qa" });
       await directory.setWake(id, { active: true });
     }
-    const dispatcher = new Dispatcher({ client, roles: ["qa"], claimable: (role) => directory.claimable(role as never, 100, [], "all"), quietMs: 60_000, timeouts: { heartbeatSeconds: 5, retrySeconds: 1 } });
+    const dispatcher = new Dispatcher({ client, roles: ["qa"], claimable: (role) => directory.claimable(role as never, 100, [], "all"), quietMs: 60_000, timeouts: { heartbeatSeconds: 5, retrySeconds: 1 }, repos: () => ["acme/shop", "acme/store-web"] });
     await dispatcher.tick();
     const deadlineQueued = Date.now() + 30_000;
     for (;;) {

@@ -29,6 +29,8 @@ export const stateQuery = defineQuery<{ state: SessionState; drives: number; rea
 export interface SessionWorkflowInput {
   readonly sessionId: string;
   readonly role: string;
+  /** 作業の session のリポジトリ。dispatcher が allowlist から決め、公平に配る鍵と検索の属性にする。 */
+  readonly repo?: string;
   /** continue-as-new で引き継ぐ。 */
   readonly pending?: boolean;
   readonly paused?: boolean;
@@ -41,7 +43,7 @@ export interface SessionWorkflowInput {
 const DRIVES_PER_RUN = 200;
 
 export async function sessionWorkflow(input: SessionWorkflowInput): Promise<string> {
-  const dispatch = dispatchOf(input.role, input.sessionId);
+  const dispatch = dispatchOf(input.role, input.sessionId, input.repo);
   const { drive } = proxyActivities<{ drive(input: DriveInput): Promise<DriveResult> }>({
     taskQueue: taskQueueOf(input.role),
     // 長いツール呼び出しも一つの activity の中で動く。worker の生存は heartbeat で見る。

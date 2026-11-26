@@ -31,14 +31,24 @@ export type SessionState = "waiting" | "queued" | "running" | "paused" | "stoppe
 /** priorityKey。小さいほど先に配る。人間との協働はすぐに、Issue の実装はその次、評価と整理は空いたときに。 */
 export const PRIORITY = { realtime: 1, work: 3, batch: 5 } as const;
 
-/** session の ID から、配る優先度と公平に分ける鍵を決める。 */
-export function dispatchOf(role: string, sessionId: string): { priorityKey: number; fairnessKey: string } {
+/**
+ * 作業の session の名前は <role>-<owner と repo を - でつないだもの>-<Issue>-<task> の形。owner と repo の境は名前からは決まら
+ * ない (aws-samples/foo と aws/samples-foo は同じ名前になる) ので、allowlist のリポジトリのうち名前に合うものを選ぶ。合うものが
+ * 一つでなければ undefined を返す。
+ */
+export function repoOfDesk(sessionId: string, repos: readonly string[]): { repo: string; issue: number } | undefined {
+  const match = /^[a-z]+-(.+)-(\d+)-\d+$/.exec(sessionId);
+  if (match === null) return undefined;
+  const found = repos.filter((repo) => repo.replace(/[^\w.-]+/g, "-") === match[1]);
+  return found.length === 1 ? { repo: found[0]!, issue: Number(match[2]) } : undefined;
+}
+
+/** session の ID と、dispatcher が allowlist から決めた作業の session のリポジトリから、配る優先度と公平に分ける鍵を決める。 */
+export function dispatchOf(role: string, sessionId: string, repo?: string): { priorityKey: number; fairnessKey: string } {
   const batch = ["outer", "meta", "scorer"].includes(role) || sessionId.startsWith("evaluation-") || sessionId.startsWith("replay-");
   const priorityKey = batch ? PRIORITY.batch : sessionId === role ? PRIORITY.realtime : PRIORITY.work;
-  // 作業の session の ID は <role>-<owner>-<repo>-<number>-<task> の形。リポジトリごとに公平に配る。
-  const match = /^[a-z]+-([a-z0-9][a-z0-9-]*?)-([a-z0-9][a-z0-9._-]*?)-\d+(?:-\d+)?$/.exec(sessionId);
-  const fairnessKey = match === null ? role : `${match[1]}/${match[2]}`;
-  return { priorityKey, fairnessKey };
+  // リポジトリごとに公平に配る。リポジトリの分からない session は役割で一つにまとめる。
+  return { priorityKey, fairnessKey: repo ?? role };
 }
 
 /** session を動かす activity の入力と結果。 */

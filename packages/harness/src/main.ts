@@ -330,7 +330,7 @@ async function main(): Promise<void> {
     if (temporal === undefined) throw new Error("dispatch needs FORMICA_TEMPORAL_ADDRESS");
     const roles = (process.env.FORMICA_DISPATCH_ROLES ?? "").split(",").map((r) => r.trim()).filter((r) => r !== "");
     const layer = await fixedLayer(fixed, TOOL_CATALOG);
-    await runDispatcher({ pool, schema: config.schema, roles, scaling: () => layer.rules().scaling ?? {}, address: temporal.address, ...(temporal.namespacePrefix === undefined ? {} : { namespacePrefix: temporal.namespacePrefix }), ...(temporal.tokenFile === undefined ? {} : { tokenFile: temporal.tokenFile }), signal: stop.signal, log });
+    await runDispatcher({ pool, schema: config.schema, roles, scaling: () => layer.rules().scaling ?? {}, repos: () => layer.rules().allowlist.repos, address: temporal.address, ...(temporal.namespacePrefix === undefined ? {} : { namespacePrefix: temporal.namespacePrefix }), ...(temporal.tokenFile === undefined ? {} : { tokenFile: temporal.tokenFile }), signal: stop.signal, log });
     await pool.end();
     return;
   }
@@ -755,7 +755,7 @@ async function main(): Promise<void> {
  * dispatcher の巡回。NOTIFY で起こされるか一秒ごとに、仕事のある session を workflow に知らせる。Temporal の接続は token を
  * 読み直してつなぎ直す。
  */
-async function runDispatcher(options: { pool: ReturnType<typeof createPool>; schema: string; roles: readonly string[]; scaling: () => unknown; address: string; namespacePrefix?: string; tokenFile?: string; signal: AbortSignal; log: typeof log }): Promise<void> {
+async function runDispatcher(options: { pool: ReturnType<typeof createPool>; schema: string; roles: readonly string[]; scaling: () => unknown; repos: () => readonly string[]; address: string; namespacePrefix?: string; tokenFile?: string; signal: AbortSignal; log: typeof log }): Promise<void> {
   const { Client, Connection } = await import("@temporalio/client");
   const { Dispatcher, keepRunning, namespaceOf, runRoleWorker } = await import("@formica/orchestration");
   const { controlActivities } = await import("./orchestrated.ts");
@@ -779,6 +779,7 @@ async function runDispatcher(options: { pool: ReturnType<typeof createPool>; sch
     roles: options.roles,
     claimable: (role) => directory.claimable(role as Role, 500, [], "all"),
     park: (_role, sessionId) => directory.park(sessionId, true),
+    repos: options.repos,
     log: options.log,
   });
   const revive = () =>

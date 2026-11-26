@@ -1,4 +1,4 @@
-import { namespaceOf, runRoleWorker } from "@formica/orchestration";
+import { namespaceOf, repoOfDesk, runRoleWorker } from "@formica/orchestration";
 import { temporalWaits } from "./waits.ts";
 import { ScalingStore } from "@formica/storage-postgres";
 import { driveActivities } from "./orchestrated.ts";
@@ -375,13 +375,12 @@ export async function startFormica(options: FormicaOptions): Promise<Formica> {
  */
 export function releasedDesk(identity: NonNullable<RoleDeps["identity"]>, repos: () => readonly string[]) {
   return async (sessionId: string): Promise<string | undefined> => {
-    const match = /^builder-(.+)-(\d+)-\d+$/.exec(sessionId);
-    if (match === null) return undefined;
-    const repo = repos().find((r) => r.replace(/[^\w.-]+/g, "-") === match[1]);
-    if (repo === undefined) return undefined;
-    const issue = await identity.github.getIssue(repo, Number(match[2]));
-    if (issue.state === "closed") return `${repo}#${match[2]} was closed`;
-    if (!(issue.assignees ?? []).some((a) => a.login === identity.login)) return `${repo}#${match[2]} is no longer assigned to the builder`;
+    if (!sessionId.startsWith("builder-")) return undefined;
+    const desk = repoOfDesk(sessionId, repos());
+    if (desk === undefined) return undefined;
+    const issue = await identity.github.getIssue(desk.repo, desk.issue);
+    if (issue.state === "closed") return `${desk.repo}#${desk.issue} was closed`;
+    if (!(issue.assignees ?? []).some((a) => a.login === identity.login)) return `${desk.repo}#${desk.issue} is no longer assigned to the builder`;
     return undefined;
   };
 }
