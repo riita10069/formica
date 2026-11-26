@@ -1,4 +1,5 @@
-import type { Client } from "@temporalio/client";
+import { WorkflowExecutionAlreadyStartedError, type Client } from "@temporalio/client";
+import { WorkflowIdReusePolicy } from "@temporalio/common";
 import { controlQueueOf, dispatchOf, SIGNALS, workflowIdOf } from "./names.ts";
 import type { SessionWorkflowInput } from "./workflows.ts";
 
@@ -19,6 +20,10 @@ export interface DispatcherOptions {
  * Aurora の mailbox と眠りの期限を、session の workflow への仕事の知らせに変える。役割どうしの依頼と返事は Aurora の mailbox に
  * 書き、誰がどの session に書けるかは Aurora の行の決まりが守る。dispatcher はそれを Temporal に渡すだけで、中身を読まない。
  * workflow が無ければ始め、あれば知らせる。workflow の ID は session ごとに一つなので、何度知らせても session は一つ。
+ *
+ * 閉じた workflow は始め直さない。落ちた session を新しい run で始めると、同じ落ちを繰り返し、見張りが同じ障害を run ごとに
+ * 知らせ、ops reset が落ちた run ではなく新しい run を戻す。運用者が止めた session も、仕事が残っていれば動き直してしまう。
+ * 落ちた session は ops reset で戻す。
  */
 export class Dispatcher {
   readonly #options: DispatcherOptions;
@@ -52,10 +57,14 @@ export class Dispatcher {
             signal: SIGNALS.work,
             signalArgs: [],
             priority: dispatchOf(role, sessionId),
+            workflowIdReusePolicy: WorkflowIdReusePolicy.REJECT_DUPLICATE,
           });
           this.#signalled.set(sessionId, now);
           sent++;
         } catch (error) {
+          // 閉じた workflow の session。始め直さず、次の静かな間隔まで知らせない。
+          this.#signalled.set(sessionId, now);
+          if (error instanceof WorkflowExecutionAlreadyStartedError) continue;
           this.#options.log?.("could not signal a session", { role, sessionId, error: String(error) });
         }
       }

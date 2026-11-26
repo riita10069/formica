@@ -321,6 +321,12 @@ describe("sessions on Temporal", () => {
       const failures = await ops.failures(fragileId);
       expect(failures.map((f) => f.kind)).toEqual(["activity", "workflow"]);
       expect(failures[0]!.message).toContain("the role could not open the session");
+      // dispatcher は落ちた session を新しい run で始め直さない。始め直すと同じ落ちを繰り返し、reset が戻す run も変わる。
+      const failedRun = (await handle.describe()).runId;
+      const eager = new Dispatcher({ client, roles: ["planner"], claimable: (role) => directory.claimable(role as never, 100, [], "all"), quietMs: 0, timeouts: { heartbeatSeconds: 5, retrySeconds: 1 } });
+      await eager.tick();
+      expect((await handle.describe()).runId).toBe(failedRun);
+      expect((await handle.describe()).status.name).toBe("FAILED");
       // 直してから、落ちる前の地点に戻してやり直す。
       broken = false;
       await ops.reset(fragileId, "the role was fixed");
@@ -330,6 +336,10 @@ describe("sessions on Temporal", () => {
       await until(async () => (await ops.search({ role: "planner", status: "Running" })).filter((r) => idle.includes(r.sessionId)).length === 2, dispatcher);
       const job = await ops.batch({ role: "planner", state: "waiting" }, "stop", "the operator stopped them");
       await until(async () => (await ops.batchDone(job)) && (await ops.search({ role: "planner", status: "Completed" })).filter((r) => idle.includes(r.sessionId)).length === 2, dispatcher);
+      // 止めた session は、仕事が残っていても動き直さない。
+      for (const id of idle) await directory.setWake(id, { active: true });
+      await eager.tick();
+      for (const id of idle) expect((await client("planner").workflow.getHandle(workflowIdOf(id)).describe()).status.name).toBe("COMPLETED");
     } finally {
       await pod1.stop();
     }
