@@ -3,6 +3,7 @@
 // 仕事が無い間は activity を出さないので、役割の worker を一つも占めない。
 import {
   ActivityCancellationType,
+  ActivityFailure,
   ApplicationFailure,
   CancellationScope,
   ChildWorkflowCancellationType,
@@ -76,6 +77,9 @@ export async function sessionWorkflow(input: SessionWorkflowInput): Promise<stri
   let held = input.held ?? false;
   // 書いた値と今の状態が合うまで印を書き直す道も、あとから足した。印の無い run は、前の版どおり一度だけ書く。
   const parkUntilMatches = holdWhilePaused && patched("park-until-matches");
+  // 印を書けなかったときに間を空けて試し直す道も、あとから足した。印の無い run は、前の版どおりすぐに試し直す。
+  const parkBackoff = parkUntilMatches && patched("park-backoff");
+  let parkFailures = 0;
 
   let pending = input.pending ?? true;
   let paused = input.paused ?? false;
@@ -133,7 +137,23 @@ export async function sessionWorkflow(input: SessionWorkflowInput): Promise<stri
       }
       while (parkUntilMatches && paused !== held && stopped === undefined) {
         const want = paused;
-        if (!(await park({ sessionId: input.sessionId, parked: want }).then(() => true, () => false))) break;
+        const failure = await park({ sessionId: input.sessionId, parked: want }).then(
+          () => undefined,
+          (error: unknown) => error,
+        );
+        if (failure !== undefined) {
+          if (!parkBackoff) break;
+          // その task queue の役割の session でなければ、何度書いても書けない。印をあきらめて、今の状態を held に写す。
+          if (failure instanceof ActivityFailure && failure.cause instanceof ApplicationFailure && failure.cause.type === "ForeignSession") {
+            held = want;
+            break;
+          }
+          // ほかの落ちは、Aurora が戻るのを待つ。間を一分から倍にして三十分までにし、止められたらすぐ起きる。
+          parkFailures++;
+          await condition(() => stopped !== undefined, `${Math.min(30, 2 ** Math.min(parkFailures - 1, 5))} minutes`);
+          break;
+        }
+        parkFailures = 0;
         held = want;
         // 照会に今の状態を返す。検索の属性は次の回に書き直す。
         state = paused ? "paused" : "waiting";
@@ -141,7 +161,8 @@ export async function sessionWorkflow(input: SessionWorkflowInput): Promise<stri
       // 止めている間も、配られない activity を待つ間も、dispatcher の仕事の知らせは履歴に積もる。履歴が長くなれば、待ちの途中
       // でも continue-as-new で履歴を新しくする。放っておくと Temporal の履歴の上限で workflow が終わらされ、誰にも知らされない。
       await condition(() => stopped !== undefined || (!paused && pending) || suggested() || (holdWhilePaused && paused !== held));
-      if (holdWhilePaused && paused !== held && stopped === undefined) continue;
+      // 印を書けずに待ったあとも、履歴が長くなっていれば continue-as-new する。
+      if (holdWhilePaused && paused !== held && stopped === undefined && !(parkBackoff && suggested())) continue;
       if (stopped !== undefined) break;
       if (suggested()) {
         await continueAsNew<typeof sessionWorkflow>({ ...input, ...(repo === undefined ? {} : { repo }), pending, paused, held, drives });

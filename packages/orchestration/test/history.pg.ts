@@ -1,4 +1,5 @@
 import { Client, Connection } from "@temporalio/client";
+import { ApplicationFailure } from "@temporalio/common";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { controlQueueOf, namespaceOf, runRoleWorker, SEARCH_ATTRIBUTES, SIGNALS, startDevServer, workflowIdOf } from "../src/index.ts";
 
@@ -8,6 +9,7 @@ let connection: Connection;
 const stop = new AbortController();
 let worker: Promise<void>;
 const parked: string[] = [];
+const parkCalls: string[] = [];
 const unparked: string[] = [];
 /** 外すときの park を待たせる。外している間に pause が届く場面を作る。 */
 let holdUnpark: Promise<void> | undefined;
@@ -16,6 +18,8 @@ beforeAll(async () => {
   server = await startDevServer(["pm"], { dynamicConfig: ["limit.historyCount.suggestContinueAsNew=40"] });
   connection = await Connection.connect({ address: server.address });
   worker = runRoleWorker({ address: server.address, namespace: namespaceOf("pm"), role: "pm", control: { notify: () => Promise.resolve("sent"), park: async (input: { sessionId: string; parked?: boolean }) => {
+      parkCalls.push(input.sessionId);
+      if (input.sessionId.startsWith("pm-foreign")) throw ApplicationFailure.nonRetryable("not this role's session", "ForeignSession");
       if (input.parked === false) await holdUnpark;
       (input.parked === false ? unparked : parked).push(input.sessionId);
     } }, signal: stop.signal });
@@ -115,6 +119,18 @@ describe("a session workflow that waits", () => {
     for (const until = Date.now() + 30_000; Date.now() < until && parked.filter((id) => id === sessionId).length < 2; ) await new Promise((r) => setTimeout(r, 200));
     // 外したあと、また印を付け、照会も止めていることを返す。
     expect(parked.filter((id) => id === sessionId)).toHaveLength(2);
+    expect((await handle.query<{ state: string }>("state")).state).toBe("paused");
+    await handle.signal(SIGNALS.stop, "the test is over");
+  }, 150_000);
+
+  it("gives up parking a session the role does not own instead of trying again without a pause", async () => {
+    const client = new Client({ connection, namespace: namespaceOf("pm") });
+    const sessionId = `pm-foreign-${Date.now()}`;
+    const handle = await client.workflow.start("sessionWorkflow", { workflowId: workflowIdOf(sessionId), taskQueue: controlQueueOf("pm"), args: [{ sessionId, role: "pm", pending: false, paused: true }] });
+    for (const until = Date.now() + 60_000; Date.now() < until && !parkCalls.includes(sessionId); ) await new Promise((r) => setTimeout(r, 200));
+    await new Promise((r) => setTimeout(r, 3_000));
+    // 何度書いても書けない印は一度であきらめる。前は待ちも無しに書き直し続け、数分で履歴の上限に届いた。
+    expect(parkCalls.filter((id) => id === sessionId)).toHaveLength(1);
     expect((await handle.query<{ state: string }>("state")).state).toBe("paused");
     await handle.signal(SIGNALS.stop, "the test is over");
   }, 150_000);
