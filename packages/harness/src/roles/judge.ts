@@ -589,7 +589,9 @@ export function ownedByCodeOwners(codeowners: string | undefined, file: string, 
   return owned;
 }
 
-const OWNER = /^(?:@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\/[A-Za-z0-9._-]+)?|[^@\s]+@[^@\s]+\.[^@\s]+)$/;
+// 持ち主の書き方の誤りは GitHub の codeowners/errors に任せ、ここでは @ で始まる名前とメールアドレスの形だけを確かめる。
+// Enterprise Managed Users の username は alice_acme のように _ を含む。
+const OWNER = /^(?:@[^\s@/]+(?:\/[^\s@/]+)?|[^@\s]+@[^@\s]+\.[^@\s]+)$/;
 
 /**
  * 既定の branch の CODEOWNERS を、GitHub が探す順に読み、GitHub が誤りと見た行の番号を添える。持ち主の書き方を誤った行や、
