@@ -253,8 +253,10 @@ export class SandboxRouter {
     const paused: string[] = [];
     for (const [key, { op, reserve }] of [...this.#unsettled]) {
       // 取り直している途中の sandbox は、この Pod がまた使うので眠らせない。取り終えるまでは #heavy に無いので、それだけを
-      // 見ると、準備の途中で眠らせ、取り終えた entry が眠った sandbox を指す。
-      if (this.#heavy.has(key) || this.#claiming.has(key)) {
+      // 見ると、準備の途中で眠らせ、取り終えた entry が眠った sandbox を指す。印は消さずに残す。取り直しが失敗すれば、次の
+      // sweep がまた試す。取り終えれば #claim が印を外す。
+      if (this.#claiming.has(key)) continue;
+      if (this.#heavy.has(key)) {
         this.#unsettled.delete(key);
         continue;
       }

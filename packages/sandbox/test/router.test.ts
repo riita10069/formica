@@ -429,8 +429,14 @@ describe("SandboxRouter", () => {
     await router.heavy("task-retry");
     now = 5000;
     expect(await router.sweep()).toEqual([]);
-    // 取り直しの準備が落ちても、眠らせ損ねた sandbox は load に数え、次の sweep で眠らせる。
-    await expect(router.heavy("task-retry", {}, () => Promise.reject(new Error("prepare failed")))).rejects.toThrow("prepare failed");
+    // 取り直しの準備の途中に sweep が来て、そのあと準備が落ちても、眠らせ損ねた sandbox は load に数え、次の sweep で眠らせる。
+    let fail!: () => void;
+    const failing = new Promise<void>((_, reject) => (fail = () => reject(new Error("prepare failed"))));
+    const again = router.heavy("task-retry", {}, () => failing);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(await router.sweep()).toEqual([]);
+    fail();
+    await expect(again).rejects.toThrow("prepare failed");
     expect(router.load.sandboxes).toBe(1);
     refuse = false;
     expect(await router.sweep()).toEqual(["task-retry"]);
