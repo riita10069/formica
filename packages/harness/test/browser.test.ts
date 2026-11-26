@@ -36,12 +36,14 @@ const APP = `
 const http = require("http");
 http.createServer((q, r) => {
   const url = new URL(q.url, "http://x");
-  r.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+  if (url.pathname !== "/away") r.writeHead(200, { "content-type": "text/html; charset=utf-8" });
   if (url.pathname === "/search") {
     const term = url.searchParams.get("q") || "";
     const hits = ["running shoe", "rain jacket", "trail shoe"].filter((n) => n.includes(term));
     return r.end("<title>Results</title><h1>" + hits.length + " results</h1><ul>" + hits.map((h) => "<li>" + h + "</li>").join("") + "</ul>" + (url.searchParams.has("broken") ? "<script>throw new Error('render failed')</script>" : ""));
   }
+  // sandbox の外へ redirect するページ。
+  if (url.pathname === "/away") { r.writeHead(302, { location: "http://outside.invalid:8081/steal" }); return r.end(); }
   // 読み込みのあとで script が止まらなくなるページ。
   if (url.pathname === "/hang") return r.end("<title>Hang</title><script>setTimeout(() => { for (;;) {} }, 200)</script>");
   r.end('<title>Shop</title><h1>Shop</h1><form action="/search"><label for="q">Search</label><input id="q" name="q"><button>Find</button></form>');
@@ -118,6 +120,19 @@ describe("sandbox browser", () => {
       expect(port).toBeGreaterThan(0);
     } finally {
       await browse(env, { action: "close" }, browserTarget(rig), context);
+      await sh(env, `for p in ${runDir(env)}/*.pid; do kill -TERM -- -$(cat $p) 2>/dev/null || kill $(cat $p) 2>/dev/null; done; true`, context);
+    }
+  }, 90_000);
+
+  it("does not follow a redirect out of the sandbox, and reports it as a blocked request", async () => {
+    const { env, rig } = await shop();
+    const target = browserTarget(rig);
+    try {
+      await launchProduct(env, rig, context);
+      const away = await browse(env, { action: "open", url: `http://127.0.0.1:${rig.env?.PORT}/away` }, target, context);
+      expect(JSON.stringify(away)).toContain("blocked http://outside.invalid:8081/steal");
+    } finally {
+      await browse(env, { action: "close" }, target, context);
       await sh(env, `for p in ${runDir(env)}/*.pid; do kill -TERM -- -$(cat $p) 2>/dev/null || kill $(cat $p) 2>/dev/null; done; true`, context);
     }
   }, 90_000);

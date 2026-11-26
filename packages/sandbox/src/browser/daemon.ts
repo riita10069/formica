@@ -56,6 +56,11 @@ async function current(): Promise<Page> {
     if (m.type() === "error" || m.type() === "warning") push(problems.console, `${m.type()}: ${m.text()}`);
   });
   page.on("pageerror", (e) => push(problems.errors, e.message));
+  // Playwright の route は redirect の先の要求を通さない。許していない host への redirect も、止めた要求として見せる。つながる
+  // かどうかは sandbox の egress が決め、ページが外に出たままなら操作を誤りにする。
+  page.on("request", (r) => {
+    if (r.redirectedFrom() !== null && !hostAllowed(r.url(), hosts)) push(problems.failedRequests, `blocked ${r.url()}`);
+  });
   page.on("requestfailed", (r) => {
     if (!(r.failure()?.errorText ?? "").includes("BLOCKED_BY_CLIENT")) push(problems.failedRequests, `${r.method()} ${r.url()}: ${r.failure()?.errorText ?? "failed"}`);
   });
@@ -102,6 +107,15 @@ const SNAPSHOT_SCRIPT = `(() => {
   const text = (document.body ? document.body.innerText : "").replace(/\\n{3,}/g, "\\n\\n").slice(0, 8000);
   return { title: document.title, text, elements };
 })()`;
+
+/** redirect や link で、ページが sandbox の外の host に移っていれば誤りにする。外のページの中身はモデルに見せない。 */
+const wentOutside = (p: Page): boolean => {
+  const url = p.url();
+  return url !== "about:blank" && !url.startsWith("chrome-error://") && !hostAllowed(url, hosts);
+};
+function outside(p: Page): void {
+  if (wentOutside(p)) throw new Error(`the page went to ${p.url()}, outside the sandbox`);
+}
 
 /** 見えている操作できる要素に番号を振り、ページの文章と一緒に返す。番号は次の snapshot まで有効。 */
 async function snapshot(p: Page): Promise<PageSnapshot> {
@@ -183,12 +197,14 @@ async function run(a: BrowserAction): Promise<Omit<BrowserReply, "problems">> {
       shot++;
       const name = a.name !== undefined && SCREENSHOT_NAME.test(a.name) ? a.name : `shot-${shot}`;
       const path = join(shots, `${name}.png`);
+      outside(p);
       await p.screenshot({ path, fullPage: a.fullPage === true });
       return { ok: true, screenshot: path, page: await snapshot(p) };
     }
   }
   // 操作のあとの描き直しを少し待つ。
   await p.waitForLoadState("domcontentloaded").catch(() => undefined);
+  outside(p);
   return { ok: true, page: await snapshot(p) };
 }
 
@@ -229,7 +245,7 @@ const server = createServer((request, response) => {
         const message = (error instanceof Error ? error.message : String(error)).split("\n")[0]!.slice(0, 500);
         let after: PageSnapshot | undefined;
         try {
-          after = page === undefined ? undefined : await snapshot(page);
+          after = page === undefined || wentOutside(page) ? undefined : await snapshot(page);
         } catch {
           after = undefined;
         }
