@@ -318,7 +318,7 @@ const actorOf = (user: User | undefined): Actor =>
  * GitHub の webhook をイベントにそろえる。id は delivery の ID から作るので、同じ配送の再送は同じイベントになる。
  * formica が使わない種類は undefined を返し、バスに入れない。
  */
-const SECURITY_ACTIONS = ["created", "reopened", "reintroduced", "appeared_in_branch"];
+const SECURITY_ACTIONS = ["created", "reopened", "reopened_by_user", "auto_reopened", "reintroduced", "appeared_in_branch"];
 
 /**
  * security の alert の本文。severity、package か rule、何が悪いか、GitHub の alert の場所を書く。秘密を見つけた alert は、
@@ -441,7 +441,8 @@ export function normalizeGitHub(name: string, delivery: string, payload: Record<
       return {
         ...base,
         type: `github.security_alert.${kind}`,
-        actor: { kind: "system", name: "github" },
+        // GitHub の App の書き込みと分けて名乗る。信頼ポリシーは、この名前のシステムにだけ修正と調査の候補を許す。
+        actor: { kind: "system", name: "github-security" },
         // 同じ alert のイベントは、triage が同じ障害として一つの Issue にまとめる。
         refs: { ...(repo === undefined ? {} : { repo }), alert: `${kind}#${alert.number}`, incident: `github-${kind}:${repo ?? "?"}#${alert.number}` },
       };

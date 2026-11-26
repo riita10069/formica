@@ -57,9 +57,13 @@ describe("task candidates", () => {
     expect(policy.authorizeCandidate(sentry, "fix").allowed).toBe(true);
     expect(policy.authorizeCandidate(sentry, "feature").allowed).toBe(false);
     expect(policy.authorizeCandidate({ kind: "system", name: "cloudwatch" }, "investigation").allowed).toBe(true);
+    // GitHub 自身の security の alert は、Sentry と同じく修正と調査の候補だけを作れる。
+    const alerts = { kind: "system" as const, name: "github-security" as const };
+    expect(policy.authorizeCandidate(alerts, "fix").allowed).toBe(true);
+    expect(policy.authorizeCandidate(alerts, "feature").allowed).toBe(false);
   });
 
-  it("lets no GitHub bot create candidates, since only Sentry and CloudWatch may", () => {
+  it("lets no GitHub bot create candidates, since only Sentry, CloudWatch and GitHub's own security alerts may", () => {
     const bot = { kind: "system" as const, name: "github" as const, login: "dependabot[bot]" };
     expect(policy.authorizeCandidate(bot, "fix").allowed).toBe(false);
     expect(policy.authorizeCandidate(bot, "investigation").allowed).toBe(false);

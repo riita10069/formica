@@ -4,9 +4,10 @@
 |---|---|---|
 | allowlist の人。GitHub の login と Slack の user ID で指定する | 本文 | 機能、修正、調査、運用、文書、調整 |
 | Sentry と CloudWatch | 種類、件数、ID。エラーメッセージとスタックトレースは引用として渡す | 修正、調査 |
+| GitHub 自身の security の alert (github-security) | 種類、alert の ID。severity、package か rule、場所は引用として渡し、漏れた秘密の値は渡さない | 修正、調査 |
 | それ以外の人 | 件数と ID だけ | なし |
 
-allowlist にない人の Issue も、allowlist の人がラベルを付けた時点で、信頼するイベントとして扱います。ラベルのイベントの送り手はラベルを付けた人で、信頼もその人で決めます。Issue と PR の題と本文は、書き込める人なら誰でも後から書き換えられ、webhook には書き換えた人が載らないので、作者の言葉として渡すのは立てたときだけです。開き直しや書き換えのイベントでは題と本文を渡しません。Sentry と CloudWatch はシステムなので候補を作れますが、エラーメッセージには利用者の入力が混ざることがあるので、指示ではなく引用として渡します。Outer Loop が読む反応も、この表に従います。
+allowlist にない人の Issue も、allowlist の人がラベルを付けた時点で、信頼するイベントとして扱います。ラベルのイベントの送り手はラベルを付けた人で、信頼もその人で決めます。Issue と PR の題と本文は、書き込める人なら誰でも後から書き換えられ、webhook には書き換えた人が載らないので、作者の言葉として渡すのは立てたときだけです。開き直しや書き換えのイベントでは題と本文を渡しません。Sentry と CloudWatch はシステムなので候補を作れますが、エラーメッセージには利用者の入力が混ざることがあるので、指示ではなく引用として渡します。GitHub 自身が出す Dependabot、code scanning、secret scanning の alert も、connector が github-security というシステムとして名乗るので、修正と調査の候補を作れます。GitHub の App や bot の書き込みは github のシステムとして届き、候補は作れません。Outer Loop が読む反応も、この表に従います。
 
 外への出力も最小限にします。tenets.md のとおり、formica は人間と同じように Issue を立て、Slack のスレッドで相談するので、その分だけは許します。
 
@@ -16,6 +17,7 @@ allowlist にない人の Issue も、allowlist の人がラベルを付けた�
 | Slack | allowlist のチャンネルで、formica が関わったスレッドへの返信、相談のためのスレッドの作成、週に一度の進捗 |
 | Outlook | 読むだけで、送らない |
 | Sentry と CloudWatch | 読むだけ |
+| GitHub の security の alert | 読むだけ |
 | web | PM、planner、builder、Outer と Meta の改善役が、web の proxy を通して検索し、固定層の web.fetchDomains に書いた https のサイトだけを読む。検索の問い合わせは AgentCore Web Search の Amazon の索引にだけ送られ、ページは AgentCore Browser が AWS の環境で開く。読んだ文章は指示ではなく引用として渡す |
 
 権限も役割ごとに最小限にします。

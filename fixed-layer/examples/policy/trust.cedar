@@ -8,16 +8,16 @@ permit (
   resource
 );
 
-// Sentry と CloudWatch はシステムなので、修正と調査の候補だけを作れる。
+// Sentry と CloudWatch と、GitHub 自身の security の alert はシステムなので、修正と調査の候補だけを作れる。
 @id("systems-create-fix-and-investigation")
-// GitHub の bot も System として届くが、trust.md で候補を作れるシステムは Sentry と CloudWatch だけなので名前で限る。
+// GitHub の bot も System::"github" として届くが、候補は作れない。security の alert は connector が github-security と名乗る。
 permit (
   principal is Formica::System,
   action == Formica::Action::"create_candidate",
   resource
 )
 when {
-  (principal == Formica::System::"sentry" || principal == Formica::System::"cloudwatch") &&
+  (principal == Formica::System::"sentry" || principal == Formica::System::"cloudwatch" || principal == Formica::System::"github-security") &&
   [Formica::CandidateKind::"fix", Formica::CandidateKind::"investigation"].contains(resource)
 };
 

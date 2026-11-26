@@ -135,5 +135,10 @@ describe("candidateFrom", () => {
     expect(candidateFrom(policy, [mallory, alice], { kind: "feature", title: "t", summary: "s" })).toMatchObject({ key: "acme/shop#1", repo: "acme/shop", issue: 1, sourceEvents: [{ id: "a", source: "github" }] });
     // 送り手のだれも作れない種類なら、候補を作らない。
     expect(candidateFrom(policy, [mallory], { kind: "feature", title: "t", summary: "s" })).toMatch(/No sender/);
+    // GitHub 自身の security の alert からは、同じ alert の障害の鍵で修正の候補を作れる。GitHub の App からは作れない。
+    const alert = { source: "github" as const, type: "github.security_alert.dependabot", occurredAt: "", id: "g", actor: { kind: "system" as const, name: "github-security" as const }, refs: { repo: "acme/shop", alert: "dependabot#3", incident: "github-dependabot:acme/shop#3" } };
+    expect(candidateFrom(policy, [alert], { kind: "fix", title: "bump lodash", summary: "s" })).toMatchObject({ key: "github-dependabot:acme/shop#3", incident: "github-dependabot:acme/shop#3" });
+    const app = { ...alert, id: "h", actor: { kind: "system" as const, name: "github" as const, login: "some-app[bot]" } };
+    expect(candidateFrom(policy, [app], { kind: "fix", title: "t", summary: "s" })).toMatch(/No sender/);
   });
 });

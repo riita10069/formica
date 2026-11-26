@@ -6,11 +6,13 @@ const repository = { full_name: "acme/shop" };
 describe("GitHub の security の alert", () => {
   it("開いた alert とまた出た alert を、同じ alert なら同じ障害の鍵のイベントにし、閉じた alert は受けない", () => {
     const opened = normalizeGitHub("dependabot_alert", "d1", { action: "created", alert: { number: 3 }, repository }, "2026-11-26T00:00:00Z");
-    expect(opened).toMatchObject({ type: "github.security_alert.dependabot", actor: { kind: "system", name: "github" }, refs: { repo: "acme/shop", alert: "dependabot#3", incident: "github-dependabot:acme/shop#3" } });
+    expect(opened).toMatchObject({ type: "github.security_alert.dependabot", actor: { kind: "system", name: "github-security" }, refs: { repo: "acme/shop", alert: "dependabot#3", incident: "github-dependabot:acme/shop#3" } });
     const again = normalizeGitHub("dependabot_alert", "d2", { action: "reintroduced", alert: { number: 3 }, repository }, "2026-11-26T00:00:00Z");
     expect(again?.refs.incident).toBe(opened?.refs.incident);
     expect(normalizeGitHub("code_scanning_alert", "c1", { action: "appeared_in_branch", alert: { number: 12 }, repository }, "")?.refs.incident).toBe("github-code_scanning:acme/shop#12");
     expect(normalizeGitHub("secret_scanning_alert", "s1", { action: "created", alert: { number: 1 }, repository }, "")?.type).toBe("github.security_alert.secret_scanning");
+    expect(normalizeGitHub("code_scanning_alert", "c2", { action: "reopened_by_user", alert: { number: 12 }, repository }, "")?.type).toBe("github.security_alert.code_scanning");
+    expect(normalizeGitHub("dependabot_alert", "d3", { action: "auto_reopened", alert: { number: 3 }, repository }, "")?.type).toBe("github.security_alert.dependabot");
     for (const action of ["dismissed", "fixed", "resolved", "auto_dismissed"]) expect(normalizeGitHub("dependabot_alert", "x", { action, alert: { number: 3 }, repository }, "")).toBeUndefined();
   });
 

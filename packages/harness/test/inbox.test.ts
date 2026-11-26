@@ -79,7 +79,7 @@ describe("Inbox", () => {
     const f = fakes();
     const inbox = new Inbox({ bus, objects, directory: f.directory, ...f.stores, policy: () => policy, triageSessionId: "triage", pmSessionId: "pm", ciApps: () => [], logins: () => ({}) });
     await bus.publish({
-      id: "alert", source: "github", type: "github.security_alert.dependabot", occurredAt: "2026-11-26T00:00:00Z", actor: { kind: "system", name: "github" },
+      id: "alert", source: "github", type: "github.security_alert.dependabot", occurredAt: "2026-11-26T00:00:00Z", actor: { kind: "system", name: "github-security" },
       refs: { repo: "acme/shop", alert: "dependabot#3", incident: "github-dependabot:acme/shop#3" }, bodyRef: "events/alert",
     });
     expect(await inbox.pump(20)).toBe(1);
