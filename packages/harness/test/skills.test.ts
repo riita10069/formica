@@ -41,6 +41,9 @@ describe("Agent の YAML で宣言する skill", () => {
 describe("Agent の YAML で上書きする Harness の設定", () => {
   it("書かなければ formica の既定をそのまま使い、書いたものだけを重ねる", () => {
     expect(harnessSettings(undefined)).toBe(HARNESS_SETTINGS);
+    // 既定では provider の prompt cache を 1 時間残す。既定の 5 分では、見回りの間に切れて会話の頭から毎回読み直す。
+    expect(HARNESS_SETTINGS.stream.cacheRetention).toBe("long");
+    expect((harnessSettings({ retries: 5 }) as typeof HARNESS_SETTINGS).stream.cacheRetention).toBe("long");
     const tuned = harnessSettings({ retries: 5, cacheRetention: "short" }) as typeof HARNESS_SETTINGS;
     expect(tuned.retry.maxRetries).toBe(5);
     expect(tuned.stream.cacheRetention).toBe("short");
