@@ -20,11 +20,11 @@ describe("GitHub の security の alert", () => {
     // fork の PR を開けば、誰でも code scanning の alert を出せる。既定のブランチの alert だけを受ける。
     expect(normalizeGitHub("code_scanning_alert", "c3", { action: "created", ref: "refs/pull/7/merge", alert: { number: 13 }, repository }, "")).toBeUndefined();
     expect(normalizeGitHub("code_scanning_alert", "c4", { action: "created", alert: { number: 13 }, repository: { full_name: "acme/shop" } }, "")).toBeUndefined();
-    // 公開のリポジトリでは、Issue や PR のコメントに誰でも秘密の形の文字列を書ける。最初に commit で見つかった秘密だけを受ける。
+    // 公開のリポジトリでは、Issue や PR のコメントに誰でも秘密の形の文字列を書け、webhook の alert には見つかった場所が載らない。
+    // github のシステムとして渡し、候補は作らせない。
     const open = { full_name: "acme/site", default_branch: "main", private: false };
-    expect(normalizeGitHub("secret_scanning_alert", "s2", { action: "created", alert: { number: 2, first_location_detected: { issue_comment_url: "https://api.github.com/x" } }, repository: open }, "")).toBeUndefined();
-    expect(normalizeGitHub("secret_scanning_alert", "s3", { action: "created", alert: { number: 3 }, repository: open }, "")).toBeUndefined();
-    expect(normalizeGitHub("secret_scanning_alert", "s4", { action: "created", alert: { number: 4, first_location_detected: { commit_sha: "abc", path: ".env" } }, repository: open }, "")?.refs.alert).toBe("secret_scanning#4");
+    expect(normalizeGitHub("secret_scanning_alert", "s2", { action: "created", alert: { number: 2, secret_type: "aws_access_key_id" }, repository: open }, "")?.actor).toEqual({ kind: "system", name: "github" });
+    expect(normalizeGitHub("secret_scanning_alert", "s3", { action: "created", alert: { number: 3 }, repository }, "")?.actor).toEqual({ kind: "system", name: "github-security" });
   });
 
   it("本文には severity と package か rule と alert の場所を書き、漏れた秘密の値は書かない", () => {

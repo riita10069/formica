@@ -321,23 +321,24 @@ const actorOf = (user: User | undefined): Actor =>
 const SECURITY_ACTIONS = ["created", "reopened", "reopened_by_user", "auto_reopened", "reintroduced", "appeared_in_branch"];
 
 /**
- * security の alert が、リポジトリに書ける人の書いたものから出たか。github-security には修正と調査の候補を許すので、許可の
- * 外の人が書いたものから出た alert を通すと、trust.md の決まりを回り道で破れる。
+ * security の alert をどのシステムとして名乗らせるか。github-security には修正と調査の候補を許すので、許可の外の人が書いた
+ * ものから出た alert にその名を付けると、trust.md の決まりを回り道で破れる。undefined なら受けない。
  *
  * code scanning は、既定のブランチで見つかった alert だけを受ける。fork の PR の refs/pull/N/merge の alert は、PR を開いた人が
- * 書いたコードから出る。secret scanning は、公開のリポジトリでは、最初に見つかった場所が commit のときだけ受ける。公開の
- * リポジトリの Issue や PR のコメントには誰でも書ける。dependabot は既定のブランチの依存の記述から出るので、そのまま受ける。
+ * 書いたコードから出る。公開のリポジトリの secret scanning は、Issue や PR のコメントに誰でも秘密の形の文字列を書けるのに、
+ * webhook の alert には最初に見つかった場所が載らない。そのため github のシステムとして渡し、triage は引用として読めても候補は
+ * 作れない。人が alert を見て Issue を立てる。dependabot は既定のブランチの依存の記述から出るので、そのまま受ける。
  */
-export function fromTrustedContent(name: string, payload: Record<string, unknown>): boolean {
+export function securityAlertSender(name: string, payload: Record<string, unknown>): "github-security" | "github" | undefined {
   const repository = payload.repository as { default_branch?: string; private?: boolean } | undefined;
-  const alert = payload.alert as { most_recent_instance?: { ref?: string | null }; first_location_detected?: { commit_sha?: unknown } | null } | undefined;
   if (name === "code_scanning_alert") {
+    const alert = payload.alert as { most_recent_instance?: { ref?: string | null } } | undefined;
     // reopened_by_user の event は ref が空なので、alert の最後に見つかった場所の ref を見る。
     const ref = typeof payload.ref === "string" && payload.ref !== "" ? payload.ref : alert?.most_recent_instance?.ref;
-    return repository?.default_branch !== undefined && ref === `refs/heads/${repository.default_branch}`;
+    return repository?.default_branch !== undefined && ref === `refs/heads/${repository.default_branch}` ? "github-security" : undefined;
   }
-  if (name === "secret_scanning_alert" && repository?.private !== true) return typeof alert?.first_location_detected?.commit_sha === "string";
-  return true;
+  if (name === "secret_scanning_alert" && repository?.private !== true) return "github";
+  return "github-security";
 }
 
 /**
@@ -457,13 +458,14 @@ export function normalizeGitHub(name: string, delivery: string, payload: Record<
       // GitHub が見つけた脆弱性、コードの問題、漏れた秘密。triage が障害と同じく Issue にする。開いたものと、また出たものだけを受ける。
       const alert = payload.alert as { number?: number } | undefined;
       if (alert?.number === undefined || !SECURITY_ACTIONS.includes(action ?? "")) return undefined;
-      if (!fromTrustedContent(name, payload)) return undefined;
+      const sender = securityAlertSender(name, payload);
+      if (sender === undefined) return undefined;
       const kind = name.replace(/_alert$/, "");
       return {
         ...base,
         type: `github.security_alert.${kind}`,
-        // GitHub の App の書き込みと分けて名乗る。信頼ポリシーは、この名前のシステムにだけ修正と調査の候補を許す。
-        actor: { kind: "system", name: "github-security" },
+        // GitHub の App の書き込みと分けて名乗る。信頼ポリシーは、github-security のシステムにだけ修正と調査の候補を許す。
+        actor: { kind: "system", name: sender },
         // 同じ alert のイベントは、triage が同じ障害として一つの Issue にまとめる。
         refs: { ...(repo === undefined ? {} : { repo }), alert: `${kind}#${alert.number}`, incident: `github-${kind}:${repo ?? "?"}#${alert.number}` },
       };
