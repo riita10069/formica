@@ -480,3 +480,31 @@ describe("講評の回数の上限", () => {
     expect(written).toEqual([]);
   });
 });
+
+describe("PM の spec の書き戻し", () => {
+  it("は、最新の spec が写しと違えば写しを書き戻し、同じなら何もせず、写しが無ければ人を待つと書く", async () => {
+    const { restoreSpecBody } = await import("../src/roles/pm.ts");
+    const pm = "formica-pm[bot]";
+    const stored = `${MARKS.spec}\n# Feature Specification: v2`;
+    const comments: { id: number; login: string; body: string; edited: boolean }[] = [
+      { id: 1, login: pm, body: `${MARKS.spec}\n# Feature Specification: v1\n\n<!-- formica:once:spec:a -->`, edited: false },
+      { id: 2, login: pm, body: `${stored}\n\n<!-- formica:once:spec:b -->`, edited: false },
+    ];
+    const github = {
+      issueComments: () => Promise.resolve(comments),
+      createIssueComment: (_r: string, _n: number, body: string) => (comments.push({ id: comments.length + 1, login: pm, body, edited: false }), Promise.resolve({ id: comments.length })),
+    };
+    expect(await restoreSpecBody(github as never, pm, "acme/shop", 1, stored)).toBe("intact");
+    // 書き込める人が最新の spec を消すと、一つ前の版が最新に見える。写しを書き戻し、二度目は何もしない。
+    comments.splice(1, 1);
+    expect(await restoreSpecBody(github as never, pm, "acme/shop", 1, stored)).toBe("restored");
+    expect(comments.at(-1)!.body.startsWith(stored)).toBe(true);
+    expect(await restoreSpecBody(github as never, pm, "acme/shop", 1, stored)).toBe("intact");
+    // 書き換えられても書き戻す。写しが無ければ、人に頼むことを書く。
+    comments.at(-1)!.edited = true;
+    expect(await restoreSpecBody(github as never, pm, "acme/shop", 1, stored)).toBe("restored");
+    comments.at(-1)!.edited = true;
+    expect(await restoreSpecBody(github as never, pm, "acme/shop", 1, undefined)).toBe("lost");
+    expect(comments.at(-1)!.body).toContain("has no copy to restore");
+  });
+});

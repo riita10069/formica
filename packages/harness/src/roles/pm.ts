@@ -1,3 +1,4 @@
+import type { GitHubClient } from "@formica/connectors";
 import { createHash } from "node:crypto";
 import type { Context } from "@earendil-works/chord/context";
 import { defineDoc, defineExtension, defineTask, defineTool, section } from "@earendil-works/pi-durable";
@@ -174,6 +175,30 @@ export async function overWip(
 }
 
 /**
+ * PM の最新の spec が、PM が最後に書いた本文のままかを確かめ、書き換えられたか消されていれば、写しの本文を書き戻す。最後の spec
+ * を消されると、ほかの役割は一つ前の版を読み、judge は plan と食い違う spec のまま採点を止める。写しが無ければ、止まった理由を
+ * Issue に書く。
+ */
+export async function restoreSpecBody(
+  github: Pick<GitHubClient, "issueComments" | "createIssueComment">,
+  login: string,
+  repo: string,
+  number: number,
+  stored: string | undefined,
+): Promise<"intact" | "restored" | "lost"> {
+  const latestSpec = await latestMarked(github, repo, number, login, MARKS.spec);
+  if (latestSpec !== undefined && (stored === undefined || latestSpec === stored || latestSpec.startsWith(`${stored}\n\n<!-- formica:once:`))) return "intact";
+  const comments = await github.issueComments(repo, number);
+  const edited = comments.filter((c) => c.login === login && c.body.startsWith(MARKS.spec)).at(-1);
+  if (stored === undefined) {
+    await commentOnce(github, repo, number, `Someone edited the PM's last spec on #${number} after it was planned, and the PM has no copy to restore. The planner, QA and builder do not read an edited spec, so this issue waits. A human can remove ${LABELS.planned} and ${LABELS.scenarios} so the PM writes the spec again.`, `spec-edited:${edited?.id ?? 0}`, login);
+    return "lost";
+  }
+  await commentOnce(github, repo, number, stored, `spec-restored:${edited?.id ?? 0}`, login);
+  return "restored";
+}
+
+/**
  * PM の役割。人間の代わりに開発を回す常駐の会話で、vision と KPI を読んで次に作るものを決め、triage が整えた Issue と自分で立てた
  * Issue に spec を書き、WIP の上限の中で formica:ready を付けて、planner と QA と builder が自分の番に気づけるようにする。ほかの
  * 役割に命令はせず、コードは書かず、scenario も読まない。毎朝の計画と週の進捗は sleepUntil で待つ task が起こし、GitHub の動きは
@@ -234,24 +259,8 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
         return undefined;
       };
 
-      /**
-       * plan が立ったあとの spec が、PM が最後に書いたままかを確かめ、書き換えられたか消されていれば、doc に残した本文を書き戻す。
-       * 最後の spec を消されると、ほかの役割は一つ前の版を読み、judge は plan の元の spec を見つけられずに採点を止める。本文が
-       * 残っていなければ、止まった理由を Issue に書く。
-       */
-      const restoreSpec = async (repo: string, number: number, api: { snapshot: (doc: typeof PmDoc, ctx: Context) => Promise<{ specBodies?: Record<string, string> } | undefined> }, ctx: Context): Promise<"intact" | "restored" | "lost"> => {
-        const latestSpec = await latestMarked(identity.github, repo, number, identity.login, MARKS.spec);
-        const stored = (await api.snapshot(PmDoc, ctx))?.specBodies?.[`${repo}#${number}`];
-        if (latestSpec !== undefined && (stored === undefined || latestSpec === stored || latestSpec.startsWith(`${stored}\n\n<!-- formica:once:`))) return "intact";
-        const comments = await identity.github.issueComments(repo, number);
-        const edited = comments.filter((c) => c.login === identity.login && c.body.startsWith(MARKS.spec)).at(-1);
-        if (stored === undefined) {
-          await commentOnce(identity.github, repo, number, `Someone edited the PM's last spec on #${number} after it was planned, and the PM has no copy to restore. The planner, QA and builder do not read an edited spec, so this issue waits. A human can remove ${LABELS.planned} and ${LABELS.scenarios} so the PM writes the spec again.`, `spec-edited:${edited?.id ?? 0}`, identity.login);
-          return "lost";
-        }
-        await commentOnce(identity.github, repo, number, stored, `spec-restored:${edited?.id ?? 0}`, identity.login);
-        return "restored";
-      };
+      const restoreSpec = async (repo: string, number: number, api: { snapshot: (doc: typeof PmDoc, ctx: Context) => Promise<{ specBodies?: Record<string, string> } | undefined> }, ctx: Context) =>
+        restoreSpecBody(identity.github, identity.login, repo, number, (await api.snapshot(PmDoc, ctx))?.specBodies?.[`${repo}#${number}`]);
 
       const writeSpec = defineTool({
         name: "write_spec",
