@@ -147,3 +147,19 @@ describe("the scorer's decision on a Meta candidate", () => {
     }
   });
 });
+
+describe("the regression scenarios a new version runs", () => {
+  it("are the ones the current version ran, by repository and name, and all of them when it left no results", async () => {
+    const { regressionsRunBy, regressionsToRun } = await import("../src/loops/scorer.ts");
+    const { MemoryObjectStore } = await import("@formica/core");
+    const objects = new MemoryObjectStore();
+    await objects.put("evaluations/scores/outer-1-baseline/score.json", JSON.stringify({ satisfaction: 1, tasks: 1, regression: { passed: 1, total: 2, results: { "acme/shop:search": true, "acme/api:login": false } } }));
+    const only = await regressionsRunBy(objects, "outer-1-baseline");
+    const scenarios = [{ name: "search" }, { name: "login" }, { name: "new-one" }];
+    // 同じ名前でも、別のリポジトリの結果は数えない。
+    expect(regressionsToRun(scenarios, "acme/shop", only).map((s) => s.name)).toEqual(["search"]);
+    expect(regressionsToRun(scenarios, "acme/api", only).map((s) => s.name)).toEqual(["login"]);
+    expect(await regressionsRunBy(objects, "outer-9-missing")).toBeUndefined();
+    expect(regressionsToRun(scenarios, "acme/shop", undefined)).toHaveLength(3);
+  });
+});

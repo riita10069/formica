@@ -353,6 +353,20 @@ export function expectedWork(
 }
 
 /**
+ * 新しい版に流させる回帰 scenario の組。比べる今の版の採点が残した、scenario ごとの結果の鍵 (<repo>:<name>) を読む。今の版と
+ * 違う組を流すと、採用条件が新旧を scenario ごとに比べられず、候補を断る。結果が無ければ undefined を返し、絞らない。
+ */
+export async function regressionsRunBy(objects: ObjectStore, against: string): Promise<ReadonlySet<string> | undefined> {
+  const text = textOf(await objects.get(`evaluations/scores/${against}/score.json`));
+  const results = text === undefined ? undefined : (JSON.parse(text) as Score).regression.results;
+  return results === undefined ? undefined : new Set(Object.keys(results));
+}
+
+/** 一つのリポジトリの回帰 scenario のうち、流す組に入るもの。組が無ければすべて。 */
+export const regressionsToRun = <T extends { readonly name: string }>(scenarios: readonly T[], repo: string, only: ReadonlySet<string> | undefined): T[] =>
+  only === undefined ? [...scenarios] : scenarios.filter((s) => only.has(`${repo}:${s.name}`));
+
+/**
  * merge されたあとの main に、回帰 scenario を judge と同じやり方で流す。QA は回帰 scenario を、反応を受けた PR のリポジトリの
  * 下 (holdout/regression/<owner>/<repo>/<PR>/) に書く。流せるのは benchmark の case があり main のあるリポジトリの scenario だけ
  * なので、数えるのもそれだけにする。流せないリポジトリの scenario を数に入れると、どの候補も通るようにならず、Outer の採用条件が
@@ -368,7 +382,7 @@ export async function checkRegressions(options: ScoreOptions, cases: readonly Be
       const main = report.mains.find((m) => m.repo === repo);
       if (main === undefined) continue;
       const loaded = await loadScenarios(regression.holdout, `${regression.prefix}${repo}/`);
-      const scenarios = only === undefined ? loaded.scenarios : loaded.scenarios.filter((s) => only.has(`${repo}:${s.name}`));
+      const scenarios = regressionsToRun(loaded.scenarios, repo, only);
       if (scenarios.length === 0) continue;
       for (const s of scenarios) results[`${repo}:${s.name}`] = false;
       const rig = parseRigManifest(JSON.parse(textOf(await options.fixed.get(`rigs/${repo.replace("/", "__")}.json`)) ?? "{}"));

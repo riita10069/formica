@@ -27,7 +27,7 @@ import { readSession } from "./loops/costs.ts";
 import { JobEvaluations, plantedIn, SnapshotConfigs, type ConfigSnapshot } from "./loops/evaluation.ts";
 import { KubeJobRunner } from "./loops/jobs.ts";
 import { prepareCandidate } from "./loops/candidate.ts";
-import { decideMeta, decideOuter, reportScorerStatus, runScorer, type RunnerReport, type Score } from "./loops/scorer.ts";
+import { decideMeta, decideOuter, regressionsRunBy, reportScorerStatus, runScorer, type RunnerReport } from "./loops/scorer.ts";
 import { startFormica } from "./runtime.ts";
 import { createMcpExtension } from "./extensions/mcp.ts";
 import { proxyFetch, startMcpProxy, TokenReviewVerifier, type ProxiedServer } from "./mcp-proxy.ts";
@@ -502,13 +502,7 @@ async function main(): Promise<void> {
                   holdout,
                   prefix: regression,
                   ...(flag(argv, "adopt") === "outer" && flag(argv, "against") !== undefined
-                    ? {
-                        only: async () => {
-                          const text = textOf(await objects.get(`evaluations/scores/${flag(argv, "against")!}/score.json`));
-                          const results = text === undefined ? undefined : (JSON.parse(text) as Score).regression.results;
-                          return results === undefined ? undefined : new Set(Object.keys(results));
-                        },
-                      }
+                    ? { only: () => regressionsRunBy(objects, flag(argv, "against")!) }
                     : {}),
                 },
               }),
