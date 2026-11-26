@@ -164,7 +164,8 @@ export function describeProbe(probe: Probe): string {
 export function execCommand(command: string, args: readonly string[], quote: (value: string) => string): string {
   const indexes = [...command.matchAll(/\{(\d+)\}/g)].map((m) => Number(m[1]));
   const rest = args.slice(indexes.length === 0 ? 0 : Math.max(...indexes) + 1);
-  return command.replace(/\{(\d+)\}/g, (_m, i: string) => quote(args[Number(i)] ?? "")).replace("{*}", rest.map(quote).join(" "));
+  // 一度に置き換える。先に {0} を入れてから {*} を探すと、引数の中の {*} まで置き換え、引用が崩れて引数が command になる。
+  return command.replace(/\{(\d+|\*)\}/g, (_m, i: string) => (i === "*" ? rest.map(quote).join(" ") : quote(args[Number(i)] ?? "")));
 }
 
 /**

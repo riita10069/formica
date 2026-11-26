@@ -163,6 +163,8 @@ describe("{*} で引数をまとめて渡す exec の probe", () => {
     expect(execCommand("node cli.js {*}", ["add", "milk tea"], quote)).toBe("node cli.js 'add' 'milk tea'");
     expect(execCommand("node cli.js --repo {0} {*}", ["acme", "list"], quote)).toBe("node cli.js --repo 'acme' 'list'");
     expect(execCommand("node cli.js {*}", [], quote)).toBe("node cli.js ");
+    // 引数の中の {*} は文字のまま引用し、ほかの引数を引用の外に出さない。
+    expect(execCommand("todo {0} {*}", ["{*}", "x; touch /tmp/p"], quote)).toBe("todo '{*}' 'x; touch /tmp/p'");
   });
 
   it("{*} の probe は何個でも引数を受け、QA にもそう示す", () => {
