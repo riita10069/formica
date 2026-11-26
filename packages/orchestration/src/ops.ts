@@ -249,6 +249,7 @@ async function patrolRole(ops: SessionOps, role: string, notify: (input: { reado
   // 見張りから断られる。一つの知らせが断られても、残りの知らせは続ける。
   // 役割は自分の session の行を好きなだけ作れるので、知らせを session ごとに出し続けると、一つの役割が triage を障害の知らせで
   // 埋められる。新しく知らせるのは役割ごとに一時間に perHour までにし、越えたら役割ごとに一時間に一つのまとめの知らせにする。
+  // 数えるのは dispatcher ごとなので、二つ動く dispatcher からは合わせて二倍まで届く。同じ知らせは mailbox の ID で一つになる。
   const now = options.now ?? Date.now();
   const limit = options.perHour ?? 10;
   let flooded = false;
