@@ -8,11 +8,12 @@ let connection: Connection;
 const stop = new AbortController();
 let worker: Promise<void>;
 const parked: string[] = [];
+const unparked: string[] = [];
 
 beforeAll(async () => {
   server = await startDevServer(["pm"], { dynamicConfig: ["limit.historyCount.suggestContinueAsNew=40"] });
   connection = await Connection.connect({ address: server.address });
-  worker = runRoleWorker({ address: server.address, namespace: namespaceOf("pm"), role: "pm", control: { notify: () => Promise.resolve("sent"), park: (input: { sessionId: string }) => (parked.push(input.sessionId), Promise.resolve()) }, signal: stop.signal });
+  worker = runRoleWorker({ address: server.address, namespace: namespaceOf("pm"), role: "pm", control: { notify: () => Promise.resolve("sent"), park: (input: { sessionId: string; parked?: boolean }) => ((input.parked === false ? unparked : parked).push(input.sessionId), Promise.resolve()) }, signal: stop.signal });
 }, 120_000);
 
 afterAll(async () => {
@@ -45,8 +46,11 @@ describe("a session workflow that waits", () => {
     // 新しい run も止めたままで、仕事の知らせを覚えている。
     const state = await client.workflow.getHandle(workflowIdOf(sessionId)).query<{ state: string }>("state");
     expect(state.state).toBe("paused");
-    // continue-as-new は落ちでも止めでもないので、Aurora の session に始め直さない印を付けない。
-    expect(parked).toEqual([]);
+    // 止めている間は Aurora の session に印を付け、continue-as-new のたびには付け直さない。続ければ外す。
+    expect(parked.filter((id) => id === sessionId)).toHaveLength(1);
+    await client.workflow.getHandle(workflowIdOf(sessionId)).signal(SIGNALS.resume);
+    for (const until = Date.now() + 30_000; Date.now() < until && !unparked.includes(sessionId); ) await new Promise((r) => setTimeout(r, 200));
+    expect(unparked).toContain(sessionId);
     await client.workflow.getHandle(workflowIdOf(sessionId)).signal(SIGNALS.stop, "the test is over");
   }, 150_000);
 

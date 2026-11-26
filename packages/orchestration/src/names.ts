@@ -68,7 +68,8 @@ export interface ControlActivities {
   notify(input: { readonly sessionId: string; readonly requestId: string; readonly content: string }): Promise<"sent" | "duplicate">;
   /**
    * session の workflow が、運用者に止められたか落ちて閉じる前に、Aurora の session に始め直さない印を付ける。印は Aurora に残るので、
-   * Temporal の履歴の保持期間を過ぎて閉じた workflow の記録が消えても、dispatcher が新しい run で動かし直さない。
+   * Temporal の履歴の保持期間を過ぎて閉じた workflow の記録が消えても、dispatcher が新しい run で動かし直さない。止めている
+   * 間も印を付け、続けるときに parked を false にして外す。
    */
-  park(input: { readonly sessionId: string }): Promise<void>;
+  park(input: { readonly sessionId: string; readonly parked?: boolean }): Promise<void>;
 }

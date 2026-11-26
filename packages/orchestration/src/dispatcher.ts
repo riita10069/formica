@@ -1,6 +1,6 @@
 import { WorkflowExecutionAlreadyStartedError, type Client } from "@temporalio/client";
 import { WorkflowIdReusePolicy } from "@temporalio/common";
-import { controlQueueOf, dispatchOf, repoOfDesk, SIGNALS, workflowIdOf } from "./names.ts";
+import { controlQueueOf, dispatchOf, QUERIES, repoOfDesk, SIGNALS, workflowIdOf } from "./names.ts";
 import type { SessionWorkflowInput } from "./workflows.ts";
 
 export interface DispatcherOptions {
@@ -94,8 +94,12 @@ export class Dispatcher {
       const page = await parked(role, after, limit).catch(() => [] as readonly string[]);
       this.#reviveFrom.set(role, page.length < limit ? "" : page.at(-1)!);
       for (const sessionId of page) {
-        const described = await this.#options.client(role).workflow.getHandle(workflowIdOf(sessionId)).describe().catch(() => undefined);
+        const handle = this.#options.client(role).workflow.getHandle(workflowIdOf(sessionId));
+        const described = await handle.describe().catch(() => undefined);
         if (described?.status.name !== "RUNNING") continue;
+        // 運用者が止めている session は、動いていても印を残す。読めなければ外さない。
+        const state = await handle.query<{ state: string }>(QUERIES.state).catch(() => undefined);
+        if (state === undefined || state.state === "paused") continue;
         await unpark(sessionId);
         this.#signalled.delete(sessionId);
         revived.push(sessionId);

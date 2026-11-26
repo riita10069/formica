@@ -36,6 +36,8 @@ export interface SessionWorkflowInput {
   /** continue-as-new で引き継ぐ。 */
   readonly pending?: boolean;
   readonly paused?: boolean;
+  /** 止めている間に Aurora の session に付けた印。continue-as-new で引き継ぐ。 */
+  readonly held?: boolean;
   readonly drives?: number;
   /** heartbeat が途切れたとみなすまでの秒数と、試し直すまでの最初の秒数。試験では短くする。 */
   readonly timeouts?: { readonly heartbeatSeconds?: number; readonly retrySeconds?: number };
@@ -66,6 +68,10 @@ export async function sessionWorkflow(input: SessionWorkflowInput): Promise<stri
   // 一度だけ印を確かめ、印の無い run は前の版の動きを続ける。
   const rollWhileWaiting = patched("continue-as-new-while-waiting");
   const suggested = () => rollWhileWaiting && workflowInfo().continueAsNewSuggested;
+  // 止めている間も Aurora の session に印を付け、KEDA の仕事にも dispatcher の知らせの先にも数えない。これもあとから足した道なので、
+  // 印の無い run は前の版の動きを続ける。
+  const holdWhilePaused = patched("park-while-paused");
+  let held = input.held ?? false;
 
   let pending = input.pending ?? true;
   let paused = input.paused ?? false;
@@ -108,12 +114,18 @@ export async function sessionWorkflow(input: SessionWorkflowInput): Promise<stri
   try {
     for (;;) {
       mark(paused ? "paused" : "waiting");
+      if (holdWhilePaused && paused !== held) {
+        // 止めたら印を付け、続けたら外す。外せなかったときは、dispatcher の見回りが動いている workflow の印を外す。
+        await park({ sessionId: input.sessionId, parked: paused }).catch(() => undefined);
+        held = paused;
+      }
       // 止めている間も、配られない activity を待つ間も、dispatcher の仕事の知らせは履歴に積もる。履歴が長くなれば、待ちの途中
       // でも continue-as-new で履歴を新しくする。放っておくと Temporal の履歴の上限で workflow が終わらされ、誰にも知らされない。
-      await condition(() => stopped !== undefined || (!paused && pending) || suggested());
+      await condition(() => stopped !== undefined || (!paused && pending) || suggested() || (holdWhilePaused && paused !== held));
+      if (holdWhilePaused && paused !== held && stopped === undefined) continue;
       if (stopped !== undefined) break;
       if (suggested()) {
-        await continueAsNew<typeof sessionWorkflow>({ ...input, pending, paused, drives });
+        await continueAsNew<typeof sessionWorkflow>({ ...input, pending, paused, held, drives });
       }
       pending = false;
       mark("queued");
@@ -155,7 +167,7 @@ export async function sessionWorkflow(input: SessionWorkflowInput): Promise<stri
       // continue-as-new すると止めた session がまた動く。
       if (stopped !== undefined) break;
       if (drives % DRIVES_PER_RUN === 0 || workflowInfo().continueAsNewSuggested) {
-        await continueAsNew<typeof sessionWorkflow>({ ...input, pending, paused, drives });
+        await continueAsNew<typeof sessionWorkflow>({ ...input, pending, paused, held, drives });
       }
     }
   } catch (error) {

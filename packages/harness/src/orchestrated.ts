@@ -59,7 +59,7 @@ export function controlActivities(directory: Pick<PostgresSessionDirectory, "sen
       // 印を付けられるのも、その task queue の役割の session だけ。
       const session = await directory.get(input.sessionId);
       if (session?.role !== role) throw ApplicationFailure.nonRetryable(`the ${role} control queue may only park the ${role} role's sessions, not ${input.sessionId}`, "ForeignSession");
-      await directory.park(input.sessionId, true);
+      await directory.park(input.sessionId, input.parked ?? true);
     },
   };
 }
