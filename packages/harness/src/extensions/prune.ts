@@ -20,54 +20,49 @@ const pathOf = (args: unknown) => (args !== null && typeof args === "object" && 
 /**
  * モデル呼び出しを使わずに、もう要らないツールの結果を request から外す。Oh My Pi の pruning と read-supersede に倣う。
  *
- * 外すのは、あとで同じファイルを読み直したか書き換えた read の結果と、何も見つからなかった grep と find の結果だけで、どれも
- * 新しいほうから PROTECTED_CHARS の外にあるものに限る。外した結果は、何を外したかの一行に置き換える。会話の記録は変えないので、
- * 要ればもう一度読める。外せる結果が PRUNE_BATCH_CHARS に届くまでは何もしない。届いたあとは同じ結果を毎回同じ一行にするので、
- * request の頭はそろい、prompt cache は切れない。
+ * 外すのは、あとで同じファイルを丸ごと読み直したか書き換えた read の結果と、何も見つからなかった grep と find の結果だけで、
+ * どれも新しいほうから PROTECTED_CHARS の外にあるものに限る。外した結果は、何を外したかの一行に置き換える。会話の記録は変えない
+ * ので、要ればもう一度読める。
  */
 export function prune(messages: readonly Message[]): readonly Message[] | undefined {
-  const calls = new Map<string, { name: string; path?: string }>();
+  const calls = new Map<string, { name: string; path?: string; whole: boolean }>();
   for (const message of messages) {
     if (message.role !== "assistant") continue;
     for (const part of message.content as Part[]) {
       if (part.type === "toolCall" && part.id !== undefined) {
         const path = pathOf(part.arguments);
-        calls.set(part.id, { name: part.name ?? "", ...(path === undefined ? {} : { path }) });
+        const args = (part.arguments ?? {}) as { offset?: unknown; limit?: unknown };
+        calls.set(part.id, { name: part.name ?? "", ...(path === undefined ? {} : { path }), whole: args.offset === undefined && args.limit === undefined });
       }
     }
   }
-  // 新しいほうから数えて PROTECTED_CHARS までの結果は守る。
-  const protectedFrom = (() => {
-    let seen = 0;
-    for (let i = messages.length - 1; i >= 0; i--) {
-      const message = messages[i]!;
-      if (message.role !== "toolResult") continue;
-      seen += textOf(message).length;
-      if (seen > PROTECTED_CHARS) return i + 1;
-    }
-    return 0;
-  })();
-  // 結果ごとに、あとで同じファイルを読み直したか書き換えたかを見る。
-  const laterTouch = new Map<string, number>();
+  // ツールの結果の文字を古いほうから数え、新しい PROTECTED_CHARS を守る。切れ目は PRUNE_BATCH_CHARS ずつしか進めない。切れ目より
+  // 前の結果を外すかどうかは切れ目より前の messages だけで決めるので、切れ目が次に進むまで request の頭は同じになり、prompt cache
+  // は切れない。
+  const sizes = messages.map((message) => (message.role === "toolResult" ? textOf(message as unknown as ToolResult).length : 0));
+  const total = sizes.reduce((a, b) => a + b, 0);
+  const budget = Math.floor(Math.max(0, total - PROTECTED_CHARS) / PRUNE_BATCH_CHARS) * PRUNE_BATCH_CHARS;
+  if (budget === 0) return undefined;
+  let cut = 0;
+  for (let seen = 0; cut < messages.length && seen + sizes[cut]! <= budget; cut++) seen += sizes[cut]!;
+  // 切れ目より前で、あとで同じファイルを丸ごと読み直したか書き換えた read と、何も見つからなかった検索を外す。範囲を決めた
+  // read は、ほかの範囲を読んでも外さない。
+  const superseded = new Set<string>();
   const elide = new Map<number, string>();
-  for (let i = messages.length - 1; i >= 0; i--) {
+  for (let i = cut - 1; i >= 0; i--) {
     const message = messages[i]!;
     if (message.role !== "toolResult") continue;
     const result = message as unknown as ToolResult;
     const call = calls.get(result.toolCallId);
-    if (call === undefined) continue;
-    if (i < protectedFrom && result.isError !== true) {
-      if (READERS.has(call.name) && call.path !== undefined && laterTouch.has(call.path)) elide.set(i, `[Output elided by formica: ${call.path} was read again or changed later. Read it again if you need it.]`);
-      else if (SEARCHERS.has(call.name) && EMPTY.test(textOf(result).trim())) elide.set(i, `[Output elided by formica: this ${call.name} found nothing.]`);
-    }
-    if ((READERS.has(call.name) || WRITERS.has(call.name)) && call.path !== undefined && result.isError !== true) laterTouch.set(call.path, i);
+    if (call === undefined || result.isError === true) continue;
+    if (READERS.has(call.name) && call.path !== undefined && superseded.has(call.path)) elide.set(i, `[Output elided by formica: ${call.path} was read again whole or changed later. Read it again if you need it.]`);
+    else if (SEARCHERS.has(call.name) && EMPTY.test(textOf(result).trim())) elide.set(i, `[Output elided by formica: this ${call.name} found nothing.]`);
+    if (call.path !== undefined && (WRITERS.has(call.name) || (READERS.has(call.name) && call.whole))) superseded.add(call.path);
   }
-  let freed = 0;
-  for (const i of elide.keys()) freed += textOf(messages[i] as unknown as ToolResult).length;
-  if (freed < PRUNE_BATCH_CHARS) return undefined;
+  if (elide.size === 0) return undefined;
   return messages.map((message, i) => {
     const note = elide.get(i);
-    return note === undefined ? message : ({ ...message, content: [{ type: "text", text: note }] });
+    return note === undefined ? message : ({ ...message, content: [{ type: "text", text: note }] } as Message);
   });
 }
 

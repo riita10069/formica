@@ -11,33 +11,37 @@ function call(name: string, args: Record<string, unknown>, output: string, isErr
     { role: "toolResult", toolCallId: id, toolName: name, content: [{ type: "text", text: output }], isError } as unknown as Message,
   ];
 }
-const big = (c: string) => c.repeat(PRUNE_BATCH_CHARS + 1);
-const filler = () => call("bash", { command: "npm test" }, "x".repeat(PROTECTED_CHARS + 1));
-const textAt = (messages: readonly Message[], i: number) => ((messages[i] as unknown as { content: { text: string }[] }).content[0]!.text);
+const big = (c: string) => c.repeat(PRUNE_BATCH_CHARS);
+const filler = () => call("bash", { command: "npm test" }, "x".repeat(PROTECTED_CHARS + 2 * PRUNE_BATCH_CHARS));
+const textAt = (messages: readonly Message[], i: number) => (messages[i] as unknown as { content: { text: string }[] }).content[0]!.text;
 
 describe("ツールの結果の刈り込み", () => {
-  it("あとで読み直したか書き換えたファイルの古い read と、何も見つからなかった検索を、新しい結果の外にあるものだけ外す", () => {
+  it("あとで丸ごと読み直したか書き換えたファイルの古い read と、何も見つからなかった検索を外し、ほかの範囲の read では外さない", () => {
     const messages = [
       ...call("read", { path: "src/cart.ts" }, big("a")), // 1: あとで書き換えるので外す
       ...call("grep", { pattern: "zzz" }, "No matches found."), // 3: 何も見つからない
-      ...call("read", { path: "src/other.ts" }, big("b")), // 5: 読み直さないので残す
+      ...call("read", { path: "src/big.ts", offset: 1, limit: 400 }, big("b")), // 5: ほかの範囲を読んでも外さない
       ...call("edit", { path: "src/cart.ts", edits: [] }, "Edited src/cart.ts"),
+      ...call("read", { path: "src/big.ts", offset: 401, limit: 400 }, "later lines"),
       ...filler(),
-      ...call("read", { path: "src/cart.ts" }, "fresh"), // 守られている範囲
     ];
     const pruned = prune(messages)!;
-    expect(textAt(pruned, 1)).toContain("src/cart.ts was read again or changed later");
+    expect(textAt(pruned, 1)).toContain("src/cart.ts was read again whole or changed later");
     expect(textAt(pruned, 3)).toContain("this grep found nothing");
     expect(textAt(pruned, 5)).toBe(big("b"));
-    expect(textAt(pruned, pruned.length - 1)).toBe("fresh");
-    // 同じ messages なら毎回同じに外し、request の頭がそろう。
-    expect(prune(messages)).toEqual(pruned);
   });
 
-  it("外せる結果がまとまるまでは何もせず、守る範囲の中の結果も、誤りの結果も外さない", () => {
-    expect(prune([...call("read", { path: "a.ts" }, "small"), ...filler(), ...call("read", { path: "a.ts" }, "again")])).toBeUndefined();
-    const recent = [...call("read", { path: "a.ts" }, big("a")), ...call("read", { path: "a.ts" }, "again")];
-    expect(prune(recent)).toBeUndefined();
+  it("切れ目より前の結果は切れ目より前の messages だけで決め、あとに読み直しが来ても切れ目が進むまで request の頭を変えない", () => {
+    const head = [...call("read", { path: "src/a.ts" }, big("a")), ...filler()];
+    const first = prune(head);
+    // 切れ目のあとで同じファイルを読み直しても、切れ目の前の結果は変わらない。
+    const later = prune([...head, ...call("read", { path: "src/a.ts" }, "again")]);
+    expect(later?.slice(0, head.length) ?? head).toEqual(first?.slice(0, head.length) ?? head);
+    expect(textAt(later ?? head, 1)).toBe(big("a"));
+  });
+
+  it("守る範囲を越えるまでは何もせず、誤りの結果も外さない", () => {
+    expect(prune([...call("read", { path: "a.ts" }, "small"), ...call("read", { path: "a.ts" }, "again")])).toBeUndefined();
     const failed = [...call("read", { path: "a.ts" }, big("e"), true), ...call("read", { path: "a.ts" }, "x"), ...filler()];
     expect(prune(failed)).toBeUndefined();
   });
