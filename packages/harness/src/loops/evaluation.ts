@@ -270,13 +270,16 @@ export class JobEvaluations implements Evaluations {
     await this.#options.objects.put(`evaluations/runs/${run}/configs.json`, JSON.stringify(snapshot));
   }
 
-  async #start(id: string, snapshot: ConfigSnapshot, runner: readonly string[], scorer: readonly string[]): Promise<void> {
+  async #start(id: string, snapshot: ConfigSnapshot, runner: readonly string[], scorerArgs: readonly string[]): Promise<void> {
     const run = await this.#run(id);
     const candidate = runner[0] === "candidate";
     // 先に自分の印を置いてから相手の印を見る。Outer と Meta が同じ時に確かめても、どちらかは必ず相手の印に気づく。
     // 評価は一つずつ流す。流す Job はどれも同じ候補の利用者でつなぎ、評価の置き場に書けるので、Meta が自動で merge した
     // builder のコードが、同じ時に走るほかの評価の schema や作業ツリーや報告を書き換えて、相手の点を下げられる。
     await this.#mark(run, candidate, true);
+    // 採点する Job には、印の置き場を引数で渡す。置き場は流す側の形で決まり、今の版の再生も base の commit のソースで流すときは
+    // 候補の置き場に置く。採点する側が --adopt から置き場を推し量ると、二つが食い違って印が見つからず、費用を数えられずに落ちる。
+    const scorer = [...scorerArgs, "--mark", candidate ? "candidate" : "trusted"];
     const others = [...(await this.#marks(true, run)), ...(await this.#marks(false, run))];
     const active = (await this.#options.jobs.active()).filter((j) => !j.name.startsWith(`formica-${run}-`));
     if (others.length > 0 || active.length > 0) {

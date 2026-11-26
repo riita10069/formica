@@ -52,8 +52,19 @@ describe("JobEvaluations", () => {
     expect(run.args).toContain("replay");
     // 候補が走っている間は、ほかの評価も始めない。
     await expect(evaluations.startBenchmark("outer-9-builder-baseline", { role: "builder" })).rejects.toBeInstanceOf(EvaluationBusy);
-    expect(score).toEqual({ image: "registry/formica/fixed/evaluator:v1", serviceAccountName: "formica-evaluation-scorer", args: ["score", "--run", id, "--kind", "replay", "--from", "f", "--to", "t", "--budget", "30", "--adopt", "meta", "--against", await runOf("meta-1-old"), "--bundle", "bundles/meta/a.bundle", "--sha", "a".repeat(40), "--base", "b".repeat(40)],
+    expect(score).toEqual({ image: "registry/formica/fixed/evaluator:v1", serviceAccountName: "formica-evaluation-scorer", args: ["score", "--run", id, "--kind", "replay", "--from", "f", "--to", "t", "--budget", "30", "--adopt", "meta", "--against", await runOf("meta-1-old"), "--bundle", "bundles/meta/a.bundle", "--sha", "a".repeat(40), "--base", "b".repeat(40), "--mark", "candidate"],
     });
+  });
+
+  it("tells the scorer where the mark is, so the current version replayed from the base source is metered from the candidate mark", async () => {
+    const { started, objects, evaluations, runOf } = setup();
+    await evaluations.startReplay("meta-2-old", { ref: "current", source: { sha: "b".repeat(40), bundleKey: "bases/meta/b.bundle" }, from: "f", to: "t", budget: 30 });
+    const id = await runOf("meta-2-old");
+    expect(started.get(`formica-${id}-run`)!.args[0]).toBe("candidate");
+    // 今の版でも、base のソースで流すなら印は候補の置き場にあり、採点する Job はそこを読む。
+    expect(started.get(`formica-${id}-score`)!.args.slice(-2)).toEqual(["--mark", "candidate"]);
+    expect(await objects.get(`evaluations/locks/candidate/${id}.json`)).toBeDefined();
+    expect(await objects.get(`evaluations/locks/trusted/${id}.json`)).toBeUndefined();
   });
 
   it("keeps a Meta candidate and another evaluation apart even when both check at the same moment", async () => {
@@ -132,7 +143,7 @@ describe("JobEvaluations", () => {
     await evaluations.benchmarkResult("outer-1-builder-baseline");
     await evaluations.startBenchmark("outer-1-builder-2", { role: "builder", version: 2, regressionPrefix: "holdout/regression/", against: "outer-1-builder-baseline" });
     const run = await runOf("outer-1-builder-2");
-    expect(started.get(`formica-${run}-score`)?.args).toEqual(["score", "--run", run, "--kind", "benchmark", "--regression", "holdout/regression/", "--adopt", "outer", "--against", await runOf("outer-1-builder-baseline"), "--role", "builder", "--version", "2"]);
+    expect(started.get(`formica-${run}-score`)?.args).toEqual(["score", "--run", run, "--kind", "benchmark", "--regression", "holdout/regression/", "--adopt", "outer", "--against", await runOf("outer-1-builder-baseline"), "--role", "builder", "--version", "2", "--mark", "trusted"]);
     expect(await evaluations.benchmarkResult("outer-1-builder-2")).toBeUndefined();
     states.set(`formica-${run}-run`, "succeeded");
     states.set(`formica-${run}-score`, "succeeded");

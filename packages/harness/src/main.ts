@@ -565,8 +565,10 @@ async function main(): Promise<void> {
           const usagePrefix = process.env.FORMICA_USAGE_PREFIX;
           const runnerRole = process.env.FORMICA_RUNNER_ROLE_NAME;
           if (usageBucket === undefined || usagePrefix === undefined || runnerRole === undefined) throw new Error("the scorer needs FORMICA_USAGE_BUCKET, FORMICA_USAGE_PREFIX and FORMICA_RUNNER_ROLE_NAME");
-          const candidate = flag(argv, "adopt") === "meta";
-          const mark = JSON.parse(textOf(await objects.get(`evaluations/locks/${candidate ? "candidate" : "trusted"}/${id}.json`)) ?? "{}") as { at?: number };
+          // 印の置き場は、始めた側が流す Job の形から決めて渡す。今の版の再生も、base の commit のソースで流すときは候補の置き場になる。
+          const place = flag(argv, "mark");
+          if (place !== "candidate" && place !== "trusted") throw new Error("the scorer needs --mark candidate or --mark trusted");
+          const mark = JSON.parse(textOf(await objects.get(`evaluations/locks/${place}/${id}.json`)) ?? "{}") as { at?: number };
           if (typeof mark.at !== "number") throw new Error("the evaluation mark is missing; its spending cannot be counted");
           const settleMs = Number(process.env.FORMICA_USAGE_SETTLE_MS ?? 15 * 60_000);
           const meter = new BedrockInvocationLogMeter({
