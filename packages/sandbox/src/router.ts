@@ -25,6 +25,11 @@ interface HeavyEntry {
   inflight: number;
   /** 接続が切れたら立てる。次の呼び出しで新しい sandbox を取る。 */
   broken: boolean;
+  /**
+   * session を手放したが、呼び出しが動いていたので手元に残した。sweep は呼び出しが終われば眠らせずに外す。手放した session は
+   * 別の Pod が同じ sandbox を掴んで使っていることがあり、この Pod が眠らせると、その Pod の作業を止めてしまう。
+   */
+  detached?: boolean;
 }
 
 export interface RouterOptions {
@@ -229,6 +234,11 @@ export class SandboxRouter {
         await this.#remove(key);
         continue;
       }
+      if (entry.detached === true && entry.inflight === 0) {
+        this.#heavy.delete(key);
+        entry.connection.close();
+        continue;
+      }
       if (entry.inflight > 0 || this.#now() - entry.lastUsed < this.#options.idleMs) continue;
       this.#heavy.delete(key);
       entry.connection.close();
@@ -256,9 +266,13 @@ export class SandboxRouter {
     this.dropLight(key);
     const entry = this.#heavy.get(key);
     if (entry === undefined) return;
-    // まだ動いているツールの呼び出しがあれば、手元に残し、終わって使われなくなったところで sweep に眠らせる。手元から外すと、
-    // どの Pod の sweep も眠らせず、load にも数えないので、KEDA の sandbox の上限が少なく数えられる。
-    if (pause && !entry.broken && entry.inflight > 0) return;
+    // まだ動いているツールの呼び出しがあれば、終わるまで手元に残して load に数える。手元から外すと、動いている sandbox が
+    // KEDA の sandbox の上限から漏れる。終わったら sweep が眠らせずに外す。眠らせないのは、別の Pod がもう同じ sandbox を
+    // 掴んでいるかもしれないから。
+    if (pause && !entry.broken && entry.inflight > 0) {
+      entry.detached = true;
+      return;
+    }
     this.#heavy.delete(key);
     entry.connection.close();
     // 壊れた sandbox は、手放す前に消す。眠らせて残すと、次に開いた Pod が壊れたものを取り直す。

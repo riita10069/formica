@@ -288,15 +288,17 @@ describe("SandboxRouter", () => {
     await router.heavy("task-idle");
     await router.detach("task-idle", true);
     expect(provider.isPaused("task-idle")).toBe(true);
-    // ツールの呼び出しが動いている間に手放すときは、手元に残して数え、終わって使われなくなったところで sweep が眠らせる。
+    // ツールの呼び出しが動いている間に手放すときは、終わるまで手元に残して数え、終わったら眠らせずに外す。手放した session は
+    // 別の Pod が同じ sandbox を掴んで使っているかもしれない。
     const busy = await router.heavy("task-busy");
     const running = busy.env.exec(["sleep", "0.3"], undefined, context);
     await router.detach("task-busy", true);
     expect(router.load.sandboxes).toBe(1);
     await running;
     now = 20_000;
-    expect(await router.sweep()).toEqual(["task-busy"]);
-    expect(provider.isPaused("task-busy")).toBe(true);
+    expect(await router.sweep()).toEqual([]);
+    expect(router.load.sandboxes).toBe(0);
+    expect(provider.isPaused("task-busy")).toBe(false);
   });
 
   it("pauses heavy sandboxes nobody used for a while", async () => {
