@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { initInstance, moduleOutputs, refreshScripts } from "../src/instance-init.ts";
 import { validateFixedLayer } from "../src/validate-fixed.ts";
+import { ownedByCodeOwners } from "../src/roles/judge.ts";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const main = fileURLToPath(new URL("../src/main.ts", import.meta.url));
@@ -35,6 +36,11 @@ describe("starting formica on another project", () => {
     expect(ci).not.toMatch(/repository: \$\{\{ vars\.FORMICA_REPO/);
     expect(ci).toContain("validate-fixed-layer /work --formica-repo \"acme/formica\"");
     expect(readFileSync(join(out, "scripts/cluster.sh"), "utf8")).toContain('cd "$(dirname "$0")/.."');
+    // 固定層の CI が読むものと apply に使うものは、どれも人の Code Owner の承認を求める。
+    const owners = readFileSync(join(out, ".github/CODEOWNERS"), "utf8");
+    for (const path of [".formica/rules.cue", ".formica-version", ".github/workflows/fixed-layer.yml", "infra/fixed-layer/main.tf", "infra/main.tf"]) {
+      expect(ownedByCodeOwners(owners, path), path).toBe(true);
+    }
     // もうある instance のリポジトリには書かない。
     expect(() => initInstance({ root, out, products: ["acme/web"], formicaRepo: "acme/formica", version: "v1.2.3" })).toThrow(/already has a .formica/);
   });
