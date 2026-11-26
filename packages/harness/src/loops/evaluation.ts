@@ -168,7 +168,9 @@ export class JobEvaluations implements Evaluations {
     // 書き換えられるので、印はすぐには外さず、Pod が止まるのに十分な間だけ残す。
     for (const candidate of [true, false]) {
       const key = `evaluations/locks/${candidate ? "candidate" : "trusted"}/${run}.json`;
-      if (textOf(await this.#options.objects.get(key)) !== undefined) await this.#options.objects.put(key, JSON.stringify({ at: Date.now(), active: true, until: Date.now() + ABANDON_GRACE_MS }));
+      // 終わった評価の印はもう外れている。よみがえらせると、流れていない評価がほかの評価を待たせる。
+      const mark = JSON.parse(textOf(await this.#options.objects.get(key)) ?? "{}") as { active?: boolean };
+      if (mark.active === true) await this.#options.objects.put(key, JSON.stringify({ at: Date.now(), active: true, until: Date.now() + ABANDON_GRACE_MS }));
     }
   }
 

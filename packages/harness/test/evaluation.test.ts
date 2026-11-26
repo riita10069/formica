@@ -98,6 +98,12 @@ describe("JobEvaluations", () => {
     try {
       vi.setSystemTime(Date.now() + 11 * 60 * 1000);
       await evaluations.startBenchmark("outer-4-builder-baseline", { role: "builder" });
+      // 終わった評価をやめても、外れた印はよみがえらせず、ほかの評価を待たせない。
+      const finished = await runOf("outer-4-builder-baseline");
+      for (const name of [...states.keys(), `formica-${finished}-run`, `formica-${finished}-score`]) if (name.includes(finished)) states.set(name, "succeeded");
+      await evaluations.benchmarkResult("outer-4-builder-baseline");
+      await evaluations.abandon("outer-4-builder-baseline");
+      await evaluations.startBenchmark("outer-5-builder-baseline", { role: "builder" });
     } finally {
       vi.useRealTimers();
     }
