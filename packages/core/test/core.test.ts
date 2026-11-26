@@ -103,5 +103,12 @@ describe("looksLikeSecret", () => {
     expect(looksLikeSecret("key wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY01")).toBe(true);
     // 16 進で始まり / や + を含む鍵も、並び全体が 16 進でなければ秘密とみなす。
     expect(looksLikeSecret("secret 1d4F/K7MDENG+bPxRfiCYzXAMPLEKEYwJalrXUtn")).toBe(true);
+    // commit や blob の URL と、深いファイルのパスは秘密ではない。
+    for (const path of [
+      "https://github.com/riita10069/formica/commit/8ce18fa018b6e421e31f3c953ecafc6bba87c93e",
+      "https://github.com/acme/shop/blob/8ce18fa018b6e421e31f3c953ecafc6bba87c93e/src/app.ts",
+      "src/main/java/com/acme/shop/checkout/CartService.java",
+      "./internal/controller/agentcontroller/reconcile/deployment_test.go",
+    ]) expect(looksLikeSecret(path), path).toBe(false);
   });
 });
