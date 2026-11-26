@@ -154,9 +154,9 @@ describe("inspect", () => {
 describe("revive", () => {
   it("looks over every parked session in turn, however many there are, and unparks the ones running again", async () => {
     const parked = Array.from({ length: 5 }, (_, i) => `builder-p-${i}`);
-    // p-3 は動いているが運用者が止めているので、印を残す。
-    const running = new Set(["builder-p-3", "builder-p-4"]);
-    const client = { workflow: { getHandle: (id: string) => ({ describe: () => Promise.resolve({ status: { name: running.has(id.replace(/^session:/, "")) ? "RUNNING" : "COMPLETED" } }), query: () => Promise.resolve({ state: id.endsWith("p-3") ? "paused" : "waiting" }) }) } };
+    // p-3 は動いているが運用者が止めているので、p-2 は閉じる前に印を付けたところなので、印を残す。
+    const running = new Set(["builder-p-2", "builder-p-3", "builder-p-4"]);
+    const client = { workflow: { getHandle: (id: string) => ({ describe: () => Promise.resolve({ status: { name: running.has(id.replace(/^session:/, "")) ? "RUNNING" : "COMPLETED" } }), query: () => Promise.resolve({ state: id.endsWith("p-3") ? "paused" : id.endsWith("p-2") ? "stopped" : "waiting" }) }) } };
     const dispatcher = new Dispatcher({ client: () => client as never, roles: ["builder"], claimable: () => Promise.resolve([]) });
     const page = (_role: string, after: string, limit: number) => Promise.resolve(parked.filter((id) => id > after).slice(0, limit));
     const unparked: string[] = [];

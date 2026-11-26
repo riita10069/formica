@@ -194,7 +194,9 @@ export async function sessionWorkflow(input: SessionWorkflowInput): Promise<stri
     }
     // continue-as-new は投げて新しい run に移るので、落ちではない。印を付けずにそのまま投げる。
     if (error instanceof ContinueAsNew) throw error;
-    // 落ちた session は ops reset で戻すまで動かさない。
+    // 落ちた session は ops reset で戻すまで動かさない。dispatcher の見回りが閉じる前の印を外さないよう、先に stopped にする。
+    // 検索の属性の command が増えるので、落ちる途中で読み直す前の版の run と食い違わないよう patched で囲む。
+    if (patched("stopped-before-park")) mark("stopped");
     await parkBeforeClosing();
     throw error;
   }

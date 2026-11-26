@@ -99,9 +99,9 @@ export class Dispatcher {
         const handle = this.#options.client(role).workflow.getHandle(workflowIdOf(sessionId));
         const described = await handle.describe().catch(() => undefined);
         if (described?.status.name !== "RUNNING") continue;
-        // 運用者が止めている session は、動いていても印を残す。読めなければ外さない。
+        // 運用者が止めている session と、閉じる前に印を付けたばかりの session は、動いていても印を残す。読めなければ外さない。
         const state = await handle.query<{ state: string }>(QUERIES.state).catch(() => undefined);
-        if (state === undefined || state.state === "paused") continue;
+        if (state === undefined || state.state === "paused" || state.state === "stopped") continue;
         await unpark(sessionId);
         this.#signalled.delete(sessionId);
         revived.push(sessionId);
