@@ -25,6 +25,9 @@ describe("meteredCost", () => {
     const cost = await meteredCost({ logs, prefix, roleName: "formica-evaluation-runner", prices, from: Date.parse("2026-11-24T10:00:00Z"), to: Date.parse("2026-11-24T12:00:00Z") });
     // 一回あたり 3 + 1.5 ドルが二回。
     expect(cost).toBeCloseTo(9);
+    // inference profile を ARN で呼んだ記録も、同じモデルの値段で数える。
+    await logs.put(`${prefix}2026/11/24/11/e.json.gz`, gzipSync(record("formica-evaluation-runner", "2026-11-24T11:30:00Z", `arn:aws:bedrock:ap-northeast-1:000000000000:inference-profile/${model}`)));
+    expect(await meteredCost({ logs, prefix, roleName: "formica-evaluation-runner", prices, from: Date.parse("2026-11-24T10:00:00Z"), to: Date.parse("2026-11-24T12:00:00Z") })).toBeCloseTo(13.5);
     // 値段の無いモデルを使った候補は、使ったお金を数えられないので採らない。
     await logs.put(`${prefix}2026/11/24/10/d.json.gz`, gzipSync(record("formica-evaluation-runner", "2026-11-24T10:30:00Z", "some.other-model")));
     expect(await meteredCost({ logs, prefix, roleName: "formica-evaluation-runner", prices, from: Date.parse("2026-11-24T10:00:00Z"), to: Date.parse("2026-11-24T12:00:00Z") })).toBe(Number.POSITIVE_INFINITY);

@@ -75,7 +75,7 @@ async function readCost(options: Parameters<typeof meteredCost>[0]): Promise<{ c
         const at = Date.parse(record.timestamp ?? "");
         if (!(record.identity?.arn ?? "").includes(marker) || !(at >= options.from && at <= options.to)) continue;
         records++;
-        const price = options.prices[record.modelId ?? ""];
+        const price = priceOf(options.prices, record.modelId);
         if (price === undefined) return { cost: Number.POSITIVE_INFINITY, records };
         const input = record.input ?? {};
         total +=
@@ -95,6 +95,15 @@ async function readCost(options: Parameters<typeof meteredCost>[0]): Promise<{ c
  * 間を空けて読み直す。一件も記録が無いときは、届いていないのか使っていないのかを見分けられないので、数えられないとする。
  */
 type MeterOptions = Omit<Parameters<typeof meteredCost>[0], "from" | "to"> & { readonly settleMs: number; readonly pollMs: number; readonly maxWaitMs: number };
+
+/**
+ * 記録のモデルの値段。inference profile や基盤モデルを ARN で呼んだ記録は、modelId に ARN が書かれることがあるので、最後の
+ * 「/」のあとの ID でも引く。引けなければ undefined を返し、数えられないものとして候補を採らない側に倒す。
+ */
+export function priceOf<P>(prices: Readonly<Record<string, P>>, modelId: string | undefined): P | undefined {
+  if (modelId === undefined) return undefined;
+  return prices[modelId] ?? (modelId.startsWith("arn:") ? prices[modelId.slice(modelId.lastIndexOf("/") + 1)] : undefined);
+}
 
 export class BedrockInvocationLogMeter implements UsageMeter {
   readonly #options: MeterOptions;
