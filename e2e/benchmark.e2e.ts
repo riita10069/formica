@@ -33,6 +33,8 @@ describe("benchmark and replay on the mocks", () => {
     // QA が人の閉じた PR から作った回帰 scenario の代わり。置き場は QA が書くのと同じ形にし、Outer と同じく置き場のすべてで比べる。
     await holdout.put("holdout/regression/acme/shop/7/search.feature", (await fixed.get("benchmark/scenarios/search/search.feature"))!);
     await holdout.put("holdout/regression/acme/shop/7/search.steps.json", (await fixed.get("benchmark/scenarios/search/search.steps.json"))!);
+    // benchmark の case の無いリポジトリの回帰 scenario は流せないので、数にも入れない。入れると、どの候補も通らなくなる。
+    await holdout.put("holdout/regression/acme/elsewhere/3/other.feature", "Feature: Elsewhere\n  Scenario: Something only that repository has\n    Given nothing\n");
     const common = { pool, schema, models, model, rules: () => exampleRules, policy: () => policy, fixed };
     // 流す側は judge と QA を持たず、holdout も読まない。採点する側が同じ schema の上で judge と QA を動かし、点を数える。
     const { report, score } = await evaluateLocally(

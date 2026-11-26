@@ -344,32 +344,37 @@ export function expectedWork(
   return [...work.values()];
 }
 
-/** merge されたあとの main に、回帰 scenario を judge と同じやり方で流す。 */
-async function checkRegressions(options: ScoreOptions, cases: readonly BenchmarkCase[], report: RunnerReport, sandboxes: SandboxProvider) {
+/**
+ * merge されたあとの main に、回帰 scenario を judge と同じやり方で流す。QA は回帰 scenario を、反応を受けた PR のリポジトリの
+ * 下 (holdout/regression/<owner>/<repo>/<PR>/) に書く。流せるのは benchmark の case があり main のあるリポジトリの scenario だけ
+ * なので、数えるのもそれだけにする。流せないリポジトリの scenario を数に入れると、どの候補も通るようにならず、Outer の採用条件が
+ * いつまでも候補を断る。
+ */
+export async function checkRegressions(options: ScoreOptions, cases: readonly BenchmarkCase[], report: RunnerReport, sandboxes: SandboxProvider) {
   const regression = options.regression!;
-  const { scenarios, steps } = await loadScenarios(regression.holdout, regression.prefix);
-  if (scenarios.length === 0) return { passed: 0, total: 0 };
   const router = new SandboxRouter({ provider: sandboxes, pool: "node", idleMs: 60_000 });
-  // 回帰 scenario は、どのリポジトリの反応から作ったかを持たない。どのリポジトリの rig でも流し、どれか一つで通れば通ったとする。
-  // 別のリポジトリの rig には同じ probe が無いので、そこで落ちても数えない。
-  const passed = new Set<string>();
+  let passed = 0;
+  let total = 0;
   try {
-    for (const c of cases) {
-      const main = report.mains.find((m) => m.repo === c.repo);
+    for (const repo of [...new Set(cases.map((c) => c.repo))]) {
+      const main = report.mains.find((m) => m.repo === repo);
       if (main === undefined) continue;
-      const rig = parseRigManifest(JSON.parse(textOf(await options.fixed.get(`rigs/${c.repo.replace("/", "__")}.json`)) ?? "{}"));
-      const { env } = await router.heavy(`regression-${c.repo}`, {}, undefined, rig.pool);
+      const { scenarios, steps } = await loadScenarios(regression.holdout, `${regression.prefix}${repo}/`);
+      if (scenarios.length === 0) continue;
+      total += scenarios.length;
+      const rig = parseRigManifest(JSON.parse(textOf(await options.fixed.get(`rigs/${repo.replace("/", "__")}.json`)) ?? "{}"));
+      const { env } = await router.heavy(`regression-${repo}`, {}, undefined, rig.pool);
       await restoreWorktree(env, options.objects, { sha: main.sha, bundleKey: main.bundleKey }, env.cwd, BACKGROUND_CONTEXT);
       for (const command of rig.setup) await sh(env, command, BACKGROUND_CONTEXT);
       // judge と同じく、製品を起動してから probe を流す。
       await launchProduct(env, rig, BACKGROUND_CONTEXT);
       const outcomes = await runDefinedSteps(env, rig, scenarios, steps, BACKGROUND_CONTEXT);
-      for (const o of outcomes) if (o.result === "passed") passed.add(o.scenario);
+      passed += outcomes.filter((o) => o.result === "passed").length;
     }
   } finally {
     await router.close(BACKGROUND_CONTEXT);
   }
-  return { passed: passed.size, total: scenarios.length };
+  return { passed, total };
 }
 
 /** Meta の候補の採否を決めるための入力。どれも採点する Job の引数で受け取り、評価される側が書ける置き場からは読まない。 */
