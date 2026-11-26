@@ -350,7 +350,16 @@ export function expectedWork(
     const id = `${repo ?? "*"}:${key}`;
     if (!work.has(id)) work.set(id, { ...(repo === undefined ? {} : { repo }), key, event });
   }
-  return [...work.values()];
+  // 再生は archive のイベントを流し終えてから formica を動かすので、人があとで閉じた Issue は、formica が見る前に閉じている。閉じた
+  // Issue には spec も PR もできず、0 点のまま分母だけが増える。範囲の中で人が閉じ、開き直さなかった Issue は仕事に数えない。
+  const closed = new Set<string>();
+  for (const event of events) {
+    if (event.actor.kind !== "person" || event.refs.repo === undefined || event.refs.issue === undefined) continue;
+    const issue = `${event.refs.repo}#${event.refs.issue}`;
+    if (event.type === "github.issues.closed") closed.add(issue);
+    else if (event.type === "github.issues.reopened") closed.delete(issue);
+  }
+  return [...work.values()].filter((w) => w.event.refs.repo === undefined || w.event.refs.issue === undefined || !closed.has(`${w.event.refs.repo}#${w.event.refs.issue}`));
 }
 
 /**

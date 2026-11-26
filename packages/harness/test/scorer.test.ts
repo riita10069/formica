@@ -37,6 +37,10 @@ describe("the work a replay should produce", () => {
       { ...base, id: "e", source: "slack", type: "slack.message", actor: { kind: "person", slack: "UALICE" }, refs: { channel: "C1", thread: "1.1" } },
     ];
     expect(expectedWork(events, policy).map(({ event: _event, ...w }) => w)).toEqual([{ repo: "acme/shop", key: "acme/shop#1" }, { key: "sentry:42" }, { repo: "acme/shop", key: "github-dependabot:acme/shop#3" }]);
+    // 範囲の中で人が閉じた Issue は、formica が見る前に閉じているので数えない。開き直した Issue は数える。
+    const closing = (type: string, at: string) => ({ ...base, id: `${type}-${at}`, occurredAt: at, type, actor: { kind: "person" as const, github: "alice" }, refs: { repo: "acme/shop", issue: 1 } });
+    expect(expectedWork([...events, closing("github.issues.closed", "2026-11-24T05:00:00Z")], policy).map((w) => w.key)).toEqual(["sentry:42", "github-dependabot:acme/shop#3"]);
+    expect(expectedWork([...events, closing("github.issues.closed", "2026-11-24T05:00:00Z"), closing("github.issues.reopened", "2026-11-24T06:00:00Z")], policy).map((w) => w.key)).toEqual(["acme/shop#1", "sentry:42", "github-dependabot:acme/shop#3"]);
     expect(expectedWork(events, policy).map((w) => w.event.id)).toEqual(["a", "d", "f"]);
   });
 
