@@ -1,4 +1,4 @@
-import type { Client } from "@temporalio/client";
+import { ScheduleAlreadyRunning, ScheduleNotFoundError, type Client } from "@temporalio/client";
 import { controlQueueOf } from "./names.ts";
 
 /** Agent カスタムリソースの schedules の一つ。コントローラが ConfigMap に集め、dispatcher が Temporal の Schedule にそろえる。 */
@@ -40,9 +40,21 @@ export async function reconcileSchedules(client: Client, role: string, desired: 
     const id = scheduleIdOf(schedule.name);
     if (!existing.has(id)) {
       // 前の回がまだ動いていれば、次の回は飛ばす。cron は Temporal が calendar に直すので、比べるために memo にも残す。
-      await client.schedule.create({ scheduleId: id, spec: { cronExpressions: [schedule.cron] }, action: actionOf(schedule), policies: { overlap: "SKIP" }, memo: { cron: schedule.cron } });
-      created.push(id);
-      continue;
+      // Schedule の一覧は検索の索引から読むので、作ったばかりの Schedule が一覧に出ないことがある。すでにあると断られたら、
+      // あるものとして中身を比べる。
+      const made = await client.schedule
+        .create({ scheduleId: id, spec: { cronExpressions: [schedule.cron] }, action: actionOf(schedule), policies: { overlap: "SKIP" }, memo: { cron: schedule.cron } })
+        .then(
+          () => true,
+          (error: unknown) => {
+            if (error instanceof ScheduleAlreadyRunning) return false;
+            throw error;
+          },
+        );
+      if (made) {
+        created.push(id);
+        continue;
+      }
     }
     const handle = client.schedule.getHandle(id);
     const described = await handle.describe();
@@ -57,8 +69,18 @@ export async function reconcileSchedules(client: Client, role: string, desired: 
   const wanted = new Set(mine.map((s) => scheduleIdOf(s.name)));
   for (const id of existing) {
     if (wanted.has(id)) continue;
-    await client.schedule.getHandle(id).delete();
-    deleted.push(id);
+    // 一覧に残っていても、消したばかりの Schedule はもう無いことがある。
+    const gone = await client.schedule
+      .getHandle(id)
+      .delete()
+      .then(
+        () => true,
+        (error: unknown) => {
+          if (error instanceof ScheduleNotFoundError) return false;
+          throw error;
+        },
+      );
+    if (gone) deleted.push(id);
   }
   return { created, updated, deleted };
 }

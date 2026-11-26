@@ -424,8 +424,13 @@ describe("sessions on Temporal", () => {
     const morning = { role: "pm", name: "morning-plan", cron: "0 0 * * *", content: "Plan the day from the vision and the KPIs.", sessionId: pmSession };
     const weekly = { role: "pm", name: "weekly-progress", cron: "0 9 * * 5", content: "Write the weekly progress to Slack.", sessionId: pmSession };
     expect(await reconcileSchedules(client("pm"), "pm", [morning, weekly])).toEqual({ created: ["agent:morning-plan", "agent:weekly-progress"], updated: [], deleted: [] });
-    // 二度目は何も変えない。cron を変えれば直し、Agent から消したものは消す。
+    // 二度目は何も変えない。Schedule の一覧は索引から読むので、作ったばかりの Schedule が一覧に出る前でも、作り直さない。
     expect(await reconcileSchedules(client("pm"), "pm", [morning, weekly])).toEqual({ created: [], updated: [], deleted: [] });
+    // cron を変えれば直し、Agent から消したものは消す。消すのは一覧に出ているものなので、一覧に出るのを待つ。
+    for (let listed = 0, until = Date.now() + 30_000; listed < 2 && Date.now() < until; await new Promise((r) => setTimeout(r, 200))) {
+      listed = 0;
+      for await (const s of client("pm").schedule.list()) if (s.scheduleId.startsWith("agent:")) listed++;
+    }
     expect(await reconcileSchedules(client("pm"), "pm", [{ ...morning, cron: "30 0 * * *" }])).toEqual({ created: [], updated: ["agent:morning-plan"], deleted: ["agent:weekly-progress"] });
     // 回を今すぐ流すと、役割の session の mailbox に依頼が届く。
     await client("pm").schedule.getHandle("agent:morning-plan").trigger();
