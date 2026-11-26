@@ -329,14 +329,14 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
           if (api.env === undefined) return { output: [{ type: "text", text: "No sandbox" }], isError: true };
           const { rig } = await load(api, ctx);
           // 結果は builder が出した報告ではなく、judge が自分の sandbox で流して決める。
-          // 製品が起動しなかったことも落ちとして書き、その理由を builder と Outer に届く講評に残す。
+          // 製品が起動しなかったことも落ちとして書く。builder に届く講評には決まった一文だけを載せ、起動の記録は判定の記録に
+          // 残す。起動の記録は builder の作った製品が書くので、先に流した scenario の値を製品が覚えて符号にして書けば、holdout の
+          // 値が講評で builder に届く。
           const verified = await verifyRig(api.env, rig, ctx);
-          const checks = verified.checks.map((f) => (f.name === "services" ? `the rig's services did not start: ${tail(f.result.output, 300)}` : `the ${f.name} check failed`));
-          const playbook = verified.playbook.map((f) => (f.startsWith("(launch)") ? tail(f, 400) : `the playbook step ${f.split(" ")[0] ?? "?"} failed`));
-          const failures = [...checks, ...playbook];
+          const { failures, logs } = finalCheckFailures(verified);
           await api.commit(async (tx) => {
             const result = await tx.doc(ResultDoc, api.conversationId);
-            result.value = { ...result.value, checksPassed: failures.length === 0, checksFailed: failures, charters: (rig.explore ?? []).map((c) => c.name) };
+            result.value = { ...result.value, checksPassed: failures.length === 0, checksFailed: failures, ...(logs.length === 0 ? {} : { startLogs: logs }), charters: (rig.explore ?? []).map((c) => c.name) };
           }, ctx);
           return { output: [{ type: "text", text: failures.length === 0 ? "Every check and playbook step passed." : failures.join("\n") }] };
         },
@@ -748,6 +748,17 @@ export async function incidentsOfIssue(github: Pick<GitHubClient, "getIssue" | "
   if (issue.user?.login !== triage) return [];
   const edits = await github.contentEdits(repo, number);
   return !edits.bodyEdited || edits.bodyEditor === triage ? incidentKeys(issue.body ?? "") : [];
+}
+
+/**
+ * judge の最終確認の落ちを、builder に届く講評の文と、判定の記録にだけ残す起動の記録に分ける。講評の文は rig の名前と決まった
+ * 文だけで作る。起動の記録は builder の作った製品が書くので、scenario の値を符号にして運べる。
+ */
+export function finalCheckFailures(verified: { readonly checks: readonly { readonly name: string; readonly result: { readonly output: string } }[]; readonly playbook: readonly string[] }): { failures: string[]; logs: string[] } {
+  const checks = verified.checks.map((f) => (f.name === "services" ? "the rig's services did not start" : `the ${f.name} check failed`));
+  const playbook = verified.playbook.map((f) => (f.startsWith("(launch)") ? "the product did not start" : `the playbook step ${f.split(" ")[0] ?? "?"} failed`));
+  const logs = [...verified.checks.filter((f) => f.name === "services").map((f) => tail(f.result.output, 300)), ...verified.playbook.filter((f) => f.startsWith("(launch)")).map((f) => tail(f, 400))];
+  return { failures: [...checks, ...playbook], logs };
 }
 
 /** 講評の回数の上限で諦めたことを書いたレビューの印。 */

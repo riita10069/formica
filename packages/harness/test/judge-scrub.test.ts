@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { critiqueReason, scrub, stepValues, verdictRefusal } from "../src/roles/judge.ts";
+import { critiqueReason, finalCheckFailures, scrub, stepValues, verdictRefusal } from "../src/roles/judge.ts";
 
 const scenarios = [{ name: "Search finds products by part of their name", steps: ['Given the catalog has "running shoe"', 'Then searching for "shoe" shows "running shoe"'] }];
 const steps = [{ pattern: '^searching for "(.*)" shows "(.*)"$', probe: "search", args: ["$1"], expect: { contains: "$2" } }];
@@ -38,5 +38,18 @@ describe("the judge's critique", () => {
     expect(verdictRefusal(verdicts, "a", ["a"])).toMatch(/decided by its step definitions/);
     expect(verdictRefusal({}, "b", [])).toMatch(/run it first/);
     expect(verdictRefusal({}, "b", ["b"])).toBeUndefined();
+  });
+
+  it("names a product or services that did not start without the logs the builder's product wrote", () => {
+    const { failures, logs } = finalCheckFailures({
+      checks: [
+        { name: "services", result: { output: "c2hvZQ== was here" } },
+        { name: "unit", result: { output: "anything" } },
+      ],
+      playbook: ["(launch): the product did not start: c2hvZQ==", "lists-products (list): expected exit 0"],
+    });
+    expect(failures).toEqual(["the rig's services did not start", "the unit check failed", "the product did not start", "the playbook step lists-products failed"]);
+    expect(failures.join("\n")).not.toContain("c2hvZQ==");
+    expect(logs.join("\n")).toContain("c2hvZQ==");
   });
 });
