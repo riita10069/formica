@@ -809,10 +809,16 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       if (reviews.some((r) => r.commit_id === pr.head.sha)) return { output: text(`You already reviewed the head of #${args.number}; wait for new commits.`), isError: true };
       // CODEOWNERS が人に回すファイルを覆っていないので止めた head は、採点し直さない。人が CODEOWNERS を直していれば、
       // status を書き直して人に回す。
-      const stoppedForOwners = (await identity.github.listReviews(args.repo, args.number)).some((r) => r.user?.login === identity.login && r.commit_id === pr.head.sha && (r.body ?? "").startsWith(NEEDS_CODEOWNERS_MARK));
-      if (stoppedForOwners) {
+      // 止めた記録は、judge が書いたまま誰も書き換えていない COMMENTED のレビューだけを数える。書き込める人はレビューの本文を
+      // 書き換えられるので、講評の上限のレビューを止めた記録に見せかけて、採点していない head を success にさせられる。人に回す
+      // ファイルが無い PR も、止めた記録とはみなさない。
+      const stoppedForOwners = (await identity.github.listReviews(args.repo, args.number)).some(
+        (r) => r.user?.login === identity.login && r.commit_id === pr.head.sha && r.state === "COMMENTED" && r.edited !== true && (r.body ?? "").startsWith(NEEDS_CODEOWNERS_MARK),
+      );
+      const needsHuman = stoppedForOwners ? humanFiles(rules, args.repo, await identity.github.pullRequestFiles(args.repo, args.number)) : [];
+      if (stoppedForOwners && needsHuman.length > 0) {
         const codeowners = await readCodeOwners(identity.github, args.repo);
-        const unowned = humanFiles(rules, args.repo, await identity.github.pullRequestFiles(args.repo, args.number)).filter((f) => !ownedByCodeOwners(codeowners?.text, f, codeowners?.invalidLines));
+        const unowned = needsHuman.filter((f) => !ownedByCodeOwners(codeowners?.text, f, codeowners?.invalidLines));
         if (unowned.length > 0) return { output: text(`#${args.number} waits for CODEOWNERS on the default branch to cover ${unowned.join(", ")}.`), isError: true };
         assertOutput(deps, "judge", "github_review", args.repo);
         await identity.github.createReview(args.repo, args.number, { event: "COMMENT", body: `${NEEDS_HUMAN_MARK}\nCODEOWNERS now covers the files that need a human Code Owner, so the review at ${pr.head.sha.slice(0, 12)} goes to a human.`, commitId: pr.head.sha });
