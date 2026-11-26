@@ -53,6 +53,9 @@ type PodIdentity struct {
 	RoleARNs map[string]string
 }
 
+// resyncEvery は、見張らない資源の食い違いを直すために Agent を見直す間隔。
+const resyncEvery = 5 * time.Minute
+
 // rolesUsingWeb は web の道具を持つ役割。web の proxy に名乗る、その proxy 専用の audience の token をつなぐ。
 var rolesUsingWeb = []string{"pm", "planner", "builder", "outer", "meta"}
 
@@ -239,7 +242,9 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 		return ctrl.Result{}, err
 	}
 	logger.V(1).Info("reconciled agent", "role", agent.Spec.Role, "keda", keda)
-	return ctrl.Result{}, nil
+	// ScaledObject と PodIdentityAssociation は CRD が無い cluster もあるので見張らない。消されたり書き換えられたりしても次の
+	// Agent の変更か十時間ごとの見直しまで戻らず、0 の役割が起きなくなるので、決まった間隔で見直す。
+	return ctrl.Result{RequeueAfter: resyncEvery}, nil
 }
 
 // reconcilePodIdentity は、Agent の ServiceAccount と役割の IAM role の関連付けを、ACK の PodIdentityAssociation として作る。
