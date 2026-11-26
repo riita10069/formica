@@ -17,7 +17,7 @@ formica を clone しないので、formica の版を上げるときは .formica
 | GitHub の organization | instance のリポジトリを置き、製品のリポジトリに役割の GitHub App を入れる |
 | 製品のリポジトリ | formica に開発させるもの。一つから始める |
 | 人間の Code Owner | 固定層と tenets の変更を承認する人。formica のエージェントは固定層を書き換えられない |
-| 手元の道具 | aws、terraform、kubectl、helm、jq、finch、gh |
+| 手元の道具 | aws、terraform、kubectl、helm、jq、envsubst (gettext)、node、finch、gh |
 
 一つ目に、空の private な instance のリポジトリを作り、formica の版のイメージで雛形を書き出します。製品のリポジトリと、不具合を報告する formica のリポジトリを渡します。
 
