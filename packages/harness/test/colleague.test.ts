@@ -7,7 +7,7 @@ import { dependenciesOf, openDependency, renderVerified, renderWorkpad } from ".
 import { issueOfBranch } from "../src/roles/judge.ts";
 import { deskSession, parsePlan, renderPlan, waitsForBetterSpec } from "../src/roles/planner.ts";
 import { attemptRecord, budgetedTasks, withTask } from "../src/roles/builder-doc.ts";
-import { askFirstOf, compareCritiques, countsAsReview, explorationEvidence, NEEDS_CODEOWNERS_MARK, ownedByCodeOwners, finalVerdict, NEEDS_HUMAN_MARK, reviewDecision } from "../src/roles/judge.ts";
+import { askFirstOf, compareCritiques, countsAsReview, judgeRounds, LIMIT_MARK, stopAtReviewLimit, explorationEvidence, NEEDS_CODEOWNERS_MARK, ownedByCodeOwners, finalVerdict, NEEDS_HUMAN_MARK, reviewDecision } from "../src/roles/judge.ts";
 import { exampleRules } from "../../core/test/rules.ts";
 import { triageDecision } from "../src/roles/triage.ts";
 import { attemptOf, HARNESS_IMPROVED_MARK, improvedSinceWaiting, overWip, WAITING_MARK } from "../src/roles/pm.ts";
@@ -374,5 +374,51 @@ describe("spec の Ask first のパス", () => {
     expect(await read([{ login: "formica-pm[bot]", body: spec(["products.json"]), edited: false }, { login: "formica-pm[bot]", body: spec([]), edited: true }])).toBeUndefined();
     // 見出しの下でも、バッククォートで囲んだパスの形の行だけを読む。
     expect(await read([{ login: "formica-pm[bot]", body: `${MARKS.spec}\n### Ask first paths\n\n- \`a b\`\n- products.json\n- \`src/**\`\n## Next\n- \`x\``, edited: false }])).toEqual(["src/**"]);
+  });
+});
+
+describe("講評の回数の上限", () => {
+  const judge = "formica-judge[bot]";
+  it("は閉じた PR と取り下げた講評も数え、PM が改善を待たせた PR より前は数えない", async () => {
+    const reviews: Record<number, { user: { login: string }; state: string; body?: string; edited?: boolean }[]> = {
+      3: [{ user: { login: judge }, state: "CHANGES_REQUESTED", body: "<!-- formica:changes-requested -->" }],
+      5: [
+        { user: { login: judge }, state: "CHANGES_REQUESTED" },
+        { user: { login: judge }, state: "DISMISSED", body: "<!-- formica:changes-requested -->\nold" },
+        // 取り下げて本文を書き換え、印を消したものも数える。
+        { user: { login: judge }, state: "DISMISSED", body: "nothing here", edited: true },
+        { user: { login: "mallory" }, state: "CHANGES_REQUESTED" },
+      ],
+      6: [{ user: { login: judge }, state: "CHANGES_REQUESTED" }],
+    };
+    const identity = {
+      login: judge,
+      github: {
+        issueComments: () => Promise.resolve([{ login: "formica-pm[bot]", body: `${WAITING_MARK}\n#3 was closed`, edited: false }]),
+        listPullRequests: () => Promise.resolve([3, 5, 6].map((number) => ({ number, user: { login: number === 6 ? "mallory" : "formica-builder[bot]" } }))),
+        listReviews: (_repo: string, number: number) => Promise.resolve(reviews[number] ?? []),
+      },
+    };
+    expect(await judgeRounds(identity as never, { pm: "formica-pm[bot]", builder: "formica-builder[bot]" }, "acme/shop", 1, "formica/issue-1")).toBe(3);
+  });
+
+  it("に届いたら採点をやめ、そのことをレビューに一度だけ書く", async () => {
+    const written: { event: string; body: string }[] = [];
+    const github = {
+      listReviews: () => Promise.resolve(written.map((r) => ({ user: { login: judge }, state: "COMMENTED", body: r.body }))),
+      createReview: (_r: string, _n: number, review: { event: string; body: string }) => (written.push(review), Promise.resolve({})),
+    };
+    expect(await stopAtReviewLimit(github as never, judge, "acme/shop", 2, "a".repeat(40), 2, 3, true)).toBe(false);
+    expect(written).toEqual([]);
+    expect(await stopAtReviewLimit(github as never, judge, "acme/shop", 2, "a".repeat(40), 3, 3, true)).toBe(true);
+    expect(await stopAtReviewLimit(github as never, judge, "acme/shop", 2, "a".repeat(40), 4, 3, true)).toBe(true);
+    expect(written).toHaveLength(1);
+    expect(written[0]).toMatchObject({ event: "COMMENT" });
+    expect(written[0]!.body.startsWith(LIMIT_MARK)).toBe(true);
+    expect(written[0]!.body).toContain("The judge stops reviewing this pull request.");
+    // 信頼ポリシーが書き込みを断っていれば、書かずに採点だけやめる。
+    written.length = 0;
+    expect(await stopAtReviewLimit(github as never, judge, "acme/shop", 2, "a".repeat(40), 3, 3, false)).toBe(true);
+    expect(written).toEqual([]);
   });
 });

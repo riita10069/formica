@@ -728,7 +728,29 @@ export async function judgeRounds(identity: NonNullable<RoleDeps["identity"]>, c
 }
 
 /** 講評の回数の上限で諦めたことを書いたレビューの印。 */
-const LIMIT_MARK = "<!-- formica:judge-limit -->";
+export const LIMIT_MARK = "<!-- formica:judge-limit -->";
+
+/**
+ * 講評の回数が上限に届いていれば、採点をやめたことを変更を求めないレビューとして一度だけ書き、true を返す。judge が書けるのは
+ * レビューだけなので、諦めたこともレビューの講評にする。write が false なら、信頼ポリシーが書き込みを断ったので書かない。
+ */
+export async function stopAtReviewLimit(
+  github: Pick<GitHubClient, "listReviews" | "createReview">,
+  login: string,
+  repo: string,
+  number: number,
+  sha: string,
+  rounds: number,
+  limit: number,
+  write: boolean,
+): Promise<boolean> {
+  if (rounds < limit) return false;
+  const all = await github.listReviews(repo, number);
+  if (write && !all.some((r) => r.user?.login === login && r.state === "COMMENTED" && (r.body ?? "").includes(LIMIT_MARK))) {
+    await github.createReview(repo, number, { event: "COMMENT", body: `${LIMIT_MARK}\nThe judge requested changes ${rounds} times, the limit is ${limit}. The judge stops reviewing this pull request.`, commitId: sha });
+  }
+  return true;
+}
 
 const JudgeDoc = defineDoc<{ reviewing: Record<string, number> }>({
   kind: "formica.judge",
@@ -850,12 +872,8 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       // 講評の回数の上限は固定層で決める。builder が PR を閉じて出し直しても数えが戻らないよう、同じ Issue の branch の builder の
       // PR をすべて数える。PM が改善を待たせたあとの PR だけが今の試みのもの。越えたら、もう採点せずに諦めたことを書く。
       const rounds = await judgeRounds(identity, deps.colleagues, args.repo, issue, pr.head.ref);
-      if (rounds >= rules.budgets.task.maxJudgeRounds) {
-        // judge が書けるのはレビューだけなので、諦めたことも変更を求めないレビューの講評として一度だけ書く。
-        const all = await identity.github.listReviews(args.repo, args.number);
-        if (!all.some((r) => r.user?.login === identity.login && r.state === "COMMENTED" && (r.body ?? "").includes(LIMIT_MARK)) && outputRefusal(deps, "judge", "github_review", args.repo) === undefined) {
-          await identity.github.createReview(args.repo, args.number, { event: "COMMENT", body: `${LIMIT_MARK}\nThe judge requested changes ${rounds} times, the limit is ${rules.budgets.task.maxJudgeRounds}. The judge stops reviewing this pull request.`, commitId: pr.head.sha });
-        }
+      const writable = outputRefusal(deps, "judge", "github_review", args.repo) === undefined;
+      if (await stopAtReviewLimit(identity.github, identity.login, args.repo, args.number, pr.head.sha, rounds, rules.budgets.task.maxJudgeRounds, writable)) {
         return { output: text(`#${args.number} reached the review limit.`), isError: true };
       }
       const key = `${args.repo}#${args.number}@${pr.head.sha}`;
