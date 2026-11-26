@@ -62,7 +62,7 @@ export async function sessionWorkflow(input: SessionWorkflowInput): Promise<stri
   let current: CancellationScope | undefined;
   // 動いている activity に運用者がキャンセルを送ったか。キャンセルは activity が閉じ終えるまで待つので、その間に resume が
   // 届いても、送った時点で止めたことを覚えておく。
-  let cancelled = false;
+  let cancelled: boolean;
 
   const mark = (next: SessionState) => {
     state = next;
@@ -94,13 +94,32 @@ export async function sessionWorkflow(input: SessionWorkflowInput): Promise<stri
   try {
     for (;;) {
       mark(paused ? "paused" : "waiting");
-      await condition(() => stopped !== undefined || (!paused && pending));
+      // 止めている間も、配られない activity を待つ間も、dispatcher の仕事の知らせは履歴に積もる。履歴が長くなれば、待ちの途中
+      // でも continue-as-new で履歴を新しくする。放っておくと Temporal の履歴の上限で workflow が終わらされ、誰にも知らされない。
+      await condition(() => stopped !== undefined || (!paused && pending) || workflowInfo().continueAsNewSuggested);
       if (stopped !== undefined) break;
+      if (workflowInfo().continueAsNewSuggested) {
+        await continueAsNew<typeof sessionWorkflow>({ ...input, pending, paused, drives });
+      }
       pending = false;
       mark("queued");
       let result: DriveResult | undefined;
+      // activity が配られずに待つ間に履歴が長くなれば、activity を止めて continue-as-new する。止めた activity は session を閉じて
+      // から終わるので、新しい run がすぐに続きから配る。
+      let rolled = false;
+      cancelled = false;
+      const watcher = new CancellationScope();
+      const watching = watcher
+        .run(() => condition(() => workflowInfo().continueAsNewSuggested))
+        .then(
+          () => {
+            rolled = true;
+            cancelled = true;
+            current?.cancel();
+          },
+          () => undefined,
+        );
       try {
-        cancelled = false;
         current = new CancellationScope();
         result = await current.run(() => drive({ sessionId: input.sessionId, role: input.role }));
       } catch (error) {
@@ -110,8 +129,11 @@ export async function sessionWorkflow(input: SessionWorkflowInput): Promise<stri
         if (!cancelled) throw error;
       } finally {
         current = undefined;
+        watcher.cancel();
+        await watching;
       }
       drives++;
+      if (rolled) pending = true;
       if (result?.outcome === "closed") break;
       // 縮める Pod が手放した session は、すぐに次の activity を出して別の worker に配る。
       if (result?.outcome === "busy" || result?.outcome === "handed-off") pending = true;

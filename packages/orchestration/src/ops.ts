@@ -197,7 +197,9 @@ export class SessionOps {
     if (described === undefined) return undefined;
     // ops reset は新しい run を作るので、戻したあとにまた落ちれば別の印になる。
     const run = part(described.runId);
-    if (described.status.name === "FAILED") return { sessionId, kind: "failed", reason: "failed", episode: run };
+    // 実行の期限で Temporal が終わらせた workflow も、落ちたものとして知らせる。dispatcher は閉じた workflow を始め直さないので、
+    // 知らせなければ誰も気づかない。運用者が終わらせた workflow は知らせない。
+    if (["FAILED", "TIMED_OUT"].includes(described.status.name)) return { sessionId, kind: "failed", reason: described.status.name.toLowerCase(), episode: run };
     if (described.status.name !== "RUNNING") return undefined;
     for (const activity of described.raw.pendingActivities ?? []) {
       const scheduled = activity.scheduledTime?.seconds === undefined || activity.scheduledTime.seconds === null ? undefined : Number(activity.scheduledTime.seconds) * 1000;
