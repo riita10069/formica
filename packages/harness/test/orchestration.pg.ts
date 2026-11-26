@@ -331,7 +331,7 @@ describe("sessions on Temporal", () => {
       expect((await handle.describe()).status.name).toBe("FAILED");
       // 始め直さない session には印を付け、KEDA の仕事にも次の知らせの先にも数えない。
       expect(await directory.claimable("planner", 100, [], "all")).not.toContain(fragileId);
-      const revive = () => eager.revive((role) => directory.parked(role as never, 100), (id) => directory.park(id, false));
+      const revive = () => eager.revive((role, after, limit) => directory.parked(role as never, limit, after), (id) => directory.park(id, false));
       expect(await revive()).not.toContain(fragileId);
       // 直してから、落ちる前の地点に戻してやり直す。
       broken = false;

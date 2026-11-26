@@ -790,7 +790,7 @@ async function runDispatcher(options: { pool: ReturnType<typeof createPool>; sch
   });
   const revive = () =>
     dispatcher
-      .revive((role) => directory.parked(role as Role, 100), (sessionId) => directory.park(sessionId, false))
+      .revive((role, after, limit) => directory.parked(role as Role, limit, after), (sessionId) => directory.park(sessionId, false))
       .then((revived) => (revived.length > 0 ? options.log("sessions running again", { sessions: revived }) : undefined))
       .catch((error: unknown) => options.log("could not revive the parked sessions", { error: String(error) }));
   let wake: (() => void) | undefined;

@@ -32,6 +32,8 @@ export interface DispatcherOptions {
 export class Dispatcher {
   readonly #options: DispatcherOptions;
   readonly #signalled = new Map<string, number>();
+  /** 役割ごとに、印の付いた session をどこまで見直したか。 */
+  readonly #reviveFrom = new Map<string, string>();
 
   constructor(options: DispatcherOptions) {
     this.#options = options;
@@ -84,10 +86,14 @@ export class Dispatcher {
    * 印の付いた session のうち、ops reset などで Temporal の workflow がまた動いているものの印を外す。外せば、また仕事の知らせを
    * 送り、KEDA も数える。見張りと同じく一分ごとに呼ぶ。
    */
-  async revive(parked: (role: string) => Promise<readonly string[]>, unpark: (sessionId: string) => Promise<void>): Promise<string[]> {
+  async revive(parked: (role: string, after: string, limit: number) => Promise<readonly string[]>, unpark: (sessionId: string) => Promise<void>, limit = 100): Promise<string[]> {
     const revived: string[] = [];
     for (const role of this.#options.roles) {
-      for (const sessionId of await parked(role).catch(() => [] as readonly string[])) {
+      // 一回に読む数は絞り、続きは次の回に読む。読み終えたら頭に戻る。印の付いた session がいくつあっても、どれも順に見直す。
+      const after = this.#reviveFrom.get(role) ?? "";
+      const page = await parked(role, after, limit).catch(() => [] as readonly string[]);
+      this.#reviveFrom.set(role, page.length < limit ? "" : page.at(-1)!);
+      for (const sessionId of page) {
         const described = await this.#options.client(role).workflow.getHandle(workflowIdOf(sessionId)).describe().catch(() => undefined);
         if (described?.status.name !== "RUNNING") continue;
         await unpark(sessionId);

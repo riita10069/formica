@@ -88,11 +88,14 @@ export class PostgresSessionDirectory implements SessionDirectory {
     await this.#pool.query(`UPDATE ${this.#sessions} SET parked = $2 WHERE session_id = $1`, [sessionId, parked]);
   }
 
-  /** 印の付いた開いている session。dispatcher が、Temporal で workflow が動き直したものの印を外すために読む。 */
-  async parked(role: Role, limit: number): Promise<readonly string[]> {
+  /**
+   * 印の付いた開いている session を、名前の順に after より後ろから limit まで。dispatcher が、Temporal で workflow が動き直したものの
+   * 印を外すために、回ごとに続きから読む。
+   */
+  async parked(role: Role, limit: number, after = ""): Promise<readonly string[]> {
     const result = await this.#pool.query<{ session_id: string }>(
-      `SELECT session_id FROM ${this.#sessions} WHERE role = $1 AND status = 'open' AND parked ORDER BY session_id LIMIT $2`,
-      [role, limit],
+      `SELECT session_id FROM ${this.#sessions} WHERE role = $1 AND status = 'open' AND parked AND session_id > $3 ORDER BY session_id LIMIT $2`,
+      [role, limit, after],
     );
     return result.rows.map((row) => row.session_id);
   }

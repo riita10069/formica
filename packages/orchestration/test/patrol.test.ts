@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { Dispatcher } from "../src/dispatcher.ts";
 import { patrol, SessionOps } from "../src/ops.ts";
 
 type Found = { kind: "waiting" | "silent" | "retrying" | "failed" };
@@ -147,5 +148,22 @@ describe("inspect", () => {
       expect(await describing({ attempt: 9, lastStartedTime: started, lastHeartbeatTime: started, lastFailure: { applicationFailureInfo: { type } } }).inspect("builder-1", 60_000)).toBeUndefined();
     }
     expect(await describing({ attempt: 9, lastStartedTime: started, lastHeartbeatTime: started, lastFailure: { applicationFailureInfo: { type: "OpenFailed" } } }).inspect("builder-1", 60_000)).toMatchObject({ kind: "retrying", episode: "run-1:4" });
+  });
+});
+
+describe("revive", () => {
+  it("looks over every parked session in turn, however many there are, and unparks the ones running again", async () => {
+    const parked = Array.from({ length: 5 }, (_, i) => `builder-p-${i}`);
+    const running = new Set(["builder-p-4"]);
+    const client = { workflow: { getHandle: (id: string) => ({ describe: () => Promise.resolve({ status: { name: running.has(id.replace(/^session:/, "")) ? "RUNNING" : "COMPLETED" } }) }) } };
+    const dispatcher = new Dispatcher({ client: () => client as never, roles: ["builder"], claimable: () => Promise.resolve([]) });
+    const page = (_role: string, after: string, limit: number) => Promise.resolve(parked.filter((id) => id > after).slice(0, limit));
+    const unparked: string[] = [];
+    const unpark = (id: string) => (unparked.push(id), Promise.resolve());
+    // 一回に二つずつ読むので、三回目で末尾の session に届く。
+    expect(await dispatcher.revive(page, unpark, 2)).toEqual([]);
+    expect(await dispatcher.revive(page, unpark, 2)).toEqual([]);
+    expect(await dispatcher.revive(page, unpark, 2)).toEqual(["builder-p-4"]);
+    expect(unparked).toEqual(["builder-p-4"]);
   });
 });
