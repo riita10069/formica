@@ -19,6 +19,24 @@ Oh My Pi は Pi のコーディングエージェントを fork した MIT ラ�
 | web | web_search と web_fetch。web の proxy を通し、固定層が許したサイトだけを読む | harness と web の proxy | AgentCore Web Search、AgentCore Browser |
 | browser | builder と judge が、起動した製品を sandbox の Chromium で開き、番号の付いた要素を押し、入力し、スクショを撮る。スクショは画像として見せ、console の誤りと落ちた要求も返す。record_exploration で charter の結果を残す | sandbox の browserd | Playwright、Devin のブラウザでの確かめ |
 
+エージェントの深いところの設定は、すべて Agent の YAML に書きます。書かなかった欄は、formica が役割ごとに確かめて選んだ既定になり、何も書かない Agent が一番強く動きます。YAML に書くのは、既定から変えたいところだけです。モデルが進化して要る skill や extension が変われば、YAML を書き換えて付けたり外したりします。formica のコードは書き換えません。
+
+| Agent の欄 | 決めること | 書かなかったとき |
+|---|---|---|
+| model、smallModel | 役割の会話のモデルと、要約や下調べに使う軽いモデル | 書かなければ起動しない |
+| thinkingLevel | 考える深さ | コードを書き、計画を立て、採点し、改善を選ぶ役割は深く、受け付けと scenario 書きは浅く |
+| extensions | 上の表の extension のうち、入れるもの | 役割の既定のすべて。guard、tenets、steady、返事の task は選ばなくても入る |
+| skills | system prompt に入れる skill。名前だけならイメージの skills/ の skill、configMap なら Agent と同じ namespace の ConfigMap の SKILL.md | builder と meta に karpathy-guidelines。空の list を書けば skill を入れない |
+| maxTurns | 会話ごとの turn の上限 | 会話ごとの既定。builder の一件の run は 120、meta の作業は 200 |
+| harness | Pi Durable の Harness の設定。retries、compactionReserveTokens、cacheRetention | 試し直しは 3 回、要約で残す token は 8192、prompt cache は long |
+| contextWindow | context の大きさ | モデルの大きさ |
+| lsp、mcp | sandbox の LSP サーバーと MCP サーバー | 入れない |
+| sandbox | 重い sandbox の雛形と、眠らせるまでの時間 | 重い sandbox を取らない |
+| capacity、replicas | 一つの Pod の同時の session と Pod の数の幅 | 同時に 8、KEDA が仕事の量で 0 から決める |
+| schedules | 定期実行の cron と依頼 | 入れない |
+
+skill は Outer Loop の設定の版の skill より前に置きます。同じ名前の skill を Outer Loop の設定の版が持てば、反応から書き直したその版のほうを使います。skill の名前を間違えたり、ConfigMap が無かったりすると、harness は起動しません。名前を間違えた YAML で、skill の無い役割が黙って動くことはありません。
+
 MCP は Managed Agents の vault と proxy の形に合わせます。認証情報が要る MCP サーバーは harness 側の proxy の後ろで動かし、トークンは Secrets Manager から proxy だけが取り出します。pi-mcp には、別の場所で起動したプログラムとパイプでつなぐ stdio の transport があるので、sandbox の中の MCP サーバーとは pi-env の openProcess でつなぎます。MCP の道具も guard を通ります。
 
 長い context には、billion-context の圧縮の核である acp-kernel を使います。billion-context は、モデルが自分で compress と decompress を呼び、使い終わった範囲を要約に畳む仕組みで、畳んだ範囲は後から元に戻せます。billion-context 本体はエージェントとモデルの間に入る proxy で、Anthropic と OpenAI の通信を書き換える作りです。README に Bedrock の記述は見当たらないので、formica は proxy を使わず、依存のない acp-kernel を extension に組み込みます。Pi Durable の beforeRequest hook で畳んだ範囲を要約に置き換え、元の発言は storage に残るので、decompress は Aurora から読み戻します。Pi Durable の compaction と二重に圧縮しないよう、compaction は context があふれそうなときの最後の手段にだけ使います。acp-kernel と billion-context は、どちらも LICENSE が MIT です。
