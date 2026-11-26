@@ -50,3 +50,32 @@ describe("GitHub の rate limit", () => {
     expect(rateLimitWaitMs(response(429, {}), 0)).toBe(60_000);
   });
 });
+
+describe("PR のレビュー", () => {
+  it("百件を越えるレビューも、REST と GraphQL の頁を送って最後まで読む", async () => {
+    const all = Array.from({ length: 130 }, (_, i) => ({ id: i + 1, user: { login: i === 129 ? "formica-judge[bot]" : "someone" }, state: "COMMENTED", body: "", commit_id: "a" }));
+    const server = createServer((req, res) => {
+      let body = "";
+      req.on("data", (c: Buffer) => (body += c.toString()));
+      req.on("end", () => {
+        res.writeHead(200, { "content-type": "application/json" });
+        if (req.method === "GET") {
+          const page = Number(new URL(req.url ?? "/", "http://x").searchParams.get("page") ?? "1");
+          res.end(JSON.stringify(all.slice((page - 1) * 100, page * 100)));
+          return;
+        }
+        const after = (JSON.parse(body) as { variables: { after: string | null } }).variables.after;
+        const from = after === null ? 0 : Number(after);
+        const nodes = all.slice(from, from + 100).map((r) => ({ databaseId: r.id, lastEditedAt: null, author: { login: r.user.login }, editor: null }));
+        res.end(JSON.stringify({ data: { repository: { pullRequest: { reviews: { nodes, pageInfo: { hasNextPage: from + 100 < all.length, endCursor: String(from + 100) } } } } } }));
+      });
+    });
+    servers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const client = new GitHubClient({ baseUrl: `http://127.0.0.1:${(server.address() as { port: number }).port}`, token: () => Promise.resolve("t") });
+    const reviews = await client.listReviews("acme/shop", 1);
+    expect(reviews).toHaveLength(130);
+    // 百一件目より後のレビューも、書き換えを確かめられ、書き換えていないものとして読める。
+    expect(reviews.at(-1)).toMatchObject({ user: { login: "formica-judge[bot]" }, edited: false });
+  });
+});

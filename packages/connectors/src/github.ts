@@ -206,16 +206,33 @@ export class GitHubClient {
    * edited に入れる。作者のほかの人が書き換えたレビューは、作者の言葉として渡さない。
    */
   async listReviews(repo: string, number: number): Promise<GitHubReview[]> {
-    const reviews = await this.#request<GitHubReview[]>("GET", `/repos/${repo}/pulls/${number}/reviews?per_page=100`);
+    // 百件を越えるレビューも最後まで読む。レビューは古い順に返り、誰でも付けられるので、一頁で止めると judge は自分の新しい
+    // レビューを見失い、同じ head を何度も採点し、講評の回数も数え損ねる。
+    const reviews: GitHubReview[] = [];
+    for (let page = 1; ; page++) {
+      if (page > 30) throw new Error(`${repo}#${number} has too many reviews to check`);
+      const batch = await this.#request<GitHubReview[]>("GET", `/repos/${repo}/pulls/${number}/reviews?per_page=100&page=${page}`);
+      reviews.push(...batch);
+      if (batch.length < 100) break;
+    }
     if (reviews.length === 0) return reviews;
     const [owner, name] = repo.split("/");
     type Node = { databaseId?: number; lastEditedAt?: string | null; author?: { login?: string } | null; editor?: { login?: string } | null };
-    const result = await this.#request<{ data?: { repository?: { pullRequest?: { reviews?: { nodes?: (Node | null)[] } } | null } | null }; errors?: { message: string }[] }>("POST", "/graphql", {
-      query: "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { reviews(first: 100) { nodes { databaseId lastEditedAt author { login } editor { login } } } } } }",
-      variables: { owner, name, number },
-    });
-    if (result.errors !== undefined && result.errors.length > 0) throw new Error(`review edits: ${result.errors.map((e) => e.message).join("; ")}`);
-    const edits = new Map((result.data?.repository?.pullRequest?.reviews?.nodes ?? []).flatMap((n) => (n?.databaseId === undefined ? [] : [[n.databaseId, n] as const])));
+    type Page = { nodes?: (Node | null)[]; pageInfo?: { hasNextPage?: boolean; endCursor?: string | null } };
+    const nodes: (Node | null)[] = [];
+    let after: string | null = null;
+    for (let page = 0; page < 30; page++) {
+      const result: { data?: { repository?: { pullRequest?: { reviews?: Page } | null } | null }; errors?: { message: string }[] } = await this.#request("POST", "/graphql", {
+        query: "query($owner: String!, $name: String!, $number: Int!, $after: String) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { reviews(first: 100, after: $after) { nodes { databaseId lastEditedAt author { login } editor { login } } pageInfo { hasNextPage endCursor } } } } }",
+        variables: { owner, name, number, after },
+      });
+      if (result.errors !== undefined && result.errors.length > 0) throw new Error(`review edits: ${result.errors.map((e) => e.message).join("; ")}`);
+      const found = result.data?.repository?.pullRequest?.reviews;
+      nodes.push(...(found?.nodes ?? []));
+      if (found?.pageInfo?.hasNextPage !== true || found.pageInfo.endCursor === undefined || found.pageInfo.endCursor === null) break;
+      after = found.pageInfo.endCursor;
+    }
+    const edits = new Map(nodes.flatMap((n) => (n?.databaseId === undefined ? [] : [[n.databaseId, n] as const])));
     return reviews.map((r) => {
       const node = edits.get(r.id);
       // GraphQL に載らないレビューは、書き換えを確かめられないので、書き換えたものとして扱う。
