@@ -113,6 +113,10 @@ export function plannerRole(deps: RoleDeps): RoleRuntime {
           const items = typeof planKey === "string" ? (JSON.parse(textOf(await deps.objects.get(planKey)) ?? "[]") as PlanItem[]) : [];
           if (items.length === 0) return { done: `Planning #${input.number} in ${input.repo} produced no plan${reply.timedOut ? " in time" : ""}. Look at it again on the next patrol.` };
           if (isStopped(deps.rules(), "inner")) return { done: `The Inner Loop is stopped; the plan for #${input.number} was not posted.` };
+          // 計画している間に PM が spec を書き直していれば、古い spec の plan は出さない。出すと builder は古い spec で作り、QA と
+          // judge は新しい spec で測る。次の見回りで新しい spec から立て直す。
+          const latest = await latestMarked(identity.github, input.repo, input.number, deps.colleagues?.pm, MARKS.spec);
+          if (latest !== input.spec) return { done: `The PM rewrote the spec of ${input.repo}#${input.number} while it was being planned; the plan was dropped. Plan it again from the new spec.` };
           assertOutput(deps, "planner", "github_comment", input.repo);
           assertOutput(deps, "planner", "github_label", input.repo);
           await commentOnce(identity.github, input.repo, input.number, renderPlan(input.number, items, { level, gaps }), `plan:${taskId}`, identity.login);
