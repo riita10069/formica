@@ -16,7 +16,12 @@ export interface Waits {
 export function temporalWaits(orchestration: OrchestrationOptions, role: Role, sessionId: string): Waits {
   let connection: Promise<Connection> | undefined;
   const client = async () => {
-    connection ??= Connection.connect({ address: orchestration.address, ...(orchestration.token === undefined ? {} : { apiKey: orchestration.token(), tls: false }) });
+    // つなげなかったときは覚えず、次に呼んだときにつなぎ直す。Temporal の frontend が入れ替わる間に一度だけ落ちても、
+    // その Pod の待ちの道具がずっと使えなくならないようにする。
+    connection ??= Connection.connect({ address: orchestration.address, ...(orchestration.token === undefined ? {} : { apiKey: orchestration.token(), tls: false }) }).catch((error: unknown) => {
+      connection = undefined;
+      throw error;
+    });
     const ready = await connection;
     if (orchestration.token !== undefined) ready.setApiKey(orchestration.token());
     return new Client({ connection: ready, namespace: namespaceOf(role, orchestration.namespacePrefix) });
