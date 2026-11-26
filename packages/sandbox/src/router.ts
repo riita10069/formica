@@ -40,10 +40,11 @@ export interface RouterOptions {
   readonly now?: () => number;
   readonly onLog?: (text: string) => void;
   /**
-   * その key の session を、いまどこかの Pod が持っているか。手放したあとに呼び出しが終わった sandbox は、誰も持っていなければ
-   * 眠らせ、誰かが持っていれば眠らせずに外す。渡さなければ、持っているかが分からないので眠らせない。
+   * その key の session を眠らせる間だけ取る。誰も持っていなければ取って、手放す関数を返し、誰かが持っていれば undefined を返す。
+   * 手放したあとに呼び出しが終わった sandbox は、取れたときだけ眠らせる。取ってから眠らせ終えるまで、ほかの Pod はその session を
+   * 開けないので、眠らせている最中に別の Pod が使い始めることはない。渡さなければ眠らせない。
    */
-  readonly held?: (key: string) => Promise<boolean>;
+  readonly reserve?: (key: string) => Promise<(() => Promise<void>) | undefined>;
 }
 
 /**
@@ -241,9 +242,14 @@ export class SandboxRouter {
         entry.connection.close();
         // 止めた session や閉じた session は誰も開き直さないので、眠らせなければ動き続ける。持っている Pod がいないと確かめて
         // から眠らせる。確かめられなければ、別の Pod が使っているかもしれないので眠らせない。
-        if (!entry.broken && this.#options.held !== undefined && !(await this.#options.held(key).catch(() => true))) {
-          await this.#pause(key);
-          paused.push(key);
+        const release = entry.broken || this.#options.reserve === undefined ? undefined : await this.#options.reserve(key).catch(() => undefined);
+        if (release !== undefined) {
+          try {
+            await this.#pause(key);
+            paused.push(key);
+          } finally {
+            await release().catch(() => undefined);
+          }
         }
         continue;
       }

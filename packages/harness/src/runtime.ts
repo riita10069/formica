@@ -223,8 +223,12 @@ export async function startFormica(options: FormicaOptions): Promise<Formica> {
     pool: options.sandboxPool,
     idleMs: options.sandboxIdleMs ?? 10 * 60_000,
     ...(options.log === undefined ? {} : { onLog: (text: string) => options.log?.(text) }),
-    // 手放した sandbox を眠らせてよいかは、その session の lease を誰かが持っているかで決める。
-    held: (key) => new LeaseManager({ pool: options.pool, schema: options.schema, ttlMs: 30_000 }).held(key),
+    // 手放した sandbox は、その session の lease を眠らせる間だけ取れたときに眠らせる。
+    reserve: async (key) => {
+      const leases = new LeaseManager({ pool: options.pool, schema: options.schema, ttlMs: 60_000 });
+      const lease = await leases.acquire(key, `${options.holder}/sandbox-sweep`);
+      return lease === undefined ? undefined : () => leases.release(lease);
+    },
   });
   const scaling = new ScalingStore(options.pool, options.schema);
   const orchestration = options.orchestration;

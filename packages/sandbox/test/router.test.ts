@@ -315,7 +315,7 @@ describe("SandboxRouter", () => {
     let now = 0;
     const provider = new LocalDaemonProvider();
     let held = false;
-    const router = new SandboxRouter({ provider, pool: "node", idleMs: 1000, now: () => now, held: () => Promise.resolve(held) });
+    const router = new SandboxRouter({ provider, pool: "node", idleMs: 1000, now: () => now, reserve: () => Promise.resolve(held ? undefined : () => Promise.resolve()) });
     routers.push(router);
     const busy = await router.heavy("task-stopped");
     const running = busy.env.exec(["sleep", "0.2"], undefined, context);
