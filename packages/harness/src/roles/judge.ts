@@ -577,6 +577,24 @@ export async function askFirstOf(
  * 受け入れたときのチェックリストと根拠と、どの決まりに照らしたかを変更ごとに残す形に倣う。固定層が人間の承認を求めるパスに
  * 触る PR は、確かめが通っても approve せず、記録だけを残して人間の Code Owner に回す。judge の確かめが通ったことは status で示す。
  */
+/** レビューの本文の中で講評を挟む印。本文には探索の記録と前回からの進み具合の行もあり、どれも「- 」で始まる。 */
+const CRITIQUE_START = "<!-- formica:critique -->";
+const CRITIQUE_END = "<!-- formica:critique-end -->";
+
+/**
+ * 前のレビューの本文から講評だけを取り出す。印の無い前の版の本文では、探索の記録と進み具合の節を外す。本文をまるごと前回として
+ * 比べると、探索の記録や前回の進み具合の行まで直ったと数え、落ち続けている charter を直ったと書いてしまう。
+ */
+export function critiqueOf(body: string): string {
+  const start = body.indexOf(CRITIQUE_START);
+  const end = body.indexOf(CRITIQUE_END);
+  if (start !== -1 && end > start) return body.slice(start + CRITIQUE_START.length, end);
+  return body
+    .split(/\n\n+/)
+    .filter((block) => !block.startsWith("What the judge checked in the browser") && !block.startsWith("Since the last review:"))
+    .join("\n\n");
+}
+
 /**
  * 前回の講評と今回の講評を比べ、前回の項目のうち直ったものと、まだ落ちているものと、新しく落ちたものに分ける。builder と Outer が、
  * 進んだのか同じところで止まっているのかを読めるようにする。Fabro が不合格のたびに残す振り返りと、Devin が前回の所見を引き継いで
@@ -585,7 +603,7 @@ export async function askFirstOf(
 export function compareCritiques(previous: string | undefined, current: string): string | undefined {
   if (previous === undefined) return undefined;
   const items = (text: string) => new Set(text.split("\n").filter((l) => l.startsWith("- ")).map((l) => l.trim()));
-  const before = items(previous);
+  const before = items(critiqueOf(previous));
   const now = items(current);
   if (before.size === 0) return undefined;
   const fixed = [...before].filter((l) => !now.has(l));
@@ -657,7 +675,7 @@ export function reviewDecision(
   ];
   if (!verdict.passed) {
     const progress = compareCritiques(previousCritique, verdict.critique);
-    return { event: "REQUEST_CHANGES", body: [CHANGES_MARK, ...record, "", verdict.critique, ...(progress === undefined ? [] : ["", progress])].join("\n"), status: "failure", summary: verdict.summary };
+    return { event: "REQUEST_CHANGES", body: [CHANGES_MARK, ...record, "", CRITIQUE_START, verdict.critique, CRITIQUE_END, ...(progress === undefined ? [] : ["", progress])].join("\n"), status: "failure", summary: verdict.summary };
   }
   if (human.length > 0) {
     // 人に回すファイルを製品の CODEOWNERS が覆っていなければ、ruleset は Code Owner を求めず、書き込める誰かの approve で

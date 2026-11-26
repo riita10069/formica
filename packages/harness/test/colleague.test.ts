@@ -289,6 +289,13 @@ describe("the judge's progress report", () => {
     expect(compareCritiques(undefined, now)).toBeUndefined();
     const body = reviewDecision({ total: 1, satisfaction: 1, checksPassed: false, checksFailed: ["the test check failed"], tenets: "upheld" }, exampleRules, "acme/shop", [], "c".repeat(40), last).body;
     expect(body).toContain("- still failing: the test check failed");
+    // 前のレビューの本文には、探索の記録と前回からの進み具合の行もある。それを講評とみなして直ったと数えない。
+    const failing = { total: 1, satisfaction: 1, checksPassed: true, checksFailed: [], tenets: "upheld", charters: ["checkout"], explored: { checkout: { verdict: "failed" } } };
+    const first = reviewDecision(failing, exampleRules, "acme/shop", [], "c".repeat(40), last).body;
+    const second = reviewDecision(failing, exampleRules, "acme/shop", [], "d".repeat(40), first).body;
+    expect(second).toContain("- still failing: exploring checkout failed");
+    expect(second).not.toMatch(/- fixed: (checkout|fixed|still failing)/);
+    expect(second).toContain("- nothing from the last review was fixed");
   });
 });
 
