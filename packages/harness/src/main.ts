@@ -399,6 +399,13 @@ async function main(): Promise<void> {
     // 採点する Job が後片付けする、流す側の sandbox の namespace。
     const runnerNamespace = process.env.FORMICA_SANDBOX_NAMESPACE;
     const runnerSandboxes = config.command === "score" && config.sandbox.kind === "agent-sandbox" && runnerNamespace !== undefined && runnerNamespace !== "" ? kubeObjects(runnerNamespace) : undefined;
+    // 採点する側は、始めた側が写した configs.json のほかに何も無いことを確かめてから始める。評価の名前は置き場ができると見えるので、
+    // ほかの評価で動く候補のコードが、この回の報告を先に仕込めるため。流す Job は schema ができるのを待ってから置き場に書くので、
+    // schema を作る前に確かめれば、流す Job の書き込みと取り違えない。
+    if (config.command === "score") {
+      const planted = await plantedIn(new PrefixedObjectStore(objects, `evaluations/runs/${id}/`));
+      if (planted.length > 0) throw new Error(`the evaluation ${id} already holds ${planted.slice(0, 5).join(", ")}; it may have been planted, so it is not scored`);
+    }
     // 採点する側が、まだ無いことを確かめて schema を作る。先にあれば、評価される候補が中身を仕込んだかもしれないので止まる。
     // 流す側は、採点する側が作り終えるのを待ってから使う。
     {
@@ -434,12 +441,6 @@ async function main(): Promise<void> {
     let scopedSandboxes: ScopedSandboxProvider | undefined;
     try {
       const run = new PrefixedObjectStore(objects, `evaluations/runs/${id}/`);
-      // 採点する側は、始めた側が写した configs.json のほかに何も無いことを確かめてから始める。評価の名前は前もって分かるので、
-      // ほかの評価で動く候補のコードが、この回の報告を先に仕込めるため。
-      if (config.command === "score") {
-        const planted = await plantedIn(run);
-        if (planted.length > 0) throw new Error(`the evaluation ${id} already holds ${planted.slice(0, 5).join(", ")}; it may have been planted, so it is not scored`);
-      }
       // 採点する Job は、流す Job とは別の namespace から重い sandbox を取る。評価される候補のコードが judge の sandbox に触れないようにする。
       const scorerNamespace = process.env.FORMICA_SCORER_SANDBOX_NAMESPACE;
       const sandboxConfig =
