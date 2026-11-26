@@ -484,7 +484,9 @@ describe("sessions on Temporal", () => {
     const rows = await pool.query<{ id: string }>(`SELECT id FROM ${schema}.mailbox WHERE session_id = $1`, [triage]);
     const ids = rows.rows.map((r) => r.id);
     // ほかの試験の qa の session も見張りに入るので、この session の知らせが一つだけあることを見る。
-    expect(ids.filter((id) => id.includes(waiting))).toEqual([`control:patrol:stuck:${waiting}:waiting`]);
+    const mine = ids.filter((id) => id.includes(waiting));
+    expect(mine).toHaveLength(1);
+    expect(mine[0]).toMatch(new RegExp(`^control:patrol:stuck:${waiting}:waiting:[0-9a-f-]+:[\\w.-]+:\\d+$`));
     expect(new Set(ids).size).toBe(ids.length);
     await new SessionOps(client("qa")).stop(waiting, "the test is over");
     await client("qa").workflow.getHandle(workflowIdOf(forged)).terminate("the test is over");

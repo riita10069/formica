@@ -100,6 +100,21 @@ describe("patrol", () => {
     expect(told.filter((id) => id.startsWith("patrol:stuck:"))).toHaveLength(5);
   });
 
+  it("同じ滞りと同じ落ちは一度だけ知らせ、戻したあとにまた落ちるか、直ったあとにまた滞れば、また知らせる", async () => {
+    const told: string[] = [];
+    const notify = (input: { requestId: string }) => (told.push(input.requestId), Promise.resolve());
+    const at = (episode: Record<string, string>) =>
+      ({ inspect: (sessionId: string) => Promise.resolve({ sessionId, kind: sessionId === "pm" ? "waiting" : "failed", reason: "x", episode: episode[sessionId] }) }) as unknown as SessionOps;
+    const memory = { told: new Set<string>(), sent: new Map<string, number[]>() };
+    const options = { thresholdMs: 1, sessions: sessionsOf({ pm: ["pm", "pm-acme-shop-1"] }), memory };
+    await patrol(() => at({ pm: "run1:3:100", "pm-acme-shop-1": "run1" }), ["pm"], notify, options);
+    await patrol(() => at({ pm: "run1:3:100", "pm-acme-shop-1": "run1" }), ["pm"], notify, options);
+    expect(told).toEqual(["patrol:stuck:pm:waiting:run1:3:100", "patrol:failed:pm-acme-shop-1:run1"]);
+    told.length = 0;
+    await patrol(() => at({ pm: "run1:9:900", "pm-acme-shop-1": "run2" }), ["pm"], notify, options);
+    expect(told).toEqual(["patrol:stuck:pm:waiting:run1:9:900", "patrol:failed:pm-acme-shop-1:run2"]);
+  });
+
   it("上限に数えるのは新しく届いた知らせだけで、前の版が同じ ID で書いた知らせはもう知らせたものとして扱う", async () => {
     const memory = { told: new Set<string>(), sent: new Map<string, number[]>() };
     const calls: string[] = [];

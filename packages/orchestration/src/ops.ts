@@ -44,7 +44,16 @@ export interface StuckSession {
   readonly kind: StuckKind;
   /** 運用者に見せる、時間や回数を含む理由。 */
   readonly reason: string;
+  /**
+   * 一つの滞りか落ちを指す印。run と、滞っている activity とその回で決める。直ってからまた起きれば別の印になるので、見張りは
+   * 同じ滞りを一度だけ、新しい滞りはまた知らせる。
+   */
+  readonly episode?: string;
 }
+
+/** 印に入れてよい形。run の ID と activity の ID は formica の workflow が決めるが、形の決まったものだけを入れる。 */
+const EPISODE_PART = /^[A-Za-z0-9._-]{1,64}$/;
+const part = (value: unknown) => (typeof value === "string" && EPISODE_PART.test(value) ? value : "?");
 
 /** formica が付ける session の名前の形。役割、リポジトリ、番号を - と : でつなぐ。 */
 const SESSION_NAME = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
@@ -181,18 +190,23 @@ export class SessionOps {
    * 一つの session の workflow を読み、滞留していればその種類を、落ちていれば failed を返す。workflow が無いか読めなければ
    * undefined を返す。見張りは Aurora にある session ごとにこれを呼び、役割が作った偽の workflow は読まない。
    */
-  async inspect(sessionId: string, thresholdMs: number, now = Date.now()): Promise<StuckSession | { readonly sessionId: string; readonly kind: "failed"; readonly reason: string } | undefined> {
+  async inspect(sessionId: string, thresholdMs: number, now = Date.now()): Promise<StuckSession | { readonly sessionId: string; readonly kind: "failed"; readonly reason: string; readonly episode?: string } | undefined> {
     const described = await this.#client.workflow.getHandle(workflowIdOf(sessionId)).describe().catch(() => undefined);
     if (described === undefined) return undefined;
-    if (described.status.name === "FAILED") return { sessionId, kind: "failed", reason: "failed" };
+    // ops reset は新しい run を作るので、戻したあとにまた落ちれば別の印になる。
+    const run = part(described.runId);
+    if (described.status.name === "FAILED") return { sessionId, kind: "failed", reason: "failed", episode: run };
     if (described.status.name !== "RUNNING") return undefined;
     for (const activity of described.raw.pendingActivities ?? []) {
       const scheduled = activity.scheduledTime?.seconds === undefined || activity.scheduledTime.seconds === null ? undefined : Number(activity.scheduledTime.seconds) * 1000;
       const beat = activity.lastHeartbeatTime?.seconds === undefined || activity.lastHeartbeatTime.seconds === null ? undefined : Number(activity.lastHeartbeatTime.seconds) * 1000;
       const started = activity.lastStartedTime?.seconds === undefined || activity.lastStartedTime.seconds === null ? undefined : Number(activity.lastStartedTime.seconds) * 1000;
-      if (started === undefined && scheduled !== undefined && now - scheduled > thresholdMs) return { sessionId, kind: "waiting", reason: `waiting for a worker for ${Math.round((now - scheduled) / 1000)} s` };
-      if (started !== undefined && now - (beat ?? started) > thresholdMs) return { sessionId, kind: "silent", reason: `no heartbeat for ${Math.round((now - (beat ?? started)) / 1000)} s` };
-      if ((activity.attempt ?? 1) > 5) return { sessionId, kind: "retrying", reason: `retried ${activity.attempt} times` };
+      // 待ちは配られるのを待ち始めた時刻で、途切れは始まった時刻で、試し直しは activity で分ける。試し直しの回ごとに印を
+      // 変えると、同じ滞りを回のたびに知らせてしまう。
+      const id = part(activity.activityId);
+      if (started === undefined && scheduled !== undefined && now - scheduled > thresholdMs) return { sessionId, kind: "waiting", reason: `waiting for a worker for ${Math.round((now - scheduled) / 1000)} s`, episode: `${run}:${id}:${scheduled}` };
+      if (started !== undefined && now - (beat ?? started) > thresholdMs) return { sessionId, kind: "silent", reason: `no heartbeat for ${Math.round((now - (beat ?? started)) / 1000)} s`, episode: `${run}:${id}:${started}` };
+      if ((activity.attempt ?? 1) > 5) return { sessionId, kind: "retrying", reason: `retried ${activity.attempt} times`, episode: `${run}:${id}` };
     }
     return undefined;
   }
@@ -218,7 +232,8 @@ export interface PatrolOptions {
 
 /**
  * 多数の session を見張る一回。役割ごとに、滞留している session と落ちた session を探し、まだ知らせていないものを triage の
- * session に障害として知らせる。triage はほかの障害と同じく、調べる Issue を立てる。同じ session の同じ種類の知らせは一度だけ。
+ * session に障害として知らせる。triage はほかの障害と同じく、調べる Issue を立てる。同じ滞りと同じ落ちの知らせは一度だけで、
+ * 直ってからまた滞るか落ちれば、また知らせる。
  *
  * 役割は自分の namespace の writer なので、workflow を始めて落とし、検索の属性と失敗の文を好きに書ける。見張りは Temporal の
  * 検索からではなく、Aurora にあるその役割の session から始め、その session の workflow だけを読むので、偽の workflow を
@@ -289,8 +304,9 @@ async function patrolRole(ops: SessionOps, role: string, notify: (input: { reado
   for (const sessionId of picked) {
     const found = await ops.inspect(sessionId, options.thresholdMs, options.now);
     if (found === undefined) continue;
-    if (found.kind === "failed") await tell(`patrol:failed:${sessionId}`, `formica's ${role} session \`${sessionId}\` failed. Find where with ops failures, fix the cause, then reset it with ops reset.`);
-    else await tell(`patrol:stuck:${sessionId}:${found.kind}`, `formica's ${role} session \`${sessionId}\` is stuck: it ${STUCK_TEXT[found.kind]}. Find out why with ops stuck, ops failures and the Temporal history, and fix the cause.`);
+    const episode = found.episode === undefined ? "" : `:${found.episode}`;
+    if (found.kind === "failed") await tell(`patrol:failed:${sessionId}${episode}`, `formica's ${role} session \`${sessionId}\` failed. Find where with ops failures, fix the cause, then reset it with ops reset.`);
+    else await tell(`patrol:stuck:${sessionId}:${found.kind}${episode}`, `formica's ${role} session \`${sessionId}\` is stuck: it ${STUCK_TEXT[found.kind]}. Find out why with ops stuck, ops failures and the Temporal history, and fix the cause.`);
   }
   if (flooded) {
     const requestId = `patrol:many:${role}:${Math.floor(now / 3_600_000)}`;
