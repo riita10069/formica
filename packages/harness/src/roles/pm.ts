@@ -269,12 +269,14 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
             // plan が立ったあとに最後の spec を誰かが書き換えていれば、ほかの役割は spec が無いとして止まる。PM が最後に書いた本文を
             // doc から読み、そのまま書き戻す。モデルが渡した中身は使わない。書き換えられた spec はモデルからも読めず、会話から消えて
             // いれば同じ中身を渡せないからだ。本文が残っていなければ、止まった理由を Issue に書く。
-            if ((await latestMarked(identity.github, args.repo, args.number, identity.login, MARKS.spec)) !== undefined) {
+            // 最後の spec を消されると、ほかの役割は一つ前の版を読む。doc に残した本文と違えば、消されたか書き換えられたとみなして戻す。
+            const latestSpec = await latestMarked(identity.github, args.repo, args.number, identity.login, MARKS.spec);
+            const stored = (await api.snapshot(PmDoc, ctx))?.specBodies?.[issueKeyOf];
+            if (latestSpec !== undefined && (stored === undefined || latestSpec === stored || latestSpec.startsWith(`${stored}\n\n<!-- formica:once:`))) {
               return { output: text(`#${args.number} is already planned; its spec cannot change now.`), isError: true };
             }
             const comments = await identity.github.issueComments(args.repo, args.number);
             const edited = comments.filter((c) => c.login === identity.login && c.body.startsWith(MARKS.spec)).at(-1);
-            const stored = (await api.snapshot(PmDoc, ctx))?.specBodies?.[issueKeyOf];
             if (stored === undefined) {
               await commentOnce(identity.github, args.repo, args.number, `Someone edited the PM's last spec on #${args.number} after it was planned, and the PM has no copy to restore. The planner, QA and builder do not read an edited spec, so this issue waits. A human can remove ${LABELS.planned} and ${LABELS.scenarios} so the PM writes the spec again.`, `spec-edited:${edited?.id ?? 0}`, identity.login);
               return { output: text(`#${args.number} waits for a human: your last spec was edited after it was planned and there is no copy to restore.`), isError: true };
