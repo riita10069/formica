@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { leaksScenarios, renderSpec, summarizeSignals } from "../src/roles/spec.ts";
+import { askFirstPathsOf, leaksScenarios, renderSpec, summarizeSignals } from "../src/roles/spec.ts";
 import { buildCandidate, candidateFrom, candidateKey, mentionedByTrusted } from "../src/roles/triage.ts";
 import { nextHour, nextWeekday } from "../src/roles/schedule.ts";
 
@@ -77,11 +77,14 @@ describe("spec template file", () => {
     const { readFile } = await import("node:fs/promises");
     const template = await readFile(new URL("../../../fixed-layer/templates/spec-template.md", import.meta.url), "utf8");
     const headings = (text: string) => text.split("\n").filter((line) => /^##+ /.test(line) && !/User Story \d/.test(line));
-    const rendered = renderSpec("x", { intent: "i", userStories: ["a"], requirements: ["b"], successCriteria: ["c"], nonGoals: ["n"], boundaries: { always: ["a"], askFirst: ["q"], never: ["v"] } });
+    const rendered = renderSpec("x", { intent: "i", userStories: ["a"], requirements: ["b"], successCriteria: ["c"], nonGoals: ["n"], boundaries: { always: ["a"], askFirst: ["q"], askFirstPaths: ["p.json"], never: ["v"] } });
     expect(headings(rendered)).toEqual(headings(template));
+    // PM が書いた Ask first のパスは、judge が同じ本文から読み戻せる。
+    expect(askFirstPathsOf(rendered)).toEqual(["p.json"]);
     // 例の spec も同じ見出しで書き、受け入れ条件を含まない。
     const example = await readFile(new URL("../../../fixed-layer/templates/specs/acme__shop-search.md", import.meta.url), "utf8");
     expect(headings(example)).toEqual(headings(template));
+    expect(askFirstPathsOf(example)).toEqual(["products.json"]);
     expect(leaksScenarios({ userStories: [example.split("\n").slice(1).join("\n")], requirements: [], successCriteria: [] })).toBeUndefined();
     expect(template).not.toMatch(/^##+ .*Acceptance/m);
   });

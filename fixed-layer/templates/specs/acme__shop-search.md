@@ -48,6 +48,10 @@
 
 - products.json の形を変えること。ほかの店舗の取り込みが読んでいる
 
+### Ask first paths
+
+- `products.json`
+
 ### Never
 
 - 落ちている試験を消したり skip したりして通すこと

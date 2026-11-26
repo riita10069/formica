@@ -1,4 +1,5 @@
 import { specToWrite } from "../src/roles/pm.ts";
+import { renderSpec } from "../src/roles/spec.ts";
 import { commentOnce, latestMarked, MARKS, signal } from "../src/extensions/github.ts";
 import { describe, expect, it } from "vitest";
 import { noticeText } from "../src/notices.ts";
@@ -6,7 +7,7 @@ import { dependenciesOf, openDependency, renderVerified, renderWorkpad } from ".
 import { issueOfBranch } from "../src/roles/judge.ts";
 import { deskSession, parsePlan, renderPlan, waitsForBetterSpec } from "../src/roles/planner.ts";
 import { attemptRecord, budgetedTasks, withTask } from "../src/roles/builder-doc.ts";
-import { compareCritiques, countsAsReview, explorationEvidence, NEEDS_CODEOWNERS_MARK, ownedByCodeOwners, finalVerdict, NEEDS_HUMAN_MARK, reviewDecision } from "../src/roles/judge.ts";
+import { askFirstOf, compareCritiques, countsAsReview, explorationEvidence, NEEDS_CODEOWNERS_MARK, ownedByCodeOwners, finalVerdict, NEEDS_HUMAN_MARK, reviewDecision } from "../src/roles/judge.ts";
 import { exampleRules } from "../../core/test/rules.ts";
 import { triageDecision } from "../src/roles/triage.ts";
 import { attemptOf, HARNESS_IMPROVED_MARK, improvedSinceWaiting, overWip, WAITING_MARK } from "../src/roles/pm.ts";
@@ -348,5 +349,30 @@ describe("WIP と依存", () => {
     expect(await openDependency(github, "acme/shop", 8, "# Spec\nDepends on #4\nDepends on #7")).toBe("#8 depends on #7, which is still open.");
     states[7] = "closed";
     expect(await openDependency(github, "acme/shop", 8, "# Spec\nDepends on #4\nDepends on #7")).toBeUndefined();
+  });
+});
+
+describe("spec の Ask first のパス", () => {
+  const good = { total: 1, satisfaction: 1, checksPassed: true, checksFailed: [], tenets: "upheld", tenetsReasons: [] };
+  const spec = (paths: string[]) =>
+    `${MARKS.spec}\n${renderSpec("Search", { userStories: ["s"], requirements: ["r"], successCriteria: ["c"], boundaries: { askFirst: ["Changing the catalog"], askFirstPaths: paths } })}`;
+
+  it("に当たるファイルを変える PR は、確かめが通っても approve せず人の Code Owner に回す", async () => {
+    const comments = [{ login: "formica-pm[bot]", body: spec(["products.json", "/payments/"]), edited: false }];
+    const github = { issueComments: () => Promise.resolve(comments) };
+    const askFirst = await askFirstOf(github as never, "acme/shop", 1, "formica-pm[bot]");
+    expect(askFirst).toEqual(["products.json", "/payments/"]);
+    const owners = "* @acme/maintainers\n";
+    expect(reviewDecision(good, exampleRules, "acme/shop", ["cli.js", "products.json"], "a".repeat(40), undefined, owners, askFirst)).toMatchObject({ event: "COMMENT", status: "success" });
+    expect(reviewDecision(good, exampleRules, "acme/shop", ["payments/card.js"], "a".repeat(40), undefined, owners, askFirst).event).toBe("COMMENT");
+    expect(reviewDecision(good, exampleRules, "acme/shop", ["cli.js"], "a".repeat(40), undefined, owners, askFirst).event).toBe("APPROVE");
+  });
+
+  it("は PM が書いた最新の spec からだけ読み、書き換えられていれば PM が書き直すまで読まない", async () => {
+    const read = (comments: { login: string; body: string; edited: boolean }[]) => askFirstOf({ issueComments: () => Promise.resolve(comments) } as never, "acme/shop", 1, "formica-pm[bot]");
+    expect(await read([{ login: "mallory", body: spec(["products.json"]), edited: false }])).toEqual([]);
+    expect(await read([{ login: "formica-pm[bot]", body: spec(["products.json"]), edited: false }, { login: "formica-pm[bot]", body: spec([]), edited: true }])).toBeUndefined();
+    // 見出しの下でも、バッククォートで囲んだパスの形の行だけを読む。
+    expect(await read([{ login: "formica-pm[bot]", body: `${MARKS.spec}\n### Ask first paths\n\n- \`a b\`\n- products.json\n- \`src/**\`\n## Next\n- \`x\``, edited: false }])).toEqual(["src/**"]);
   });
 });

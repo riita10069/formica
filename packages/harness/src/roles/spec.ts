@@ -11,15 +11,44 @@ export interface Spec {
   readonly nonGoals?: readonly string[];
   /**
    * 作業の境界。Always はいつも守ること、Ask first は人間の Code Owner の承認が要ること、Never はしないこと。
-   * Ask first に当たる変更は、固定層の humanReview のパスと同じく、judge が approve せずに人間に回す。
+   * askFirstPaths は Ask first のうちファイルで言えるもので、CODEOWNERS と同じ書き方のパス。これに当たるファイルを変える PR は、
+   * 固定層の humanReview のパスと同じく、judge が approve せずに人間の Code Owner に回す。文だけの Ask first は builder への
+   * 指示で、judge はファイルに結び付けられないので強制しない。
    */
-  readonly boundaries?: { readonly always?: readonly string[]; readonly askFirst?: readonly string[]; readonly never?: readonly string[] };
+  readonly boundaries?: {
+    readonly always?: readonly string[];
+    readonly askFirst?: readonly string[];
+    readonly askFirstPaths?: readonly string[];
+    readonly never?: readonly string[];
+  };
 }
 
 /** spec の自由文のすべて。印や受け入れ条件が紛れ込んでいないかを確かめるのに使う。 */
 export function specTexts(spec: Spec): string[] {
   const b = spec.boundaries ?? {};
-  return [spec.intent ?? "", ...spec.userStories, ...spec.requirements, ...spec.successCriteria, ...(spec.nonGoals ?? []), ...(b.always ?? []), ...(b.askFirst ?? []), ...(b.never ?? [])];
+  return [spec.intent ?? "", ...spec.userStories, ...spec.requirements, ...spec.successCriteria, ...(spec.nonGoals ?? []), ...(b.always ?? []), ...(b.askFirst ?? []), ...(b.askFirstPaths ?? []), ...(b.never ?? [])];
+}
+
+/** Ask first のパスに書ける形。CODEOWNERS のパスと同じく空白を含まず、見出しや印に見える文字を含まない。 */
+export const ASK_FIRST_PATH = /^[A-Za-z0-9_.*?/[\]{},!@+=-]{1,200}$/;
+
+const ASK_FIRST_PATHS_HEADING = "### Ask first paths";
+
+/**
+ * PM の spec の本文から Ask first のパスを読む。renderSpec が書いた見出しの下の、バッククォートで囲んだ行だけを読む。
+ * 形に合わない行は読まない。
+ */
+export function askFirstPathsOf(body: string): string[] {
+  const lines = body.split(/\r?\n/);
+  const start = lines.indexOf(ASK_FIRST_PATHS_HEADING);
+  if (start === -1) return [];
+  const paths: string[] = [];
+  for (const line of lines.slice(start + 1)) {
+    if (/^#{1,6} /.test(line)) break;
+    const match = /^- `([^`]+)`$/.exec(line);
+    if (match !== null && ASK_FIRST_PATH.test(match[1]!)) paths.push(match[1]!);
+  }
+  return paths;
 }
 
 /**
@@ -30,11 +59,14 @@ export function renderSpec(title: string, spec: Spec): string {
   const list = (items: readonly string[], prefix: string) => items.map((item, i) => `- ${prefix}-${String(i + 1).padStart(3, "0")} ${item}`).join("\n");
   const bullets = (items: readonly string[] | undefined) => (items ?? []).map((item) => `- ${item}`).join("\n");
   const b = spec.boundaries ?? {};
+  // Ask first のパスは、Ask first のすぐ後ろに置く。
+  const askFirstPaths = (b.askFirstPaths ?? []).map((path) => `- \`${path}\``);
   const boundaries = [
-    ["Always", b.always],
-    ["Ask first", b.askFirst],
-    ["Never", b.never],
-  ].filter(([, items]) => (items?.length ?? 0) > 0) as [string, readonly string[]][];
+    ["### Always", bullets(b.always)],
+    ["### Ask first", bullets(b.askFirst)],
+    [ASK_FIRST_PATHS_HEADING, askFirstPaths.join("\n")],
+    ["### Never", bullets(b.never)],
+  ].filter(([, body]) => body !== "");
   return [
     `# Feature Specification: ${title}`,
     "",
@@ -54,7 +86,7 @@ export function renderSpec(title: string, spec: Spec): string {
     list(spec.successCriteria, "SC"),
     "",
     ...((spec.nonGoals?.length ?? 0) > 0 ? ["## Non-Goals", "", bullets(spec.nonGoals), ""] : []),
-    ...(boundaries.length > 0 ? ["## Boundaries", "", ...boundaries.flatMap(([name, items]) => [`### ${name}`, "", bullets(items), ""])] : []),
+    ...(boundaries.length > 0 ? ["## Boundaries", "", ...boundaries.flatMap(([heading, body]) => [heading!, "", body!, ""])] : []),
   ].join("\n");
 }
 

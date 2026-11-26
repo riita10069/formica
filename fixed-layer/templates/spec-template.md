@@ -7,7 +7,9 @@
   ここには書かない。
   Intent、Non-Goals、Boundaries は Addy Osmani の How to write a good spec for AI agents (2026-01-13) の、目的を書き出すことと
   Always、Ask first、Never の三段の境界に倣った。エージェントは目的を自分では作れないので、なぜやるかを PM が書く。
-  Ask first に書いたことは、固定層の rules の humanReview のパスと同じく、人間の Code Owner の承認がないと merge されない。
+  Ask first に書いたことは builder への指示になる。そのうちファイルで言えるものは Ask first paths に CODEOWNERS と同じ書き方の
+  パスで書く。そのパスに当たるファイルを変える PR は、固定層の rules の humanReview のパスと同じく、judge が approve せずに
+  人間の Code Owner に回す。文だけの Ask first は judge がファイルに結び付けられないので、merge を止めない。
 -->
 
 ## Intent
@@ -43,6 +45,10 @@
 ### Ask first
 
 - [人間の Code Owner の承認が要る変更。例: products.json の形を変える]
+
+### Ask first paths
+
+- `[その変更が触るファイルの CODEOWNERS の形のパス。例: products.json]`
 
 ### Never
 

@@ -9,7 +9,7 @@ import { carriesMark, commentOnce, LABELS, latestMarked, MARKS, signal, signaled
 import { withRetries } from "../phases.ts";
 import type { RoleRuntime } from "../worker.ts";
 import { waitsForBetterSpec } from "./planner.ts";
-import { leaksScenarios, renderSpec, slackPostFacts, SlackDoc, specTexts, summarizeSignals } from "./spec.ts";
+import { ASK_FIRST_PATH, leaksScenarios, renderSpec, slackPostFacts, SlackDoc, specTexts, summarizeSignals } from "./spec.ts";
 import { asSession, githubExtension, openRole, outputRefusal, type RoleDeps } from "./common.ts";
 import { issueOfBranch } from "./judge.ts";
 import { nextHour, nextWeekday } from "./schedule.ts";
@@ -237,7 +237,7 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
       const writeSpec = defineTool({
         name: "write_spec",
         description:
-          "Write the spec of an issue as a comment: why it matters (intent), user stories, functional requirements, success criteria, what is out of scope (nonGoals), the boundaries of the work (always, askFirst for changes that need a human Code Owner, never), and the issues it depends on. Never acceptance scenarios. The issue must be triaged, or one you opened. If someone edited your last spec comment after the issue was planned, call write_spec for it again; it restores your last spec as you wrote it.",
+          "Write the spec of an issue as a comment: why it matters (intent), user stories, functional requirements, success criteria, what is out of scope (nonGoals), the boundaries of the work (always, askFirst for changes that need a human Code Owner, askFirstPaths for the files of those changes written as CODEOWNERS paths, never), and the issues it depends on. Never acceptance scenarios. The issue must be triaged, or one you opened. If someone edited your last spec comment after the issue was planned, call write_spec for it again; it restores your last spec as you wrote it.",
         parameters: obj({
           repo: str(),
           number: int({ minimum: 1 }),
@@ -247,7 +247,7 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
           successCriteria: arr(str(), { minItems: 1 }),
           intent: opt(str({ maxLength: 2000 })),
           nonGoals: opt(arr(str())),
-          boundaries: opt(obj({ always: opt(arr(str())), askFirst: opt(arr(str())), never: opt(arr(str())) })),
+          boundaries: opt(obj({ always: opt(arr(str())), askFirst: opt(arr(str())), askFirstPaths: opt(arr(str({ pattern: ASK_FIRST_PATH.source }))), never: opt(arr(str())) })),
           dependsOn: opt(arr(int({ minimum: 1 }))),
         }),
         execute: async (args, api, ctx) => {

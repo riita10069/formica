@@ -19,7 +19,8 @@ import { createDeskTask, working } from "../desk.ts";
 import { RequestDoc, ResultDoc } from "../docs.ts";
 import { fetchBranch } from "../git-remote.ts";
 import type { RoleRuntime } from "../worker.ts";
-import { incidentKeys, pushedByBuilder } from "../extensions/github.ts";
+import { incidentKeys, MARKS, pushedByBuilder } from "../extensions/github.ts";
+import { askFirstPathsOf } from "./spec.ts";
 import { productTenetsKey, TENETS_FILE } from "../extensions/tenets.ts";
 import { asSession, assertOutput, githubExtension, issueKey, loadRig, openRole, outputRefusal, rigFor, type RoleDeps } from "./common.ts";
 import { createBrowserExtension, describeCharter } from "../extensions/browser.ts";
@@ -542,8 +543,23 @@ export const NEEDS_HUMAN_MARK = "<!-- formica:needs-human -->";
  */
 export const NEEDS_CODEOWNERS_MARK = "<!-- formica:needs-codeowners -->";
 
-/** 人の Code Owner の承認が要るファイル。固定層の humanReview と、どの場所の tenets.md も。 */
-export const humanFiles = (rules: FixedLayerRules, repo: string, files: readonly string[]): string[] => [...new Set([...needsHumanReview(rules, repo, files), ...files.filter((f) => TENETS_FILE.test(f))])];
+/** 人の Code Owner の承認が要るファイル。固定層の humanReview と、どの場所の tenets.md と、PM の spec の Ask first のパス。 */
+export const humanFiles = (rules: FixedLayerRules, repo: string, files: readonly string[], askFirst: readonly string[] = []): string[] => {
+  const asked = askFirst.map(codeownersPattern);
+  return [...new Set([...needsHumanReview(rules, repo, files), ...files.filter((f) => TENETS_FILE.test(f)), ...files.filter((f) => asked.some((p) => p.test(f)))])];
+};
+
+/**
+ * PR の Issue の、PM が書いた最新の spec の Ask first のパス。最新の spec が書き換えられていれば undefined を返す。書き込める
+ * 人が spec のコメントを書き換えて Ask first のパスを消し、人の Code Owner を通さずに merge させられないよう、PM が書き直す
+ * まで採点しない。
+ */
+export async function askFirstOf(github: Pick<GitHubClient, "issueComments">, repo: string, issue: number, pm: string | undefined): Promise<string[] | undefined> {
+  if (pm === undefined) return [];
+  const latest = (await github.issueComments(repo, issue)).filter((c) => c.login === pm && c.body.startsWith(MARKS.spec)).at(-1);
+  if (latest === undefined) return [];
+  return latest.edited ? undefined : askFirstPathsOf(latest.body);
+}
 
 /**
  * judge が出すレビューと status。本文は、何を確かめ、何を根拠にしたかの記録にする。Addy Osmani の Own the Outer Loop が勧める、
@@ -615,10 +631,11 @@ export function reviewDecision(
   sha: string,
   previousCritique?: string,
   codeowners?: string | { readonly text: string; readonly invalidLines: ReadonlySet<number> },
+  askFirst: readonly string[] = [],
 ): { readonly event: "APPROVE" | "REQUEST_CHANGES" | "COMMENT"; readonly body: string; readonly status: "success" | "failure"; readonly summary: string } {
   const verdict = finalVerdict(result, rules.judge.threshold);
   // 製品の tenets のファイルに触る変更は、固定層の設定にかかわらず人間が決める。
-  const human = humanFiles(rules, repo, files);
+  const human = humanFiles(rules, repo, files, askFirst);
   const evidence = explorationEvidence(result);
   const record = [
     `Reviewed ${sha.slice(0, 12)} against the fixed layer ${rules.version}.`,
@@ -776,7 +793,9 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       // 前回の講評は、judge が印を付けて書いた最後の changes requested。取り下げられても本文と印は残る。
       const previous = reviews.filter((r) => r.user?.login === identity.login && (r.body ?? "").startsWith(CHANGES_MARK)).at(-1)?.body;
       const files = await identity.github.pullRequestFiles(input.repo, input.number);
-      const decision = reviewDecision(result, deps.rules(), input.repo, files, sha, previous, await readCodeOwners(identity.github, input.repo));
+      const askFirst = await askFirstOf(identity.github, input.repo, input.issue, deps.colleagues?.pm);
+      if (askFirst === undefined) return { done: `The latest spec of ${input.repo}#${input.issue} was edited; wait for the PM to write it again before reviewing #${input.number}.` };
+      const decision = reviewDecision(result, deps.rules(), input.repo, files, sha, previous, await readCodeOwners(identity.github, input.repo), askFirst);
       assertOutput(deps, "judge", "github_review", input.repo);
       await identity.github.createReview(input.repo, input.number, { event: decision.event, body: decision.body, commitId: sha });
       // approve は書き込める人なら誰でも付けられるので、製品のリポジトリの ruleset は、judge の App だけが付けられる status を
@@ -816,7 +835,9 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       const stoppedForOwners = (await identity.github.listReviews(args.repo, args.number)).some(
         (r) => r.user?.login === identity.login && r.commit_id === pr.head.sha && r.state === "COMMENTED" && r.edited !== true && (r.body ?? "").startsWith(NEEDS_CODEOWNERS_MARK),
       );
-      const needsHuman = stoppedForOwners ? humanFiles(rules, args.repo, await identity.github.pullRequestFiles(args.repo, args.number)) : [];
+      const askFirst = stoppedForOwners ? await askFirstOf(identity.github, args.repo, issue, deps.colleagues?.pm) : [];
+      if (askFirst === undefined) return { output: text(`The latest spec of #${issue} was edited; wait for the PM to write it again.`), isError: true };
+      const needsHuman = stoppedForOwners ? humanFiles(rules, args.repo, await identity.github.pullRequestFiles(args.repo, args.number), askFirst) : [];
       if (stoppedForOwners && needsHuman.length > 0) {
         const codeowners = await readCodeOwners(identity.github, args.repo);
         const unowned = needsHuman.filter((f) => !ownedByCodeOwners(codeowners?.text, f, codeowners?.invalidLines));
