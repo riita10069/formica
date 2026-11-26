@@ -40,8 +40,8 @@ describe("GitHub の security の alert", () => {
     });
     expect(dependabot).toContain("high severity in npm package lodash (package.json)");
     expect(dependabot).toContain("First patched version: 4.17.21.");
-    const scan = securityAlertBody("code_scanning_alert", { alert: { rule: { id: "js/sql-injection", security_severity_level: "critical", description: "SQL built from user input" }, most_recent_instance: { location: { path: "src/db.ts", start_line: 42 } } } });
-    expect(scan).toContain("critical js/sql-injection at src/db.ts:42");
+    const scan = securityAlertBody("code_scanning_alert", { alert: { rule: { id: "js/sql-injection", severity: "error", description: "SQL built from user input" }, most_recent_instance: { location: { path: "src/db.ts", start_line: 42 } } } });
+    expect(scan).toContain("rule js/sql-injection (rule severity error) at src/db.ts:42");
     const secret = securityAlertBody("secret_scanning_alert", { alert: { secret_type_display_name: "AWS Access Key", secret: "AKIAEXAMPLE" } });
     expect(secret).toContain("AWS Access Key");
     expect(secret).not.toContain("AKIAEXAMPLE");

@@ -367,10 +367,12 @@ export function securityAlertBody(name: string, payload: Record<string, unknown>
       ...(url === undefined ? [] : [`Alert: ${url}`]),
     ].filter((line) => line !== "").join("\n");
   }
-  const rule = (alert.rule ?? {}) as { id?: string; severity?: string; security_severity_level?: string; description?: string };
+  // webhook の rule には、REST の alert にある security_severity_level が無く、rule の severity (none、note、warning、error) だけが
+  // 載る。セキュリティの重要度と読み違えないよう、rule の severity と書く。
+  const rule = (alert.rule ?? {}) as { id?: string; severity?: string | null; description?: string };
   const where = ((alert.most_recent_instance ?? {}) as { location?: { path?: string; start_line?: number } }).location;
   return [
-    `Code scanning: ${rule.security_severity_level ?? rule.severity ?? "unknown"} ${rule.id ?? "?"}${where?.path === undefined ? "" : ` at ${where.path}:${where.start_line ?? "?"}`}.`,
+    `Code scanning: rule ${rule.id ?? "?"} (rule severity ${rule.severity ?? "unknown"})${where?.path === undefined ? "" : ` at ${where.path}:${where.start_line ?? "?"}`}.`,
     rule.description ?? "",
     ...(url === undefined ? [] : [`Alert: ${url}`]),
   ].filter((line) => line !== "").join("\n");
