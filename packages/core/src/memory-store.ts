@@ -22,16 +22,21 @@ const SECRET_SHAPES = [
 
 /**
  * base64 に見える長い並び。乱数から作った鍵は、大文字と小文字と数字がどれも混ざる。16 進だけの並びは commit SHA や digest なので
- * 外す。/ で区切ったどの部分も、16 進だけか、数字を含まない名前なら、URL やファイルのパスとみなして外す。外さないと、commit の
- * URL や深いパスを書いた報告と覚え書きが、秘密を含むとして断られる。
+ * 外す。URL やファイルのパスに見える並びも外す。外さないと、commit の URL や深いパスを書いた報告と覚え書きが、秘密を含むとして
+ * 断られる。
  */
 const BASE64_RUN = /[A-Za-z0-9+/]{40,}={0,2}/g;
 const looksRandom = (run: string): boolean => {
   const body = run.replace(/=+$/, "");
   if (/^[0-9a-fA-F]+$/.test(body)) return false;
   if (!/[0-9]/.test(body) || !/[a-z]/.test(body) || !/[A-Z]/.test(body)) return false;
+  // パスと URL は三つ以上の部分に分かれ、どの部分も名前らしく (16 進だけか、英字で始まり数字が少ない)、半分以上が小文字だけの
+  // 部分になる。乱数から作った鍵を / で区切った部分は大文字と小文字が混ざり、小文字だけの部分をまず持たない。OAuth2 や S3 を
+  // 含むパスも、これでパスとみなす。
   const parts = body.split("/").filter((p) => p !== "");
-  if (parts.length > 1 && parts.every((p) => /^[0-9a-fA-F]+$/.test(p) || !/[0-9]/.test(p) || /^[a-z0-9-]+$/.test(p))) return false;
+  const nameLike = (p: string) => /^[0-9a-fA-F]+$/.test(p) || (/^[A-Za-z]/.test(p) && (p.match(/[0-9]/g)?.length ?? 0) <= 4);
+  const lower = parts.filter((p) => /^[a-z][a-z0-9-]{1,}$/.test(p)).length;
+  if (parts.length >= 3 && parts.every(nameLike) && lower * 2 >= parts.length) return false;
   return true;
 };
 

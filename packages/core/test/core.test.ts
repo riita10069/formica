@@ -109,6 +109,9 @@ describe("looksLikeSecret", () => {
       "https://github.com/acme/shop/blob/8ce18fa018b6e421e31f3c953ecafc6bba87c93e/src/app.ts",
       "src/main/java/com/acme/shop/checkout/CartService.java",
       "./internal/controller/agentcontroller/reconcile/deployment_test.go",
+      "src/main/java/com/acme/shop/OAuth2LoginHandler.java",
+      "packages/aws/src/main/kotlin/S3UploadService.kt",
+      "https://github.com/Acme/Shop2Web/blob/main/src/components/Header.tsx",
     ]) expect(looksLikeSecret(path), path).toBe(false);
   });
 });
