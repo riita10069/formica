@@ -55,6 +55,10 @@ export async function sessionWorkflow(input: SessionWorkflowInput): Promise<stri
     priority: dispatch,
   });
 
+  // 止められたか落ちて閉じる前に、Aurora の session に始め直さない印を付ける。dispatcher の Pod が受ける制御の activity。
+  const { park } = proxyActivities<ControlActivities>({ startToCloseTimeout: "1 minute", retry: { maximumInterval: "1 minute", maximumAttempts: 10 } });
+  const parkBeforeClosing = () => park({ sessionId: input.sessionId }).catch(() => undefined);
+
   let pending = input.pending ?? true;
   let paused = input.paused ?? false;
   let stopped: string | undefined;
@@ -148,9 +152,13 @@ export async function sessionWorkflow(input: SessionWorkflowInput): Promise<stri
       mark("stopped");
       throw error;
     }
+    // 落ちた session は ops reset で戻すまで動かさない。
+    await parkBeforeClosing();
     throw error;
   }
   mark("stopped");
+  // 運用者が止めた session は、仕事が残っていても動かさない。Aurora で閉じた session は印が要らない。
+  if (stopped !== undefined) await parkBeforeClosing();
   return stopped ?? "closed";
 }
 

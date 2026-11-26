@@ -321,6 +321,8 @@ describe("sessions on Temporal", () => {
       const failures = await ops.failures(fragileId);
       expect(failures.map((f) => f.kind)).toEqual(["activity", "workflow"]);
       expect(failures[0]!.message).toContain("the role could not open the session");
+      // 落ちた workflow は、閉じる前に Aurora の session に始め直さない印を付ける。
+      expect(await directory.parked("planner", 100)).toContain(fragileId);
       // dispatcher は落ちた session を新しい run で始め直さない。始め直すと同じ落ちを繰り返し、reset が戻す run も変わる。
       const failedRun = (await handle.describe()).runId;
       const eager = new Dispatcher({ client, roles: ["planner"], claimable: (role) => directory.claimable(role as never, 100, [], "all"), quietMs: 0, timeouts: { heartbeatSeconds: 5, retrySeconds: 1 }, park: (_role, id) => directory.park(id, true) });
@@ -342,6 +344,9 @@ describe("sessions on Temporal", () => {
       await until(async () => (await ops.search({ role: "planner", status: "Running" })).filter((r) => idle.includes(r.sessionId)).length === 2, dispatcher);
       const job = await ops.batch({ role: "planner", state: "waiting" }, "stop", "the operator stopped them");
       await until(async () => (await ops.batchDone(job)) && (await ops.search({ role: "planner", status: "Completed" })).filter((r) => idle.includes(r.sessionId)).length === 2, dispatcher);
+      // 止めた workflow も、閉じる前に印を付ける。仕事の無いときに止めても、保持期間を過ぎてから動き直さない。
+      const parked = await directory.parked("planner", 100);
+      for (const id of idle) expect(parked).toContain(id);
       // 止めた session は、仕事が残っていても動き直さない。
       for (const id of idle) await directory.setWake(id, { active: true });
       await eager.tick();

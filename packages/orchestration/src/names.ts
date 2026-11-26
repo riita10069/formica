@@ -66,4 +66,9 @@ export interface DriveResult {
 export interface ControlActivities {
   /** 新しく書けば sent、同じ知らせがもう届いていれば duplicate。 */
   notify(input: { readonly sessionId: string; readonly requestId: string; readonly content: string }): Promise<"sent" | "duplicate">;
+  /**
+   * session の workflow が、運用者に止められたか落ちて閉じる前に、Aurora の session に始め直さない印を付ける。印は Aurora に残るので、
+   * Temporal の履歴の保持期間を過ぎて閉じた workflow の記録が消えても、dispatcher が新しい run で動かし直さない。
+   */
+  park(input: { readonly sessionId: string }): Promise<void>;
 }

@@ -40,7 +40,7 @@ export function driveActivities(worker: Worker): { drive(input: DriveInput): Pro
  * 好きな session を名指せる。dispatcher はすべての役割の mailbox に書けるので、名指しのまま書けば、Aurora の行の決まりで
  * 自分の session にしか書けない builder が、judge やほかの役割を騙れてしまう。書くのは、その task queue の役割の session だけにする。
  */
-export function controlActivities(directory: Pick<PostgresSessionDirectory, "send" | "get">, role: string): ControlActivities {
+export function controlActivities(directory: Pick<PostgresSessionDirectory, "send" | "get" | "park">, role: string): ControlActivities {
   return {
     async notify(input) {
       const session = await directory.get(input.sessionId);
@@ -54,6 +54,12 @@ export function controlActivities(directory: Pick<PostgresSessionDirectory, "sen
         if (error instanceof MailboxIdTakenError) throw ApplicationFailure.nonRetryable(error.message, "MailboxIdTaken");
         throw error;
       }
+    },
+    async park(input) {
+      // 印を付けられるのも、その task queue の役割の session だけ。
+      const session = await directory.get(input.sessionId);
+      if (session?.role !== role) throw ApplicationFailure.nonRetryable(`the ${role} control queue may only park the ${role} role's sessions, not ${input.sessionId}`, "ForeignSession");
+      await directory.park(input.sessionId, true);
     },
   };
 }
