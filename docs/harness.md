@@ -4,7 +4,7 @@ Oh My Pi は Pi のコーディングエージェントを fork した MIT ラ�
 
 | extension | 中身 | 実行する場所 | 元にするもの |
 |---|---|---|---|
-| coding | read、edit、write、grep、find。read は中身を要約して返し、edit は hashline で内容のハッシュを目印に書き換える | sandbox か just-bash | Pi Durable の CodingTools と Oh My Pi |
+| coding | read、edit、write、grep、find。read は中身を要約して返し、edit は hashline で内容のハッシュを目印に書き換える。lock file や頭に DO NOT EDIT と書かれた生成されたファイルは書き換えさせず、元の定義を直して生成し直すよう返す | sandbox か just-bash | Pi Durable の CodingTools と Oh My Pi |
 | lsp | 定義、参照、診断。書き込みのたびに診断を返す | sandbox で LSP サーバーを動かし、pi-env の openProcess で stdio をつなぐ | Oh My Pi |
 | mcp | MCP サーバーの道具をツールとして出す | 認証情報が要らないものは sandbox、要るものは harness 側の proxy | pi-mcp |
 | subagent | 調べものや要約を子の会話に任せ、親の context を空けておく。fields を渡せば、子はその欄を持つ一つの JSON の object で答え、形が違えば一度だけ答え直させる | harness | Pi Durable の subagent の作り方、Oh My Pi の task と structured subagent |
