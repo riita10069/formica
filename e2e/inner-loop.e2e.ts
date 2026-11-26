@@ -57,14 +57,28 @@ describe("Inner Loop on the mocks", () => {
         await new Promise((resolve) => setTimeout(resolve, 10));
       }
       expect(sandboxes.held).toEqual([]);
-      expect(sandboxes.claims.length).toBeGreaterThan(0);
+      // judge は builder の sandbox を使わず、採点のたびに新しい sandbox を取る。
+      const builderClaims = sandboxes.claims.filter((k) => k.startsWith("builder"));
+      const judgeClaims = sandboxes.claims.filter((k) => k.startsWith("judge"));
+      expect(builderClaims.length).toBeGreaterThan(0);
+      expect(new Set(judgeClaims).size).toBe(2);
+      expect(judgeClaims.some((k) => builderClaims.includes(k))).toBe(false);
       // 検索が main に merge されている。merge したのは ruleset の条件がそろったときの GitHub で、どの役割の App でもない。
       expect(factory.github.fileOnBranch("acme/shop", "main", "cli.js")).toContain('command === "search"');
       const recorded = factory.github.recorded;
       expect(recorded.find((r) => r.action === "pull_request.create")?.detail).toMatchObject({ head: "formica/issue-1", base: "main" });
-      expect(recorded.find((r) => r.action === "pull_request.review")?.detail).toMatchObject({ state: "APPROVED", by: MOCK_LOGINS.judge });
+      // 最初の版は scenario を満たさないので、judge は changes requested を付け、builder は同じ PR の branch で直し、judge が
+      // 直した head を approve する。
+      const reviews = recorded.filter((r) => r.action === "pull_request.review").map((r) => r.detail as { state: string; by: string; body?: string; number?: number });
+      expect(reviews.map((r) => `${r.by}:${r.state}`)).toEqual([`${MOCK_LOGINS.judge}:CHANGES_REQUESTED`, `${MOCK_LOGINS.judge}:APPROVED`]);
+      expect(recorded.filter((r) => r.action === "pull_request.create")).toHaveLength(1);
+      expect(log.calls.filter((c) => c.role === "builder" && c.tool === "revise_pull_request")).toHaveLength(1);
+      // judge は直す前と後の head を別々に採点した。
+      expect(new Set(reviews.map((r) => (r as { commit?: string }).commit)).size).toBe(2);
       expect(recorded.find((r) => r.action === "pull_request.auto_merge")?.detail).toMatchObject({ by: MOCK_LOGINS.builder });
-      expect(recorded.find((r) => r.action === "status")?.detail).toMatchObject({ context: "formica/judge", state: "success", by: MOCK_LOGINS.judge });
+      const statuses = recorded.filter((r) => r.action === "status").map((r) => r.detail as { context: string; state: string; by: string });
+      expect(statuses.at(-1)).toMatchObject({ context: "formica/judge", state: "success", by: MOCK_LOGINS.judge });
+      expect(statuses.some((st) => st.context === "formica/judge" && st.state === "failure")).toBe(true);
       expect(recorded.filter((r) => r.action === "pull_request.merge")).toHaveLength(1);
       // 役割は GitHub の上で合図を渡し合った。どの合図も、それを出す役割の App が付けた。
       const issue = factory.github.issues("acme/shop").find((i) => i.number === 1)!;
@@ -83,8 +97,15 @@ describe("Inner Loop on the mocks", () => {
       const pr = factory.github.issues("acme/shop").find((i) => i.pull_request !== undefined)!;
       const verified = pr.comments.find((c) => c.user.login === MOCK_LOGINS.builder && c.body.startsWith("<!-- formica:verified -->"));
       expect(verified?.body).toContain("lists-products (list): expected exit 0, output contains \"running shoe\"");
-      // spec には受け入れ条件が入らず、QA の知らせにも scenario の文面は入らない。
+      // spec には受け入れ条件が入らず、QA の知らせにも scenario の文面は入らない。judge のレビューも講評だけで、落ちた scenario
+      // の文面を builder に渡さない。
       expect(comments.join("\n")).not.toMatch(/Given|Scenario:|running shoe/);
+      const reviewBodies = (pr.pull_request?.reviews ?? []).map((r) => r.body ?? "");
+      expect(reviewBodies).toHaveLength(2);
+      // PR の builder のコメントにある "running shoe" は固定層の rig の playbook の文で、scenario ではないので、judge の文だけを見る。
+      expect(reviewBodies[0]).toMatch(/Satisfaction 0\.00/);
+      expect(reviewBodies.join("\n")).not.toMatch(/Given|Then|Scenario:|running shoe|searching for/);
+      expect(pr.comments.filter((c) => c.user.login === MOCK_LOGINS.judge).map((c) => c.body).join("\n")).not.toMatch(/Given|Then|Scenario:|running shoe|searching for/);
       // scenario は holdout にだけあり、builder と planner と PM は holdout の道具を一度も呼んでいない。
       expect(textOf(await holdout.get("holdout/tasks/acme/shop/acme/shop#1/search.feature"))).toContain("Scenario:");
       expect(log.calls.filter((c) => !c.role.startsWith("judge") && c.tool === "read_scenarios")).toEqual([]);

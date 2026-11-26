@@ -25,6 +25,12 @@ console.error(\`unknown command: \${command}\`);
 process.exit(1);
 `;
 
+/**
+ * builder の最初の版。list は残すので単体の確かめは通るが、検索は名前の全体が合うものしか出さないので、scenario の
+ * 「shoe で running shoe が出る」は通らない。judge が changes requested を付け、builder が同じ branch で直す流れを通すため。
+ */
+const EXACT_SEARCH_CLI = SEARCH_CLI.replace("product.name.toLowerCase().includes(query)", "product.name.toLowerCase() === query");
+
 const SCENARIO = `Feature: Product search
   Scenario: Search finds products by part of their name
     Then searching for "shoe" shows "running shoe"
@@ -68,7 +74,8 @@ export function createBrain(log: BrainLog) {
       const results = context.messages.slice(lastUser + 1).filter((m) => m.role === "toolResult").map((m) => textOf(m).slice(0, 200));
       console.log(`[brain] ${role} done=${done} prompt=${prompt.slice(0, 120).replace(/\n/g, " ")} results=${JSON.stringify(results)}`);
     }
-    const step = script(role, prompt, done);
+    // builder の作業の session は、judge の講評を直す依頼のときだけ plan に「Address the review」の項目を持つ。
+    const step = script(role, prompt, done, all.includes("Address the review by"));
     const tool = (step.content as { type: string; name?: string }[]).find((c) => c.type === "toolCall")?.name;
     if (tool !== undefined) log.calls.push({ role, tool });
     return step;
@@ -82,7 +89,7 @@ function notice(prompt: string): { type: string; number: number; repo: string; l
   return { type: match[1]!, number: Number(match[2]), repo: match[3]!, ...(match[4] === undefined ? {} : { label: match[4] }) };
 }
 
-function script(role: string, prompt: string, done: number): Step {
+function script(role: string, prompt: string, done: number, revising: boolean): Step {
   const heard = notice(prompt);
   switch (role) {
     case "review":
@@ -134,7 +141,7 @@ function script(role: string, prompt: string, done: number): Step {
       return say("Noted.");
     }
     case "builder-desk": {
-      const steps = [call("read", { path: "cli.js" }), call("write", { path: "cli.js", content: SEARCH_CLI }), call("review", {})];
+      const steps = [call("read", { path: "cli.js" }), call("write", { path: "cli.js", content: revising ? SEARCH_CLI : EXACT_SEARCH_CLI }), call("review", {})];
       return steps[done] ?? say("The item is done.");
     }
     case "judge": {
