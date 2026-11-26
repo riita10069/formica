@@ -49,4 +49,18 @@ describe("a session workflow that waits", () => {
     expect(parked).toEqual([]);
     await client.workflow.getHandle(workflowIdOf(sessionId)).signal(SIGNALS.stop, "the test is over");
   }, 150_000);
+
+  it("closes a session stopped while its activity was out, instead of carrying on in a new run that does not know it was stopped", async () => {
+    const client = new Client({ connection, namespace: namespaceOf("pm") });
+    const sessionId = `pm-stopped-${Date.now()}`;
+    // この run の二百回目の drive の途中で止める。drive のあとの continue-as-new より先に閉じなければ、新しい run が動き続ける。
+    const handle = await client.workflow.start("sessionWorkflow", { workflowId: workflowIdOf(sessionId), taskQueue: controlQueueOf("pm"), args: [{ sessionId, role: "pm", pending: true, drives: 199 }] });
+    for (const until = Date.now() + 60_000; Date.now() < until; await new Promise((r) => setTimeout(r, 200))) {
+      if ((await handle.query<{ state: string }>("state").catch(() => undefined))?.state === "queued") break;
+    }
+    await handle.signal(SIGNALS.stop, "an operator stopped it");
+    expect(await client.workflow.getHandle(workflowIdOf(sessionId)).result()).toBe("an operator stopped it");
+    expect(parked).toContain(sessionId);
+  }, 150_000);
 });
+

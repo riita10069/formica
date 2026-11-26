@@ -144,6 +144,9 @@ export async function sessionWorkflow(input: SessionWorkflowInput): Promise<stri
       if (result?.outcome === "closed") break;
       // 縮める Pod が手放した session は、すぐに次の activity を出して別の worker に配る。
       if (result?.outcome === "busy" || result?.outcome === "handed-off") pending = true;
+      // activity の間に運用者が止めていれば、continue-as-new より先に閉じる。新しい run は止めたことを知らないので、
+      // continue-as-new すると止めた session がまた動く。
+      if (stopped !== undefined) break;
       if (drives % DRIVES_PER_RUN === 0 || workflowInfo().continueAsNewSuggested) {
         await continueAsNew<typeof sessionWorkflow>({ ...input, pending, paused, drives });
       }
