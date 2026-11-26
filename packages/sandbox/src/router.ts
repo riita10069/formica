@@ -266,6 +266,9 @@ export class SandboxRouter {
   /** task が終わったとき、その task の sandbox をすべて消す。軽い sandbox は会話ごとに key の後ろに会話の ID を付けて作るので、それも消す。 */
   async release(key: string): Promise<void> {
     this.dropLight(key);
+    // 取っている途中の sandbox は、取り終えてから消す。待たずに消すと、取り終えた claim が手元に残り、同じ key の次の task が
+    // 前の task の sandbox を受け取る。
+    await this.#claiming.get(key)?.catch(() => undefined);
     const entry = this.#heavy.get(key);
     this.#heavy.delete(key);
     entry?.connection.close();

@@ -177,6 +177,28 @@ describe("SandboxRouter", () => {
     for (const { env } of again) expect(getOrThrow(await env.exec(["true"], undefined, context)).exitCode).toBe(0);
   });
 
+  it("waits for a sandbox it is still claiming before it releases the task, so the next task with the same key gets a new one", async () => {
+    const inner = new LocalDaemonProvider();
+    const order: string[] = [];
+    const slow: SandboxProvider = {
+      async claim(key, options) {
+        order.push("claim");
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        return inner.claim(key, options);
+      },
+      pause: (key) => inner.pause(key),
+      release: (key) => (order.push("release"), inner.release(key)),
+    };
+    const router = newRouter(slow);
+    const claiming = router.heavy("task-late");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    await router.release("task-late");
+    await claiming;
+    expect(order).toEqual(["claim", "release"]);
+    expect(router.load.sandboxes).toBe(0);
+    expect((await router.heavy("task-late")).fresh).toBe(true);
+  });
+
   it("logs why a sandbox counts as gone, so a refused exec can be told apart from a vanished pod", async () => {
     const inner = new LocalDaemonProvider();
     const logs: string[] = [];
