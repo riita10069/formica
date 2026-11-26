@@ -122,10 +122,15 @@ export async function sessionWorkflow(input: SessionWorkflowInput): Promise<stri
   try {
     for (;;) {
       mark(paused ? "paused" : "waiting");
-      if (holdWhilePaused && paused !== held) {
-        // 止めたら印を付け、続けたら外す。外せなかったときは、dispatcher の見回りが動いている workflow の印を外す。
-        await park({ sessionId: input.sessionId, parked: paused }).catch(() => undefined);
-        held = paused;
+      // 止めたら印を付け、続けたら外す。印を付けている間に pause か resume が届くこともあるので、書いた値を held に写し、違えば
+      // もう一度書く。書けなければ held を変えず、次の回に試し直す。止められたらすぐ抜ける。印を一度で書けたときは、前の版と
+      // 同じ command の並びになる。
+      while (holdWhilePaused && paused !== held && stopped === undefined) {
+        const want = paused;
+        if (!(await park({ sessionId: input.sessionId, parked: want }).then(() => true, () => false))) break;
+        held = want;
+        // 照会に今の状態を返す。検索の属性は次の回に書き直す。
+        state = paused ? "paused" : "waiting";
       }
       // 止めている間も、配られない activity を待つ間も、dispatcher の仕事の知らせは履歴に積もる。履歴が長くなれば、待ちの途中
       // でも continue-as-new で履歴を新しくする。放っておくと Temporal の履歴の上限で workflow が終わらされ、誰にも知らされない。

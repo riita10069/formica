@@ -9,11 +9,16 @@ const stop = new AbortController();
 let worker: Promise<void>;
 const parked: string[] = [];
 const unparked: string[] = [];
+/** 外すときの park を待たせる。外している間に pause が届く場面を作る。 */
+let holdUnpark: Promise<void> | undefined;
 
 beforeAll(async () => {
   server = await startDevServer(["pm"], { dynamicConfig: ["limit.historyCount.suggestContinueAsNew=40"] });
   connection = await Connection.connect({ address: server.address });
-  worker = runRoleWorker({ address: server.address, namespace: namespaceOf("pm"), role: "pm", control: { notify: () => Promise.resolve("sent"), park: (input: { sessionId: string; parked?: boolean }) => ((input.parked === false ? unparked : parked).push(input.sessionId), Promise.resolve()) }, signal: stop.signal });
+  worker = runRoleWorker({ address: server.address, namespace: namespaceOf("pm"), role: "pm", control: { notify: () => Promise.resolve("sent"), park: async (input: { sessionId: string; parked?: boolean }) => {
+      if (input.parked === false) await holdUnpark;
+      (input.parked === false ? unparked : parked).push(input.sessionId);
+    } }, signal: stop.signal });
 }, 120_000);
 
 afterAll(async () => {
@@ -90,6 +95,27 @@ describe("a session workflow that waits", () => {
       repo = ((await handle.describe()).searchAttributes as Record<string, unknown[]>)[SEARCH_ATTRIBUTES.repo]?.[0];
     }
     expect(repo).toBe("acme/shop");
+    await handle.signal(SIGNALS.stop, "the test is over");
+  }, 150_000);
+
+  it("parks a session again when it is paused while the resume is still unparking it", async () => {
+    const client = new Client({ connection, namespace: namespaceOf("pm") });
+    const sessionId = `pm-flip-${Date.now()}`;
+    const handle = await client.workflow.start("sessionWorkflow", { workflowId: workflowIdOf(sessionId), taskQueue: controlQueueOf("pm"), args: [{ sessionId, role: "pm", pending: false, paused: true }] });
+    for (const until = Date.now() + 60_000; Date.now() < until && !parked.includes(sessionId); ) await new Promise((r) => setTimeout(r, 200));
+    let release = () => undefined as void;
+    holdUnpark = new Promise<void>((resolve) => (release = resolve));
+    await handle.signal(SIGNALS.resume);
+    await new Promise((r) => setTimeout(r, 1_500));
+    // 外している最中に、また止める。
+    await handle.signal(SIGNALS.pause, "again");
+    await new Promise((r) => setTimeout(r, 1_000));
+    release();
+    holdUnpark = undefined;
+    for (const until = Date.now() + 30_000; Date.now() < until && parked.filter((id) => id === sessionId).length < 2; ) await new Promise((r) => setTimeout(r, 200));
+    // 外したあと、また印を付け、照会も止めていることを返す。
+    expect(parked.filter((id) => id === sessionId)).toHaveLength(2);
+    expect((await handle.query<{ state: string }>("state")).state).toBe("paused");
     await handle.signal(SIGNALS.stop, "the test is over");
   }, 150_000);
 });
