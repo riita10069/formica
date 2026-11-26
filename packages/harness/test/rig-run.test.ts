@@ -4,7 +4,7 @@ import { parseRigManifest, type RigManifest } from "@formica/core";
 import { LocalDaemonProvider, SandboxRouter } from "@formica/sandbox";
 import { afterEach, describe, expect, it } from "vitest";
 import { sh } from "../src/checks.ts";
-import { launchProduct, runDir, runPlaybook, runProbe, runRigChecks, verifyRig } from "../src/rig-run.ts";
+import { ensureProduct, launchProduct, runDir, runPlaybook, runProbe, runRigChecks, verifyRig } from "../src/rig-run.ts";
 
 const routers: SandboxRouter[] = [];
 afterEach(async () => {
@@ -60,6 +60,17 @@ describe("rig run", () => {
       expect((await sh(env, `kill -0 ${before} 2>/dev/null && echo alive || echo gone`, context)).output.trim()).toBe("gone");
       expect((await sh(env, `pgrep -g ${before} >/dev/null && echo alive || echo gone`, context)).output.trim()).toBe("gone");
       expect((await sh(env, "wc -l < db-starts.txt", context)).output.trim()).toBe("1");
+      // judge は一度起動したあとも、製品が止まっていれば起動し直す。sandbox を取り直すと、起動した印は残っても製品は動いていない。
+      const launched = new Set<string>();
+      await ensureProduct(env, r, launched, context);
+      const once = (await sh(env, `cat ${runDir(env)}/product.pid`, context)).output.trim();
+      await ensureProduct(env, r, launched, context);
+      expect((await sh(env, `cat ${runDir(env)}/product.pid`, context)).output.trim()).toBe(once);
+      await sh(env, `kill -TERM -- -${once} 2>/dev/null || kill ${once}; for i in $(seq 50); do kill -0 ${once} 2>/dev/null || break; sleep 0.1; done`, context);
+      await ensureProduct(env, r, launched, context);
+      const again = (await sh(env, `cat ${runDir(env)}/product.pid`, context)).output.trim();
+      expect(again).not.toBe(once);
+      expect((await sh(env, `kill -0 ${again} 2>/dev/null && echo alive || echo gone`, context)).output.trim()).toBe("alive");
     } finally {
       await sh(env, `for p in ${runDir(env)}/*.pid; do kill -TERM -- -$(cat $p) 2>/dev/null || kill $(cat $p) 2>/dev/null; done; true`, context);
     }

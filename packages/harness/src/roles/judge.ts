@@ -11,7 +11,7 @@ import { codeownersPattern, isStopped, needsHumanReview, parseRigManifest, textO
 import type { GitHubClient } from "@formica/connectors";
 import { tail } from "../checks.ts";
 import { findTool, grepTool, readTool } from "../extensions/coding.ts";
-import { launchProduct, runProbe, verifyRig } from "../rig-run.ts";
+import { ensureProduct, launchProduct, runProbe, verifyRig } from "../rig-run.ts";
 
 export { launchProduct, runProbe };
 import { createPatrol } from "../colleague.ts";
@@ -244,11 +244,7 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
         return { prefix, rig, ...(await loadScenarios(holdout, prefix)) };
       };
 
-      const ensureLaunched = async (env: ExecutionEnv, rig: RigManifest, ctx: Context) => {
-        if (rig.launch === undefined || launched.has(env.id)) return;
-        await launchProduct(env, rig, ctx);
-        launched.add(env.id);
-      };
+      const ensureLaunched = (env: ExecutionEnv, rig: RigManifest, ctx: Context) => ensureProduct(env, rig, launched, ctx);
 
       const writeVerdicts = async (
         api: ToolExecutionApi,

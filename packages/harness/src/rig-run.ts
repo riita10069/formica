@@ -113,6 +113,17 @@ export async function startProduct(env: ExecutionEnv, rig: RigManifest, restart:
 }
 
 /**
+ * judge が採点の間、製品を動かしておく。最初は今のコードで起動し直し、そのあとは動いていなければ起動する。sandbox を取り直すと
+ * env の id は同じまま製品は止まっているので、起動した印だけで飛ばすと、動いていない製品を観察して正しい build を落とす。
+ */
+export async function ensureProduct(env: ExecutionEnv, rig: RigManifest, launched: Set<string>, ctx: Context): Promise<void> {
+  if (rig.launch === undefined) return;
+  if (launched.has(env.id)) return startProduct(env, rig, false, ctx);
+  await launchProduct(env, rig, ctx);
+  launched.add(env.id);
+}
+
+/**
  * 周りの部品だけを起動する。確かめの command が DB のような部品につなぐ結合テストも、本物と同じ形で流れる。その前に、固定層の
  * playbook の file を置き直す。
  */
