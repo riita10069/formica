@@ -20,7 +20,7 @@ const SECRET_SHAPES = [
   /\b(password|passwd|secret|token|api[_-]?key)\s*[:=]\s*\S{8,}/i,
   // base64 に見える長い並び。16 進だけの並びは git の commit SHA や digest なので外す。外さないと、版を名指した不具合の報告も、
   // commit を書いた手順も、秘密を含むとして断られる。
-  /\b(?![0-9a-fA-F]+\b)[A-Za-z0-9+/]{40,}={0,2}\b/,
+  /\b(?![0-9a-fA-F]+(?![A-Za-z0-9+/]))[A-Za-z0-9+/]{40,}={0,2}\b/,
 ];
 
 export function looksLikeSecret(text: string): boolean {

@@ -101,5 +101,7 @@ describe("looksLikeSecret", () => {
     expect(looksLikeSecret("git checkout 8ce18fa018b6e421e31f3c953ecafc6bba87c93e")).toBe(false);
     expect(looksLikeSecret(`sha256 ${"ab12".repeat(16)}`)).toBe(false);
     expect(looksLikeSecret("key wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY01")).toBe(true);
+    // 16 進で始まり / や + を含む鍵も、並び全体が 16 進でなければ秘密とみなす。
+    expect(looksLikeSecret("secret 1d4F/K7MDENG+bPxRfiCYzXAMPLEKEYwJalrXUtn")).toBe(true);
   });
 });
