@@ -286,8 +286,9 @@ export function triageRole(deps: RoleDeps): RoleRuntime {
           for (let tries = 0; tries < 5 && created.state === "closed"; tries++) {
             created = await openIssueOnce(identity.github, repo, { title: args.title, body }, `formica-bug:${fingerprint}:after-${created.number}`, identity.login);
           }
+          // formica の不具合は formica の開発者が直す。triaged の合図は付けない。付けると PM が製品の仕事として spec を書いて
+          // ready にし、builder は formica のリポジトリを取らないので、ready のまま WIP の枠を使い続け、製品の仕事が止まる。
           await identity.github.addLabels(repo, created.number, ["formica:bug"]).catch(() => undefined);
-          await label(repo, created.number, "fix");
           return { output: text(`Opened ${repo}#${created.number} for the formica bug.`) };
         },
       });

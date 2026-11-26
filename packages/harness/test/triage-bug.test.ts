@@ -89,6 +89,8 @@ describe("triage and formica's own bugs", () => {
       expect(formica[0]!.body).toContain("### What I saw");
       expect(formica[0]!.body).toContain("### Who it affects");
       expect(formica[0]!.labels.map((l) => l.name)).toContain("formica:bug");
+      // formica の不具合は製品の流れに入れない。triaged の合図があると、PM が spec を書いて ready にし、WIP の枠を使い続ける。
+      expect(formica[0]!.labels.map((l) => l.name)).not.toContain("formica:triaged");
       expect(formica[0]!.comments.map((c) => c.body).join("\n")).toContain("It happened again on acme/shop#6.");
       // 製品のリポジトリには立てない。
       expect(github.issues("acme/shop")).toHaveLength(0);
