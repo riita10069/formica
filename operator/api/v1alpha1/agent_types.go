@@ -111,7 +111,10 @@ type HarnessSettings struct {
 
 // AgentSpec は一つの役割のエージェント。operator はこれを読んで、Pi Durable の harness の Deployment を作る。
 type AgentSpec struct {
+	// 役割は作ったあとに変えられない。ServiceAccount、IAM の関連付け、Temporal の namespace は役割ごとに一つなので、変えると
+	// 前の役割の資源が古い設定のまま残り、同じ役割を待つ Agent が ServiceAccount を引き継げなくなる。変えるときは Agent を作り直す。
 	// +kubebuilder:validation:Enum=triage;pm;qa;planner;builder;judge;outer;meta
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="the role of an Agent cannot be changed; create a new Agent instead"
 	Role  string   `json:"role"`
 	Model ModelRef `json:"model"`
 	// +optional

@@ -545,3 +545,18 @@ func TestASecondAgentForTheSameRoleWaitsAndSaysWhy(t *testing.T) {
 		return strings.Count(data, "builder-nightly") == 1 && strings.Contains(data, want)
 	})
 }
+
+// Agent の役割は作ったあとに変えられない。変えると前の役割の資源が残り、同じ役割を待つ Agent が引き継げなくなる。
+func TestTheRoleOfAnAgentCannotBeChanged(t *testing.T) {
+	k8s, stop := startEnv(t, false)
+	defer stop()
+	ctx := context.Background()
+	a := agent("a", "builder")
+	if err := k8s.Create(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	a.Spec.Role = "judge"
+	if err := k8s.Update(ctx, a); err == nil || !strings.Contains(err.Error(), "cannot be changed") {
+		t.Fatalf("changing the role was not refused: %v", err)
+	}
+}
