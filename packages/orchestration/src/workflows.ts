@@ -74,6 +74,8 @@ export async function sessionWorkflow(input: SessionWorkflowInput): Promise<stri
   // 印の無い run は前の版の動きを続ける。
   const holdWhilePaused = patched("park-while-paused");
   let held = input.held ?? false;
+  // 書いた値と今の状態が合うまで印を書き直す道も、あとから足した。印の無い run は、前の版どおり一度だけ書く。
+  const parkUntilMatches = holdWhilePaused && patched("park-until-matches");
 
   let pending = input.pending ?? true;
   let paused = input.paused ?? false;
@@ -125,7 +127,11 @@ export async function sessionWorkflow(input: SessionWorkflowInput): Promise<stri
       // 止めたら印を付け、続けたら外す。印を付けている間に pause か resume が届くこともあるので、書いた値を held に写し、違えば
       // もう一度書く。書けなければ held を変えず、次の回に試し直す。止められたらすぐ抜ける。印を一度で書けたときは、前の版と
       // 同じ command の並びになる。
-      while (holdWhilePaused && paused !== held && stopped === undefined) {
+      if (holdWhilePaused && !parkUntilMatches && paused !== held) {
+        await park({ sessionId: input.sessionId, parked: paused }).catch(() => undefined);
+        held = paused;
+      }
+      while (parkUntilMatches && paused !== held && stopped === undefined) {
         const want = paused;
         if (!(await park({ sessionId: input.sessionId, parked: want }).then(() => true, () => false))) break;
         held = want;

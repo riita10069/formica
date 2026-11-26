@@ -14,4 +14,13 @@ describe("reading the histories of the previous version again", () => {
   it("replays a session that the previous version drove through a repo notice, a pause, a resume and a stop", async () => {
     await expect(Worker.runReplayHistory({ workflowsPath }, history("session-before-repo-patch.json"), "session:pm-acme-shop-1-1")).resolves.toBeUndefined();
   }, 60_000);
+
+  // 同じ履歴から、印を書く park が試し直しを使い切って落ちたものと、印を外す park の最中に pause が届いたものを作った。どちらも
+  // a9c326e の workflow のコードでは読み直せる。前の版は一度だけ書いて待ちに入った。
+  it("replays a session whose park failed, and one paused while the resume was unparking it, as the previous version ran them", async () => {
+    for (const name of ["session-park-failed-before-patch.json", "session-paused-while-unparking-before-patch.json"]) {
+      await expect(Worker.runReplayHistory({ workflowsPath }, history(name), "session:pm-acme-shop-1-1"), name).resolves.toBeUndefined();
+    }
+  }, 120_000);
 });
+
