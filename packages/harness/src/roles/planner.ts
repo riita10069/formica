@@ -1,3 +1,4 @@
+import type { GitHubClient } from "@formica/connectors";
 import { defineDoc, defineExtension, defineTool } from "@earendil-works/pi-durable";
 import type { JsonValue } from "@earendil-works/chord/json";
 import { arr, int, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
@@ -23,6 +24,14 @@ const text = (value: string) => [{ type: "text" as const, text: value }];
 
 /** Issue ごとの作業の session の名前。task ごとに分け、やり直しは新しい机で始める。 */
 export const deskSession = (role: string, repo: string, number: number, taskId: number) => `${role}-${repo.replace(/[^\w.-]+/g, "-")}-${number}-${taskId}`;
+
+/** 最後の plan が低い確信度で、そのあとに PM の書き直した spec が無いか。コメントは書いた順に並ぶ。 */
+export async function waitsForBetterSpec(github: Pick<GitHubClient, "issueComments">, repo: string, number: number, planner: string, pm: string | undefined): Promise<boolean> {
+  const comments = (await github.issueComments(repo, number)).filter((c) => !c.edited);
+  const lastPlan = comments.map((c, i) => [c, i] as const).filter(([c]) => c.login === planner && c.body.startsWith(MARKS.plan)).at(-1);
+  if (lastPlan === undefined || !lastPlan[0].body.includes("\nConfidence: low.")) return false;
+  return !comments.slice(lastPlan[1] + 1).some((c) => pm !== undefined && c.login === pm && c.body.startsWith(MARKS.spec));
+}
 
 /** plan のコメント。人間が読める手順と、builder が読む JSON を一緒に置く。 */
 export function renderPlan(number: number, items: readonly PlanItem[], confidence?: { readonly level: Confidence; readonly gaps: readonly string[] }): string {
@@ -148,6 +157,11 @@ export function plannerRole(deps: RoleDeps): RoleRuntime {
           // spec は PM の App が書いた印の付いたコメントだけを読む。ほかの人が spec を名乗って書いても、plan のもとにしない。
           const spec = await latestMarked(identity.github, args.repo, args.number, deps.colleagues?.pm, MARKS.spec);
           if (spec === undefined) return { output: text(`#${args.number} has no spec from the PM yet.`), isError: true };
+          // 前に低い確信度の plan を出していれば、そのあとで PM が spec を書き直したときだけ立て直す。低い確信度の合図は書き込める
+          // 人なら誰でも外せるので、合図が無いことだけでは、PM が足りないところを埋めたとみなさない。
+          if (await waitsForBetterSpec(identity.github, args.repo, args.number, identity.login, deps.colleagues?.pm)) {
+            return { output: text(`#${args.number} had a low-confidence plan and the PM has not rewritten the spec since.`), isError: true };
+          }
           const key = `${args.repo}#${args.number}`;
           if (await working(api, (await api.snapshot(PlannerDoc, ctx))?.planning[key], ctx)) return { output: text(`#${args.number} is already being planned.`), isError: true };
           await api.commit(async (tx) => {

@@ -1,9 +1,9 @@
-import { signal } from "../src/extensions/github.ts";
+import { MARKS, signal } from "../src/extensions/github.ts";
 import { describe, expect, it } from "vitest";
 import { noticeText } from "../src/notices.ts";
 import { dependenciesOf, renderVerified, renderWorkpad } from "../src/roles/builder.ts";
 import { issueOfBranch } from "../src/roles/judge.ts";
-import { deskSession, parsePlan, renderPlan } from "../src/roles/planner.ts";
+import { deskSession, parsePlan, renderPlan, waitsForBetterSpec } from "../src/roles/planner.ts";
 import { attemptRecord, budgetedTasks, withTask } from "../src/roles/builder-doc.ts";
 import { compareCritiques, countsAsReview, explorationEvidence, finalVerdict, NEEDS_HUMAN_MARK, reviewDecision } from "../src/roles/judge.ts";
 import { exampleRules } from "../../core/test/rules.ts";
@@ -249,5 +249,19 @@ describe("合図のラベル", () => {
     calls.length = 0;
     await signal(github, "acme/shop", 1, "formica:triaged", "formica-triage[bot]");
     expect(calls).toEqual(["add formica:triaged"]);
+  });
+});
+
+describe("低い確信度の plan のあと", () => {
+  it("PM が spec を書き直すまでは立て直さない。合図を外されただけでは、足りないところが埋まったとみなさない", async () => {
+    const plan = renderPlan(4, [{ title: "a", detail: "" }], { level: "low", gaps: ["who pays"] });
+    const comments = [
+      { id: 1, login: "formica-pm[bot]", body: `${MARKS.spec}\nv1`, edited: false },
+      { id: 2, login: "formica-planner[bot]", body: plan, edited: false },
+    ];
+    const github = { issueComments: () => Promise.resolve(comments) };
+    expect(await waitsForBetterSpec(github as never, "acme/shop", 4, "formica-planner[bot]", "formica-pm[bot]")).toBe(true);
+    comments.push({ id: 3, login: "formica-pm[bot]", body: `${MARKS.spec}\nv2`, edited: false });
+    expect(await waitsForBetterSpec(github as never, "acme/shop", 4, "formica-planner[bot]", "formica-pm[bot]")).toBe(false);
   });
 });
