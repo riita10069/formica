@@ -418,6 +418,34 @@ describe("SandboxRouter", () => {
     expect(getOrThrow(await again.env.exec(["true"], undefined, context)).exitCode).toBe(0);
   });
 
+  it("keeps a broken sandbox it failed to release while claiming the key again, and removes it before the next claim", async () => {
+    const inner = new LocalDaemonProvider();
+    const released: string[] = [];
+    let breakNext = true;
+    let refuse = false;
+    const flaky: SandboxProvider = {
+      async claim(key, options) {
+        const handle = await inner.claim(key, options);
+        if (!breakNext) return handle;
+        breakNext = false;
+        return { ...handle, daemonCommand: () => Promise.resolve(["sh", "-c", "exit 1"]) } satisfies SandboxHandle;
+      },
+      pause: (key) => inner.pause(key),
+      release: (key) => (refuse ? Promise.reject(new Error("503 from the API server")) : (released.push(key), inner.release(key))),
+    };
+    const router = newRouter(flaky);
+    const first = await router.heavy("task-lost");
+    expect((await first.env.exec(["true"], undefined, context)).ok).toBe(false);
+    // 取り直す前に消すのが 503 で落ちても、壊れた sandbox を load に数え続ける。
+    refuse = true;
+    await expect(router.heavy("task-lost")).rejects.toThrow("503");
+    expect(router.load.sandboxes).toBe(1);
+    refuse = false;
+    const again = await router.heavy("task-lost");
+    expect(released).toEqual(["task-lost"]);
+    expect(getOrThrow(await again.env.exec(["true"], undefined, context)).exitCode).toBe(0);
+  });
+
   it("keeps minding a sandbox it failed to pause when claiming it again fails", async () => {
     let now = 0;
     const provider = new LocalDaemonProvider();

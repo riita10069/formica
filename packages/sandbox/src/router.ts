@@ -113,7 +113,16 @@ export class SandboxRouter {
         // 眠らせている途中の sandbox は、眠り終えてから取る。先に取ると、まだ動いていると見てつないだあとで眠らされる。
         await this.#pausing.get(key)?.catch(() => undefined);
         // 壊れて消し損ねた sandbox も、取り直す前に消す。provider は残った claim をそのまま使い回すので、消さずに取ると壊れたものが返る。
-        if (broken !== undefined || removeFirst) await this.#options.provider.release(key);
+        // 消すのに失敗したら、消し損ねた印を残して投げる。印が無いと、sweep も次の取り直しも壊れた sandbox を見失い、provider が
+        // 残った claim を使い回して壊れたものを返す。
+        if (broken !== undefined || removeFirst) {
+          try {
+            await this.#options.provider.release(key);
+          } catch (error) {
+            this.#unsettled.set(key, { op: "remove", reserve: false });
+            throw error;
+          }
+        }
         return this.#claim(key, labels, prepare, pool);
       })().finally(() => this.#claiming.delete(key));
       // 眠らせ損ねた印は、取り終えるまで残す。取り直しが失敗すると、動き続ける sandbox を誰も見張らなくなる。取っている途中は
@@ -137,6 +146,9 @@ export class SandboxRouter {
       if (prepare !== undefined) await prepare(this.#guard(key, entry));
     } catch (error) {
       connection.close();
+      // 準備の途中で sandbox が壊れたと分かったら、消し損ねた印を付ける。次の取り直しは先に消し、同じ壊れた claim を取り直し
+      // 続けない。壊れていなければ印は付けない。眠りから起こした sandbox には、最後の snapshot のあとの作業が残っている。
+      if (entry.broken) this.#unsettled.set(key, { op: "remove", reserve: false });
       throw error;
     }
     // 準備が済んでから登録する。それまでに来た呼び出しは、同じ claim を待つ。
