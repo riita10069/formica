@@ -264,6 +264,39 @@ describe("Worker", () => {
     await worker.stop();
   });
 
+  it("closes the conversation of a stale drive before a retried drive of the same session opens it again on the same pod", async () => {
+    const sessionId = `planner-${randomUUID()}`;
+    let opened = 0;
+    let forgotten = 0;
+    const counting: RoleRuntime = {
+      role: "planner",
+      async open(session, ctx) {
+        opened++;
+        const inner = await plannerRole.open(session, ctx);
+        return { ...inner, forget: () => (forgotten++, Promise.resolve()) };
+      },
+    };
+    const worker = new Worker({ pool, schema, role: counting, holder: "retry-pod", idleGraceMs: 60_000, pollMs: 20 });
+    await worker.directory.create({ sessionId, role: "planner" });
+    const first = new AbortController();
+    const second = new AbortController();
+    const hooks = (signal: AbortSignal) => ({ heartbeat: () => undefined, signal });
+    // Temporal が期限を過ぎた drive を同じ Pod で試し直したことにする。前の drive はまだ動いている。
+    const stale = worker.drive(sessionId, hooks(first.signal), context);
+    for (let i = 0; i < 100 && !worker.openSessions.includes(sessionId); i++) await new Promise((r) => setTimeout(r, 20));
+    const retried = worker.drive(sessionId, hooks(second.signal), context);
+    await stale;
+    for (let i = 0; i < 100 && opened < 2; i++) await new Promise((r) => setTimeout(r, 20));
+    // 前の会話は手元だけ閉じ、新しい drive が一つだけ開いている。
+    expect(opened).toBe(2);
+    expect(forgotten).toBe(1);
+    expect(worker.openSessions.filter((id) => id === sessionId)).toHaveLength(1);
+    second.abort();
+    await retried.catch(() => undefined);
+    first.abort();
+    await worker.stop();
+  });
+
   it("lets anyone read a session another pod is running, without taking its lease or writing to it", async () => {
     const sessionId = `planner-${randomUUID()}`;
     const worker = new Worker({ pool, schema, role: plannerRole, holder: "busy-pod", idleGraceMs: 60_000 });

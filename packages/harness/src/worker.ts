@@ -248,6 +248,14 @@ export class Worker {
     // 固定層の停止スイッチが入っていれば開かない。Temporal が間を空けて試し直し、外したあとで開く。
     const halted = this.#options.halted?.();
     if (halted !== undefined) throw new SessionHaltedError(sessionId, halted);
+    // Temporal が期限を過ぎた drive を試し直し、同じ Pod に配ることがある。lease は同じ持ち主なら取り直せるので、前の drive の
+    // 会話を閉じないまま上書きすると、二つの会話が同じ sandbox で重なって動く。前の会話は手元だけ閉じ、sandbox は眠らせずに
+    // 新しい会話に引き継ぐ。
+    const stale = this.#open.get(sessionId);
+    if (stale !== undefined) {
+      this.#log("replacing a stale drive", { sessionId });
+      await this.#drop(stale, false, context);
+    }
     const lease = await this.#leases.acquire(sessionId, this.#options.holder);
     if (lease === undefined) throw new SessionBusyError(sessionId);
     try {
