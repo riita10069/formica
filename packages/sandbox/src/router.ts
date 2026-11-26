@@ -81,6 +81,9 @@ export class SandboxRouter {
   async heavy(key: string, labels: Readonly<Record<string, string>> = {}, prepare?: (env: ExecutionEnv) => Promise<void>, pool?: string): Promise<{ env: ExecutionEnv; fresh: boolean }> {
     const existing = this.#heavy.get(key);
     if (existing !== undefined && !existing.broken) {
+      // 手放したあとに同じ session をこの Pod で開き直したら、この Pod がまた持ち主になる。手放した印を残すと、sweep が使って
+      // いる最中の sandbox の接続を閉じ、起動した製品ごと止めてしまう。
+      existing.detached = false;
       existing.lastUsed = this.#now();
       return { env: this.#guard(key, existing), fresh: false };
     }

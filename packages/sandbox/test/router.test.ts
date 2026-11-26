@@ -299,6 +299,16 @@ describe("SandboxRouter", () => {
     expect(await router.sweep()).toEqual([]);
     expect(router.load.sandboxes).toBe(0);
     expect(provider.isPaused("task-busy")).toBe(false);
+    // 手放したあとに同じ Pod で開き直せば、この Pod が持ち主に戻り、sweep は使っている sandbox を外さない。
+    const again = await router.heavy("task-again");
+    const long = again.env.exec(["sleep", "0.3"], undefined, context);
+    await router.detach("task-again", true);
+    const reopened = await router.heavy("task-again");
+    expect(reopened.fresh).toBe(false);
+    await long;
+    now = 20_500;
+    await router.sweep();
+    expect(getOrThrow(await reopened.env.exec(["true"], undefined, context)).exitCode).toBe(0);
   });
 
   it("pauses heavy sandboxes nobody used for a while", async () => {
