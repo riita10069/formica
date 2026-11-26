@@ -3,7 +3,7 @@ import { renderSpec } from "../src/roles/spec.ts";
 import { commentOnce, latestMarked, MARKS, signal } from "../src/extensions/github.ts";
 import { describe, expect, it } from "vitest";
 import { noticeText } from "../src/notices.ts";
-import { dependenciesOf, itemHandoff, openDependency, renderVerified, renderWorkpad } from "../src/roles/builder.ts";
+import { dependenciesOf, itemHandoff, openDependency, renderVerified, renderWorkpad, startRefusal } from "../src/roles/builder.ts";
 import { issueOfBranch } from "../src/roles/judge.ts";
 import { deskSession, parsePlan, renderPlan, waitsForBetterSpec } from "../src/roles/planner.ts";
 import { attemptRecord, budgetedTasks, withTask } from "../src/roles/builder-doc.ts";
@@ -399,6 +399,17 @@ describe("WIP と依存", () => {
     expect(await takeOutOfReady(github as never, "acme/shop", 3)).toBe(true);
     expect(removed).toEqual(["formica:ready"]);
     expect(await takeOutOfReady(github as never, "acme/shop", 3)).toBe(false);
+  });
+
+  it("builder は PM が ready を付けたままの Issue だけを取り、PM が ready を外した Issue は plan と scenario がそろっていても取らない", async () => {
+    const colleagues = { pm: "formica-pm[bot]", planner: "formica-planner[bot]", qa: "formica-qa[bot]" };
+    const by = { "formica:ready": colleagues.pm, "formica:planned": colleagues.planner, "formica:scenarios": colleagues.qa };
+    const github = (labelers: Record<string, string>) => ({ labelers: () => Promise.resolve(labelers) });
+    const all = ["formica:ready", "formica:planned", "formica:scenarios"];
+    expect(await startRefusal(github(by) as never, "acme/shop", 5, all, colleagues)).toBeUndefined();
+    expect(await startRefusal(github(by) as never, "acme/shop", 5, ["formica:planned", "formica:scenarios"], colleagues)).toMatch(/not formica:ready by the PM/);
+    expect(await startRefusal(github({ ...by, "formica:ready": "mallory" }) as never, "acme/shop", 5, all, colleagues)).toMatch(/not formica:ready by the PM/);
+    expect(await startRefusal(github(by) as never, "acme/shop", 5, [...all, "formica:blocked"], colleagues)).toMatch(/blocked or given up/);
   });
 
   it("builder は spec の Depends on の Issue が閉じるまで取らない", async () => {
