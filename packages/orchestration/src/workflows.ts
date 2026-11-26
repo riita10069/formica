@@ -60,6 +60,9 @@ export async function sessionWorkflow(input: SessionWorkflowInput): Promise<stri
   let state: SessionState = "waiting";
   let reason: string | undefined;
   let current: CancellationScope | undefined;
+  // 動いている activity に運用者がキャンセルを送ったか。キャンセルは activity が閉じ終えるまで待つので、その間に resume が
+  // 届いても、送った時点で止めたことを覚えておく。
+  let cancelled = false;
 
   const mark = (next: SessionState) => {
     state = next;
@@ -74,6 +77,7 @@ export async function sessionWorkflow(input: SessionWorkflowInput): Promise<stri
   setHandler(pauseSignal, (why) => {
     paused = true;
     reason = why;
+    if (current !== undefined) cancelled = true;
     current?.cancel();
   });
   setHandler(resumeSignal, () => {
@@ -82,6 +86,7 @@ export async function sessionWorkflow(input: SessionWorkflowInput): Promise<stri
   });
   setHandler(stopSignal, (why) => {
     stopped = why ?? "stopped";
+    if (current !== undefined) cancelled = true;
     current?.cancel();
   });
   setHandler(stateQuery, () => ({ state, drives, ...(reason === undefined ? {} : { reason }) }));
@@ -95,11 +100,14 @@ export async function sessionWorkflow(input: SessionWorkflowInput): Promise<stri
       mark("queued");
       let result: DriveResult | undefined;
       try {
+        cancelled = false;
         current = new CancellationScope();
         result = await current.run(() => drive({ sessionId: input.sessionId, role: input.role }));
       } catch (error) {
         // pause と stop で止めたときだけ続ける。そのほかの落ちは activity の retry が尽きたもので、workflow を落として履歴に残す。
-        if (!isCancellation(error) || (stopped === undefined && !paused)) throw error;
+        // キャンセルを送ったあとは、Temporal は activity を試し直さないので、その間に Pod が止まって引き継ぎの誤りで終わった
+        // activity も、止めたものとして続ける。
+        if (!cancelled) throw error;
       } finally {
         current = undefined;
       }

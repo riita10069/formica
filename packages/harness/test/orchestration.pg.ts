@@ -201,6 +201,13 @@ describe("sessions on Temporal", () => {
       expect(first.worker.openSessions).not.toContain(pmSession);
       await handle.signal("resume");
       await until(() => Promise.resolve(first.worker.openSessions.includes(pmSession)), dispatcher);
+      // pause のすぐあとに resume が届き、activity が閉じ終える前に止める印が外れても、workflow は落ちずにまた開く。
+      await handle.signal("pause", "a quick look");
+      await handle.signal("resume");
+      await directory.setWake(pmSession, { active: true });
+      await new Promise((r) => setTimeout(r, 2_000));
+      expect((await handle.describe()).status.name).toBe("RUNNING");
+      await until(() => Promise.resolve(first.worker.openSessions.includes(pmSession)), dispatcher);
 
       // Pod が止まると、session を閉じて lease を手放し、Temporal が別の worker に配り直す。
       second = pod(pmRole, "pm-pod-2", 60_000);
