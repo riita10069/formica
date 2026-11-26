@@ -69,10 +69,18 @@ export async function checkFixedLayer(fixed: ObjectStore, options: { readonly fo
       problems.push(`${key}: ${(error as Error).message}`);
     }
   }
+  // Outer の評価は benchmark の case を流し、回帰 scenario も case のあるリポジトリの main でだけ流す。case が allowlist の外の
+  // リポジトリを名指すか、製品に case が一つも無ければ、回帰 scenario が数に入らず、Outer はどの候補も採らない。
   const cases = await text("benchmark/cases.json");
   if (cases !== undefined) {
     try {
-      for (const c of JSON.parse(cases) as { repo: string; fixture: string; scenarios: string }[]) {
+      const listed = JSON.parse(cases) as { repo: string; fixture: string; scenarios: string }[];
+      const products = (rules?.allowlist.repos ?? []).filter((repo) => repo !== options.formicaRepo);
+      for (const product of products) {
+        if (!listed.some((c) => c.repo === product)) problems.push(`benchmark/cases.json has no case for ${product}; Outer Loop cannot count its regression scenarios without one`);
+      }
+      for (const c of listed) {
+        if (rules !== undefined && !rules.allowlist.repos.includes(c.repo)) problems.push(`benchmark/cases.json: the case of ${c.repo} names a repository that is not in the allowlist`);
         if ((await fixed.list(`${c.fixture}/`)).length === 0) problems.push(`benchmark/cases.json: the fixture ${c.fixture} of ${c.repo} is empty`);
         if ((await fixed.list(`${c.scenarios}/`)).length === 0) problems.push(`benchmark/cases.json: the scenarios ${c.scenarios} of ${c.repo} are empty`);
       }

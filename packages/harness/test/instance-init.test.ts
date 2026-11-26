@@ -39,12 +39,19 @@ describe("starting formica on another project", () => {
     expect(() => initInstance({ root, out, products: ["acme/web"], formicaRepo: "acme/formica", version: "v1.2.3" })).toThrow(/already has a .formica/);
   });
 
-  it("validates the new fixed layer with this version's schema, and asks for the product tenets a human has to write", async () => {
+  it("validates the new fixed layer with this version's schema, and asks for the product tenets and benchmark cases a human has to write", async () => {
     const out = mkdtempSync(join(tmpdir(), "instance-"));
     initInstance({ root, out, products: ["acme/web"], formicaRepo: "acme/formica", version: "v1.2.3" });
     const before = await validateFixedLayer(join(out, ".formica"), { formicaRepo: "acme/formica", root });
-    expect(before).toEqual(["tenets/acme__web.md is missing; every product formica builds needs its tenets"]);
+    expect(before).toEqual([
+      "tenets/acme__web.md is missing; every product formica builds needs its tenets",
+      "benchmark/cases.json has no case for acme/web; Outer Loop cannot count its regression scenarios without one",
+      "benchmark/cases.json: the case of acme/shop names a repository that is not in the allowlist",
+    ]);
     writeFileSync(join(out, ".formica/tenets/acme__web.md"), "Keep the checkout working on a phone.\n");
+    // benchmark の case は製品ごとに人間が書く。例の case を製品の名前で書き直す。
+    const cases = JSON.parse(readFileSync(join(out, ".formica/benchmark/cases.json"), "utf8")) as { repo: string }[];
+    writeFileSync(join(out, ".formica/benchmark/cases.json"), JSON.stringify(cases.map((c) => ({ ...c, repo: "acme/web" }))));
     expect(await validateFixedLayer(join(out, ".formica"), { formicaRepo: "acme/formica", root })).toEqual([]);
     expect(existsSync(join(out, ".formica/rules.json"))).toBe(true);
   }, 60_000);

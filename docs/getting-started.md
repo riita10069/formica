@@ -38,6 +38,7 @@ init は次のものを書き出します。.formica はその版の例から始
 | .formica/rules.cue | allowlist の人と Slack の channel、KPI、予算、WIP、人間の承認が要るパス、web で読んでよいサイト、scaling の上限。scaling.models には Service Quotas の TPM を書く |
 | .formica/rigs/<owner>__<repo>.json | 製品の確かめ方。単体と結合の checks、services、launch、probes、playbook、探索の charter。書き方は fixed-layer.md と、例の rigs と playbooks |
 | .formica/playbooks/<owner>__<repo>/ | rig の files が sandbox に入れる script とデータと手作業のテストの手順書 |
+| .formica/benchmark/cases.json と benchmark/ の fixture と scenario | 製品ごとに一つ以上の、Outer Loop が評価で流す Issue と、その製品の雛形のリポジトリと採点の scenario。init は例の acme/shop の case を写すので、製品の名前で書き直す。製品に case が無いと、その製品の回帰 scenario が数に入らず、Outer Loop はどの候補も採らない。validate-fixed-layer が足りない case を示す |
 | sandbox/Dockerfile | 製品の toolchain と DB を足した sandbox のイメージ。formica の sandbox のイメージを土台にする |
 
 書いたら、その版のイメージで確かめます。PR の CI も同じものを流します。
