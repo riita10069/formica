@@ -347,6 +347,50 @@ describe("SandboxRouter", () => {
     expect(provider.isPaused("task-3")).toBe(true);
   });
 
+  it("keeps minding an idle sandbox it failed to pause, counts it in the load, and pauses it on a later sweep", async () => {
+    let now = 0;
+    const provider = new LocalDaemonProvider();
+    const pause = provider.pause.bind(provider);
+    let refuse = true;
+    provider.pause = (key) => (refuse ? Promise.reject(new Error("503 from the API server")) : pause(key));
+    const router = newRouter(provider, () => now);
+    await router.heavy("task-flaky");
+    now = 5000;
+    // 眠らせるのに失敗しても sweep は投げず、動いている sandbox を load に数え続ける。
+    expect(await router.sweep()).toEqual([]);
+    expect(router.load.sandboxes).toBe(1);
+    refuse = false;
+    expect(await router.sweep()).toEqual(["task-flaky"]);
+    expect(provider.isPaused("task-flaky")).toBe(true);
+    expect(router.load.sandboxes).toBe(0);
+  });
+
+  it("pauses a sandbox it failed to pause while closing its session, after taking the session's lease", async () => {
+    const provider = new LocalDaemonProvider();
+    const pause = provider.pause.bind(provider);
+    let refuse = true;
+    provider.pause = (key) => (refuse ? Promise.reject(new Error("503 from the API server")) : pause(key));
+    let held = true;
+    const router = new SandboxRouter({ provider, pool: "node", idleMs: 1000, reserve: () => Promise.resolve(held ? undefined : () => Promise.resolve()) });
+    routers.push(router);
+    await router.heavy("task-closing");
+    await router.detach("task-closing", true);
+    expect(router.load.sandboxes).toBe(1);
+    refuse = false;
+    held = false;
+    expect(await router.sweep()).toEqual(["task-closing"]);
+    expect(provider.isPaused("task-closing")).toBe(true);
+    // 別の Pod が session を持っていれば、その Pod に任せて手を引く。
+    refuse = true;
+    await router.heavy("task-taken");
+    await router.detach("task-taken", true);
+    held = true;
+    refuse = false;
+    expect(await router.sweep()).toEqual([]);
+    expect(router.load.sandboxes).toBe(0);
+    expect(provider.isPaused("task-taken")).toBe(false);
+  });
+
   it("does not pause a sandbox in the middle of a long command", async () => {
     let now = 0;
     const provider = new LocalDaemonProvider();

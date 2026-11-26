@@ -57,6 +57,12 @@ export class SandboxRouter {
   readonly #light = new Map<string, JustBashEnv>();
   readonly #pausing = new Map<string, Promise<void>>();
   readonly #heavy = new Map<string, HeavyEntry>();
+  /**
+   * 手元から外したが、眠らせるか消すのに失敗した sandbox。外したまま忘れると、動き続ける sandbox を誰も見張らず、KEDA の
+   * sandbox の上限からも漏れる。sweep が試し直し、終わるまで load に数える。reserve の印が付いたものは、session を手放した
+   * あとに残ったので、試し直すたびに session の lease を取ってから眠らせる。
+   */
+  readonly #unsettled = new Map<string, { readonly op: "pause" | "remove"; readonly reserve: boolean }>();
   readonly #claiming = new Map<string, Promise<HeavyEntry>>();
 
   constructor(options: RouterOptions) {
@@ -131,6 +137,8 @@ export class SandboxRouter {
     }
     // 準備が済んでから登録する。それまでに来た呼び出しは、同じ claim を待つ。
     this.#heavy.set(key, entry);
+    // 取り直した sandbox は、この Pod がまた使っているので、眠らせ損ねた印を外す。
+    this.#unsettled.delete(key);
     return entry;
   }
 
@@ -204,7 +212,9 @@ export class SandboxRouter {
   get load(): { readonly sandboxes: number; readonly tools: number } {
     let tools = 0;
     for (const entry of this.#heavy.values()) tools += entry.inflight;
-    return { sandboxes: this.#heavy.size, tools };
+    let unsettled = 0;
+    for (const key of this.#unsettled.keys()) if (!this.#heavy.has(key)) unsettled++;
+    return { sandboxes: this.#heavy.size + unsettled, tools };
   }
 
   /** 使われていない重い sandbox を pause する。worker が定期的に呼ぶ。 */
@@ -221,6 +231,56 @@ export class SandboxRouter {
     await this.#settle(key, () => this.#options.provider.release(key));
   }
 
+  /** 手元から外した sandbox を眠らせるか消す。失敗したら、sweep が試し直すように残し、投げない。 */
+  async #retire(key: string, op: "pause" | "remove", reserve: boolean): Promise<boolean> {
+    try {
+      await (op === "pause" ? this.#pause(key) : this.#remove(key));
+      this.#unsettled.delete(key);
+      return true;
+    } catch (error) {
+      this.#unsettled.set(key, { op, reserve });
+      this.#options.onLog?.(`sandbox ${key} could not be ${op === "pause" ? "paused" : "removed"} (${reasonOf(error)}); the sweep tries again`);
+      return false;
+    }
+  }
+
+  /** 眠らせ損ねた sandbox を試し直す。手放したあとに残ったものは、session を誰も持っていないと確かめてから眠らせる。 */
+  async #retryUnsettled(): Promise<string[]> {
+    const paused: string[] = [];
+    for (const [key, { op, reserve }] of [...this.#unsettled]) {
+      if (this.#heavy.has(key)) {
+        this.#unsettled.delete(key);
+        continue;
+      }
+      if (!reserve) {
+        if ((await this.#retire(key, op, false)) && op === "pause") paused.push(key);
+        continue;
+      }
+      if (this.#options.reserve === undefined) {
+        this.#unsettled.delete(key);
+        continue;
+      }
+      let release: (() => Promise<void>) | undefined;
+      try {
+        release = await this.#options.reserve(key);
+      } catch {
+        // lease を読めなければ、次の sweep でまた試す。
+        continue;
+      }
+      // 別の Pod が session を持っていれば、その Pod が sandbox を使うので、この Pod は手を引く。
+      if (release === undefined) {
+        this.#unsettled.delete(key);
+        continue;
+      }
+      try {
+        if ((await this.#retire(key, op, true)) && op === "pause") paused.push(key);
+      } finally {
+        await release().catch(() => undefined);
+      }
+    }
+    return paused;
+  }
+
   async #settle(key: string, op: () => Promise<void>): Promise<void> {
     const earlier = this.#pausing.get(key);
     const settling = (async () => {
@@ -234,7 +294,7 @@ export class SandboxRouter {
   }
 
   async sweep(): Promise<readonly string[]> {
-    const paused: string[] = [];
+    const paused = await this.#retryUnsettled();
     for (const [key, entry] of this.#heavy) {
       // 手放した sandbox は、壊れていても消さずに手元から外すだけにする。別の Pod が同じ sandbox を使っているかもしれない。
       if (entry.detached === true && (entry.inflight === 0 || entry.broken)) {
@@ -245,8 +305,7 @@ export class SandboxRouter {
         const release = entry.broken || this.#options.reserve === undefined ? undefined : await this.#options.reserve(key).catch(() => undefined);
         if (release !== undefined) {
           try {
-            await this.#pause(key);
-            paused.push(key);
+            if (await this.#retire(key, "pause", true)) paused.push(key);
           } finally {
             await release().catch(() => undefined);
           }
@@ -257,14 +316,13 @@ export class SandboxRouter {
         // 壊れた sandbox は眠らせずに消す。眠らせて手元から外すと、次の呼び出しが壊れたことを知らずに同じものを取り直す。
         this.#heavy.delete(key);
         entry.connection.close();
-        await this.#remove(key);
+        await this.#retire(key, "remove", false);
         continue;
       }
       if (entry.inflight > 0 || this.#now() - entry.lastUsed < this.#options.idleMs) continue;
       this.#heavy.delete(key);
       entry.connection.close();
-      await this.#pause(key);
-      paused.push(key);
+      if (await this.#retire(key, "pause", false)) paused.push(key);
     }
     return paused;
   }
@@ -286,7 +344,14 @@ export class SandboxRouter {
   async detach(key: string, pause: boolean): Promise<void> {
     this.dropLight(key);
     const entry = this.#heavy.get(key);
-    if (entry === undefined) return;
+    if (entry === undefined) {
+      // 開いている間に眠らせ損ねた sandbox は、lease を持っている今のうちに試し直す。だめなら、手放したあとは lease を取って
+      // から試し直す。lease を失ったときは、別の Pod が使っているかもしれないので手を引く。
+      const unsettled = this.#unsettled.get(key);
+      if (unsettled !== undefined && pause) await this.#retire(key, unsettled.op, false).then((done) => done || this.#unsettled.set(key, { ...unsettled, reserve: true }));
+      else this.#unsettled.delete(key);
+      return;
+    }
     // まだ動いているツールの呼び出しがあれば、終わるまで手元に残して load に数える。手元から外すと、動いている sandbox が
     // KEDA の sandbox の上限から漏れる。終わったら sweep が眠らせずに外す。眠らせないのは、別の Pod がもう同じ sandbox を
     // 掴んでいるかもしれないから。
@@ -297,8 +362,7 @@ export class SandboxRouter {
     this.#heavy.delete(key);
     entry.connection.close();
     // 壊れた sandbox は、手放す前に消す。眠らせて残すと、次に開いた Pod が壊れたものを取り直す。
-    if (entry.broken && pause) await this.#remove(key);
-    else if (pause) await this.#pause(key);
+    if (pause && !(await this.#retire(key, entry.broken ? "remove" : "pause", false))) this.#unsettled.set(key, { op: entry.broken ? "remove" : "pause", reserve: true });
   }
 
   /** task が終わったとき、その task の sandbox をすべて消す。軽い sandbox は会話ごとに key の後ろに会話の ID を付けて作るので、それも消す。 */
@@ -310,12 +374,14 @@ export class SandboxRouter {
     const entry = this.#heavy.get(key);
     this.#heavy.delete(key);
     entry?.connection.close();
+    this.#unsettled.delete(key);
     await this.#remove(key);
   }
 
   close(_context: Context): Promise<void> {
     for (const entry of this.#heavy.values()) entry.connection.close();
     this.#heavy.clear();
+    this.#unsettled.clear();
     this.#light.clear();
     return Promise.resolve();
   }
