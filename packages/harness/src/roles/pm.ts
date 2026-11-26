@@ -20,7 +20,8 @@ const text = (value: string) => [{ type: "text" as const, text: value }];
  * PM が自分で起きるための task の ID と、担当の付いた Issue の進み具合の覚え書き。人間の PM が「昨日から動いていない」と気づくのと
  * 同じく、builder の PR の head が最後に変わった時刻を覚える。
  */
-const PmDoc = defineDoc<{ morning: number; weekly: number; watch?: Record<string, { at: number; head: string }> }>({
+/** specs は Issue ごとに PM が最後に書いた spec の digest。書き換えられた spec を戻すときに、同じ中身かを確かめる。 */
+const PmDoc = defineDoc<{ morning: number; weekly: number; watch?: Record<string, { at: number; head: string }>; specs?: Record<string, string> }>({
   kind: "formica.pm",
   version: 1,
   scope: "session",
@@ -230,7 +231,7 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
           boundaries: opt(obj({ always: opt(arr(str())), askFirst: opt(arr(str())), never: opt(arr(str())) })),
           dependsOn: opt(arr(int({ minimum: 1 }))),
         }),
-        execute: async (args) => {
+        execute: async (args, api, ctx) => {
           const refusal = allowed(args.repo);
           if (refusal !== undefined) return { output: text(refusal), isError: true };
           const leak = leaksScenarios(args);
@@ -255,10 +256,15 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
           // 最後の spec を誰かが書き換えていれば、planner、QA、builder は spec が無いとして止まる。plan が立ったあとでも、PM が自分の
           // spec を書き直して戻せるようにする。書き換えた人が誰でも、GitHub にはその記録しか残らないので、PM は自分の会話にある spec
           // をそのまま書き直す。
-          const restoring = (planned || scenarios) && (await latestMarked(identity.github, args.repo, args.number, identity.login, MARKS.spec)) === undefined;
-          if (!clarifying && !restoring && (planned || scenarios)) return { output: text(`#${args.number} is already planned; its spec cannot change now.`), isError: true };
           const body = [MARKS.spec, renderSpec(args.title, args), ...(args.dependsOn ?? []).map((n) => `Depends on #${n}`)].join("\n");
           const digest = createHash("sha256").update(body).digest("hex").slice(0, 16);
+          // 戻せるのは、PM が最後に書いた spec と同じ中身だけ。書き換えられた spec は PM のモデルからも読めないので、会話から消えて
+          // いれば別の中身を渡しうる。それを通すと、plan と scenario を作った spec と、最新の spec が食い違う。最後に書いた digest は
+          // PM の durable な doc に残し、書き換えられるコメントの印には頼らない。
+          const issueKeyOf = `${args.repo}#${args.number}`;
+          const lastWritten = (await api.snapshot(PmDoc, ctx))?.specs?.[issueKeyOf];
+          const restoring = (planned || scenarios) && lastWritten === digest && (await latestMarked(identity.github, args.repo, args.number, identity.login, MARKS.spec)) === undefined;
+          if (!clarifying && !restoring && (planned || scenarios)) return { output: text(`#${args.number} is already planned; its spec cannot change now. If someone edited your last spec, write exactly the same spec again.`), isError: true };
           const plan = specToWrite(await identity.github.issueComments(args.repo, args.number), identity.login, body);
           if (plan.kind === "same") {
             // 同じ spec でも、低い確信度の plan のあとに書いたものなら、前の書き直しが合図を外す前に止まっただけ。合図を外して進める。
@@ -270,6 +276,10 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
             return { output: text(`#${args.number} already has this spec.`) };
           }
           await commentOnce(identity.github, args.repo, args.number, body, `spec:${digest}:after-${plan.after}`, identity.login);
+          await api.commit(async (tx) => {
+            const doc = await tx.doc(PmDoc);
+            doc.specs = { ...(doc.specs ?? {}), [issueKeyOf]: digest };
+          }, ctx);
           // 新しい spec を書いたら合図を外し、planner に立て直させる。
           if (clarifying) await identity.github.removeLabel(args.repo, args.number, LABELS.lowConfidence);
           return { output: text(`Wrote the spec of #${args.number}. Mark it ready with mark_ready when the WIP limit allows.`) };
