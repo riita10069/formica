@@ -14,6 +14,7 @@ import {
 import { parseRigManifest, type ObjectStore } from "@formica/core";
 import { obj, oneOf, opt } from "@earendil-works/pi-schema";
 import { snapshotWorktree } from "@formica/sandbox";
+import { createHash } from "node:crypto";
 import { sh, tail } from "../checks.ts";
 import { runPlaybook, runRigChecks, verifyRig } from "../rig-run.ts";
 import { chartersLeft, describeCharter } from "./browser.ts";
@@ -44,18 +45,32 @@ export interface RalphOptions {
 /** 同じ形の失敗がこの回数続いたら、直せていないと見て戻すのをやめる。Fabro の失敗の signature の回路遮断と同じ 3 回。 */
 export const SAME_FAILURE_LIMIT = 3;
 
-/**
- * 失敗の文から、毎回変わる数字や hash や時刻を落とした形。同じ原因で落ち続けているかを、細かな出力の違いに惑わされずに見分ける。
- * Fabro の failure signature に倣い、16 進の並びと数字を置き換え、空白をまとめ、240 字で切る。
- */
-export function failureSignature(reasons: readonly string[]): string {
-  return reasons
-    .join("\n")
+const normalize = (text: string) =>
+  text
     .replace(/\b[0-9a-f]{7,}\b/gi, "<hex>")
     .replace(/\d+/g, "<n>")
     .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 240);
+    .trim();
+
+/** 出力の中の、落ちた理由を書いた行。テストの道具がどれでも出す語で拾う。 */
+const ERROR_LINE = /\b(?:fail(?:ed|ure|s)?|error|errors|assert\w*|panic\w*|exception|expected|not ok|cannot|undefined)\b|[✗×✘]/i;
+
+/**
+ * 失敗の文から、毎回変わる数字や hash や時刻を落とした形。同じ原因で落ち続けているかを、細かな出力の違いに惑わされずに見分ける。
+ * Fabro の failure signature に倣い、16 進の並びと数字を置き換え、空白をまとめる。
+ *
+ * 一つの失敗は、一行目と、残りの出力のうち落ちた理由を書いた行で表す。出力の末尾を決まった字数で切り出したものや、文の頭を
+ * 決まった字数で切ったものを使うと、所要時間の表示で出力が一字伸びただけで窓がずれて形が変わり、落ちた行が字数の外に出て
+ * 別の失敗が同じ形になる。理由の行が無い出力は、最後の三行で表す。長さを抑えるため、形は hash にして残す。
+ */
+export function failureSignature(failures: readonly string[]): string {
+  const shapes = failures.map((failure) => {
+    const [head = "", ...rest] = failure.split(/\r?\n/);
+    const lines = rest.map(normalize).filter((line) => line !== "");
+    const errors = [...new Set(lines.filter((line) => ERROR_LINE.test(line)))];
+    return [normalize(head), ...(errors.length > 0 ? errors : lines.slice(-3))].join("\n");
+  });
+  return createHash("sha256").update(shapes.join("\n\n")).digest("hex");
 }
 
 /** sandbox が命令を流せるかを確かめ、流せなければその理由を返す。sh は命令を流せなかったとき終了コード -1 を返す。 */
@@ -108,6 +123,8 @@ export function createRalphExtension(options: RalphOptions) {
       check: async (_task, runtime, context) => {
         const counts = (await runtime.snapshot(RalphDoc, runtime.conversationId, context)) ?? { continues: 0, tags: 0 };
         const reasons: string[] = [];
+        // 失敗の形は、モデルに見せる末尾ではなく、確かめの出力の全体から作る。
+        const shapes: string[] = [];
         const env = await runtime.env(context).catch(() => undefined);
         // 命令を流せない sandbox に builder を戻しても直せない。run を終え、afterRun が基盤の故障として残す。
         const down = env === undefined ? undefined : await sandboxFault(env, context);
@@ -117,20 +134,26 @@ export function createRalphExtension(options: RalphOptions) {
             const verified = await verifyRig(env, rig, context);
             for (const failure of verified.checks) {
               reasons.push(`The ${failure.name} check failed (${failure.result.command}):\n${tail(failure.result.output, 3000)}`);
+              shapes.push(`The ${failure.name} check failed (${failure.result.command}) with exit ${failure.result.exitCode}\n${failure.result.output}`);
             }
             // 動くところまで仕上げるのが builder の責務。固定層の動作確認の手順を、起動した製品で通るまで続けさせる。
-            for (const failure of verified.playbook) reasons.push(`The playbook step ${failure}`);
+            for (const failure of verified.playbook) {
+              reasons.push(`The playbook step ${failure}`);
+              shapes.push(`The playbook step ${failure}`);
+            }
           }
           // 探索の charter は、最後に書き換えたあとにブラウザや probe で歩き回り、通ったと記録したものだけを済とする。
           if (rig !== undefined) {
             const left = await chartersLeft(runtime, rig, context);
+            if (left.length > 0) shapes.push(`charters left: ${left.map((c) => c.name).join(", ")}`);
             if (left.length > 0) reasons.push(`Explore the product for these charters with the browser tool (or probe), look at your screenshots, and record each with record_exploration:\n\n${left.map((c) => describeCharter(c, rig)).join("\n\n")}`);
           }
           if (await editedSinceReview(runtime, context)) {
             reasons.push("You changed files after the last review. Call review and fix every blocking finding.");
+            shapes.push("edited since the last review");
           }
         }
-        const signature = reasons.length === 0 ? "" : failureSignature(reasons);
+        const signature = reasons.length === 0 ? "" : failureSignature(shapes);
         const repeats = signature !== "" && signature === counts.signature ? (counts.repeats ?? 1) + 1 : 1;
         await runtime.commit(async (tx) => {
           const doc = await tx.doc(RalphDoc, runtime.conversationId);

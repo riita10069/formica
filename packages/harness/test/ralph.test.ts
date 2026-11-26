@@ -106,6 +106,10 @@ describe("ralph extension", () => {
 
   it("gives up on a failure that keeps coming back the same, and asks for a different approach the second time", async () => {
     expect(failureSignature(["test failed at 12:01 in run 7f3a9c2e"])).toBe(failureSignature(["test failed at 13:44 in run 0b1c2d3e4f"]));
+    // 長い出力でも、所要時間の表示で字数が変わっただけなら同じ形にし、落ちた行が違えば別の形にする。
+    const output = (ms: string, failing: string) => `The unit check failed (pnpm test) with exit 1\n${"ok passing line\n".repeat(400)}FAIL ${failing}\nAssertionError: expected 1 to be 2\nDuration ${ms}`;
+    expect(failureSignature([output("5ms", "src/a.test.ts")])).toBe(failureSignature([output("1234ms", "src/a.test.ts")]));
+    expect(failureSignature([output("5ms", "src/a.test.ts")])).not.toBe(failureSignature([output("5ms", "src/b.test.ts")]));
     const { h } = await builder(10);
     try {
       h.faux.setResponses([write("wrong"), ...Array.from({ length: SAME_FAILURE_LIMIT }, () => fauxAssistantMessage("done")), fauxAssistantMessage("unused")]);
