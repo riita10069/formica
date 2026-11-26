@@ -57,12 +57,44 @@ terraform -chdir=infra init -backend-config=backend.tfbackend && terraform -chdi
 terraform -chdir=infra output -json > outputs.json
 ```
 
-四つ目に、formica の版のイメージを自分の ECR に写し、製品の sandbox のイメージを作ります。sandbox のイメージは deploy/instance.json の pools に書きます。
+四つ目に、formica の版のイメージを自分の ECR に写し、製品の sandbox のイメージを作ります。
 
 ```
 scripts/mirror-images.sh outputs.json ghcr.io/riita10069/formica <版>
-sudo finch build --build-arg FORMICA_SANDBOX=<ECR の sandbox>:<版> -t <ECR>/acme/web-sandbox:1 sandbox && sudo finch push <ECR>/acme/web-sandbox:1
 ```
+
+sandbox は builder と judge が製品を動かす場所なので、中身は作るものによって変わります。Node の Web アプリなら Node と DB、Go の API なら Go の toolchain、Python のバッチなら Python と依存の native なライブラリが要ります。formica はこれを知らないまま、どの製品でも同じやり方で確かめます。製品に合わせた中身は、次の四つの場所から注入します。
+
+| 注入する場所 | 置くもの | いつ効くか |
+|---|---|---|
+| sandbox/Dockerfile | 製品の toolchain、DB、queue、ブラウザの試験の runner のように、どの run でも同じ道具 | イメージを作り直して deploy.sh を流したとき |
+| deploy/instance.json の pools | 作ったイメージと、その雛形の名前 | deploy.sh を流したとき |
+| .formica/rigs/<owner>__<repo>.json | どの pool を使うか、setup、services、checks、launch、probes、playbook | 固定層が S3 に置かれたとき。再起動は要らない |
+| .formica/playbooks/<owner>__<repo>/ | 結合テストと E2E の script、twin、テストのデータ、手作業の手順書 | 固定層が S3 に置かれたとき |
+
+sandbox/Dockerfile は、formica の sandbox のイメージを土台にします。土台には、sandbox の中で命令を受ける sandboxd、builder と judge が歩き回る Chromium と browserd、git、権限を持たない利用者、package の registry の proxy だけに出る設定が入っています。製品のための道具だけを足し、USER は最後に 10001 に戻します。
+
+```
+sudo finch build --build-arg FORMICA_SANDBOX=<ECR の sandbox>:<版> -t <ECR>/acme/web-sandbox:1 sandbox
+sudo finch push <ECR>/acme/web-sandbox:1
+```
+
+作ったイメージは deploy/instance.json の pools に、雛形の名前と一緒に書きます。tag は書き換えられない値にし、latest は使えません。
+
+```json
+{
+  "pools": {
+    "web": "<ECR>/acme/web-sandbox:1",
+    "api": "<ECR>/acme/api-sandbox:3"
+  }
+}
+```
+
+deploy.sh は pools の一つずつについて、formica の node の雛形を写して名前とイメージだけを替えた SandboxTemplate と SandboxWarmPool を、すべての sandbox の namespace に足します。隔離の runtime、node の選び方、registry の proxy だけに出る設定は formica の雛形のまま引き継ぐので、製品のイメージが隔離を弱めることはありません。製品の rig は pool でこの名前を選びます。rig が無い仕事は、Agent の YAML の sandbox.pool の雛形を使います。toolchain の違う製品が二つあれば pool を二つ作り、同じ toolchain の製品は一つの pool を分け合えます。
+
+イメージに入れるか、rig の setup で入れるかは、変わる速さで分けます。toolchain と DB の版のように製品のリポジトリの外で決まるものはイメージに入れ、package.json や go.mod のようにリポジトリの中で決まる依存は、新しい sandbox で一度だけ流れる setup で入れます。setup の package は registry の proxy から取ります。評価の sandbox は registry の proxy にも出られないので、ベンチマークと再生で動かす製品の toolchain は、必ずイメージに入れておきます。
+
+toolchain の版を上げるときは、sandbox/Dockerfile を直して新しい tag でイメージを作り、pools の tag を書き換えて deploy.sh を流します。新しく取る sandbox から新しいイメージになります。
 
 五つ目に、役割ごとの GitHub App を作り、製品のリポジトリと formica のリポジトリに入れます。製品のリポジトリには issues と pull requests と contents の権限を、formica のリポジトリには triage の App に issues の権限だけを与えます。App の token と webhook の秘密は Secrets Manager に置き、External Secrets Operator が cluster に写します。Aurora の利用者のパスワードと接続の URL は人が決める値ではないので、node scripts/dev-secrets.mjs outputs.json --database-only で、まだ無い値だけを乱数で入れます。値は表示されません。製品のリポジトリには、.formica/rulesets の ruleset を入れ、judge の approve と CI がそろった PR だけを merge させます。
 
