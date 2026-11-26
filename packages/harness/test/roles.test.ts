@@ -130,8 +130,8 @@ describe("roles", () => {
   it("keep prune in every shipped Agent that lists its extensions, and rules in the Agents that write files", () => {
     const shipped = readFileSync(new URL("../../../deploy/agents/agents.yaml", import.meta.url), "utf8").split(/\n---\n/);
     const lists = shipped.flatMap((doc) => {
-      const role = /^  role: (\w+)$/m.exec(doc)?.[1];
-      const block = /\n  extensions:\n((?:    - \w+\n)+)/.exec(doc)?.[1];
+      const role = /^ {2}role: (\w+)$/m.exec(doc)?.[1];
+      const block = /\n {2}extensions:\n((?: {4}- \w+\n)+)/.exec(doc)?.[1];
       return role === undefined || block === undefined ? [] : [[role, block.trim().split("\n").map((line) => line.replace(/^\s*- /, ""))] as const];
     });
     expect(lists.length).toBeGreaterThan(0);
