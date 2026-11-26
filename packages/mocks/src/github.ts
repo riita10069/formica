@@ -345,6 +345,23 @@ export class MockGitHub {
     await this.#webhook("issues", { action: "closed", issue: this.#issuePayload(repo, issue), sender: { login: by }, repository: this.#repoPayload(repo) });
   }
 
+  /** 人が閉じた Issue を開き直す。 */
+  async reopenIssueAs(repo: string, number: number, by: string): Promise<void> {
+    const issue = this.#issue(repo, number);
+    issue.state = "open";
+    this.#persist();
+    await this.#webhook("issues", { action: "reopened", issue: this.#issuePayload(repo, issue), sender: { login: by }, repository: this.#repoPayload(repo) });
+  }
+
+  /** 人が Issue のラベルを外す。 */
+  async unlabel(repo: string, number: number, label: string, by: string): Promise<void> {
+    const issue = this.#issue(repo, number);
+    if (!issue.labels.some((l) => l.name === label)) return;
+    issue.labels = issue.labels.filter((l) => l.name !== label);
+    this.#persist();
+    await this.#webhook("issues", { action: "unlabeled", label: { name: label }, issue, sender: { login: by }, repository: this.#repoPayload(repo) });
+  }
+
   /** 人間がレビューを付けて PR を閉じる。直さずに閉じるのが formica への関わり方。 */
   async closeWithReview(repo: string, number: number, review: string, by: string): Promise<void> {
     const pr = this.#issue(repo, number);

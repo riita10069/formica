@@ -79,6 +79,28 @@ describe("mock-github", () => {
     await second.close();
   });
 
+  it("sends what a person does when they close, reopen and unlabel an issue, as the replay does it again", async () => {
+    const github = new MockGitHub({ token: "ghs_app", adminToken: "admin", webhookUrl: `${webhookUrl}/webhooks/github`, webhookSecret: "whsec", appLogin: "formica[bot]" });
+    const seed = mkdtempSync(join(tmpdir(), "seed-"));
+    writeFileSync(join(seed, "README.md"), "shop\n");
+    github.createRepo("acme/shop", seed);
+    await github.listen(0);
+    try {
+      await events(100);
+      const number = await github.openIssue("acme/shop", { title: "add search", body: "please", user: "alice", number: 7 });
+      await github.label("acme/shop", number, "bug", "alice");
+      await github.unlabel("acme/shop", number, "bug", "alice");
+      await github.closeIssue("acme/shop", number, "alice");
+      await github.reopenIssueAs("acme/shop", number, "alice");
+      const seen = await events(5);
+      expect(seen.map((e) => e.type)).toEqual(["github.issues.opened", "github.issues.labeled", "github.issues.unlabeled", "github.issues.closed", "github.issues.reopened"]);
+      expect(seen[2]).toMatchObject({ labels: [{ name: "bug" }], refs: { repo: "acme/shop", issue: 7 } });
+      expect(github.issues("acme/shop").find((i) => i.number === 7)).toMatchObject({ state: "open", labels: [] });
+    } finally {
+      await github.close();
+    }
+  });
+
   it("hosts git behind the token, takes pull requests, runs CI and merges, with signed webhooks", async () => {
     const github = new MockGitHub({ token: "ghs_app", adminToken: "admin", webhookUrl: `${webhookUrl}/webhooks/github`, webhookSecret: "whsec", appLogin: "formica[bot]", ciDelayMs: 10 });
     const seed = mkdtempSync(join(tmpdir(), "seed-"));

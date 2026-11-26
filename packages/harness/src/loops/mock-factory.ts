@@ -161,7 +161,8 @@ export class MockFactory {
   /**
    * archive から取り出したイベントを流し直す。役割は GitHub を読み直して仕事を決めるので、人が GitHub でしたことは mock の GitHub
    * の上でもう一度行う。Issue は記録と同じ番号で立て、本文は本番の置き場から写す。formica の役割の書き込みは、再生される
-   * formica が自分でし直すので流さない。GitHub のほかの送信元のイベントは、そのままバスに流す。
+   * formica が自分でし直すので流さない。人が Issue を閉じた、開き直した、ラベルを外したことも、記録と違う履歴で採点しないよう
+   * し直す。PR の番号は再生の中で変わるので、PR への人の動きはし直さない。GitHub のほかの送信元のイベントは、そのままバスに流す。
    */
   async inject(event: FormicaEvent): Promise<void> {
     const body = event.bodyRef === undefined ? undefined : await this.#options.eventBodies?.get(event.bodyRef);
@@ -181,6 +182,12 @@ export class MockFactory {
       await this.github.label(repo, issue, event.labels[0].name, login);
     } else if (event.type === "github.issue_comment.created" && text !== "") {
       await this.github.comment(repo, issue, text, login);
+    } else if (event.refs.pullRequest === undefined && event.type === "github.issues.closed") {
+      await this.github.closeIssue(repo, issue, login);
+    } else if (event.refs.pullRequest === undefined && event.type === "github.issues.reopened") {
+      await this.github.reopenIssueAs(repo, issue, login);
+    } else if (event.type === "github.issues.unlabeled" && event.labels?.[0] !== undefined) {
+      await this.github.unlabel(repo, issue, event.labels[0].name, login);
     }
   }
 
