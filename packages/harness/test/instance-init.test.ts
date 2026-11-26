@@ -21,6 +21,9 @@ describe("starting formica on another project", () => {
     expect(existsSync(join(out, ".formica/rigs/acme__shop.json"))).toBe(false);
     expect(existsSync(join(out, ".formica/tenets/acme__web.md"))).toBe(false);
     expect(readFileSync(join(out, ".formica/rules.cue"), "utf8")).toContain('repos: ["acme/web", "acme/api", "acme/formica"]');
+    // 人に回すパスも製品ごとに写す。例の製品の名前のまま残すと、どの製品の PR も人に回らない。
+    expect(readFileSync(join(out, ".formica/rules.cue"), "utf8")).toContain('humanReview: [{repo: "acme/web", paths: ["products.json", ".github/**"]}, {repo: "acme/api", paths: ["products.json", ".github/**"]}]');
+    expect(readFileSync(join(out, ".formica/rules.cue"), "utf8")).not.toContain("acme/shop");
     // Terraform は版の ref で formica の module を読み、render が読む output をすべて root に出す。
     const infra = readFileSync(join(out, "infra/main.tf"), "utf8");
     expect(infra).toContain('source = "git::https://github.com/acme/formica.git//terraform?ref=v1.2.3"');

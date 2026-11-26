@@ -81,8 +81,14 @@ export function initInstance(options: InitOptions): string[] {
     const rig = JSON.parse(readFileSync(join(examples, "rigs/acme__shop.json"), "utf8")) as Record<string, unknown>;
     put(`.formica/rigs/${slug(product)}.json`, `${JSON.stringify({ ...rig, name: product.split("/")[1] }, null, 2)}\n`);
   }
-  // allowlist は製品と formica のリポジトリにする。人や Slack の channel は、人間が書き直す。
-  const rules = readFileSync(join(examples, "rules.cue"), "utf8").replace(/repos: \[[^\]]*\]/, `repos: [${[...options.products, options.formicaRepo].map((r) => `"${r}"`).join(", ")}]`);
+  // allowlist は製品と formica のリポジトリにする。人や Slack の channel は、人間が書き直す。人に回すパスは、例のパスを製品ごとに
+  // 写す。例の製品の名前のまま残すと、どの製品にも当たらず、人に回すはずの PR を judge が approve する。
+  const example = readFileSync(join(examples, "rules.cue"), "utf8");
+  const reviewed = /humanReview: \[\{repo: "acme\/shop", paths: (\[[^\]]*\])\}\]/.exec(example)?.[1];
+  if (reviewed === undefined) throw new Error("the example rules.cue has no humanReview for acme/shop to copy");
+  const rules = example
+    .replace(/repos: \[[^\]]*\]/, `repos: [${[...options.products, options.formicaRepo].map((r) => `"${r}"`).join(", ")}]`)
+    .replace(/humanReview: \[\{repo: "acme\/shop", paths: \[[^\]]*\]\}\]/, `humanReview: [${options.products.map((r) => `{repo: "${r}", paths: ${reviewed}}`).join(", ")}]`);
   put(".formica/rules.cue", rules);
   for (const rel of readdirSync(join(options.out, ".formica"), { recursive: true }) as string[]) if (!written.includes(`.formica/${rel}`)) written.push(`.formica/${rel}`);
 

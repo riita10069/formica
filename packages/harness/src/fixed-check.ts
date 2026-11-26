@@ -24,6 +24,10 @@ export async function checkFixedLayer(fixed: ObjectStore, options: { readonly fo
   } catch (error) {
     problems.push(`rules.json: ${(error as Error).message}`);
   }
+  // 人に回すパスは allowlist のリポジトリにだけ書く。ほかのリポジトリの名前のままだと、どの PR にも当たらず、judge が approve する。
+  for (const entry of rules?.humanReview ?? []) {
+    if (!(rules?.allowlist.repos ?? []).includes(entry.repo)) problems.push(`rules.json: humanReview names ${entry.repo}, which is not in the allowlist, so no pull request is sent to a human for it`);
+  }
   const policies = await required("policy/trust.cedar");
   if (rules !== undefined && policies !== undefined) {
     try {

@@ -21,11 +21,15 @@ describe("checkFixedLayer", () => {
       rmSync(join(dir, "rigs/acme__shop.json"));
       rmSync(join(dir, "tenets/acme__shop.md"));
       writeFileSync(join(dir, "policy/trust.cedar"), 'permit (principal == Formica::Nobody::"x", action, resource);');
+      const rules = JSON.parse(readFileSync(join(dir, "rules.json"), "utf8")) as { humanReview: { repo: string }[] };
+      rules.humanReview[0]!.repo = "someone/else";
+      writeFileSync(join(dir, "rules.json"), JSON.stringify(rules));
       const problems = await checkFixedLayer(new DirectoryObjectStore(dir), { formicaRepo: "acme/formica" });
       expect(problems.some((p) => p.startsWith("prompts/judge.md is missing"))).toBe(true);
       expect(problems.some((p) => p.startsWith("rigs/acme__shop.json is missing"))).toBe(true);
       expect(problems.some((p) => p.startsWith("tenets/acme__shop.md is missing"))).toBe(true);
       expect(problems.some((p) => p.startsWith("policy/trust.cedar:"))).toBe(true);
+      expect(problems.some((p) => p.startsWith("rules.json: humanReview names someone/else"))).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
