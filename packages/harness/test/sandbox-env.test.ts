@@ -5,7 +5,7 @@ import { LocalDaemonProvider, SandboxRouter, snapshotWorktree } from "@formica/s
 import { afterEach, describe, expect, it } from "vitest";
 import { sh } from "../src/checks.ts";
 import { RequestDoc } from "../src/docs.ts";
-import { createEnvFactory } from "../src/sandbox-env.ts";
+import { createEnvFactory, seedLight } from "../src/sandbox-env.ts";
 
 const routers: SandboxRouter[] = [];
 afterEach(async () => {
@@ -31,5 +31,26 @@ describe("createEnvFactory", () => {
       context,
     );
     expect(getOrThrow(await env.exists("app.txt", context))).toBe(true);
+  });
+});
+
+describe("seedLight", () => {
+  it("skips a submodule and puts a marker for a file too large for the light sandbox, instead of failing every call", async () => {
+    const objects = new MemoryObjectStore();
+    const router = new SandboxRouter({ provider: new LocalDaemonProvider(), pool: "node", idleMs: 60_000 });
+    routers.push(router);
+    const seed = await router.heavy(`seed-${Math.random()}`);
+    // submodule の項目は commit を指すだけで、その中身は bundle に無い。
+    await sh(
+      seed.env,
+      "git init -q . && echo small > app.txt && head -c 4096 /dev/zero > big.bin && git add . && git update-index --add --cacheinfo 160000,0123456789abcdef0123456789abcdef01234567,vendor/lib && git -c user.name=x -c user.email=x@x commit -qm base",
+      context,
+    );
+    const base = await snapshotWorktree(seed.env, objects, { workdir: seed.env.cwd, prefix: "base" }, context);
+    const light = router.light(`light-${Math.random()}`);
+    expect(await seedLight(light, objects, base, context, 1024)).toBe(2);
+    expect(getOrThrow(await light.readTextFile("app.txt", context))).toBe("small\n");
+    expect(getOrThrow(await light.readTextFile("big.bin", context))).toContain("too large for the light sandbox");
+    expect(getOrThrow(await light.exists("vendor/lib", context))).toBe(false);
   });
 });

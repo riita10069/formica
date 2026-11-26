@@ -100,6 +100,9 @@ async function prepare(
   }
 }
 
+/** 軽い sandbox に中身を置くファイルの大きさの上限。これより大きいファイルは、置き換えの印だけを置く。 */
+export const LIGHT_MAX_BLOB_BYTES = 16 * 1024 * 1024;
+
 /**
  * 軽い sandbox に、土台の commit のファイルを置く。just-bash には git が無いので、harness の側で bundle から取り出して
  * メモリの上に書く。bundle を読むだけで、リポジトリの中のプログラムは動かさない。
@@ -109,6 +112,7 @@ export async function seedLight(
   objects: ObjectStore,
   snapshot: { readonly sha: string; readonly bundleKey: string },
   context: Context,
+  maxBlobBytes: number = LIGHT_MAX_BLOB_BYTES,
 ): Promise<number> {
   const bundle = await objects.get(snapshot.bundleKey);
   if (bundle === undefined) throw new Error(`Worktree bundle ${snapshot.bundleKey} is missing`);
@@ -120,11 +124,20 @@ export async function seedLight(
       run("git", ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args], { cwd: dir, env: { PATH: process.env.PATH ?? "", HOME: dir } });
     await git("init", "-q", "work");
     await run("git", ["-C", join(dir, "work"), "fetch", "-q", join(dir, "repo.bundle"), snapshot.sha], { env: { PATH: process.env.PATH ?? "", HOME: dir } });
-    const listed = await run("git", ["-C", join(dir, "work"), "ls-tree", "-r", "-z", "--name-only", snapshot.sha], { maxBuffer: 64 * 1024 * 1024 });
+    // 種類と大きさを付けて読む。submodule の項目は commit を指し、中身の blob が bundle に無いので飛ばす。
+    const listed = await run("git", ["-C", join(dir, "work"), "ls-tree", "-r", "-z", "-l", snapshot.sha], { maxBuffer: 64 * 1024 * 1024 });
     let count = 0;
-    for (const path of listed.stdout.split("\0").filter((p) => p !== "")) {
-      const blob = await run("git", ["-C", join(dir, "work"), "show", `${snapshot.sha}:${path}`], { encoding: "buffer", maxBuffer: 16 * 1024 * 1024 });
-      const written = await env.writeFile(path, new Uint8Array(blob.stdout), context);
+    for (const item of listed.stdout.split("\0").filter((p) => p !== "")) {
+      const match = /^(\d+) (\w+) ([0-9a-f]+) +(-|\d+)\t([\s\S]+)$/.exec(item);
+      if (match === null) continue;
+      const [, , type, object, size, path] = match as unknown as [string, string, string, string, string, string];
+      if (type !== "blob") continue;
+      // メモリの上の sandbox に大きな fixture を丸ごと置かない。置き換えの印を書き、要れば重い sandbox で読ませる。
+      const content =
+        Number(size) > maxBlobBytes
+          ? new TextEncoder().encode(`[formica: this file is ${size} bytes, too large for the light sandbox. Call provision to read it.]\n`)
+          : new Uint8Array((await run("git", ["-C", join(dir, "work"), "cat-file", "blob", object], { encoding: "buffer", maxBuffer: maxBlobBytes + 1024 })).stdout);
+      const written = await env.writeFile(path, content, context);
       if (!written.ok) throw written.error;
       count++;
     }
