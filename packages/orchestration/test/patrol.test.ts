@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { patrol, type SessionOps } from "../src/ops.ts";
+import { patrol, SessionOps } from "../src/ops.ts";
 
 type Found = { kind: "waiting" | "silent" | "retrying" | "failed" };
 
@@ -132,5 +132,20 @@ describe("patrol", () => {
     calls.length = 0;
     await patrol(() => fakeOps(states), ["qa"], notify, { ...options, now: 3_600_000 + 60_000 });
     expect(calls).toEqual([]);
+  });
+});
+
+describe("inspect", () => {
+  const describing = (activity: Record<string, unknown>) =>
+    new SessionOps({
+      workflow: { getHandle: () => ({ describe: () => Promise.resolve({ status: { name: "RUNNING" }, runId: "run-1", raw: { pendingActivities: [{ activityId: "4", ...activity }] } }) }) },
+    } as never);
+  const started = { seconds: Math.floor(Date.now() / 1000) };
+
+  it("does not count a session handed to another worker as retrying, however many times it moved", async () => {
+    for (const type of ["SessionHandedOffError", "SessionBusyError"]) {
+      expect(await describing({ attempt: 9, lastStartedTime: started, lastHeartbeatTime: started, lastFailure: { applicationFailureInfo: { type } } }).inspect("builder-1", 60_000)).toBeUndefined();
+    }
+    expect(await describing({ attempt: 9, lastStartedTime: started, lastHeartbeatTime: started, lastFailure: { applicationFailureInfo: { type: "OpenFailed" } } }).inspect("builder-1", 60_000)).toMatchObject({ kind: "retrying", episode: "run-1:4" });
   });
 });

@@ -19,7 +19,9 @@ export function driveActivities(worker: Worker): { drive(input: DriveInput): Pro
         return { outcome };
       } catch (error) {
         if (ctx.cancellationSignal.aborted) throw new CancelledFailure(error instanceof Error ? error.message : String(error));
-        if (error instanceof SessionBusyError || error instanceof SessionHandedOffError) throw ApplicationFailure.retryable(error.message, error.name);
+        // 引き継ぎと、別の worker が lease を持っているときは落ちではない。試し直しの間隔を延ばさず、一秒で別の worker に配り直させる。
+        // 見張りは、この二つの型で試し直した activity を試し直しの続く滞りに数えない。
+        if (error instanceof SessionBusyError || error instanceof SessionHandedOffError) throw ApplicationFailure.create({ message: error.message, type: error.name, nextRetryDelay: "1 second" });
         throw error;
       }
     },

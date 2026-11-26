@@ -53,6 +53,8 @@ export interface StuckSession {
 
 /** 印に入れてよい形。run の ID と activity の ID は formica の workflow が決めるが、形の決まったものだけを入れる。 */
 const EPISODE_PART = /^[A-Za-z0-9._-]{1,64}$/;
+/** 縮めるときの引き継ぎと、別の worker が lease を持っているときの誤り。どちらも落ちではないので、試し直しの滞りに数えない。 */
+const HANDOFF_FAILURES = new Set(["SessionHandedOffError", "SessionBusyError"]);
 const part = (value: unknown) => (typeof value === "string" && EPISODE_PART.test(value) ? value : "?");
 
 /** formica が付ける session の名前の形。役割、リポジトリ、番号を - と : でつなぐ。 */
@@ -206,7 +208,7 @@ export class SessionOps {
       const id = part(activity.activityId);
       if (started === undefined && scheduled !== undefined && now - scheduled > thresholdMs) return { sessionId, kind: "waiting", reason: `waiting for a worker for ${Math.round((now - scheduled) / 1000)} s`, episode: `${run}:${id}:${scheduled}` };
       if (started !== undefined && now - (beat ?? started) > thresholdMs) return { sessionId, kind: "silent", reason: `no heartbeat for ${Math.round((now - (beat ?? started)) / 1000)} s`, episode: `${run}:${id}:${started}` };
-      if ((activity.attempt ?? 1) > 5) return { sessionId, kind: "retrying", reason: `retried ${activity.attempt} times`, episode: `${run}:${id}` };
+      if ((activity.attempt ?? 1) > 5 && !HANDOFF_FAILURES.has(activity.lastFailure?.applicationFailureInfo?.type ?? "")) return { sessionId, kind: "retrying", reason: `retried ${activity.attempt} times`, episode: `${run}:${id}` };
     }
     return undefined;
   }
