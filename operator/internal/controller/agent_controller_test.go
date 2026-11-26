@@ -286,6 +286,12 @@ func TestKEDAScalesIdleRolesToZero(t *testing.T) {
 	if grace := deployment.Spec.Template.Spec.TerminationGracePeriodSeconds; grace == nil || *grace != 900 {
 		t.Fatalf("grace = %v", grace)
 	}
+	// outer は Kubernetes の API で Job を作るが sandbox を持たないので、sandbox の上限も長い猶予もかけない。
+	outer := agent("outer", "outer")
+	outer.Spec.Sandbox = nil
+	if desiredReplicasQuery(outer) != "SELECT formica.desired_replicas('outer', 8, 20, false)" || gracePeriodOf(outer) != 120 {
+		t.Fatalf("outer query = %s grace = %d", desiredReplicasQuery(outer), gracePeriodOf(outer))
+	}
 	env := map[string]string{}
 	for _, e := range deployment.Spec.Template.Spec.Containers[0].Env {
 		env[e.Name] = e.Value
@@ -299,6 +305,7 @@ func TestKEDAScalesIdleRolesToZero(t *testing.T) {
 // 確かめる専用の audience の token を渡す。
 func TestHarnessTakesItsSessionsFromTemporalWhenTheOperatorIsGivenOne(t *testing.T) {
 	var agentObject = agent("pm", "pm")
+	agentObject.Spec.Sandbox = nil
 	deployment := &appsv1.Deployment{}
 	mutateDeployment(deployment, agentObject, "formica-pm", true, TemporalConfig{Address: "temporal-frontend.temporal.svc:7233", NamespacePrefix: "formica"})
 	env := map[string]string{}

@@ -73,10 +73,21 @@ func capacityOf(agent *formicav1alpha1.Agent) int32 {
 	return defaultCapacity
 }
 
+// usesSandbox は、Agent が重い sandbox を使うか。sandbox の数の上限と、長い猶予は、これで決める。Kubernetes の API を使う
+// かどうかとは分ける。outer は Job を作るが sandbox は持たないので、sandbox の上限で Pod を止めない。
+func usesSandbox(agent *formicav1alpha1.Agent) bool {
+	return agent.Spec.Sandbox != nil
+}
+
+// desiredReplicasQuery は、KEDA が Aurora に聞く Pod の数の問い合わせ。sandbox を使う Agent だけに sandbox の上限をかける。
+func desiredReplicasQuery(agent *formicav1alpha1.Agent) string {
+	return fmt.Sprintf("SELECT formica.desired_replicas('%s', %d, %d, %t)", agent.Spec.Role, capacityOf(agent), connectionsPerPod, usesSandbox(agent))
+}
+
 // gracePeriodOf は、止める Pod が session を閉じて引き継ぐまでに待つ秒数。sandbox で長いツール呼び出しを動かす役割は、
 // ツール呼び出しの上限より長くとる。
 func gracePeriodOf(agent *formicav1alpha1.Agent) int64 {
-	if slices.Contains(rolesUsingKubernetes, agent.Spec.Role) {
+	if usesSandbox(agent) {
 		return 900
 	}
 	return 120
@@ -296,10 +307,7 @@ func (r *AgentReconciler) reconcileScaledObject(ctx context.Context, agent *form
 			"triggers": []any{map[string]any{
 				"type": "postgresql",
 				"metadata": map[string]any{
-					"query": fmt.Sprintf(
-						"SELECT formica.desired_replicas('%s', %d, %d, %t)",
-						agent.Spec.Role, capacityOf(agent), connectionsPerPod, slices.Contains(rolesUsingKubernetes, agent.Spec.Role),
-					),
+					"query": desiredReplicasQuery(agent),
 					// 値は Pod の数そのものなので、一つの Pod あたり 1 を目標にする。0 なら 0 まで縮め、1 以上で 0 から起こす。
 					"targetQueryValue":           "1",
 					"activationTargetQueryValue": "0",
