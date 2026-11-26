@@ -191,6 +191,20 @@ describe("incident keys on an issue", () => {
     expect(incidentKeys("Incident: sentry:99\nsomething")).toEqual([]);
     expect(incidentKeys(`Incident: sentry:99\n\n${INCIDENTS_MARK}\nIncident: sentry:42`)).toEqual(["sentry:42"]);
   });
+
+  it("are read by the judge only from an issue triage opened and nobody else edited", async () => {
+    const { INCIDENTS_MARK } = await import("../src/extensions/github.ts");
+    const { incidentsOfIssue } = await import("../src/roles/judge.ts");
+    const body = `Checkout fails.\n\n${INCIDENTS_MARK}\nIncident: sentry:42`;
+    const github = (author: string, edits: { bodyEdited: boolean; bodyEditor?: string }) => ({ getIssue: () => Promise.resolve({ user: { login: author }, body }), contentEdits: () => Promise.resolve(edits) });
+    const triage = "formica-triage[bot]";
+    expect(await incidentsOfIssue(github(triage, { bodyEdited: false }) as never, "acme/shop", 1, triage)).toEqual(["sentry:42"]);
+    expect(await incidentsOfIssue(github(triage, { bodyEdited: true, bodyEditor: triage }) as never, "acme/shop", 1, triage)).toEqual(["sentry:42"]);
+    // ほかの人が本文を書き換えた Issue と、triage が立てていない Issue からは読まない。
+    expect(await incidentsOfIssue(github(triage, { bodyEdited: true, bodyEditor: "mallory" }) as never, "acme/shop", 1, triage)).toEqual([]);
+    expect(await incidentsOfIssue(github("mallory", { bodyEdited: false }) as never, "acme/shop", 1, triage)).toEqual([]);
+    expect(await incidentsOfIssue(github(triage, { bodyEdited: false }) as never, "acme/shop", 1, undefined)).toEqual([]);
+  });
 });
 
 describe("issues triage writes from model summaries", () => {
