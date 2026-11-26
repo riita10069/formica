@@ -29,7 +29,7 @@ Oh My Pi は Pi のコーディングエージェントを fork した MIT ラ�
 | skills | system prompt に入れる skill。名前だけならイメージの skills/ の skill、configMap なら Agent と同じ namespace の ConfigMap の SKILL.md | builder と meta に karpathy-guidelines。空の list を書けば skill を入れない |
 | maxTurns | 会話ごとの turn の上限 | 会話ごとの既定。builder の一件の run は 120、meta の作業は 200 |
 | harness | Pi Durable の Harness の設定。retries、compactionReserveTokens、cacheRetention | 試し直しは 3 回、要約で残す token は 8192、prompt cache は long |
-| contextWindow | context の大きさ | モデルの大きさ |
+| contextWindow | context の大きさ | 200000 token |
 | lsp、mcp | sandbox の LSP サーバーと MCP サーバー | 入れない |
 | sandbox | 重い sandbox の雛形と、眠らせるまでの時間 | 重い sandbox を取らない |
 | capacity、replicas | 一つの Pod の同時の session と Pod の数の幅 | 同時に 8、KEDA が仕事の量で 0 から決める |
