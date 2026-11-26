@@ -230,16 +230,17 @@ export class SandboxRouter {
   async sweep(): Promise<readonly string[]> {
     const paused: string[] = [];
     for (const [key, entry] of this.#heavy) {
+      // 手放した sandbox は、壊れていても消さずに手元から外すだけにする。別の Pod が同じ sandbox を使っているかもしれない。
+      if (entry.detached === true && (entry.inflight === 0 || entry.broken)) {
+        this.#heavy.delete(key);
+        entry.connection.close();
+        continue;
+      }
       if (entry.broken) {
         // 壊れた sandbox は眠らせずに消す。眠らせて手元から外すと、次の呼び出しが壊れたことを知らずに同じものを取り直す。
         this.#heavy.delete(key);
         entry.connection.close();
         await this.#remove(key);
-        continue;
-      }
-      if (entry.detached === true && entry.inflight === 0) {
-        this.#heavy.delete(key);
-        entry.connection.close();
         continue;
       }
       if (entry.inflight > 0 || this.#now() - entry.lastUsed < this.#options.idleMs) continue;
