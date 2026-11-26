@@ -810,10 +810,13 @@ async function runDispatcher(options: { pool: ReturnType<typeof createPool>; sch
   const { patrol, SessionOps } = await import("@formica/orchestration");
   // stuck と失敗の知らせは triage の session にだけ書く。
   const control = controlActivities(directory, "triage");
+  // 見張りは一回に読む数を絞るので、役割ごとにどこまで読んだかを回をまたいで覚える。
+  const cursor = new Map<string, number>();
   const watch = () =>
     patrol((role) => new SessionOps(dispatcherClient(role)), options.roles, (input) => control.notify({ sessionId: "triage", ...input }), {
       thresholdMs: Number(process.env.FORMICA_STUCK_SECONDS ?? "900") * 1000,
-      known: async (role, sessionId) => (await directory.get(sessionId))?.role === role,
+      sessions: (role) => directory.openSessions(role as Role),
+      cursor,
       log: options.log,
     }).catch((error: unknown) =>
       options.log("patrol failed", { error: String(error) }),

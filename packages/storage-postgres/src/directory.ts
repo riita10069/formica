@@ -123,6 +123,12 @@ export class PostgresSessionDirectory implements SessionDirectory {
     }
   }
 
+  /** その役割の開いている session の名前。名前の順に並べる。見張りはここから始め、Temporal の検索は使わない。 */
+  async openSessions(role: Role): Promise<readonly string[]> {
+    const result = await this.#pool.query<{ session_id: string }>(`SELECT session_id FROM ${this.#sessions} WHERE role = $1 AND status = 'open' ORDER BY session_id`, [role]);
+    return result.rows.map((row) => row.session_id);
+  }
+
   async pending(sessionId: string, limit: number): Promise<readonly PendingMessage[]> {
     const result = await this.#pool.query<{ id: string; session_id: string; message: string; dead: boolean }>(
       `SELECT id, session_id, message, dead_at IS NOT NULL AS dead FROM ${this.#mailbox}
