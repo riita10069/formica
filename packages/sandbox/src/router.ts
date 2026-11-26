@@ -39,6 +39,11 @@ export interface RouterOptions {
   readonly idleMs: number;
   readonly now?: () => number;
   readonly onLog?: (text: string) => void;
+  /**
+   * その key の session を、いまどこかの Pod が持っているか。手放したあとに呼び出しが終わった sandbox は、誰も持っていなければ
+   * 眠らせ、誰かが持っていれば眠らせずに外す。渡さなければ、持っているかが分からないので眠らせない。
+   */
+  readonly held?: (key: string) => Promise<boolean>;
 }
 
 /**
@@ -234,6 +239,12 @@ export class SandboxRouter {
       if (entry.detached === true && (entry.inflight === 0 || entry.broken)) {
         this.#heavy.delete(key);
         entry.connection.close();
+        // 止めた session や閉じた session は誰も開き直さないので、眠らせなければ動き続ける。持っている Pod がいないと確かめて
+        // から眠らせる。確かめられなければ、別の Pod が使っているかもしれないので眠らせない。
+        if (!entry.broken && this.#options.held !== undefined && !(await this.#options.held(key).catch(() => true))) {
+          await this.#pause(key);
+          paused.push(key);
+        }
         continue;
       }
       if (entry.broken) {

@@ -42,6 +42,11 @@ export class LeaseManager {
     return this.#ttlMs;
   }
 
+  /** いまどこかの holder がその session の有効な lease を持っているか。 */
+  async held(sessionId: string): Promise<boolean> {
+    return ((await this.#pool.query(`SELECT 1 FROM ${this.#table} WHERE session_id = $1 AND expires_at > now()`, [sessionId])).rowCount ?? 0) > 0;
+  }
+
   /** 空いているか期限切れの lease を取る。ほかの holder が有効な lease を持っていれば undefined。 */
   async acquire(sessionId: string, holder: string): Promise<Lease | undefined> {
     const result = await this.#pool.query<{ token: string }>(

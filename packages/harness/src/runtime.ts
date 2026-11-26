@@ -1,6 +1,6 @@
 import { namespaceOf, repoOfDesk, runRoleWorker } from "@formica/orchestration";
 import { temporalWaits } from "./waits.ts";
-import { ScalingStore } from "@formica/storage-postgres";
+import { LeaseManager, ScalingStore } from "@formica/storage-postgres";
 import { driveActivities } from "./orchestrated.ts";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { Models } from "@earendil-works/pi-ai";
@@ -223,6 +223,8 @@ export async function startFormica(options: FormicaOptions): Promise<Formica> {
     pool: options.sandboxPool,
     idleMs: options.sandboxIdleMs ?? 10 * 60_000,
     ...(options.log === undefined ? {} : { onLog: (text: string) => options.log?.(text) }),
+    // 手放した sandbox を眠らせてよいかは、その session の lease を誰かが持っているかで決める。
+    held: (key) => new LeaseManager({ pool: options.pool, schema: options.schema, ttlMs: 30_000 }).held(key),
   });
   const scaling = new ScalingStore(options.pool, options.schema);
   const orchestration = options.orchestration;

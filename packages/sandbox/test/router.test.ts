@@ -311,6 +311,30 @@ describe("SandboxRouter", () => {
     expect(getOrThrow(await reopened.env.exec(["true"], undefined, context)).exitCode).toBe(0);
   });
 
+  it("pauses a sandbox handed over while a call was running once the call ends and nobody holds its session", async () => {
+    let now = 0;
+    const provider = new LocalDaemonProvider();
+    let held = false;
+    const router = new SandboxRouter({ provider, pool: "node", idleMs: 1000, now: () => now, held: () => Promise.resolve(held) });
+    routers.push(router);
+    const busy = await router.heavy("task-stopped");
+    const running = busy.env.exec(["sleep", "0.2"], undefined, context);
+    await router.detach("task-stopped", true);
+    await running;
+    now = 5000;
+    // 誰も session を持っていなければ眠らせる。止めた session は誰も開き直さないので、眠らせなければ動き続ける。
+    expect(await router.sweep()).toEqual(["task-stopped"]);
+    expect(provider.isPaused("task-stopped")).toBe(true);
+    // 別の Pod が持っていれば眠らせない。
+    held = true;
+    const other = await router.heavy("task-moved-on");
+    const call = other.env.exec(["sleep", "0.2"], undefined, context);
+    await router.detach("task-moved-on", true);
+    await call;
+    expect(await router.sweep()).toEqual([]);
+    expect(provider.isPaused("task-moved-on")).toBe(false);
+  });
+
   it("pauses heavy sandboxes nobody used for a while", async () => {
     let now = 0;
     const provider = new LocalDaemonProvider();
