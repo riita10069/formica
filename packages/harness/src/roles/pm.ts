@@ -1,7 +1,7 @@
 import type { GitHubClient } from "@formica/connectors";
 import { createHash } from "node:crypto";
 import type { Context } from "@earendil-works/chord/context";
-import { defineDoc, defineExtension, defineTask, defineTool, section } from "@earendil-works/pi-durable";
+import { defineDoc, defineExtension, defineTask, defineTool, section, type ToolExecutionApi } from "@earendil-works/pi-durable";
 import { arr, int, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import { isStopped, textOf } from "@formica/core";
 import { createPatrol } from "../colleague.ts";
@@ -25,7 +25,7 @@ const text = (value: string) => [{ type: "text" as const, text: value }];
  * specs は d439882 が Issue ごとに残した、PM が最後に書いた spec の digest。specBodies は、その本文そのもの。書き換えられた
  * spec は、モデルに打ち直させずに、この本文をコードがそのまま書き戻す。
  */
-const PmDoc = defineDoc<{ morning: number; weekly: number; watch?: Record<string, { at: number; head: string }>; specs?: Record<string, string>; specBodies?: Record<string, string> }>({
+const PmDoc = defineDoc<{ morning: number; weekly: number; watch?: Record<string, { at: number; head: string }>; specs?: Record<string, string>; specBodies?: Record<string, string>; pendingSpecs?: Record<string, string> }>({
   kind: "formica.pm",
   version: 1,
   scope: "session",
@@ -174,6 +174,9 @@ export async function overWip(
   return open >= wip ? `${open} issues are already ready, the WIP limit is ${wip}. Wait for one to close.` : undefined;
 }
 
+/** 最新の spec のコメントが、その本文を載せたものか。commentOnce は末尾に once の印を足すので、それも同じとみなす。 */
+export const posted = (latest: string | undefined, body: string): boolean => latest !== undefined && (latest === body || latest.startsWith(`${body}\n\n<!-- formica:once:`));
+
 /**
  * PM の最新の spec が、PM が最後に書いた本文のままかを確かめ、書き換えられたか消されていれば、写しの本文を書き戻す。最後の spec
  * を消されると、ほかの役割は一つ前の版を読み、judge は plan と食い違う spec のまま採点を止める。写しが無ければ、止まった理由を
@@ -187,7 +190,7 @@ export async function restoreSpecBody(
   stored: string | undefined,
 ): Promise<"intact" | "restored" | "lost"> {
   const latestSpec = await latestMarked(github, repo, number, login, MARKS.spec);
-  if (latestSpec !== undefined && (stored === undefined || latestSpec === stored || latestSpec.startsWith(`${stored}\n\n<!-- formica:once:`))) return "intact";
+  if (latestSpec !== undefined && (stored === undefined || posted(latestSpec, stored))) return "intact";
   const comments = await github.issueComments(repo, number);
   const edited = comments.filter((c) => c.login === login && c.body.startsWith(MARKS.spec)).at(-1);
   if (stored === undefined) {
@@ -259,8 +262,29 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
         return undefined;
       };
 
-      const restoreSpec = async (repo: string, number: number, api: { snapshot: (doc: typeof PmDoc, ctx: Context) => Promise<{ specBodies?: Record<string, string> } | undefined> }, ctx: Context) =>
-        restoreSpecBody(identity.github, identity.login, repo, number, (await api.snapshot(PmDoc, ctx))?.specBodies?.[`${repo}#${number}`]);
+      /**
+       * 書き戻す前に、書きかけの spec を確かめる。write_spec はコメントを書く前に本文を書きかけとして残し、書いたあとで写しに
+       * する。その間で落ちたあとに最新の spec が書きかけと同じなら、それは PM が書いた spec なので、写しに上げて書き戻さない。
+       * 上げずに書き戻すと、書きかけの spec から立った plan のあとに、一つ前の spec が書き込まれる。
+       */
+      const restoreSpec = async (repo: string, number: number, api: ToolExecutionApi, ctx: Context) => {
+        const key = `${repo}#${number}`;
+        const doc = await api.snapshot(PmDoc, ctx);
+        const pending = doc?.pendingSpecs?.[key];
+        if (pending !== undefined) {
+          const latest = await latestMarked(identity.github, repo, number, identity.login, MARKS.spec);
+          if (posted(latest, pending)) {
+            await api.commit(async (tx) => {
+              const d = await tx.doc(PmDoc);
+              d.specBodies = { ...(d.specBodies ?? {}), [key]: pending };
+              const { [key]: _, ...rest } = d.pendingSpecs ?? {};
+              d.pendingSpecs = rest;
+            }, ctx);
+            return "intact" as const;
+          }
+        }
+        return restoreSpecBody(identity.github, identity.login, repo, number, doc?.specBodies?.[key]);
+      };
 
       const writeSpec = defineTool({
         name: "write_spec",
@@ -319,6 +343,9 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
             // いれば同じ中身を渡せないからだ。本文が残っていなければ、止まった理由を Issue に書く。
             // 最後の spec を消されると、ほかの役割は一つ前の版を読む。doc に残した本文と違えば、消されたか書き換えられたとみなして戻す。
             const restored = await restoreSpec(args.repo, args.number, api, ctx);
+            // 流し直した write_spec が、もう載せて写しにした spec と同じなら、書けたと返す。誤りと返すと、モデルは書けなかったと思う。
+            const kept = (await api.snapshot(PmDoc, ctx))?.specBodies?.[issueKeyOf];
+            if (restored === "intact" && kept === body) return { output: text(`Wrote the spec of #${args.number}. Mark it ready with mark_ready when the WIP limit allows.`) };
             if (restored === "intact") return { output: text(`#${args.number} is already planned; its spec cannot change now.`), isError: true };
             if (restored === "lost") return { output: text(`#${args.number} waits for a human: your last spec was edited after it was planned and there is no copy to restore.`), isError: true };
             return { output: text(`Restored your last spec on #${args.number}, which someone had edited.`) };
@@ -331,6 +358,8 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
             api.commit(async (tx) => {
               const doc = await tx.doc(PmDoc);
               doc.specBodies = { ...(doc.specBodies ?? {}), [issueKeyOf]: body };
+              const { [issueKeyOf]: _, ...rest } = doc.pendingSpecs ?? {};
+              doc.pendingSpecs = rest;
             }, ctx);
           if (plan.kind === "same") {
             await keep();
@@ -342,6 +371,12 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
             if (clarifying) return { output: text(`The spec of #${args.number} is the same as the last one; fill the gaps the planner listed before writing it again.`), isError: true };
             return { output: text(`#${args.number} already has this spec.`) };
           }
+          // 載せる前に書きかけとして残す。載せたあとで写しにする前に落ち、流し直しより先に plan が立っても、見回りと流し直しの
+          // 書き戻しは、最新の spec が書きかけと同じならそれを写しに上げ、一つ前の spec を書き戻さない。
+          await api.commit(async (tx) => {
+            const doc = await tx.doc(PmDoc);
+            doc.pendingSpecs = { ...(doc.pendingSpecs ?? {}), [issueKeyOf]: body };
+          }, ctx);
           await commentOnce(identity.github, args.repo, args.number, body, `spec:${digest}:after-${plan.after}`, identity.login);
           await keep();
           // 新しい spec を書いたら合図を外し、planner に立て直させる。

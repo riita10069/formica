@@ -508,3 +508,16 @@ describe("PM の spec の書き戻し", () => {
     expect(comments.at(-1)!.body).toContain("has no copy to restore");
   });
 });
+
+describe("PM の書きかけの spec", () => {
+  it("は、最新の spec がその本文を載せたものかを once の印を外して見分ける", async () => {
+    const { posted } = await import("../src/roles/pm.ts");
+    const body = `${MARKS.spec}\n# Feature Specification: B`;
+    expect(posted(`${body}\n\n<!-- formica:once:spec:abc:after-1 -->`, body)).toBe(true);
+    expect(posted(body, body)).toBe(true);
+    // 一つ前の spec や、末尾に別の文を足したものは、書きかけを載せたものとみなさない。
+    expect(posted(`${MARKS.spec}\n# Feature Specification: A\n\n<!-- formica:once:spec:x:after-0 -->`, body)).toBe(false);
+    expect(posted(`${body}\nmore`, body)).toBe(false);
+    expect(posted(undefined, body)).toBe(false);
+  });
+});
