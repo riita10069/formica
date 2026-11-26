@@ -703,7 +703,8 @@ export async function judgeRounds(identity: NonNullable<RoleDeps["identity"]>, c
     if (pr.user?.login !== colleagues?.builder || pr.number <= since) continue;
     // 取り下げられた講評も数える。数えるのは judge が書いた印の付いたレビューで、取り下げても印は残る。
     rounds += (await identity.github.listReviews(repo, pr.number)).filter(
-      (r) => r.user?.login === identity.login && (r.state === "CHANGES_REQUESTED" || (r.state === "DISMISSED" && (r.body ?? "").startsWith(CHANGES_MARK))),
+      // 取り下げたうえで本文を書き換えて印を消したレビューも数える。数えないと、書き込める人が講評の回数の上限を外せる。
+      (r) => r.user?.login === identity.login && (r.state === "CHANGES_REQUESTED" || (r.state === "DISMISSED" && ((r.body ?? "").startsWith(CHANGES_MARK) || r.edited === true))),
     ).length;
   }
   return rounds;
