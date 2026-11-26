@@ -398,10 +398,15 @@ describe("WIP と依存", () => {
   it("PM は答えの来ない Issue を ready から外して WIP の枠を空け、spec は残す", async () => {
     const labels = [{ name: "formica:triaged" }, { name: "formica:ready" }];
     const removed: string[] = [];
-    const github = { getIssue: () => Promise.resolve({ labels }), removeLabel: (_r: string, _n: number, label: string) => (removed.push(label), labels.splice(labels.findIndex((l) => l.name === label), 1), Promise.resolve()) };
-    expect(await takeOutOfReady(github as never, "acme/shop", 3)).toBe(true);
+    let assignees: { login: string }[] = [{ login: "formica-builder[bot]" }];
+    const github = { getIssue: () => Promise.resolve({ labels, assignees }), removeLabel: (_r: string, _n: number, label: string) => (removed.push(label), labels.splice(labels.findIndex((l) => l.name === label), 1), Promise.resolve()) };
+    // builder が持っている Issue は外さない。外しても builder は作り続け、枠だけが空く。
+    expect(await takeOutOfReady(github as never, "acme/shop", 3, "formica-builder[bot]")).toBe("held");
+    expect(removed).toEqual([]);
+    assignees = [];
+    expect(await takeOutOfReady(github as never, "acme/shop", 3, "formica-builder[bot]")).toBe("taken");
     expect(removed).toEqual(["formica:ready"]);
-    expect(await takeOutOfReady(github as never, "acme/shop", 3)).toBe(false);
+    expect(await takeOutOfReady(github as never, "acme/shop", 3, "formica-builder[bot]")).toBe("not-ready");
   });
 
   it("builder は PM が ready を付けたままの Issue だけを取り、PM が ready を外した Issue は plan と scenario がそろっていても取らない", async () => {

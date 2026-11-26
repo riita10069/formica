@@ -199,12 +199,16 @@ export async function overWip(
   return open >= wip ? `${open} issues are already ready, the WIP limit is ${wip}. Wait for one to close.` : undefined;
 }
 
-/** Issue から ready の合図を外し、WIP の枠を空ける。spec は残すので、あとで ready に戻せる。外したら true を返す。 */
-export async function takeOutOfReady(github: Pick<GitHubClient, "getIssue" | "removeLabel">, repo: string, number: number): Promise<boolean> {
+/**
+ * Issue から ready の合図を外し、WIP の枠を空ける。spec は残すので、あとで ready に戻せる。builder が持っている Issue は外さない。
+ * builder は持った Issue を ready を見ずに作り続けるので、外すと枠だけが空き、WIP の上限を越えて別の Issue が動く。
+ */
+export async function takeOutOfReady(github: Pick<GitHubClient, "getIssue" | "removeLabel">, repo: string, number: number, builder: string | undefined): Promise<"taken" | "not-ready" | "held"> {
   const issue = await github.getIssue(repo, number);
-  if (!issue.labels.some((l) => l.name === LABELS.ready)) return false;
+  if (!issue.labels.some((l) => l.name === LABELS.ready)) return "not-ready";
+  if (builder !== undefined && (issue.assignees ?? []).some((a) => a.login === builder)) return "held";
   await github.removeLabel(repo, number, LABELS.ready);
-  return true;
+  return "taken";
 }
 
 /** 最新の spec のコメントが、その本文を載せたものか。commentOnce は末尾に once の印を足すので、それも同じとみなす。 */
@@ -428,8 +432,9 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
         execute: async (args) => {
           const refusal = allowed(args.repo);
           if (refusal !== undefined) return { output: text(refusal), isError: true };
-          const taken = await takeOutOfReady(identity.github, args.repo, args.number);
-          return { output: text(taken ? `Took #${args.number} out of ready; it no longer holds a WIP slot.` : `#${args.number} is not ready.`) };
+          const taken = await takeOutOfReady(identity.github, args.repo, args.number, deps.colleagues?.builder);
+          if (taken === "held") return { output: text(`The builder holds #${args.number}; take it off with check_progress first if its work has stopped.`), isError: true };
+          return { output: text(taken === "taken" ? `Took #${args.number} out of ready; it no longer holds a WIP slot.` : `#${args.number} is not ready.`) };
         },
       });
 
