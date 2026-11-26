@@ -38,6 +38,25 @@ export function moduleOutputs(root: string): string[] {
   return [...text.matchAll(/^output "([a-z0-9_]+)"/gm)].map((m) => m[1]!);
 }
 
+const SCRIPTS = ["cluster.sh", "kube-tunnel.sh", "dev-secrets.mjs", "keda-values.yaml", "mirror-images.sh", "deploy.sh", "temporal.sh", "temporal-values.yaml"];
+
+/**
+ * instance のリポジトリの scripts/ と、その script が読む controller の版を、この版のもので書き直す。init は新しいリポジトリに
+ * しか書かないので、版を上げるときはこれで導入の script をこの版にそろえる。.formica と deploy/instance.json には触れない。
+ */
+export function refreshScripts(options: { readonly root?: string; readonly out: string }): string[] {
+  const root = options.root ?? defaultRoot();
+  const written: string[] = [];
+  for (const script of SCRIPTS) {
+    const text = readFileSync(join(root, "tools/install", script), "utf8").replace('cd "$(dirname "$0")/../.."', 'cd "$(dirname "$0")/.."').replaceAll("tools/install/", "scripts/");
+    write(join(options.out, "scripts", script), text);
+    written.push(`scripts/${script}`);
+  }
+  write(join(options.out, "deploy/crds/third-party/VERSIONS"), readFileSync(join(root, "deploy/crds/third-party/VERSIONS"), "utf8"));
+  written.push("deploy/crds/third-party/VERSIONS");
+  return written;
+}
+
 /** 書き出したファイルの一覧を返す。もうある instance のリポジトリには書かない。 */
 export function initInstance(options: InitOptions): string[] {
   const root = options.root ?? defaultRoot();
@@ -103,11 +122,7 @@ export function initInstance(options: InitOptions): string[] {
   put(".formica-version", `${options.version}\n${registry}\n`);
 
   // 運用者の手元で流す導入の script。この版のイメージから写し、instance のリポジトリの根から読むように直す。
-  for (const script of ["cluster.sh", "kube-tunnel.sh", "dev-secrets.mjs", "keda-values.yaml", "mirror-images.sh", "deploy.sh", "temporal.sh", "temporal-values.yaml"]) {
-    const text = readFileSync(join(root, "tools/install", script), "utf8").replace('cd "$(dirname "$0")/../.."', 'cd "$(dirname "$0")/.."').replaceAll("tools/install/", "scripts/");
-    put(`scripts/${script}`, text);
-  }
-  put("deploy/crds/third-party/VERSIONS", readFileSync(join(root, "deploy/crds/third-party/VERSIONS"), "utf8"));
+  written.push(...refreshScripts({ root, out: options.out }));
 
   // instance のリポジトリの CI と、製品の sandbox のイメージの雛形。
   const templates = join(root, "fixed-layer/templates/instance");

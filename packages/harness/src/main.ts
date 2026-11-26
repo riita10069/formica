@@ -230,7 +230,7 @@ async function main(): Promise<void> {
     return;
   }
   // formica を別の Project に当てるための三つの command。instance のリポジトリは formica を clone も fork もせず、この版のイメージを使う。
-  if (argv[0] === "init" || argv[0] === "render" || argv[0] === "validate-fixed-layer") {
+  if (argv[0] === "init" || argv[0] === "refresh-scripts" || argv[0] === "render" || argv[0] === "validate-fixed-layer") {
     const flags = new Map<string, string>();
     const positional: string[] = [];
     for (let i = 1; i < argv.length; i++) {
@@ -251,6 +251,12 @@ async function main(): Promise<void> {
         ...(flags.has("name") ? { name: flags.get("name")! } : {}),
       });
       process.stdout.write(`${written.join("\n")}\n`);
+      return;
+    }
+    if (argv[0] === "refresh-scripts") {
+      // refresh-scripts <instance のリポジトリ>。版を上げるときに、導入の script をこの版のものに書き直す。
+      const { refreshScripts } = await import("./instance-init.ts");
+      process.stdout.write(`${refreshScripts({ out: positional[0] ?? "/out" }).join("\n")}\n`);
       return;
     }
     if (argv[0] === "render") {

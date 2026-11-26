@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { initInstance, moduleOutputs } from "../src/instance-init.ts";
+import { initInstance, moduleOutputs, refreshScripts } from "../src/instance-init.ts";
 import { validateFixedLayer } from "../src/validate-fixed.ts";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
@@ -90,4 +90,17 @@ describe("starting formica on another project", () => {
     expect(at("helm upgrade")).toBeLessThan(at("wait --for=condition=complete job/formica-temporal-search-attributes"));
     expect(readFileSync(calls, "utf8")).toContain("--version");
   }, 30_000);
+
+  it("rewrites only the install scripts of an existing instance to this version, leaving the fixed layer and the instance settings alone", () => {
+    const out = mkdtempSync(join(tmpdir(), "instance-"));
+    initInstance({ root, out, products: ["acme/web"], formicaRepo: "acme/formica", version: "v1.2.3", registry: "ghcr.io/acme/formica" });
+    writeFileSync(join(out, "scripts/deploy.sh"), "#!/bin/sh\necho old version\n");
+    writeFileSync(join(out, ".formica/vision.md"), "our own vision\n");
+    const written = refreshScripts({ root, out });
+    expect(written).toContain("scripts/deploy.sh");
+    expect(written).toContain("scripts/temporal.sh");
+    expect(readFileSync(join(out, "scripts/deploy.sh"), "utf8")).toContain("temporal.sh");
+    expect(readFileSync(join(out, ".formica/vision.md"), "utf8")).toBe("our own vision\n");
+    expect(written.some((f) => f.startsWith(".formica") || f === "deploy/instance.json")).toBe(false);
+  });
 });
