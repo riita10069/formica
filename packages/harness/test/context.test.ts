@@ -79,6 +79,26 @@ describe("context extension", () => {
       // もとの発言は transcript に残っている。
       const { items } = await h.root.entries({ order: "ascending" }, 100, undefined, context);
       expect(JSON.stringify(items)).toContain("the build uses pnpm");
+
+      // 畳んだ範囲は要約で探せ、どれだけ畳んだかを数えられ、開き直せば次の request で元の発言が見える。
+      const toolText = (results: readonly { text: string }[]) => results.map((r) => r.text).join("\n");
+      const found = toolText((await h.call([{ name: "search_context", args: { query: "pnpm build log" } }])).results);
+      const blockId = /\b(b\d+):/.exec(found)?.[1];
+      expect(blockId).toBeDefined();
+      expect(found).toContain("SUMMARY: pnpm is used for every build");
+      const status = JSON.parse(toolText((await h.call([{ name: "acp_status", args: {} }])).results)) as { activeBlocks: number; tokensCompressed: number };
+      expect(status.activeBlocks).toBe(1);
+      expect(status.tokensCompressed).toBeGreaterThan(0);
+      expect(toolText((await h.call([{ name: "decompress", args: { blockId: blockId! } }])).results)).toContain(`Restored ${blockId!}`);
+      h.faux.setResponses([
+        (ctx) => {
+          record(ctx);
+          return fauxAssistantMessage("restored");
+        },
+      ]);
+      await (await h.root.submit({ type: "input", content: "look again" }, context)).wait(context);
+      expect(seen.at(-1)!.join("\n")).toContain("the build uses pnpm");
+      expect(toolText((await h.call([{ name: "decompress", args: { blockId: "b999" } }])).results)).toContain("No block b999");
     } finally {
       await h.close();
     }
