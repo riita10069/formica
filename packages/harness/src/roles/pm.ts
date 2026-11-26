@@ -20,8 +20,11 @@ const text = (value: string) => [{ type: "text" as const, text: value }];
  * PM が自分で起きるための task の ID と、担当の付いた Issue の進み具合の覚え書き。人間の PM が「昨日から動いていない」と気づくのと
  * 同じく、builder の PR の head が最後に変わった時刻を覚える。
  */
-/** specs は Issue ごとに PM が最後に書いた spec の digest。書き換えられた spec を戻すときに、同じ中身かを確かめる。 */
-const PmDoc = defineDoc<{ morning: number; weekly: number; watch?: Record<string, { at: number; head: string }>; specs?: Record<string, string> }>({
+/**
+ * specs は d439882 が Issue ごとに残した、PM が最後に書いた spec の digest。specBodies は、その本文そのもの。書き換えられた
+ * spec は、モデルに打ち直させずに、この本文をコードがそのまま書き戻す。
+ */
+const PmDoc = defineDoc<{ morning: number; weekly: number; watch?: Record<string, { at: number; head: string }>; specs?: Record<string, string>; specBodies?: Record<string, string> }>({
   kind: "formica.pm",
   version: 1,
   scope: "session",
@@ -218,7 +221,7 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
       const writeSpec = defineTool({
         name: "write_spec",
         description:
-          "Write the spec of an issue as a comment: why it matters (intent), user stories, functional requirements, success criteria, what is out of scope (nonGoals), the boundaries of the work (always, askFirst for changes that need a human Code Owner, never), and the issues it depends on. Never acceptance scenarios. The issue must be triaged, or one you opened. If someone edited your last spec comment, write the same spec again; the other roles stop until you do.",
+          "Write the spec of an issue as a comment: why it matters (intent), user stories, functional requirements, success criteria, what is out of scope (nonGoals), the boundaries of the work (always, askFirst for changes that need a human Code Owner, never), and the issues it depends on. Never acceptance scenarios. The issue must be triaged, or one you opened. If someone edited your last spec comment after the issue was planned, call write_spec for it again; it restores your last spec as you wrote it.",
         parameters: obj({
           repo: str(),
           number: int({ minimum: 1 }),
@@ -262,9 +265,23 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
           // いれば別の中身を渡しうる。それを通すと、plan と scenario を作った spec と、最新の spec が食い違う。最後に書いた digest は
           // PM の durable な doc に残し、書き換えられるコメントの印には頼らない。
           const issueKeyOf = `${args.repo}#${args.number}`;
-          const lastWritten = (await api.snapshot(PmDoc, ctx))?.specs?.[issueKeyOf];
-          const restoring = (planned || scenarios) && lastWritten === digest && (await latestMarked(identity.github, args.repo, args.number, identity.login, MARKS.spec)) === undefined;
-          if (!clarifying && !restoring && (planned || scenarios)) return { output: text(`#${args.number} is already planned; its spec cannot change now. If someone edited your last spec, write exactly the same spec again.`), isError: true };
+          if (!clarifying && (planned || scenarios)) {
+            // plan が立ったあとに最後の spec を誰かが書き換えていれば、ほかの役割は spec が無いとして止まる。PM が最後に書いた本文を
+            // doc から読み、そのまま書き戻す。モデルが渡した中身は使わない。書き換えられた spec はモデルからも読めず、会話から消えて
+            // いれば同じ中身を渡せないからだ。本文が残っていなければ、止まった理由を Issue に書く。
+            if ((await latestMarked(identity.github, args.repo, args.number, identity.login, MARKS.spec)) !== undefined) {
+              return { output: text(`#${args.number} is already planned; its spec cannot change now.`), isError: true };
+            }
+            const comments = await identity.github.issueComments(args.repo, args.number);
+            const edited = comments.filter((c) => c.login === identity.login && c.body.startsWith(MARKS.spec)).at(-1);
+            const stored = (await api.snapshot(PmDoc, ctx))?.specBodies?.[issueKeyOf];
+            if (stored === undefined) {
+              await commentOnce(identity.github, args.repo, args.number, `Someone edited the PM's last spec on #${args.number} after it was planned, and the PM has no copy to restore. The planner, QA and builder do not read an edited spec, so this issue waits. A human can remove ${LABELS.planned} and ${LABELS.scenarios} so the PM writes the spec again.`, `spec-edited:${edited?.id ?? 0}`, identity.login);
+              return { output: text(`#${args.number} waits for a human: your last spec was edited after it was planned and there is no copy to restore.`), isError: true };
+            }
+            await commentOnce(identity.github, args.repo, args.number, stored, `spec-restored:${edited?.id ?? 0}`, identity.login);
+            return { output: text(`Restored your last spec on #${args.number}, which someone had edited.`) };
+          }
           const plan = specToWrite(await identity.github.issueComments(args.repo, args.number), identity.login, body);
           if (plan.kind === "same") {
             // 同じ spec でも、低い確信度の plan のあとに書いたものなら、前の書き直しが合図を外す前に止まっただけ。合図を外して進める。
@@ -278,7 +295,7 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
           await commentOnce(identity.github, args.repo, args.number, body, `spec:${digest}:after-${plan.after}`, identity.login);
           await api.commit(async (tx) => {
             const doc = await tx.doc(PmDoc);
-            doc.specs = { ...(doc.specs ?? {}), [issueKeyOf]: digest };
+            doc.specBodies = { ...(doc.specBodies ?? {}), [issueKeyOf]: body };
           }, ctx);
           // 新しい spec を書いたら合図を外し、planner に立て直させる。
           if (clarifying) await identity.github.removeLabel(args.repo, args.number, LABELS.lowConfidence);
@@ -390,7 +407,7 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
         role: "pm",
         loop: "inner",
         rules: deps.rules,
-        prompt: "Patrol: look at the triaged issues without a spec, the ready issues, the open pull requests and the blocked issues of the allowlisted repositories, call check_progress on every issue the builder holds, and do what is yours to do. If someone edited your last spec comment on an issue, write the same spec again with write_spec; the other roles do not read an edited spec.",
+        prompt: "Patrol: look at the triaged issues without a spec, the ready issues, the open pull requests and the blocked issues of the allowlisted repositories, call check_progress on every issue the builder holds, and do what is yours to do. If someone edited your last spec comment on an issue, call write_spec for it; after planning it restores your last spec as you wrote it, and the other roles do not read an edited spec.",
         ...(deps.log === undefined ? {} : { log: deps.log }),
       });
       const opened = await openRole(
