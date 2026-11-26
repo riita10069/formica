@@ -390,6 +390,9 @@ describe("WIP と依存", () => {
     // 諦めた Issue と harness の改善を待つ Issue は、ready のまま開いていても数えない。
     const idle = { listIssues: () => Promise.resolve([{ number: 4, labels: [{ name: "formica:gave-up" }] }, { number: 5, labels: [{ name: "formica:blocked" }] }]) };
     expect(await overWip(idle, ["acme/shop"], 1, "acme/shop", 6)).toBeUndefined();
+    // 数えないのは、その合図を PM の App が付けたときだけ。ほかの人が付けた gave-up では、WIP の枠は空かない。
+    const forged = { ...idle, labelers: (_r: string, n: number) => Promise.resolve(n === 4 ? { "formica:gave-up": "mallory" } : { "formica:blocked": "formica-pm[bot]" }) };
+    expect(await overWip(forged, ["acme/shop"], 1, "acme/shop", 6, "formica-pm[bot]")).toMatch(/1 issues are already ready/);
   });
 
   it("PM は答えの来ない Issue を ready から外して WIP の枠を空け、spec は残す", async () => {

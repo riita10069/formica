@@ -163,16 +163,32 @@ export const WAITING_MARK = "<!-- formica:waiting-harness -->";
  * 数える。PR と、ready にしようとしている Issue そのものは数えない。数えるのは GitHub の記録なので、誰が見ても同じ。
  */
 export async function overWip(
-  github: { listIssues(repo: string, query: { state: "open"; labels: readonly string[] }): Promise<readonly { number: number; pull_request?: unknown; labels?: readonly { name: string }[] }[]> },
+  github: {
+    listIssues(repo: string, query: { state: "open"; labels: readonly string[] }): Promise<readonly { number: number; pull_request?: unknown; labels?: readonly { name: string }[] }[]>;
+    labelers?(repo: string, number: number): Promise<Readonly<Record<string, string>>>;
+  },
   repos: readonly string[],
   wip: number,
   repo: string,
   number: number,
+  pm?: string,
 ): Promise<string | undefined> {
   let open = 0;
-  // 諦めた Issue と、harness の改善を待つ Issue は、ready のまま開いていても誰も進めないので数えない。
-  const idle = (i: { labels?: readonly { name: string }[] }) => (i.labels ?? []).some((l) => l.name === LABELS.gaveUp || l.name === LABELS.blocked);
-  for (const allowed of repos) open += (await github.listIssues(allowed, { state: "open", labels: [LABELS.ready] })).filter((i) => i.pull_request === undefined && !idle(i) && !(allowed === repo && i.number === number)).length;
+  // 諦めた Issue と、harness の改善を待つ Issue は、ready のまま開いていても誰も進めないので数えない。数えないのは、その合図を
+  // PM の App が付けたときだけ。Issue に書き込める人なら誰でもラベルを付けられ、付けて外せば WIP の上限を越えて ready を積める。
+  const idle = async (target: string, i: { number: number; labels?: readonly { name: string }[] }) => {
+    const marks = (i.labels ?? []).map((l) => l.name).filter((n) => n === LABELS.gaveUp || n === LABELS.blocked);
+    if (marks.length === 0) return false;
+    if (pm === undefined || github.labelers === undefined) return true;
+    const by = await github.labelers(target, i.number);
+    return marks.some((m) => by[m] === pm);
+  };
+  for (const allowed of repos) {
+    for (const i of await github.listIssues(allowed, { state: "open", labels: [LABELS.ready] })) {
+      if (i.pull_request !== undefined || (allowed === repo && i.number === number) || (await idle(allowed, i))) continue;
+      open++;
+    }
+  }
   return open >= wip ? `${open} issues are already ready, the WIP limit is ${wip}. Wait for one to close.` : undefined;
 }
 
@@ -424,7 +440,7 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
           if (!triaged && target.user?.login !== identity.login) return { output: text(`#${args.number} is not triaged by formica's triage.`), isError: true };
           // WIP は製品の仕事の数。formica 自身のリポジトリの Issue は builder が取らないので数えない。
           const products = deps.rules().allowlist.repos.filter((r) => r !== deps.formicaRepo);
-          const over = await overWip(identity.github, products, deps.rules().wip.maxRunningTasks, args.repo, args.number);
+          const over = await overWip(identity.github, products, deps.rules().wip.maxRunningTasks, args.repo, args.number, identity.login);
           if (over !== undefined) return { output: text(over), isError: true };
           await signal(identity.github, args.repo, args.number, LABELS.ready, identity.login);
           return { output: text(`Marked #${args.number} ready.`) };
