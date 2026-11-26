@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { MemoryObjectStore } from "@formica/core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { EvaluationBusy, JobEvaluations, plantedIn } from "../src/loops/evaluation.ts";
 import { PrefixedObjectStore } from "@formica/core";
 import { jobManifest, type JobSpec, type JobState } from "../src/loops/jobs.ts";
@@ -85,14 +85,22 @@ describe("JobEvaluations", () => {
     expect(new TextDecoder().decode(await objects.get(key))).toBe(before);
   });
 
-  it("removes the jobs and the mark of an evaluation it gives up on, so the next one can start", async () => {
+  it("removes the jobs of an evaluation it gives up on, and lets the next one start once the candidate's pod has had time to stop", async () => {
     const { states, evaluations, runOf } = setup();
     await evaluations.startReplay("meta-4-new", { candidate: { sha: "a".repeat(40), bundleKey: "bundles/meta/a.bundle", base: "b".repeat(40), against: "meta-4-old" }, from: "f", to: "t", budget: 30 });
     await expect(evaluations.startBenchmark("outer-4-builder-baseline", { role: "builder" })).rejects.toBeInstanceOf(EvaluationBusy);
     await evaluations.abandon("meta-4-new");
     const run = await runOf("meta-4-new");
     expect([states.get(`formica-${run}-run`), states.get(`formica-${run}-score`)]).toEqual(["gone", "gone"]);
-    await evaluations.startBenchmark("outer-4-builder-baseline", { role: "builder" });
+    // 候補の Pod は止める印を見るまでしばらく動くので、その間はほかの評価を始めない。
+    await expect(evaluations.startBenchmark("outer-4-builder-baseline", { role: "builder" })).rejects.toBeInstanceOf(EvaluationBusy);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(Date.now() + 11 * 60 * 1000);
+      await evaluations.startBenchmark("outer-4-builder-baseline", { role: "builder" });
+    } finally {
+      vi.useRealTimers();
+    }
     // 始めていない評価をやめても何も起きない。
     await evaluations.abandon("never-started");
   });

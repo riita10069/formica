@@ -99,6 +99,8 @@ export class SnapshotConfigs implements ConfigRegistry {
  */
 /** 評価の印が切れるまでの時間。Job の activeDeadlineSeconds より長くする。 */
 const MARK_TTL_MS = 6 * 60 * 60 * 1000;
+/** 止めた評価の候補の Pod が、止める印を見て止まるまでの十分な間。止めた評価の印はこの間だけ残す。 */
+const ABANDON_GRACE_MS = 10 * 60 * 1000;
 
 export class EvaluationBusy extends Error {}
 
@@ -162,8 +164,11 @@ export class JobEvaluations implements Evaluations {
     // 流す Job を先に消し、候補がお金を使い続けないようにする。採点する Job は止める知らせで待つのをやめ、schema を片付ける。
     await this.#options.jobs.stop?.(JobEvaluations.jobName(run, "run"));
     await this.#options.jobs.stop?.(JobEvaluations.jobName(run, "score"));
+    // Job を消しても、候補の Pod は止める印を見るまでしばらく動く。その間にほかの評価が始まると、候補がその評価の置き場を
+    // 書き換えられるので、印はすぐには外さず、Pod が止まるのに十分な間だけ残す。
     for (const candidate of [true, false]) {
-      if (textOf(await this.#options.objects.get(`evaluations/locks/${candidate ? "candidate" : "trusted"}/${run}.json`)) !== undefined) await this.#mark(run, candidate, false);
+      const key = `evaluations/locks/${candidate ? "candidate" : "trusted"}/${run}.json`;
+      if (textOf(await this.#options.objects.get(key)) !== undefined) await this.#options.objects.put(key, JSON.stringify({ at: Date.now(), active: true, until: Date.now() + ABANDON_GRACE_MS }));
     }
   }
 
@@ -243,8 +248,9 @@ export class JobEvaluations implements Evaluations {
     const out: string[] = [];
     for (const key of await this.#options.objects.list(prefix)) {
       if (key === `${prefix}${except}.json`) continue;
-      const mark = JSON.parse(textOf(await this.#options.objects.get(key)) ?? "{}") as { at?: number; active?: boolean };
-      if (mark.active === true && Date.now() - Number(mark.at ?? 0) < MARK_TTL_MS) out.push(key);
+      const mark = JSON.parse(textOf(await this.#options.objects.get(key)) ?? "{}") as { at?: number; active?: boolean; until?: number };
+      const live = typeof mark.until === "number" ? Date.now() < mark.until : Date.now() - Number(mark.at ?? 0) < MARK_TTL_MS;
+      if (mark.active === true && live) out.push(key);
     }
     return out;
   }
