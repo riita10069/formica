@@ -8,6 +8,7 @@ import { createContextExtension } from "../extensions/context.ts";
 import { carriesMark, commentOnce, LABELS, latestMarked, MARKS, signal, signaledBy } from "../extensions/github.ts";
 import { withRetries } from "../phases.ts";
 import type { RoleRuntime } from "../worker.ts";
+import { waitsForBetterSpec } from "./planner.ts";
 import { leaksScenarios, renderSpec, slackPostFacts, SlackDoc, specTexts, summarizeSignals } from "./spec.ts";
 import { asSession, githubExtension, openRole, outputRefusal, type RoleDeps } from "./common.ts";
 import { issueOfBranch } from "./judge.ts";
@@ -254,6 +255,11 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
           const digest = createHash("sha256").update(body).digest("hex").slice(0, 16);
           const plan = specToWrite(await identity.github.issueComments(args.repo, args.number), identity.login, body);
           if (plan.kind === "same") {
+            // 同じ spec でも、低い確信度の plan のあとに書いたものなら、前の書き直しが合図を外す前に止まっただけ。合図を外して進める。
+            if (clarifying && deps.colleagues?.planner !== undefined && !(await waitsForBetterSpec(identity.github, args.repo, args.number, deps.colleagues.planner, identity.login))) {
+              await identity.github.removeLabel(args.repo, args.number, LABELS.lowConfidence);
+              return { output: text(`Wrote the spec of #${args.number}. Mark it ready with mark_ready when the WIP limit allows.`) };
+            }
             if (clarifying) return { output: text(`The spec of #${args.number} is the same as the last one; fill the gaps the planner listed before writing it again.`), isError: true };
             return { output: text(`#${args.number} already has this spec.`) };
           }
