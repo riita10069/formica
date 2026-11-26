@@ -325,19 +325,22 @@ const SECURITY_ACTIONS = ["created", "reopened", "reopened_by_user", "auto_reope
  * ものから出た alert にその名を付けると、trust.md の決まりを回り道で破れる。undefined なら受けない。
  *
  * code scanning は、既定のブランチで見つかった alert だけを受ける。fork の PR の refs/pull/N/merge の alert は、PR を開いた人が
- * 書いたコードから出る。公開のリポジトリの secret scanning は、Issue や PR のコメントに誰でも秘密の形の文字列を書けるのに、
- * webhook の alert には最初に見つかった場所が載らない。そのため github のシステムとして渡し、triage は引用として読めても候補は
- * 作れない。人が alert を見て Issue を立てる。dependabot は既定のブランチの依存の記述から出るので、そのまま受ける。
+ * 書いたコードから出る。secret scanning は Issue や PR のコメントも調べ、そこには allowlist にない人も書ける。公開のリポジトリ
+ * なら誰でも、非公開のリポジトリでも read の collaborator や internal のリポジトリの enterprise の人が書ける。ところが
+ * secret_scanning_alert の webhook には見つかった場所が載らず、場所の載る secret_scanning_alert_location は二つ目からの場所に
+ * しか届かない。そのため secret scanning はどのリポジトリでも github のシステムとして渡し、triage には種類と ID だけが届いて
+ * 候補は作れない。GitHub が管理者に知らせる alert を見て、人が Issue を立てる。dependabot は既定のブランチの依存の記述から
+ * 出るので、そのまま受ける。
  */
 export function securityAlertSender(name: string, payload: Record<string, unknown>): "github-security" | "github" | undefined {
-  const repository = payload.repository as { default_branch?: string; private?: boolean } | undefined;
+  const repository = payload.repository as { default_branch?: string } | undefined;
   if (name === "code_scanning_alert") {
     const alert = payload.alert as { most_recent_instance?: { ref?: string | null } } | undefined;
     // reopened_by_user の event は ref が空なので、alert の最後に見つかった場所の ref を見る。
     const ref = typeof payload.ref === "string" && payload.ref !== "" ? payload.ref : alert?.most_recent_instance?.ref;
     return repository?.default_branch !== undefined && ref === `refs/heads/${repository.default_branch}` ? "github-security" : undefined;
   }
-  if (name === "secret_scanning_alert" && repository?.private !== true) return "github";
+  if (name === "secret_scanning_alert") return "github";
   return "github-security";
 }
 

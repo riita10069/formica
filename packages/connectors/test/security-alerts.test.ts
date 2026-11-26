@@ -11,6 +11,7 @@ describe("GitHub の security の alert", () => {
     expect(again?.refs.incident).toBe(opened?.refs.incident);
     expect(normalizeGitHub("code_scanning_alert", "c1", { action: "appeared_in_branch", ref: "refs/heads/main", alert: { number: 12 }, repository }, "")?.refs.incident).toBe("github-code_scanning:acme/shop#12");
     expect(normalizeGitHub("secret_scanning_alert", "s1", { action: "created", alert: { number: 1 }, repository }, "")?.type).toBe("github.security_alert.secret_scanning");
+    expect(opened?.actor).toEqual({ kind: "system", name: "github-security" });
     expect(normalizeGitHub("code_scanning_alert", "c2", { action: "reopened_by_user", ref: "", alert: { number: 12, most_recent_instance: { ref: "refs/heads/main" } }, repository }, "")?.type).toBe("github.security_alert.code_scanning");
     expect(normalizeGitHub("dependabot_alert", "d3", { action: "auto_reopened", alert: { number: 3 }, repository }, "")?.type).toBe("github.security_alert.dependabot");
     for (const action of ["dismissed", "fixed", "resolved", "auto_dismissed"]) expect(normalizeGitHub("dependabot_alert", "x", { action, alert: { number: 3 }, repository }, "")).toBeUndefined();
@@ -20,11 +21,12 @@ describe("GitHub の security の alert", () => {
     // fork の PR を開けば、誰でも code scanning の alert を出せる。既定のブランチの alert だけを受ける。
     expect(normalizeGitHub("code_scanning_alert", "c3", { action: "created", ref: "refs/pull/7/merge", alert: { number: 13 }, repository }, "")).toBeUndefined();
     expect(normalizeGitHub("code_scanning_alert", "c4", { action: "created", alert: { number: 13 }, repository: { full_name: "acme/shop" } }, "")).toBeUndefined();
-    // 公開のリポジトリでは、Issue や PR のコメントに誰でも秘密の形の文字列を書け、webhook の alert には見つかった場所が載らない。
-    // github のシステムとして渡し、候補は作らせない。
+    // secret scanning は Issue や PR のコメントも調べ、そこには allowlist にない人も書けるのに、webhook の alert には見つかった
+    // 場所が載らない。公開でも非公開でも github のシステムとして渡し、候補は作らせない。
     const open = { full_name: "acme/site", default_branch: "main", private: false };
-    expect(normalizeGitHub("secret_scanning_alert", "s2", { action: "created", alert: { number: 2, secret_type: "aws_access_key_id" }, repository: open }, "")?.actor).toEqual({ kind: "system", name: "github" });
-    expect(normalizeGitHub("secret_scanning_alert", "s3", { action: "created", alert: { number: 3 }, repository }, "")?.actor).toEqual({ kind: "system", name: "github-security" });
+    for (const repo of [open, repository]) {
+      expect(normalizeGitHub("secret_scanning_alert", "s2", { action: "created", alert: { number: 2, secret_type: "aws_access_key_id" }, repository: repo }, "")?.actor).toEqual({ kind: "system", name: "github" });
+    }
   });
 
   it("本文には severity と package か rule と alert の場所を書き、漏れた秘密の値は書かない", () => {
