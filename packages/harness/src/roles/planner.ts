@@ -156,8 +156,10 @@ export function plannerRole(deps: RoleDeps): RoleRuntime {
           if (!(await signaledBy(identity.github, args.repo, args.number, LABELS.ready, deps.colleagues?.pm))) return { output: text(`${LABELS.ready} on #${args.number} was not set by the PM.`), isError: true };
           // 合図は自分の App が付けたものだけを数える。書き込める協力者が先に付けたラベルで止まらないよう、ほかの人のラベルは無い
           // ものとして進み、signal が付け直す。
-          // 最後の plan が書き換えられていれば、builder は plan が無いとして止まるので、合図が在っても立て直す。
-          if (labels.includes(LABELS.planned) && (await signaledBy(identity.github, args.repo, args.number, LABELS.planned, identity.login)) && (await latestMarked(identity.github, args.repo, args.number, identity.login, MARKS.plan)) !== undefined) {
+          // 最後の plan が書き換えられていれば、builder は plan が無いとして止まるので、合図が在っても立て直す。自分の planned の合図が
+          // 在るなら、書き換えられた plan は確かな plan だったので、低い確信度の plan のあとの待ちにも当たらない。
+          const plannedByMe = labels.includes(LABELS.planned) && (await signaledBy(identity.github, args.repo, args.number, LABELS.planned, identity.login));
+          if (plannedByMe && (await latestMarked(identity.github, args.repo, args.number, identity.login, MARKS.plan)) !== undefined) {
             return { output: text(`#${args.number} already has a plan.`), isError: true };
           }
           if (labels.includes(LABELS.lowConfidence) && (await signaledBy(identity.github, args.repo, args.number, LABELS.lowConfidence, identity.login))) return { output: text(`#${args.number} waits for the PM to fill the gaps in the spec.`), isError: true };
@@ -166,7 +168,7 @@ export function plannerRole(deps: RoleDeps): RoleRuntime {
           if (spec === undefined) return { output: text(`#${args.number} has no spec from the PM yet.`), isError: true };
           // 前に低い確信度の plan を出していれば、そのあとで PM が spec を書き直したときだけ立て直す。低い確信度の合図は書き込める
           // 人なら誰でも外せるので、合図が無いことだけでは、PM が足りないところを埋めたとみなさない。
-          if (await waitsForBetterSpec(identity.github, args.repo, args.number, identity.login, deps.colleagues?.pm)) {
+          if (!plannedByMe && (await waitsForBetterSpec(identity.github, args.repo, args.number, identity.login, deps.colleagues?.pm))) {
             return { output: text(`#${args.number} had a low-confidence plan and the PM has not rewritten the spec since.`), isError: true };
           }
           const key = `${args.repo}#${args.number}`;
