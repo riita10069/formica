@@ -143,6 +143,13 @@ describe("inspect", () => {
     } as never);
   const started = { seconds: Math.floor(Date.now() / 1000) };
 
+  it("tells about a workflow Temporal ended at its execution timeout as failed, and not one an operator terminated", async () => {
+    const closed = (name: string) => new SessionOps({ workflow: { getHandle: () => ({ describe: () => Promise.resolve({ status: { name }, runId: "run-9", raw: {} }) }) } } as never);
+    expect(await closed("TIMED_OUT").inspect("builder-1", 60_000)).toEqual({ sessionId: "builder-1", kind: "failed", reason: "timed_out", episode: "run-9" });
+    expect(await closed("FAILED").inspect("builder-1", 60_000)).toMatchObject({ kind: "failed", reason: "failed" });
+    expect(await closed("TERMINATED").inspect("builder-1", 60_000)).toBeUndefined();
+  });
+
   it("does not count a session waiting for a lease or for the halt switch as retrying", async () => {
     for (const type of ["SessionHaltedError", "SessionBusyError"]) {
       expect(await describing({ attempt: 9, lastStartedTime: started, lastHeartbeatTime: started, lastFailure: { applicationFailureInfo: { type } } }).inspect("builder-1", 60_000)).toBeUndefined();

@@ -63,6 +63,32 @@ describe("a session workflow that waits", () => {
     await client.workflow.getHandle(workflowIdOf(sessionId)).signal(SIGNALS.stop, "the test is over");
   }, 150_000);
 
+  it("starts a new run while its activity waits for a worker that never comes, and the new run asks for the work again", async () => {
+    const client = new Client({ connection, namespace: namespaceOf("pm") });
+    const sessionId = `pm-unserved-${Date.now()}`;
+    // この試験の worker は control の queue だけを受けるので、drive の activity は誰にも配られずに待つ。
+    const handle = await client.workflow.start("sessionWorkflow", { workflowId: workflowIdOf(sessionId), taskQueue: controlQueueOf("pm"), args: [{ sessionId, role: "pm", pending: true }] });
+    const first = (await handle.describe()).runId;
+    for (const until = Date.now() + 60_000; Date.now() < until; await new Promise((r) => setTimeout(r, 200))) {
+      if ((await handle.query<{ state: string }>("state").catch(() => undefined))?.state === "queued") break;
+    }
+    for (let i = 0; i < 60; i++) await handle.signal(SIGNALS.work);
+    const deadline = Date.now() + 60_000;
+    let described = await handle.describe();
+    while (Date.now() < deadline && described.runId === first) {
+      await new Promise((r) => setTimeout(r, 200));
+      described = await client.workflow.getHandle(workflowIdOf(sessionId)).describe();
+    }
+    expect(described.runId).not.toBe(first);
+    expect(described.status.name).toBe("RUNNING");
+    // 新しい run は、配られなかった仕事をもう一度頼んでいる。
+    for (const until = Date.now() + 30_000; Date.now() < until; await new Promise((r) => setTimeout(r, 200))) {
+      if ((await client.workflow.getHandle(workflowIdOf(sessionId)).describe()).raw.pendingActivities?.length) break;
+    }
+    expect((await client.workflow.getHandle(workflowIdOf(sessionId)).describe()).raw.pendingActivities?.length).toBe(1);
+    await client.workflow.getHandle(workflowIdOf(sessionId)).signal(SIGNALS.stop, "the test is over");
+  }, 150_000);
+
   it("closes a session stopped while its activity was out, instead of carrying on in a new run that does not know it was stopped", async () => {
     const client = new Client({ connection, namespace: namespaceOf("pm") });
     const sessionId = `pm-stopped-${Date.now()}`;
