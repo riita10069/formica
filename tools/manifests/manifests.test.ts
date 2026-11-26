@@ -267,6 +267,16 @@ describe("the deploy manifests", () => {
     }
   });
 
+  it("run every Temporal service twice and let a node drain stop only one at a time", () => {
+    const values = parseAllDocuments(readFileSync(join(deploy, "../tools/install/temporal-values.yaml"), "utf8"))[0]!.toJSON() as { server: Record<string, unknown> & { replicaCount?: number } };
+    expect(values.server.replicaCount).toBe(2);
+    for (const service of ["frontend", "internal-frontend", "history", "matching", "worker"]) {
+      const settings = values.server[service] as { replicaCount?: number; podDisruptionBudget?: { maxUnavailable?: number } };
+      expect(settings.replicaCount ?? values.server.replicaCount, service).toBeGreaterThanOrEqual(2);
+      expect(settings.podDisruptionBudget?.maxUnavailable, service).toBe(1);
+    }
+  });
+
   it("run two dispatchers, so a node going away does not stop every session's workflow", () => {
     const dispatcher = find("Deployment", "formica-dispatcher", "formica") as { spec: { replicas: number } };
     expect(dispatcher.spec.replicas).toBe(2);
