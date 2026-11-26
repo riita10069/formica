@@ -12,6 +12,7 @@ formica を動かす人間が持つ private なリポジトリの形です。固
   prices.json                モデルの単価。予算の計算に使う
   policy/trust.cedar         信頼ポリシー。役割ごとの道具と、誰の依頼を受けるか
   prompts/                   triage、pm、qa、qa-colleague、judge、judge-colleague の prompt
+  rules/                     書き込みの決まり。合う中身を書こうとしたら、止めるか注意を足す
   rigs/<owner>__<repo>.json  製品ごとの確かめ方。pool、env、services、単体と結合の checks、launch、probes、playbook、探索の charter
   playbooks/<owner>__<repo>/ rig の files が sandbox に入れる結合テストと E2E の script、周りの部品の twin、データ、手作業のテストの手順書
   adoption/                  Outer と Meta の採用条件の Rego と、その試験

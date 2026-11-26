@@ -13,6 +13,7 @@ Oh My Pi は Pi のコーディングエージェントを fork した MIT ラ�
 | review | 優先度と確信度を付けたレビューを子の会話で行い、judge に渡す前に自分で直す | harness | Oh My Pi の review |
 | guard | Cedar の信頼ポリシーで、すべてのツール呼び出しを確かめる | harness の beforeTool hook | cedar-wasm |
 | ralph | 止まらずに作業を続けさせる。同じ形の失敗が三度続けば戻すのをやめる | harness の hook と task | Ralph、Fabro の failure signature |
+| rules | 固定層の rules/ の書き込みの決まり。edit と write が書こうとする中身が条件の正規表現に合えば、interrupt の決まりは書く前に止めて理由を返し、そうでない決まりは書いたあとの結果に注意を足す。閉じた PR で繰り返し指摘されたことを、prompt を書き直さずに一つの決まりにできる | harness の beforeTool と afterTool の hook。guard のあとに置く | Oh My Pi の TTSR |
 | tenets | formica の tenets と製品の tenets を、どの役割にも system prompt の最初の節として入れる | harness | formica の tenets |
 | steady | 自律して動く決まりを入れ、大きすぎる結果を切り、同じ呼び出しや同じ失敗の繰り返しと、予告したまま止まった run に割り込む | harness の section と hook | Oh My Pi、OpenHands の stuck detector |
 | todo | 三つ以上の手順を書き出させ、残りがあるうちは終わらせない | harness の tool と hook | Oh My Pi の todo |

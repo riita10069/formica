@@ -1,5 +1,6 @@
 import { parseFixedLayerRules, parseRigManifest, textOf, type ObjectStore } from "@formica/core";
 import { loadPolicySchema, TrustPolicy } from "@formica/policy";
+import { loadRules } from "./extensions/rules.ts";
 import { TOOL_CATALOG } from "./catalog.ts";
 import { productTenetsKey } from "./extensions/tenets.ts";
 import { FIXED_PROMPT_ROLES, playbookKey } from "./roles/common.ts";
@@ -32,6 +33,12 @@ export async function checkFixedLayer(fixed: ObjectStore, options: { readonly fo
     }
   }
   for (const doc of ["vision.md", "constitution.md", "tenets.md", "adoption/outer.rego", "adoption/meta.rego", "prices.json"]) await required(doc);
+  // 書き込みの決まりは、壊れていれば harness が読み直しのたびに捨てる。置く前に、どの決まりが読めないかを示す。
+  try {
+    await loadRules(fixed);
+  } catch (error) {
+    problems.push(`rules/: ${(error as Error).message}`);
+  }
   for (const role of FIXED_PROMPT_ROLES) await required(`prompts/${role}.md`);
   for (const role of ["judge", "qa"]) await required(`prompts/${role}-colleague.md`);
   // formica が開発する製品には、必ず tenets がある。どの役割もそれを最優先に守るので、書かれていない製品では仕事を始めさせない。
