@@ -22,6 +22,8 @@ describe("ツールの結果の刈り込み", () => {
       ...call("grep", { pattern: "zzz" }, "No matches found."), // 3: 何も見つからない
       ...call("read", { path: "src/big.ts", offset: 1, limit: 400 }, big("b")), // 5: ほかの範囲を読んでも外さない
       ...call("edit", { path: "src/cart.ts", edits: [] }, "Edited src/cart.ts"),
+      // 範囲を決めない read でも、outline しか返らなければ、前の範囲を読み直したことにはならない。
+      ...call("read", { path: "src/big.ts" }, "export function total()  (line 120)\nexport class Cart  (line 300)"),
       ...call("read", { path: "src/big.ts", offset: 401, limit: 400 }, "later lines"),
       ...filler(),
     ];
@@ -33,9 +35,10 @@ describe("ツールの結果の刈り込み", () => {
 
   it("切れ目より前の結果は切れ目より前の messages だけで決め、あとに読み直しが来ても切れ目が進むまで request の頭を変えない", () => {
     const head = [...call("read", { path: "src/a.ts" }, big("a")), ...filler()];
+    const whole = "1:ab12|const a = 1;\n2:cd34|const b = 2;";
     const first = prune(head);
     // 切れ目のあとで同じファイルを読み直しても、切れ目の前の結果は変わらない。
-    const later = prune([...head, ...call("read", { path: "src/a.ts" }, "again")]);
+    const later = prune([...head, ...call("read", { path: "src/a.ts" }, whole)]);
     expect(later?.slice(0, head.length) ?? head).toEqual(first?.slice(0, head.length) ?? head);
     expect(textAt(later ?? head, 1)).toBe(big("a"));
   });

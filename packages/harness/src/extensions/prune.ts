@@ -14,6 +14,8 @@ const WRITERS = new Set(["edit", "write"]);
 const SEARCHERS = new Set(["grep", "find"]);
 const EMPTY = /^(?:no (?:matches|files)(?: found)?\.?|\s*)$/i;
 
+/** read が一行目から終わりまでの行を返したか。outline と、続きのある範囲は丸ごととみなさない。 */
+const wholeContent = (output: string) => /^1:[^|\s]+\|/.test(output) && !/more lines; continue with offset/.test(output);
 const textOf = (result: ToolResult) => result.content.map((p) => p.text ?? "").join("");
 const pathOf = (args: unknown) => (args !== null && typeof args === "object" && typeof (args as { path?: unknown }).path === "string" ? (args as { path: string }).path.replace(/^\.\//, "") : undefined);
 
@@ -57,7 +59,9 @@ export function prune(messages: readonly Message[]): readonly Message[] | undefi
     if (call === undefined || result.isError === true) continue;
     if (READERS.has(call.name) && call.path !== undefined && superseded.has(call.path)) elide.set(i, `[Output elided by formica: ${call.path} was read again whole or changed later. Read it again if you need it.]`);
     else if (SEARCHERS.has(call.name) && EMPTY.test(textOf(result).trim())) elide.set(i, `[Output elided by formica: this ${call.name} found nothing.]`);
-    if (call.path !== undefined && (WRITERS.has(call.name) || (READERS.has(call.name) && call.whole))) superseded.add(call.path);
+    // 丸ごと読んだとみなすのは、範囲を決めずに読み、行の中身が一行目から終わりまで返ったときだけにする。長いファイルは範囲を
+    // 決めないと outline だけが返り、前に読んだ範囲の行を読み直したことにはならない。
+    if (call.path !== undefined && (WRITERS.has(call.name) || (READERS.has(call.name) && call.whole && wholeContent(textOf(result))))) superseded.add(call.path);
   }
   if (elide.size === 0) return undefined;
   return messages.map((message, i) => {
