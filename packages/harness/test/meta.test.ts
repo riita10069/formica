@@ -37,7 +37,11 @@ async function runWeek(path: string, sneak?: string, move?: string, stopOnPublis
   // 日曜 12 時。meta は土曜の 18 時に動く。
   const clock = new FakeClock(Date.UTC(2026, 10, 22, 12, 0, 0));
   const objects = new MemoryObjectStore();
-  const router = new SandboxRouter({ provider: new LocalDaemonProvider(), pool: "node", idleMs: 60_000 });
+  const provider = new LocalDaemonProvider();
+  const router = new SandboxRouter({ provider, pool: "node", idleMs: 60_000 });
+  // 先週の候補の commit が作業ツリーに残らないよう、週の始めに sandbox を捨てる。前の週の sandbox を置いておき、捨てられるかを見る。
+  const stale = await router.heavy("meta");
+  await stale.env.exec(["sh", "-c", "echo rejected > last-week.txt"], undefined, context);
   // formica 自身のリポジトリ。Meta は自分の App でこれを取り、PR を出す。
   const seed = mkdtempSync(join(tmpdir(), "formica-seed-"));
   mkdirSync(join(seed, "packages"));
@@ -138,7 +142,7 @@ async function runWeek(path: string, sneak?: string, move?: string, stopOnPublis
     }
     // GitHub に残ったのは、Meta の App が書いたものだけ。merge するのは、採点する Job の status がそろったときの GitHub。
     const written = github.recorded.map((r) => (r.action === "issue.comment" ? `comment: ${String(r.detail.body).split("\n")[1] ?? ""}` : r.action));
-    return { written, order, toPm, doc: await opened.harness.snapshot(MetaDoc, context) };
+    return { written, order, toPm, doc: await opened.harness.snapshot(MetaDoc, context), leftover: provider.claims.filter((k) => k === "meta").length };
   } finally {
     await opened.harness.close(context);
     await router.close(context);
@@ -149,7 +153,9 @@ async function runWeek(path: string, sneak?: string, move?: string, stopOnPublis
 // 一週間の流れを偽の時計で進め、mock の GitHub の CI も待つので、既定の 5 秒では足りない。
 describe("Harness Improvement Loop", { timeout: 30_000 }, () => {
   it("opens a pull request for its own change with its own app, replays both versions, and leaves the merge to the ruleset", async () => {
-    const { written, doc, order, toPm } = await runWeek("packages/harness/src/roles/builder.ts");
+    const { written, doc, order, toPm, leftover } = await runWeek("packages/harness/src/roles/builder.ts");
+    // 先週の sandbox は捨て、この週の土台から新しく取った。
+    expect(leftover).toBe(2);
     expect(written).toEqual(["pull_request.create", "pull_request.auto_merge"]);
     // merge しても、新しいイメージが動くまでは改善を知らせない。古い builder で作り直させないため。
     expect(toPm).toEqual([]);

@@ -175,6 +175,10 @@ export function metaRole(deps: MetaDeps): RoleRuntime {
                 return { status: "running", checkpoint: { phase: "wait" } };
               }, ctx));
             }
+            // 先週の sandbox を捨て、この週の土台から作り直させる。Meta の sandbox は一つの key で使い回すので、残すと断られた候補の
+            // commit が作業ツリーに残る。土台がその commit の祖先なら作業ツリーは戻されず、この週の候補もその上に積まれて、同じ
+            // 理由で毎週断られる。
+            await deps.router.release(session.sessionId);
             const rig = textOf(await deps.fixed?.get("rigs/formica.json"));
             const root = await runtime.conversation(runtime.conversationId, ctx);
             const startCost = await sessionTotal(ctx);
