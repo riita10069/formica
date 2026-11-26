@@ -751,7 +751,7 @@ async function main(): Promise<void> {
  */
 async function runDispatcher(options: { pool: ReturnType<typeof createPool>; schema: string; roles: readonly string[]; scaling: () => unknown; address: string; namespacePrefix?: string; tokenFile?: string; signal: AbortSignal; log: typeof log }): Promise<void> {
   const { Client, Connection } = await import("@temporalio/client");
-  const { Dispatcher, namespaceOf, runRoleWorker } = await import("@formica/orchestration");
+  const { Dispatcher, keepRunning, namespaceOf, runRoleWorker } = await import("@formica/orchestration");
   const { controlActivities } = await import("./orchestrated.ts");
   const { PostgresSessionDirectory, MAILBOX_CHANNEL } = await import("@formica/storage-postgres");
   const token = () => (options.tokenFile === undefined ? undefined : readFileSync(options.tokenFile, "utf8").trim());
@@ -784,8 +784,13 @@ async function runDispatcher(options: { pool: ReturnType<typeof createPool>; sch
     if (next !== undefined) connection.setApiKey(next);
   }, 5 * 60_000);
   // session の workflow は dispatcher の Pod が進める。役割の Pod が 0 でも workflow は進み、activity を役割の task queue に積む。
+  // 一つの役割の worker が落ちても、ほかの役割の workflow を止めないよう、役割ごとに動かし直す。
   const workflowWorkers = options.roles.map((role) =>
-    runRoleWorker({ address: options.address, namespace: namespaceOf(role, options.namespacePrefix), role, control: controlActivities(directory, role), signal: options.signal, ...(options.tokenFile === undefined ? {} : { token: () => token()! }) }),
+    keepRunning(
+      role,
+      () => runRoleWorker({ address: options.address, namespace: namespaceOf(role, options.namespacePrefix), role, control: controlActivities(directory, role), signal: options.signal, ...(options.tokenFile === undefined ? {} : { token: () => token()! }) }),
+      { signal: options.signal, log: options.log },
+    ),
   );
   // 固定層の scaling の上限を Aurora に置く。KEDA が読む desired_replicas はこれで Pod の数を抑える。役割の利用者は書けない。
   const { ScalingStore } = await import("@formica/storage-postgres");

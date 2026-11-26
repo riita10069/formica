@@ -75,3 +75,29 @@ export async function runRoleWorker(options: RoleWorkerOptions): Promise<void> {
     await connection.close();
   }
 }
+
+/**
+ * 役割の worker を、落ちても止めずに動かし直す。dispatcher は役割ごとに control の worker を持つので、一つの役割の worker が
+ * 落ちて process ごと止まると、ほかのすべての役割の workflow も進まなくなる。Agent を消すと、その役割の namespace の権限は
+ * dispatcher から外れ、その worker は拒まれ続けるが、ほかの役割は動き続ける。Agent を戻せば、次に動かし直したときにまた動く。
+ */
+export async function keepRunning(
+  role: string,
+  run: () => Promise<void>,
+  options: { readonly signal: AbortSignal; readonly retryMs?: number; readonly log?: (message: string, fields?: Record<string, unknown>) => void },
+): Promise<void> {
+  while (!options.signal.aborted) {
+    try {
+      await run();
+      if (options.signal.aborted) return;
+      options.log?.("a role's worker stopped; starting it again", { role });
+    } catch (error) {
+      if (options.signal.aborted) return;
+      options.log?.("a role's worker failed; starting it again", { role, error: String(error) });
+    }
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, options.retryMs ?? 60_000);
+      options.signal.addEventListener("abort", () => (clearTimeout(timer), resolve()), { once: true });
+    });
+  }
+}
