@@ -397,7 +397,9 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
           const target = await identity.github.getIssue(args.repo, args.number);
           const triaged = target.labels.some((l) => l.name === LABELS.triaged) && (await signaledBy(identity.github, args.repo, args.number, LABELS.triaged, deps.colleagues?.triage));
           if (!triaged && target.user?.login !== identity.login) return { output: text(`#${args.number} is not triaged by formica's triage.`), isError: true };
-          const over = await overWip(identity.github, deps.rules().allowlist.repos, deps.rules().wip.maxRunningTasks, args.repo, args.number);
+          // WIP は製品の仕事の数。formica 自身のリポジトリの Issue は builder が取らないので数えない。
+          const products = deps.rules().allowlist.repos.filter((r) => r !== deps.formicaRepo);
+          const over = await overWip(identity.github, products, deps.rules().wip.maxRunningTasks, args.repo, args.number);
           if (over !== undefined) return { output: text(over), isError: true };
           await signal(identity.github, args.repo, args.number, LABELS.ready, identity.login);
           return { output: text(`Marked #${args.number} ready.`) };
