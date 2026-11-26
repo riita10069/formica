@@ -3,7 +3,7 @@ import { renderSpec } from "../src/roles/spec.ts";
 import { commentOnce, latestMarked, MARKS, signal } from "../src/extensions/github.ts";
 import { describe, expect, it } from "vitest";
 import { noticeText } from "../src/notices.ts";
-import { dependenciesOf, openDependency, renderVerified, renderWorkpad } from "../src/roles/builder.ts";
+import { dependenciesOf, itemHandoff, openDependency, renderVerified, renderWorkpad } from "../src/roles/builder.ts";
 import { issueOfBranch } from "../src/roles/judge.ts";
 import { deskSession, parsePlan, renderPlan, waitsForBetterSpec } from "../src/roles/planner.ts";
 import { attemptRecord, budgetedTasks, withTask } from "../src/roles/builder-doc.ts";
@@ -519,5 +519,21 @@ describe("PM の書きかけの spec", () => {
     expect(posted(`${MARKS.spec}\n# Feature Specification: A\n\n<!-- formica:once:spec:x:after-0 -->`, body)).toBe(false);
     expect(posted(`${body}\nmore`, body)).toBe(false);
     expect(posted(undefined, body)).toBe(false);
+  });
+});
+
+describe("builder の一件ごとの run", () => {
+  it("は、済んだ件と後に回す件の題だけを覚え書きに持ち、今の件と前の run の会話は持たない", () => {
+    const items = [
+      { title: "Add search", detail: "a" },
+      { title: "Show the count", detail: "b" },
+      { title: "Page the results", detail: "c" },
+    ];
+    const handoff = itemHandoff({ title: "Implement #1", repo: "acme/shop", items }, 1);
+    expect(handoff).toContain("one plan item per run");
+    expect(handoff).toContain("- done: Add search");
+    expect(handoff).toContain("- later: Page the results");
+    expect(handoff).not.toContain("Show the count");
+    expect(handoff).toContain("Use recall");
   });
 });

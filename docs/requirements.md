@@ -144,7 +144,7 @@ docs の文書に書いた要件を一行に一つずつ書き出し、実装し
 | H10 | review は優先度と確信度を付けたレビューを子の会話で行い、judge に渡す前に直させる | packages/harness/src/extensions/review.ts、packages/harness/src/extensions/ralph.ts | packages/harness/test/subagent.test.ts、packages/harness/test/ralph.test.ts | 済 |
 | H11 | guard は Cedar の信頼ポリシーで、すべてのツール呼び出しを beforeTool で確かめる | packages/harness/src/extensions/guard.ts、packages/policy/src/cedar.ts | packages/harness/test/guard.test.ts | 済 |
 | H12 | Pi Durable の compaction は context があふれそうなときの最後の手段にだけ使う | packages/harness/src/roles/common.ts の HARNESS_SETTINGS | packages/harness/test/context.test.ts | 済 |
-| H13 | 常駐する役割の会話は acp-kernel で畳み続け、builder の作業は一件ごとに新しい context と handoff の覚え書きで始める | packages/harness/src/extensions/context.ts、packages/harness/src/roles/builder.ts の handoff | packages/harness/test/context.test.ts、packages/harness/test/ralph.test.ts | 済 |
+| H13 | 常駐する役割の会話は acp-kernel で畳み続け、builder の作業は一件ごとに新しい context と handoff の覚え書きで始める | packages/harness/src/extensions/context.ts、packages/harness/src/roles/builder.ts の itemHandoff | packages/harness/test/context.test.ts、packages/harness/test/colleague.test.ts の builder の一件ごとの run | 済 |
 | H14 | builder が終わったと答えても、onYield がテスト、型検査、plan の残りを確かめ、残っていれば continue で戻す | packages/harness/src/extensions/ralph.ts | packages/harness/test/ralph.test.ts | 済 |
 | H15 | afterRun はテストが通れば commit して tag を打ち、通らなければ最後に通った tag に戻す | packages/harness/src/extensions/ralph.ts | packages/harness/test/ralph.test.ts | 済 |
 | H16 | judge が satisfaction の閾値に届かないと changes requested の講評を付け、builder はそれを plan の一件にして同じ branch で直す | packages/harness/src/roles/judge.ts の REQUEST_CHANGES、packages/harness/src/roles/builder.ts の revise_pull_request | e2e/inner-loop.e2e.ts、packages/harness/test/roles.test.ts | 済 |
