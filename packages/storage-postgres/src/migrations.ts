@@ -298,6 +298,30 @@ export const MIGRATIONS: readonly { readonly version: number; readonly statement
     version: 12,
     statements: [`ALTER TABLE sessions ADD COLUMN parked boolean NOT NULL DEFAULT false`, DESIRED_REPLICAS_V12],
   },
+  {
+    // スケールの指標の時刻を、書いた時より先にさせず、数を決めた上限までに抑える。役割の利用者は自分の役割の行を書けるが、
+    // desired_replicas と LLM の呼び出しの窓はすべての役割の行を足す。先の時刻の行は窓から消えず、大きな数の行はほかの役割
+    // の呼び出しと Pod の数を、書いたコードを戻したあとも抑え続ける。抑えれば、どの行も一分ほどで窓から外れる。
+    version: 13,
+    statements: [
+      `CREATE FUNCTION clamp_scaling_row() RETURNS trigger LANGUAGE plpgsql AS $fn$
+       BEGIN
+         IF TG_TABLE_NAME = 'llm_calls' THEN
+           NEW.started_at := least(NEW.started_at, clock_timestamp());
+           NEW.reserved := least(greatest(NEW.reserved, 0), 1000000);
+           IF NEW.used IS NOT NULL THEN NEW.used := least(greatest(NEW.used, 0), 1000000); END IF;
+         ELSE
+           NEW.updated_at := least(NEW.updated_at, clock_timestamp());
+           NEW.sandboxes := least(greatest(NEW.sandboxes, 0), 1000);
+           NEW.running := least(greatest(NEW.running, 0), 1000);
+         END IF;
+         RETURN NEW;
+       END
+       $fn$`,
+      `CREATE TRIGGER llm_calls_clamped BEFORE INSERT OR UPDATE ON llm_calls FOR EACH ROW EXECUTE FUNCTION clamp_scaling_row()`,
+      `CREATE TRIGGER worker_status_clamped BEFORE INSERT OR UPDATE ON worker_status FOR EACH ROW EXECUTE FUNCTION clamp_scaling_row()`,
+    ],
+  },
 ];
 
 /** 何台の Pod が同時に起動しても migration が一度だけ流れるよう、transaction の advisory lock で順に並べる。 */

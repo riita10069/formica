@@ -44,6 +44,15 @@ describe("desired replicas", () => {
     expect(await scaling.desiredReplicas("builder", 4, 20, true)).toBe(3);
   });
 
+  it("keeps scaling rows from claiming the future or huge numbers, so one role cannot hold back the others for good", async () => {
+    await pool.query(`INSERT INTO ${schema}.llm_calls (model, role, holder, started_at, reserved) VALUES ($1, 'builder', 'x', '2100-01-01', 2000000000)`, [MODEL]);
+    await pool.query(`INSERT INTO ${schema}.worker_status (holder, role, capacity, running, sandboxes, tools, updated_at) VALUES ('x', 'builder', 1, 0, 1000000, 0, '2100-01-01')`);
+    const call = (await pool.query<{ future: boolean; reserved: number }>(`SELECT started_at > clock_timestamp() AS future, reserved FROM ${schema}.llm_calls`)).rows[0]!;
+    expect(call).toEqual({ future: false, reserved: 1_000_000 });
+    const status = (await pool.query<{ future: boolean; sandboxes: number }>(`SELECT updated_at > clock_timestamp() AS future, sandboxes FROM ${schema}.worker_status`)).rows[0]!;
+    expect(status).toEqual({ future: false, sandboxes: 1000 });
+  });
+
   it("does not count the sessions the dispatcher parked, whose workflow will not drive them, so they keep no pod awake", async () => {
     await scaling.publish(limits());
     const [stopped] = await work("pm", 1);
