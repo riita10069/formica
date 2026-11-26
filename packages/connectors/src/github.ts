@@ -1,5 +1,22 @@
 import type { Actor, FormicaEvent } from "@formica/core";
 
+const MAX_RATE_LIMIT_RETRIES = 3;
+
+/**
+ * GitHub が rate limit で断った応答なら、送り直すまで待つ時間を返す。429 と、残りが 0 の 403 と、retry-after の付いた 403 を
+ * rate limit として扱い、retry-after か x-ratelimit-reset に従う。待つのは一分までにする。rate limit でなければ undefined。
+ */
+export function rateLimitWaitMs(response: Pick<Response, "status" | "headers">, now: number): number | undefined {
+  const limited = response.status === 429 || (response.status === 403 && (response.headers.get("x-ratelimit-remaining") === "0" || response.headers.get("retry-after") !== null));
+  if (!limited) return undefined;
+  const after = Number(response.headers.get("retry-after"));
+  if (Number.isFinite(after) && after > 0) return Math.min(after * 1000, 60_000);
+  const reset = Number(response.headers.get("x-ratelimit-reset"));
+  if (Number.isFinite(reset) && reset > 0) return Math.min(Math.max(reset * 1000 - now, 1_000), 60_000);
+  // 秒数が無ければ、GitHub の勧めどおり一分待つ。
+  return 60_000;
+}
+
 /**
  * GitHub の REST API のうち formica が使う範囲。base URL を変えれば mock-github にも本物にもつながり、
  * connector と役割のコードは変わらない。トークンは、役割ごとの Pod にだけつながる、その役割の App の Secret から読む。
@@ -7,26 +24,39 @@ import type { Actor, FormicaEvent } from "@formica/core";
 export class GitHubClient {
   readonly #baseUrl: string;
   readonly #token: () => Promise<string>;
+  readonly #sleep: (ms: number) => Promise<void>;
+  readonly #now: () => number;
 
-  constructor(options: { readonly baseUrl: string; readonly token: () => Promise<string> }) {
+  constructor(options: { readonly baseUrl: string; readonly token: () => Promise<string>; readonly sleep?: (ms: number) => Promise<void>; readonly now?: () => number }) {
     this.#baseUrl = options.baseUrl.replace(/\/$/, "");
     this.#token = options.token;
+    this.#sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+    this.#now = options.now ?? Date.now;
   }
 
   async #request<T>(method: string, path: string, body?: unknown): Promise<T> {
-    const response = await fetch(`${this.#baseUrl}${path}`, {
-      method,
-      headers: {
-        authorization: `Bearer ${await this.#token()}`,
-        accept: "application/vnd.github+json",
-        "content-type": "application/json",
-        "x-github-api-version": "2022-11-28",
-      },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    });
-    const text = await response.text();
-    if (!response.ok) throw new GitHubError(response.status, `${method} ${path}: ${response.status} ${text.slice(0, 300)}`);
-    return (text === "" ? undefined : JSON.parse(text)) as T;
+    for (let attempt = 0; ; attempt++) {
+      const response = await fetch(`${this.#baseUrl}${path}`, {
+        method,
+        headers: {
+          authorization: `Bearer ${await this.#token()}`,
+          accept: "application/vnd.github+json",
+          "content-type": "application/json",
+          "x-github-api-version": "2022-11-28",
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+      const text = await response.text();
+      // GitHub の rate limit を守る。断られたら、GitHub が示す時間だけ待ってから送り直す。待つのは一度に一分まで、送り直すのは
+      // 三度までにし、それでも断られれば誤りにして、役割の task の試し直しに任せる。
+      const wait = attempt < MAX_RATE_LIMIT_RETRIES ? rateLimitWaitMs(response, this.#now()) : undefined;
+      if (wait !== undefined) {
+        await this.#sleep(wait);
+        continue;
+      }
+      if (!response.ok) throw new GitHubError(response.status, `${method} ${path}: ${response.status} ${text.slice(0, 300)}`);
+      return (text === "" ? undefined : JSON.parse(text)) as T;
+    }
   }
 
   createPullRequest(repo: string, pr: { title: string; head: string; base: string; body: string }) {

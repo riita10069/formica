@@ -1,7 +1,7 @@
 export { AlarmQueuePoller, type AlarmMessage, type AlarmSource } from "./alarms.ts";
 export { cloudWatchBody, normalizeCloudWatch } from "./cloudwatch.ts";
 export { Connector, type ConnectorRules } from "./connector.ts";
-export { GitHubClient, GitHubError, normalizeGitHub, type GitHubIssue, type GitHubReview } from "./github.ts";
+export { GitHubClient, GitHubError, normalizeGitHub, rateLimitWaitMs, type GitHubIssue, type GitHubReview } from "./github.ts";
 export { OutlookDeltaPoller } from "./outlook.ts";
 export { normalizeSentry, sentryBody } from "./sentry.ts";
 export { signGitHub, signSentry, verifyGitHubSignature, verifySentrySignature } from "./signature.ts";

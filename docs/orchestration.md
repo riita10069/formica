@@ -51,6 +51,8 @@ session を動かす activity は、Pi Durable の session を開いて仕事が
 
 Pod の数は、未処理の session と動いている session を Agent の capacity で割った数です。これを三つの上限で抑えます。Bedrock の TPM の quota からほかの役割が直近の一分に使った分を引き、一つの Pod が使う TPM で割った数。Aurora の max_connections のうち formica に回す割合から今の接続を引き、一つの Pod の接続の数で割った数。sandbox を使う役割では、固定層の sandbox の数から使っている数を引き、capacity で割った数。一つの Pod が使う TPM は、その役割の直近の十分の記録から取り、まだ記録が無ければ固定層の見積もりを使います。上限は増やすときだけに効き、動いている session を持つ Pod を上限のために減らすことはしません。
 
+道具が呼ぶ外の API の rate limit は、その API が示す待ち時間に従って守ります。GitHub が 429 か、残りが 0 の 403 で断ったら、GitHub の client は retry-after か x-ratelimit-reset の時間だけ、一度に一分まで待って三度まで送り直し、それでも断られれば誤りにして、役割の task の試し直しに任せます。
+
 上限の計算は見積もりなので、実際の呼び出しは呼び出しの窓が守ります。LLM を呼ぶ前に、モデルごとの advisory lock の中で、直近の一分の token と動いている呼び出しの数が固定層の上限に収まるかを確かめ、収まらなければ間を空けて待ちます。答えが来たら、本当に使った token で記録を直します。増やしても TPM が足りずに待つだけの Pod には、お金を払いません。
 
 縮めるときは、持っている session を引き継いでから止めます。KEDA が Pod を減らすと、その Pod は SIGTERM を受けて新しい activity の poll をやめ、動いている activity にキャンセルを送ります。activity は Pi Durable の session を、今のモデル呼び出しかツール呼び出しが終わったところで閉じ、lease を手放し、キャンセルとして終わります。Temporal はすぐに別の worker に配り直し、その worker が storage から続けます。役割の Pod の terminationGracePeriodSeconds は、その役割のツール呼び出しの上限より長くとり、builder と judge は十五分にします。減らす速さは一分に一つまでにし、五分続けて仕事が少ないときだけ減らします。増やすときは三十秒に四つまで速く増やします。仕事が無い役割は、動いている session も未処理の session も無くなってから五分で 0 になります。session の workflow は常に動く dispatcher の Pod が進めるので、役割の Pod が 0 でも仕事の知らせは失われず、activity が役割の task queue に積まれて待ちます。
