@@ -14,7 +14,7 @@ const main = fileURLToPath(new URL("../src/main.ts", import.meta.url));
 describe("starting formica on another project", () => {
   it("writes an instance repository from this version's files, without cloning or forking formica", () => {
     const out = mkdtempSync(join(tmpdir(), "instance-"));
-    const written = initInstance({ root, out, products: ["acme/web", "acme/api"], formicaRepo: "acme/formica", version: "v1.2.3", registry: "ghcr.io/acme/formica" });
+    const written = initInstance({ root, out, products: ["acme/web", "acme/api"], formicaRepo: "acme/formica", org: "acme", version: "v1.2.3", registry: "ghcr.io/acme/formica" });
     for (const file of [".formica/rules.cue", ".formica/policy/trust.cedar", ".formica/prompts/judge.md", ".formica/rigs/acme__web.json", ".formica/rigs/acme__api.json", "infra/main.tf", "infra/outputs.tf", "infra/bootstrap/main.tf", "infra/fixed-layer/main.tf", "deploy/instance.json", ".formica-version", ".github/workflows/fixed-layer.yml", ".github/CODEOWNERS", "sandbox/Dockerfile", "scripts/cluster.sh", "scripts/deploy.sh", "scripts/mirror-images.sh"]) {
       expect(written, file).toContain(file);
     }
@@ -41,13 +41,17 @@ describe("starting formica on another project", () => {
     for (const path of [".formica/rules.cue", ".formica-version", ".github/workflows/fixed-layer.yml", "infra/fixed-layer/main.tf", "infra/main.tf"]) {
       expect(ownedByCodeOwners(owners, path), path).toBe(true);
     }
+    // 持ち主は instance の organization の team で、雛形の名前は残らない。残すと GitHub は Code Owner と扱わない。
+    expect(owners).toContain("@acme/formica-maintainers");
+    expect(owners).not.toContain("<");
+    expect(() => initInstance({ root, out: join(out, "other"), products: ["acme/web"], formicaRepo: "acme/formica", org: "", version: "v1.2.3" })).toThrow(/--org/);
     // もうある instance のリポジトリには書かない。
-    expect(() => initInstance({ root, out, products: ["acme/web"], formicaRepo: "acme/formica", version: "v1.2.3" })).toThrow(/already has a .formica/);
+    expect(() => initInstance({ root, out, products: ["acme/web"], formicaRepo: "acme/formica", org: "acme", version: "v1.2.3" })).toThrow(/already has a .formica/);
   });
 
   it("validates the new fixed layer with this version's schema, and asks for the product tenets and benchmark cases a human has to write", async () => {
     const out = mkdtempSync(join(tmpdir(), "instance-"));
-    initInstance({ root, out, products: ["acme/web"], formicaRepo: "acme/formica", version: "v1.2.3" });
+    initInstance({ root, out, products: ["acme/web"], formicaRepo: "acme/formica", org: "acme", version: "v1.2.3" });
     const before = await validateFixedLayer(join(out, ".formica"), { formicaRepo: "acme/formica", root });
     expect(before).toEqual([
       "tenets/acme__web.md is missing; every product formica builds needs its tenets",
@@ -74,7 +78,7 @@ describe("starting formica on another project", () => {
 
   it("deploys with one script: checks the database passwords, then the manifests, then Temporal of the same version, then waits for the search attributes", () => {
     const out = mkdtempSync(join(tmpdir(), "instance-"));
-    initInstance({ root, out, products: ["acme/web"], formicaRepo: "acme/formica", version: "v1.2.3", registry: "ghcr.io/acme/formica" });
+    initInstance({ root, out, products: ["acme/web"], formicaRepo: "acme/formica", org: "acme", version: "v1.2.3", registry: "ghcr.io/acme/formica" });
     // 手元に cluster は無いので、kubectl と finch と helm を、呼ばれた順を書き残す偽物にする。
     const bin = mkdtempSync(join(tmpdir(), "fake-bin-"));
     const calls = join(bin, "calls");
@@ -109,7 +113,7 @@ describe("starting formica on another project", () => {
 
   it("rewrites only the install scripts of an existing instance to this version, leaving the fixed layer and the instance settings alone", () => {
     const out = mkdtempSync(join(tmpdir(), "instance-"));
-    initInstance({ root, out, products: ["acme/web"], formicaRepo: "acme/formica", version: "v1.2.3", registry: "ghcr.io/acme/formica" });
+    initInstance({ root, out, products: ["acme/web"], formicaRepo: "acme/formica", org: "acme", version: "v1.2.3", registry: "ghcr.io/acme/formica" });
     writeFileSync(join(out, "scripts/deploy.sh"), "#!/bin/sh\necho old version\n");
     writeFileSync(join(out, ".formica/vision.md"), "our own vision\n");
     const written = refreshScripts({ root, out });

@@ -15,6 +15,11 @@ export interface InitOptions {
   readonly formicaRepo: string;
   /** formica の版。イメージの tag と、Terraform の module の ref に使う。 */
   readonly version: string;
+  /**
+   * instance のリポジトリを置く GitHub の organization。CODEOWNERS の持ち主は、その organization の formica-maintainers と
+   * product-owners の team になる。置き換えずに雛形の名前を残すと、GitHub はそれを Code Owner と扱わず、固定層の守りが外れる。
+   */
+  readonly org: string;
   /** formica の release のイメージの置き場。instance の ECR に写す元。 */
   readonly registry?: string;
   readonly region?: string;
@@ -62,6 +67,7 @@ export function initInstance(options: InitOptions): string[] {
   const root = options.root ?? defaultRoot();
   for (const repo of [...options.products, options.formicaRepo]) if (!REPO.test(repo)) throw new Error(`${repo} is not owner/repo`);
   if (options.products.length === 0) throw new Error("name at least one product repository with --products");
+  if (!/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/.test(options.org)) throw new Error(`${options.org} is not a GitHub organization; name the one that holds the instance repository with --org`);
   if (!/^[A-Za-z0-9._-]+$/.test(options.version)) throw new Error(`${options.version} is not a version`);
   if (existsSync(join(options.out, ".formica"))) throw new Error(`${options.out} already has a .formica; init only writes a new instance repository`);
   const name = options.name ?? "formica";
@@ -135,7 +141,7 @@ export function initInstance(options: InitOptions): string[] {
   for (const rel of readdirSync(templates, { recursive: true }) as string[]) {
     const src = join(templates, rel);
     if (readdirSync(dirname(src)).length === 0 || !existsSync(src) || statIsDir(src)) continue;
-    const text = readFileSync(src, "utf8").replaceAll("<formica-repo>", options.formicaRepo).replaceAll("riita10069/formica", options.formicaRepo).replaceAll("<formica-version>", options.version).replaceAll("<formica-registry>", registry);
+    const text = readFileSync(src, "utf8").replaceAll("<formica-repo>", options.formicaRepo).replaceAll("riita10069/formica", options.formicaRepo).replaceAll("<formica-version>", options.version).replaceAll("<formica-registry>", registry).replaceAll("<owner>", options.org);
     put(rel, text);
   }
   return written.sort();

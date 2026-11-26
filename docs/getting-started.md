@@ -24,10 +24,10 @@ formica を clone しないので、formica の版を上げるときは .formica
 ```
 gh repo create acme/formica-instance --private --clone && cd formica-instance
 sudo finch run --rm -u "$(id -u)" -v "$PWD:/out" ghcr.io/riita10069/formica/harness:<版> \
-  init /out --products acme/web --formica-repo riita10069/formica --version <版> --registry ghcr.io/riita10069/formica
+  init /out --products acme/web --formica-repo riita10069/formica --org acme --version <版> --registry ghcr.io/riita10069/formica
 ```
 
-init は次のものを書き出します。.formica はその版の例から始まり、製品ごとの rig の下書きと、製品と formica のリポジトリを載せた allowlist が入ります。infra は formica の Terraform の module を版の ref で読む root で、bootstrap と fixed-layer の root も入ります。deploy/instance.json はイメージの tag を版にそろえた instance の設定です。scripts には導入の script が、.github には固定層を確かめて反映する CI と CODEOWNERS が入ります。もうある instance のリポジトリには書きません。
+init は次のものを書き出します。.formica はその版の例から始まり、製品ごとの rig の下書きと、製品と formica のリポジトリを載せた allowlist が入ります。infra は formica の Terraform の module を版の ref で読む root で、bootstrap と fixed-layer の root も入ります。deploy/instance.json はイメージの tag を版にそろえた instance の設定です。scripts には導入の script が、.github には固定層を確かめて反映する CI と CODEOWNERS が入ります。CODEOWNERS の持ち主は --org に渡した organization の formica-maintainers と product-owners の team なので、先にその二つの team を作ります。team が無いと、GitHub はその行を Code Owner と扱わず、固定層の変更に人の承認が掛かりません。もうある instance のリポジトリには書きません。
 
 二つ目に、固定層を自分の製品に合わせて書きます。どれも人間が書き、PR で人間の Code Owner が承認します。
 

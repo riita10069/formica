@@ -239,12 +239,13 @@ async function main(): Promise<void> {
       else positional.push(arg);
     }
     if (argv[0] === "init") {
-      // init <書き出す先> --products owner/repo,... --formica-repo owner/repo [--version <ref>] [--registry <置き場>] [--region] [--name]
+      // init <書き出す先> --products owner/repo,... --formica-repo owner/repo --org <instance の organization> [--version <ref>] [--registry <置き場>] [--region] [--name]
       const { initInstance } = await import("./instance-init.ts");
       const written = initInstance({
         out: positional[0] ?? "/out",
         products: (flags.get("products") ?? "").split(",").map((p) => p.trim()).filter((p) => p !== ""),
         formicaRepo: flags.get("formica-repo") ?? "riita10069/formica",
+        org: flags.get("org") ?? "",
         version: flags.get("version") ?? process.env.FORMICA_VERSION ?? "main",
         ...(flags.has("registry") ? { registry: flags.get("registry")! } : {}),
         ...(flags.has("region") ? { region: flags.get("region")! } : {}),
