@@ -145,3 +145,16 @@ describe("candidateFrom", () => {
     expect(candidateFrom(policy, [app], { kind: "fix", title: "t", summary: "s" })).toMatch(/No sender/);
   });
 });
+
+describe("the fixed layer's vision", () => {
+  it("sits next to the constitution as Markdown and says what formica does not do", async () => {
+    const { readFile } = await import("node:fs/promises");
+    const vision = await readFile(new URL("../../../fixed-layer/examples/vision.md", import.meta.url), "utf8");
+    const constitution = await readFile(new URL("../../../fixed-layer/examples/constitution.md", import.meta.url), "utf8");
+    expect(vision).toMatch(/^# /m);
+    expect(vision).toMatch(/^## やらないこと$/m);
+    // やらないことの節は空にしない。
+    expect(/^## やらないこと\n+(?!#)\S/m.test(vision)).toBe(true);
+    expect(constitution.trim().length).toBeGreaterThan(0);
+  });
+});
