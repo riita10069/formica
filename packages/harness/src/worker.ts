@@ -115,6 +115,8 @@ interface OpenEntry {
   lastActivity: number;
   failed: boolean;
   releaseCheckedAt?: number;
+  /** 閉じ始めた。前の drive の後片付けが、同じ会話を二度閉じないようにする。 */
+  dropped?: boolean;
 }
 
 /**
@@ -429,6 +431,8 @@ export class Worker {
       },
       context,
     );
+    // 待っている間に、同じ Pod で試し直された drive がこの会話を閉じていれば、後片付けはもう済んでいる。
+    if (entry.dropped === true) return;
     if (result.aborted) {
       await this.#drop(entry, true, context);
       return;
@@ -450,7 +454,11 @@ export class Worker {
   }
 
   async #drop(entry: OpenEntry, wantClean: boolean, context: Context): Promise<void> {
-    this.#open.delete(entry.sessionId);
+    if (entry.dropped === true) return;
+    entry.dropped = true;
+    // 消すのは自分の記録だけにする。同じ Pod で試し直された drive が開いた新しい会話の記録を、前の drive の後片付けが消すと、
+    // 新しい会話は閉じられないまま動き続け、lease も期限が切れるまで残る。
+    if (this.#open.get(entry.sessionId) === entry) this.#open.delete(entry.sessionId);
     // 閉じる前に、まだ lease の持ち主かを確かめ直す。renew は巡回の中でしか走らないので、その間に lease が切れて別の Pod が
     // 開いていれば、その Pod の sandbox を眠らせたり消したりしてしまう。持ち主でなければ、手元だけを閉じる。
     const clean = wantClean && (await this.#leases.renew(entry.lease).catch(() => false));
