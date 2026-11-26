@@ -19,11 +19,11 @@ export interface KubeObjects {
 }
 
 export interface KubeObject {
-  readonly metadata: { readonly name: string; readonly annotations?: Readonly<Record<string, string>> };
+  readonly metadata: { readonly name: string; readonly generation?: number; readonly annotations?: Readonly<Record<string, string>> };
   readonly spec?: Record<string, unknown>;
   readonly status?: {
     readonly sandbox?: { readonly name?: string };
-    readonly conditions?: readonly { readonly type: string; readonly status: string }[];
+    readonly conditions?: readonly { readonly type: string; readonly status: string; readonly observedGeneration?: number }[];
   };
 }
 
@@ -107,7 +107,11 @@ export class AgentSandboxProvider implements SandboxProvider {
   async #waitForPod(sandbox: string): Promise<string> {
     return this.#poll(async () => {
       const object = await this.#options.api.get(SANDBOX_GROUP, "sandboxes", sandbox);
-      const ready = object?.status?.conditions?.some((c) => c.type === "Ready" && c.status === "True") ?? false;
+      // 起こした直後は、止める前の Ready が status に残っていることがある。condition が observedGeneration を持っていれば、
+      // 起こした変更を controller が見たあとの Ready だけを信じる。古い Ready を信じると、止まりかけの Pod に exec が届く。
+      const generation = object?.metadata.generation;
+      const ready =
+        object?.status?.conditions?.some((c) => c.type === "Ready" && c.status === "True" && (c.observedGeneration === undefined || generation === undefined || c.observedGeneration >= generation)) ?? false;
       return ready ? (object?.metadata.annotations?.[POD_NAME_ANNOTATION] ?? sandbox) : undefined;
     });
   }

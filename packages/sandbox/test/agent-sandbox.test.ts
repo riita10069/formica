@@ -78,6 +78,29 @@ describe("AgentSandboxProvider", () => {
     expect(api.objects.has(`sandboxclaims/${claimName("k")}`)).toBe(false);
   });
 
+  it("waits after waking a sandbox until the controller has seen the change, instead of trusting the Ready left from before", async () => {
+    const api = new FakeKube();
+    const sandboxes = provider(api);
+    await sandboxes.claim("w", { pool: "p" });
+    const name = `${claimName("w")}-sbx`;
+    // 止めたあとも、controller が見る前の Ready が generation 1 のまま残っている。起こすと generation が 3 に進む。
+    const asleep = api.objects.get(`sandboxes/${name}`)!;
+    api.objects.set(`sandboxes/${name}`, { ...asleep, metadata: { ...asleep.metadata, generation: 2 }, spec: { operatingMode: "Suspended" }, status: { conditions: [{ type: "Ready", status: "True", observedGeneration: 1 }] } });
+    const patch = api.mergePatch.bind(api);
+    api.mergePatch = async (group, plural, n, body) => {
+      await patch(group, plural, n, body);
+      const now = api.objects.get(`${plural}/${n}`)!;
+      api.objects.set(`${plural}/${n}`, { ...now, metadata: { ...now.metadata, generation: 3 } });
+      // controller は少しあとで新しい Pod を立て、起こした generation の Ready を書く。
+      setTimeout(() => {
+        const later = api.objects.get(`${plural}/${n}`)!;
+        api.objects.set(`${plural}/${n}`, { ...later, metadata: { ...later.metadata, annotations: { "agents.x-k8s.io/pod-name": "woken-pod" } }, status: { conditions: [{ type: "Ready", status: "True", observedGeneration: 3 }] } });
+      }, 30);
+    };
+    const handle = await sandboxes.claim("w", { pool: "p" });
+    expect((await handle.daemonCommand())[3]).toBe("woken-pod");
+  });
+
   it("derives DNS-safe, stable names from any key", () => {
     expect(claimName("a:b/c d")).toMatch(/^formica-[0-9a-f]{24}$/);
     expect(claimName("same")).toBe(claimName("same"));
