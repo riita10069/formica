@@ -12,6 +12,8 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	policyv1 "k8s.io/api/policy/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -490,5 +492,38 @@ func TestTemporalPermissionsWithoutKEDA(t *testing.T) {
 	var configMap corev1.ConfigMap
 	if err := k8s.Get(ctx, types.NamespacedName{Namespace: "temporal", Name: temporalPermissionsConfigMap}, &configMap); err != nil {
 		t.Fatalf("no permissions without KEDA: %v", err)
+	}
+}
+
+// 同じ namespace に同じ役割の Agent を二つ書くと、あとの Agent は何も作らずに理由を status に書き、先の Agent はそのまま動く。
+func TestASecondAgentForTheSameRoleWaitsAndSaysWhy(t *testing.T) {
+	k8s, stop := startEnv(t, false)
+	defer stop()
+	ctx := context.Background()
+	if err := k8s.Create(ctx, agent("builder", "builder")); err != nil {
+		t.Fatal(err)
+	}
+	var first appsv1.Deployment
+	eventually(t, "the first builder's deployment", func() bool {
+		return k8s.Get(ctx, types.NamespacedName{Namespace: "default", Name: "formica-builder"}, &first) == nil
+	})
+	if err := k8s.Create(ctx, agent("builder-two", "builder")); err != nil {
+		t.Fatal(err)
+	}
+	var second formicav1alpha1.Agent
+	eventually(t, "the second builder's status", func() bool {
+		if k8s.Get(ctx, types.NamespacedName{Namespace: "default", Name: "builder-two"}, &second) != nil {
+			return false
+		}
+		ready := meta.FindStatusCondition(second.Status.Conditions, "Ready")
+		return ready != nil && ready.Reason == "DuplicateRole" && strings.Contains(ready.Message, "builder")
+	})
+	var configMap corev1.ConfigMap
+	if err := k8s.Get(ctx, types.NamespacedName{Namespace: "default", Name: "formica-agent-builder-two"}, &configMap); !apierrors.IsNotFound(err) {
+		t.Fatalf("the second builder made a config map: %v", err)
+	}
+	var serviceAccount corev1.ServiceAccount
+	if err := k8s.Get(ctx, types.NamespacedName{Namespace: "default", Name: "formica-builder"}, &serviceAccount); err != nil || serviceAccount.OwnerReferences[0].Name != "builder" {
+		t.Fatalf("service account = %v, %v", serviceAccount.OwnerReferences, err)
 	}
 }

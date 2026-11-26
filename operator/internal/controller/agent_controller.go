@@ -140,6 +140,22 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 		return ctrl.Result{}, err
 	}
 
+	// ServiceAccount、IAM の関連付け、Temporal の namespace は役割ごとに一つなので、同じ namespace に同じ役割の Agent は一つ
+	// だけにする。先に作った Agent が役割を持ち、あとから作った Agent は何も作らずに理由を status に書く。
+	if owner, err := r.roleOwner(ctx, &agent); err != nil {
+		return ctrl.Result{}, err
+	} else if owner != agent.Name {
+		agent.Status.ObservedGeneration = agent.Generation
+		meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{
+			Type: "Ready", Status: metav1.ConditionFalse, Reason: "DuplicateRole", ObservedGeneration: agent.Generation,
+			Message: fmt.Sprintf("the Agent %s already runs the %s role in this namespace; remove one of them", owner, agent.Spec.Role),
+		})
+		if err := r.Status().Update(ctx, &agent); err != nil && !apierrors.IsConflict(err) {
+			return ctrl.Result{}, err
+		}
+		return ctrl.Result{RequeueAfter: time.Minute}, nil
+	}
+
 	config, err := agentConfig(&agent)
 	if err != nil {
 		return ctrl.Result{}, err
@@ -460,6 +476,25 @@ func agentConfig(agent *formicav1alpha1.Agent) (string, error) {
 	}
 	out, err := json.Marshal(config)
 	return string(out), err
+}
+
+// roleOwner は、namespace の中でその役割を受け持つ Agent の名前。いちばん先に作った Agent で、同じ時刻なら名前の順で先のもの。
+func (r *AgentReconciler) roleOwner(ctx context.Context, agent *formicav1alpha1.Agent) (string, error) {
+	var agents formicav1alpha1.AgentList
+	if err := r.List(ctx, &agents, client.InNamespace(agent.Namespace)); err != nil {
+		return "", fmt.Errorf("agents: %w", err)
+	}
+	owner := agent
+	for i := range agents.Items {
+		other := &agents.Items[i]
+		if other.Spec.Role != agent.Spec.Role || !other.DeletionTimestamp.IsZero() {
+			continue
+		}
+		if other.CreationTimestamp.Before(&owner.CreationTimestamp) || (other.CreationTimestamp.Equal(&owner.CreationTimestamp) && other.Name < owner.Name) {
+			owner = other
+		}
+	}
+	return owner.Name, nil
 }
 
 func serviceAccountName(agent *formicav1alpha1.Agent) string {
