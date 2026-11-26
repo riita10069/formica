@@ -466,7 +466,7 @@ export function normalizeGitHub(name: string, delivery: string, payload: Record<
           ...base,
           type: "github.pull_request.reverted",
           actor: actorOf(sender),
-          refs: { ...(repo === undefined ? {} : { repo }), pullRequest: Number(reverted) },
+          refs: { ...(repo === undefined ? {} : { repo }), pullRequest: Number(reverted), revertPullRequest: pr.number },
         };
       }
       const kind = action === "closed" ? (pr.merged === true ? "merged" : "closed") : action;

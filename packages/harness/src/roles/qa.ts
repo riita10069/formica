@@ -217,6 +217,33 @@ export function missingProbeComment(repo: string, count: number, prefix: string)
 const name = (value: string) => value.replace(/[^\w.-]+/g, "-").slice(0, 80);
 
 /**
+ * 閉じられたか戻された PR について、回帰の scenario のもとにする信頼する人の言葉を集める。元の PR へのレビューとコメントのほか、
+ * revert なら revert の PR の本文と、そこへのレビューとコメントも読む。revert した人は、戻した理由を revert の PR の本文に書く
+ * ことが多く、元の PR には何も書かれないことがある。どれも信頼する人のもので、ほかの人が書き換えていないものに限る。
+ */
+export async function regressionFeedback(
+  github: Pick<GitHubClient, "listReviews" | "issueComments" | "getPullRequest" | "contentEdits">,
+  trusted: (login: string | undefined) => boolean,
+  repo: string,
+  pullRequest: number,
+  revert: number | undefined,
+): Promise<string[]> {
+  const said = async (number: number, label: string) => [
+    ...(await github.listReviews(repo, number)).filter((r) => trusted(r.user?.login) && r.edited !== true && (r.body ?? "") !== "").map((r) => `Review${label} by ${r.user?.login}: ${r.body}`),
+    ...(await github.issueComments(repo, number)).filter((c) => trusted(c.login) && !c.edited).map((c) => `Comment${label} by ${c.login}: ${c.body}`),
+  ];
+  const feedback = await said(pullRequest, "");
+  if (revert !== undefined) {
+    const pr = await github.getPullRequest(repo, revert);
+    const edits = await github.contentEdits(repo, revert);
+    const author = pr.user?.login ?? undefined;
+    if (trusted(author) && (!edits.bodyEdited || edits.bodyEditor === author) && (pr.body ?? "").trim() !== "") feedback.push(`Revert by ${author}: ${pr.body}`);
+    feedback.push(...(await said(revert, " of the revert")));
+  }
+  return feedback;
+}
+
+/**
  * QA の役割。spec と vision から受け入れの scenario を Gherkin で書き、step definition と一緒に holdout に足す。
  * 足すだけで、消すことも直すこともしない。holdout の書き込みは上書きしない書き込みだけなので、既にある名前には書けない。
  */
@@ -392,11 +419,7 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       if (pr.user?.login !== deps.colleagues?.builder || issueOfBranch(pr.head.ref) === undefined) return { output: text(`#${args.pullRequest} is not one of the builder's pull requests.`), isError: true };
       if ((await latestMarked(identity.github, args.repo, args.pullRequest, identity.login, MARKS.scenarios)) !== undefined) return { output: text(`#${args.pullRequest} already has regression scenarios.`), isError: true };
       const formica = Object.values(deps.colleagues ?? {}).filter((l): l is string => typeof l === "string");
-      const trusted = (login: string | undefined) => exposureOfAuthor(deps.policy(), login, formica) === "body";
-      // 信頼する人のレビューとコメントだけを、書き換えていないものに限って渡す。
-      const reviews = (await identity.github.listReviews(args.repo, args.pullRequest)).filter((r) => trusted(r.user?.login) && r.edited !== true && (r.body ?? "") !== "").map((r) => `Review by ${r.user?.login}: ${r.body}`);
-      const comments = (await identity.github.issueComments(args.repo, args.pullRequest)).filter((c) => trusted(c.login) && !c.edited).map((c) => `Comment by ${c.login}: ${c.body}`);
-      const feedback = [...reviews, ...comments];
+      const feedback = await regressionFeedback(identity.github, (login) => exposureOfAuthor(deps.policy(), login, formica) === "body", args.repo, args.pullRequest, event.refs.revertPullRequest);
       if (feedback.length === 0) return { output: text(`Nobody trusted said why #${args.pullRequest} was ${event.type.endsWith("reverted") ? "reverted" : "closed"}.`), isError: true };
       const started = await start(api, ctx, {
         repo: args.repo,

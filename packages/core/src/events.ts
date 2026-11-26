@@ -51,4 +51,6 @@ export interface EventRefs {
   readonly ciApp?: string;
   /** 同じ障害を指すイベントに共通するキー。Sentry の fingerprint や alarm の名前から作る。 */
   readonly incident?: string;
+  /** revert の知らせで、元の PR を戻した revert の PR の番号。revert した人は、戻した理由をこの PR の本文に書く。 */
+  readonly revertPullRequest?: number;
 }

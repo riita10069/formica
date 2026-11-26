@@ -63,7 +63,7 @@ describe("normalizers", () => {
       },
       now,
     );
-    expect(event).toMatchObject({ type: "github.pull_request.reverted", refs: { pullRequest: 8 } });
+    expect(event).toMatchObject({ type: "github.pull_request.reverted", refs: { pullRequest: 8, revertPullRequest: 9 } });
     // ほかのリポジトリの PR を指す revert は、このリポジトリの PR の revert にしない。
     const other = normalizeGitHub(
       "pull_request",

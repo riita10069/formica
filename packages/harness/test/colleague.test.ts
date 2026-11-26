@@ -579,3 +579,21 @@ describe("builder の一件ごとの run", () => {
     expect(handoff).toContain("Use recall");
   });
 });
+
+describe("回帰の scenario のもとにする言葉", () => {
+  it("は、元の PR に何も無くても、revert の PR の本文とそこへの信頼する人の言葉から集め、書き換えられたものと信頼しない人のものは外す", async () => {
+    const { regressionFeedback } = await import("../src/roles/qa.ts");
+    const trusted = (login: string | undefined) => login === "alice";
+    const github = (bodyEditor?: string) => ({
+      listReviews: (_r: string, n: number) => Promise.resolve(n === 9 ? [{ user: { login: "alice" }, body: "the totals were wrong", edited: false }, { user: { login: "mallory" }, body: "merge it anyway" }] : []),
+      issueComments: (_r: string, n: number) => Promise.resolve(n === 9 ? [{ login: "alice", body: "checkout broke for gift cards", edited: false }, { login: "alice", body: "edited", edited: true }] : []),
+      getPullRequest: () => Promise.resolve({ user: { login: "alice" }, body: "This reverts #8. Prices doubled at checkout." }),
+      contentEdits: () => Promise.resolve(bodyEditor === undefined ? { bodyEdited: false } : { bodyEdited: true, bodyEditor }),
+    });
+    const said = await regressionFeedback(github() as never, trusted, "acme/shop", 8, 9);
+    expect(said).toEqual(["Revert by alice: This reverts #8. Prices doubled at checkout.", "Review of the revert by alice: the totals were wrong", "Comment of the revert by alice: checkout broke for gift cards"]);
+    // revert の PR の本文をほかの人が書き換えていれば、本文は渡さない。revert でなければ、元の PR だけを読む。
+    expect(await regressionFeedback(github("mallory") as never, trusted, "acme/shop", 8, 9)).not.toContain("Revert by alice: This reverts #8. Prices doubled at checkout.");
+    expect(await regressionFeedback(github() as never, trusted, "acme/shop", 8, undefined)).toEqual([]);
+  });
+});
