@@ -389,6 +389,25 @@ describe("SandboxRouter", () => {
     expect((await sh(env, "echo awake")).out.trim()).toBe("awake");
   });
 
+  it("keeps minding a sandbox it failed to pause when claiming it again fails", async () => {
+    let now = 0;
+    const provider = new LocalDaemonProvider();
+    const pause = provider.pause.bind(provider);
+    let refuse = true;
+    provider.pause = (key) => (refuse ? Promise.reject(new Error("503 from the API server")) : pause(key));
+    const router = new SandboxRouter({ provider, pool: "node", idleMs: 1000, now: () => now });
+    routers.push(router);
+    await router.heavy("task-retry");
+    now = 5000;
+    expect(await router.sweep()).toEqual([]);
+    // 取り直しの準備が落ちても、眠らせ損ねた sandbox は load に数え、次の sweep で眠らせる。
+    await expect(router.heavy("task-retry", {}, () => Promise.reject(new Error("prepare failed")))).rejects.toThrow("prepare failed");
+    expect(router.load.sandboxes).toBe(1);
+    refuse = false;
+    expect(await router.sweep()).toEqual(["task-retry"]);
+    expect(provider.isPaused("task-retry")).toBe(true);
+  });
+
   it("pauses a sandbox it failed to pause while closing its session, after taking the session's lease", async () => {
     const provider = new LocalDaemonProvider();
     const pause = provider.pause.bind(provider);

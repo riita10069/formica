@@ -114,9 +114,9 @@ export class SandboxRouter {
         if (broken !== undefined) await this.#options.provider.release(key);
         return this.#claim(key, labels, prepare, pool);
       })().finally(() => this.#claiming.delete(key));
+      // 眠らせ損ねた印は、取り終えるまで残す。取り直しが失敗すると、動き続ける sandbox を誰も見張らなくなる。取っている途中は
+      // sweep の試し直しが key を飛ばすので、眠らせない。
       this.#claiming.set(key, claiming);
-      // 取り直すと決めた sandbox は、眠らせ損ねた印を外す。sweep がこのあと試し直して、取っている途中で眠らせないため。
-      this.#unsettled.delete(key);
     }
     const entry = await claiming;
     return { env: this.#guard(key, entry), fresh: true };
