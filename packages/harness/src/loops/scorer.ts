@@ -315,8 +315,8 @@ function scoreOf(names: readonly string[], observed: Record<string, boolean> | u
   return names.filter((n) => observed?.[n] === true).length / names.length;
 }
 
-/** 仕事を生むイベントの種類。Issue と、Sentry と alarm の障害。Slack の会話は数が揃わないので数えない。 */
-const WORK_TYPES = [/^github\.issues\.(opened|labeled|reopened)$/, /^sentry\./, /^cloudwatch\.alarm\.alarm$/];
+/** 仕事を生むイベントの種類。Issue と、Sentry と alarm の障害と、GitHub の security の alert。Slack の会話は数が揃わないので数えない。 */
+const WORK_TYPES = [/^github\.issues\.(opened|labeled|reopened)$/, /^sentry\./, /^cloudwatch\.alarm\.alarm$/, /^github\.security_alert\./];
 
 /**
  * 再生したイベントから、formica が受け持つはずの仕事を決める。信頼ポリシーで候補を作れる送信元のイベントだけを、

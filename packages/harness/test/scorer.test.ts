@@ -29,11 +29,15 @@ describe("the work a replay should produce", () => {
       // 同じ Issue の知らせは一つにまとめる。
       { ...base, id: "c", type: "github.issues.reopened", actor: { kind: "person", github: "alice" }, refs: { repo: "acme/shop", issue: 1 } },
       { ...base, id: "d", source: "sentry", type: "sentry.issue.created", actor: { kind: "system", name: "sentry" }, refs: { incident: "sentry:42" } },
+      // GitHub の security の alert は、同じ alert なら一つの障害の仕事にする。github のシステムとして届いた alert は候補を作れない。
+      { ...base, id: "f", type: "github.security_alert.dependabot", actor: { kind: "system", name: "github-security" }, refs: { repo: "acme/shop", alert: "dependabot#3", incident: "github-dependabot:acme/shop#3" } },
+      { ...base, id: "g", type: "github.security_alert.dependabot", actor: { kind: "system", name: "github-security" }, refs: { repo: "acme/shop", alert: "dependabot#3", incident: "github-dependabot:acme/shop#3" } },
+      { ...base, id: "h", type: "github.security_alert.secret_scanning", actor: { kind: "system", name: "github" }, refs: { repo: "acme/shop", alert: "secret_scanning#1", incident: "github-secret_scanning:acme/shop#1" } },
       // 会話は数えない。
       { ...base, id: "e", source: "slack", type: "slack.message", actor: { kind: "person", slack: "UALICE" }, refs: { channel: "C1", thread: "1.1" } },
     ];
-    expect(expectedWork(events, policy).map(({ event: _event, ...w }) => w)).toEqual([{ repo: "acme/shop", key: "acme/shop#1" }, { key: "sentry:42" }]);
-    expect(expectedWork(events, policy).map((w) => w.event.id)).toEqual(["a", "d"]);
+    expect(expectedWork(events, policy).map(({ event: _event, ...w }) => w)).toEqual([{ repo: "acme/shop", key: "acme/shop#1" }, { key: "sentry:42" }, { repo: "acme/shop", key: "github-dependabot:acme/shop#3" }]);
+    expect(expectedWork(events, policy).map((w) => w.event.id)).toEqual(["a", "d", "f"]);
   });
 
   it("leaves out KPI alarms, which go to the PM, and issues in repositories the PM may not dispatch to", async () => {
