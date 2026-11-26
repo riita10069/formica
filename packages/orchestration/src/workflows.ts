@@ -94,7 +94,9 @@ export async function sessionWorkflow(input: SessionWorkflowInput): Promise<stri
 
   setHandler(workSignal, (work) => {
     pending = true;
-    if (repo === undefined && typeof work?.repo === "string") {
+    // 知らせでリポジトリを覚えると検索の属性の command を出す。前の版の worker が処理した知らせの履歴を読み直しても食い違わない
+    // よう patched で囲む。dispatcher は二つの Pod を順に入れ替えるので、新しい Pod の知らせを古い Pod の worker が処理しうる。
+    if (repo === undefined && typeof work?.repo === "string" && patched("learn-repo-from-work")) {
       repo = work.repo;
       upsertSearchAttributes({ [SEARCH_ATTRIBUTES.repo]: [repo] });
     }
