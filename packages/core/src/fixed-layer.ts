@@ -87,9 +87,25 @@ export function globPattern(glob: string): RegExp {
   return new RegExp(`^${out}$`);
 }
 
+/**
+ * CODEOWNERS のパスの書き方を正規表現にする。humanReview には製品の CODEOWNERS と同じパスを書くので、同じ意味で読む。先頭の
+ * / はリポジトリの根に固定し、末尾の / はその下のすべてに当て、途中に / の無いパスはどの深さにも当てる。ディレクトリの名前は、
+ * その下のファイルにも当たる。
+ */
+export function codeownersPattern(path: string): RegExp {
+  const directory = path.endsWith("/");
+  let body = path.replace(/\/+$/, "");
+  const anchored = body.startsWith("/") || body.includes("/");
+  body = body.replace(/^\//, "");
+  const glob = anchored ? body : `**/${body}`;
+  const self = globPattern(glob).source.slice(1, -1);
+  const below = globPattern(`${glob}/**`).source.slice(1, -1);
+  return new RegExp(directory ? `^${below}$` : `^(?:${self}|${below})$`);
+}
+
 /** PR が変えたファイルのうち、固定層が人間の承認を求めるもの。 */
 export function needsHumanReview(rules: FixedLayerRules, repo: string, files: readonly string[]): string[] {
-  const patterns = (rules.humanReview ?? []).filter((r) => r.repo === repo).flatMap((r) => r.paths.map(globPattern));
+  const patterns = (rules.humanReview ?? []).filter((r) => r.repo === repo).flatMap((r) => r.paths.map(codeownersPattern));
   return files.filter((file) => patterns.some((p) => p.test(file)));
 }
 

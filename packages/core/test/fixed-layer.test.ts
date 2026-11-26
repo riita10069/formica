@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
-import { globPattern, needsHumanReview, parseFixedLayerRules, parseRigManifest } from "../src/index.ts";
+import { codeownersPattern, globPattern, needsHumanReview, parseFixedLayerRules, parseRigManifest } from "../src/index.ts";
 import { exampleRules } from "./rules.ts";
 
 const run = promisify(execFile);
@@ -61,5 +61,23 @@ describe("human review paths", () => {
     expect(needsHumanReview(rules, "acme/shop", ["cli.js", "products.json"])).toEqual(["products.json"]);
     expect(needsHumanReview(rules, "acme/other", ["products.json"])).toEqual([]);
     expect(needsHumanReview(exampleRules, "acme/shop", ["products.json"])).toEqual([]);
+  });
+
+  it("reads humanReview paths the way CODEOWNERS does, so the same lines in both ask a human for the same files", () => {
+    const cases: [string, string, boolean][] = [
+      ["/src/auth/**", "src/auth/a.ts", true],
+      ["/src/auth/", "src/auth/x/y.ts", true],
+      ["src/auth/", "src/authx.ts", false],
+      ["products.json", "sub/products.json", true],
+      ["/products.json", "sub/products.json", false],
+      [".github/**", ".github/workflows/check.yml", true],
+      [".github/**", "web/.github/a", false],
+      ["docs", "docs/a.md", true],
+      ["*.md", "a/b.md", true],
+      ["/docs/*.md", "docs/x/a.md", false],
+    ];
+    for (const [path, file, matches] of cases) expect(codeownersPattern(path).test(file), `${path} ${file}`).toBe(matches);
+    const rules = { ...exampleRules, humanReview: [{ repo: "acme/shop", paths: ["/src/auth/"] }] };
+    expect(needsHumanReview(rules, "acme/shop", ["src/auth/token.ts", "src/cart.ts"])).toEqual(["src/auth/token.ts"]);
   });
 });
