@@ -264,6 +264,10 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
 
       const writeSpec = defineTool({
         name: "write_spec",
+        // 途中で落ちたら、同じ呼び出しをそのまま流し直す。spec のコメントは一度きりの印で一つしか書かず、書いたあとなら
+        // specToWrite が同じと答えて写しをそろえる。流し直さないと、コメントが載ったのに写しが前の spec のまま残り、見回りの
+        // 書き戻しが plan のあとに前の spec を書き込む。
+        replay: "safe",
         description:
           "Write the spec of an issue as a comment: why it matters (intent), user stories, functional requirements, success criteria, what is out of scope (nonGoals), the boundaries of the work (always, askFirst for changes that need a human Code Owner, askFirstPaths for the files of those changes written as CODEOWNERS paths, never), and the issues it depends on. Never acceptance scenarios. The issue must be triaged, or one you opened. If someone edited your last spec comment after the issue was planned, call write_spec for it again; it restores your last spec as you wrote it.",
         parameters: obj({
