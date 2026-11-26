@@ -108,10 +108,12 @@ export class SandboxRouter {
         this.#heavy.delete(key);
         broken.connection.close();
       }
+      const removeFirst = this.#unsettled.get(key)?.op === "remove";
       claiming = (async () => {
         // 眠らせている途中の sandbox は、眠り終えてから取る。先に取ると、まだ動いていると見てつないだあとで眠らされる。
         await this.#pausing.get(key)?.catch(() => undefined);
-        if (broken !== undefined) await this.#options.provider.release(key);
+        // 壊れて消し損ねた sandbox も、取り直す前に消す。provider は残った claim をそのまま使い回すので、消さずに取ると壊れたものが返る。
+        if (broken !== undefined || removeFirst) await this.#options.provider.release(key);
         return this.#claim(key, labels, prepare, pool);
       })().finally(() => this.#claiming.delete(key));
       // 眠らせ損ねた印は、取り終えるまで残す。取り直しが失敗すると、動き続ける sandbox を誰も見張らなくなる。取っている途中は

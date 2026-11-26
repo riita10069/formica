@@ -389,6 +389,35 @@ describe("SandboxRouter", () => {
     expect((await sh(env, "echo awake")).out.trim()).toBe("awake");
   });
 
+  it("removes a broken sandbox it failed to remove before claiming the key again, instead of getting the broken one back", async () => {
+    let now = 0;
+    const inner = new LocalDaemonProvider();
+    const released: string[] = [];
+    let breakNext = true;
+    let refuse = true;
+    const flaky: SandboxProvider = {
+      async claim(key, options) {
+        const handle = await inner.claim(key, options);
+        if (!breakNext) return handle;
+        breakNext = false;
+        return { ...handle, daemonCommand: () => Promise.resolve(["sh", "-c", "exit 1"]) } satisfies SandboxHandle;
+      },
+      pause: (key) => inner.pause(key),
+      release: (key) => (refuse ? Promise.reject(new Error("503 from the API server")) : (released.push(key), inner.release(key))),
+    };
+    const router = newRouter(flaky, () => now);
+    const first = await router.heavy("task-unremoved");
+    expect((await first.env.exec(["true"], undefined, context)).ok).toBe(false);
+    now = 5000;
+    // 消すのに失敗しても sweep は投げず、次に取るときに先に消す。
+    await router.sweep();
+    expect(released).toEqual([]);
+    refuse = false;
+    const again = await router.heavy("task-unremoved");
+    expect(released).toEqual(["task-unremoved"]);
+    expect(getOrThrow(await again.env.exec(["true"], undefined, context)).exitCode).toBe(0);
+  });
+
   it("keeps minding a sandbox it failed to pause when claiming it again fails", async () => {
     let now = 0;
     const provider = new LocalDaemonProvider();
