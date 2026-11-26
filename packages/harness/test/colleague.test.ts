@@ -391,7 +391,7 @@ describe("WIP と依存", () => {
     const idle = { listIssues: () => Promise.resolve([{ number: 4, labels: [{ name: "formica:gave-up" }] }, { number: 5, labels: [{ name: "formica:blocked" }] }]) };
     expect(await overWip(idle, ["acme/shop"], 1, "acme/shop", 6)).toBeUndefined();
     // 数えないのは、その合図を PM の App が付けたときだけ。ほかの人が付けた gave-up では、WIP の枠は空かない。
-    const forged = { ...idle, labelers: (_r: string, n: number) => Promise.resolve(n === 4 ? { "formica:gave-up": "mallory" } : { "formica:blocked": "formica-pm[bot]" }) };
+    const forged = { ...idle, labelers: (_r: string, n: number): Promise<Record<string, string>> => Promise.resolve(n === 4 ? { "formica:gave-up": "mallory" } : { "formica:blocked": "formica-pm[bot]" }) };
     expect(await overWip(forged, ["acme/shop"], 1, "acme/shop", 6, "formica-pm[bot]")).toMatch(/1 issues are already ready/);
   });
 
