@@ -131,6 +131,30 @@ async function until(check: () => Promise<boolean>, dispatcher: Dispatcher, ms =
 }
 
 describe("sessions on Temporal", () => {
+  it("leaves no stop listener behind when a role's worker fails, so a later stop does not throw on the dead worker", async () => {
+    const stop = new AbortController();
+    let added = 0;
+    let removed = 0;
+    const signal = new Proxy(stop.signal, {
+      get: (target, key) => {
+        if (key === "addEventListener") return (...args: Parameters<AbortSignal["addEventListener"]>) => (added++, target.addEventListener(...args));
+        if (key === "removeEventListener") return (...args: Parameters<AbortSignal["removeEventListener"]>) => (removed++, target.removeEventListener(...args));
+        const value = Reflect.get(target, key, target) as unknown;
+        return typeof value === "function" ? (value as (...a: unknown[]) => unknown).bind(target) : value;
+      },
+    });
+    const drive = { drive: () => Promise.resolve({ outcome: "idle" as const }) };
+    // Agent を消された役割のように、namespace が無い worker は作るところで落ち、止める知らせを残さない。
+    await expect(runRoleWorker({ address: server.address, namespace: "formica-gone", role: "gone", activities: drive, signal })).rejects.toThrow();
+    expect([added, removed]).toEqual([0, 0]);
+    // 動いた worker は、終わったあとに自分の止める知らせを外す。keepRunning が同じ signal で動かし直しても、知らせは積もらない。
+    const running = runRoleWorker({ address: server.address, namespace: namespaceOf("qa"), role: "qa", activities: drive, shutdownGraceMs: 1_000, signal });
+    await new Promise((r) => setTimeout(r, 1_000));
+    stop.abort();
+    await running;
+    expect([added, removed]).toEqual([1, 1]);
+  }, 60_000);
+
   it("hands each session with work to a worker of its role through Temporal, and a request and its reply cross between roles", async () => {
     const pmSession = `pm-${randomUUID()}`;
     const plannerSession = `planner-${randomUUID()}`;

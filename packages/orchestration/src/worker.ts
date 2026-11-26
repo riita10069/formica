@@ -59,8 +59,9 @@ export async function runRoleWorker(options: RoleWorkerOptions): Promise<void> {
     const stop = () => {
       void (async () => {
         await options.beforeShutdown?.();
-        worker.shutdown();
-      })();
+        // 落ちたあとの worker は shutdown で投げる。止める知らせが遅れて届いても、process ごと落とさない。
+        if (worker.getState() === "RUNNING") worker.shutdown();
+      })().catch(() => undefined);
     };
     if (options.signal.aborted) stop();
     else options.signal.addEventListener("abort", stop, { once: true });
@@ -70,6 +71,8 @@ export async function runRoleWorker(options: RoleWorkerOptions): Promise<void> {
       await worker.run();
     } finally {
       clearInterval(refresh);
+      // keepRunning は同じ signal で worker を動かし直すので、終わった worker を止める知らせを残さない。
+      options.signal.removeEventListener("abort", stop);
     }
   } finally {
     await connection.close();
