@@ -234,6 +234,8 @@ export function triageRole(deps: RoleDeps): RoleRuntime {
       // formica の開発者で、製品のリポジトリには立てない。同じ不具合は一つの Issue にまとめる。
       const reportBug = defineTool({
         name: "report_formica_bug",
+        // 探して、立てるまでを一つずつ流す。同じ回に同じ不具合を二度知らせると、どちらも相手の Issue を見つけられずに二つ立てる。
+        executionMode: "sequential",
         description:
           "Report a bug in formica itself, not in the product, as an issue in formica's repository, written from the point of view of the person who ran into it: what they saw, what they expected, how it happened, and who it affects. Use it when a tool answers with a <harness> error, when the patrol tells you a formica session is stuck or failed, or when a role says formica's sandbox or harness broke. Never paste secrets or tokens.",
         parameters: obj({

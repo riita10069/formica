@@ -72,7 +72,8 @@ describe("triage and formica's own bugs", () => {
     };
     try {
       faux.setResponses([
-        fauxAssistantMessage(fauxToolCall("report_formica_bug", report), { stopReason: "toolUse" }),
+        // 同じ回に同じ不具合を二度知らせても、Issue は一つ。
+        fauxAssistantMessage([fauxToolCall("report_formica_bug", report), fauxToolCall("report_formica_bug", { ...report, observed: "It also stuck builder-acme-shop-5-2 at the same time." })], { stopReason: "toolUse" }),
         // 同じ不具合をもう一度知らせても、Issue は増やさず、また起きたことを書き足す。
         fauxAssistantMessage(fauxToolCall("report_formica_bug", { ...report, observed: "It happened again on acme/shop#6." }), { stopReason: "toolUse" }),
         // 秘密に見えるものは書かせない。
