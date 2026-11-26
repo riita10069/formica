@@ -10,7 +10,7 @@ import { attemptRecord, budgetedTasks, withTask } from "../src/roles/builder-doc
 import { askFirstOf, compareCritiques, countsAsReview, judgeRounds, LIMIT_MARK, stopAtReviewLimit, explorationEvidence, NEEDS_CODEOWNERS_MARK, ownedByCodeOwners, finalVerdict, NEEDS_HUMAN_MARK, reviewDecision } from "../src/roles/judge.ts";
 import { exampleRules } from "../../core/test/rules.ts";
 import { triageDecision } from "../src/roles/triage.ts";
-import { attemptOf, HARNESS_IMPROVED_MARK, improvedSinceWaiting, overWip, takeOutOfReady, WAITING_MARK } from "../src/roles/pm.ts";
+import { attemptOf, HARNESS_IMPROVED_MARK, improvedSinceWaiting, judgeHolds, overWip, progressOf, takeOutOfReady, WAITING_MARK } from "../src/roles/pm.ts";
 
 describe("the signals the roles leave each other on GitHub", () => {
   it("carry a plan the builder can read back, and nothing more", () => {
@@ -598,5 +598,28 @@ describe("回帰の scenario のもとにする言葉", () => {
     // Revert ボタンが書く既定の本文だけなら、理由として数えない。
     const plain = { ...github(), listReviews: () => Promise.resolve([]), issueComments: () => Promise.resolve([]), getPullRequest: () => Promise.resolve({ user: { login: "alice" }, body: "Reverts acme/shop#8" }) };
     expect(await regressionFeedback(plain as never, trusted, "acme/shop", 8, 9)).toEqual([]);
+  });
+});
+
+describe("PM の見回りの check_progress", () => {
+  it("は、builder の PR の head が決まった時間動かなければ止まったとみなし、動けば覚え直す", () => {
+    const hour = 3_600_000;
+    expect(progressOf(true, undefined, "a", 0)).toBe("note");
+    expect(progressOf(true, { at: 0, head: "a" }, "a", 23 * hour)).toBe("fresh");
+    expect(progressOf(true, { at: 0, head: "a" }, "a", 25 * hour)).toBe("stale");
+    expect(progressOf(true, { at: 0, head: "a" }, "b", 25 * hour)).toBe("note");
+    expect(progressOf(false, { at: 0, head: "a" }, "", 25 * hour)).toBe("note");
+  });
+
+  it("は、judge が人に回した PR と講評の上限で止めた PR を、止まったとみなさない", async () => {
+    const judge = "formica-judge[bot]";
+    const head = "a".repeat(40);
+    const reviews = (body: string, extra: Record<string, unknown> = {}) => ({ listReviews: () => Promise.resolve([{ user: { login: judge }, state: "COMMENTED", commit_id: head, body, ...extra }]) });
+    expect(await judgeHolds(reviews("<!-- formica:needs-human -->\nx") as never, "acme/shop", 2, head, judge)).toBe("human");
+    expect(await judgeHolds(reviews("<!-- formica:needs-codeowners -->\nx") as never, "acme/shop", 2, head, judge)).toBe("human");
+    expect(await judgeHolds(reviews("<!-- formica:judge-limit -->\nx") as never, "acme/shop", 2, head, judge)).toBe("limit");
+    // 書き換えられた印と、前の head への印は数えない。
+    expect(await judgeHolds(reviews("<!-- formica:needs-human -->\nx", { edited: true }) as never, "acme/shop", 2, head, judge)).toBeUndefined();
+    expect(await judgeHolds(reviews("<!-- formica:needs-human -->\nx", { commit_id: "b".repeat(40) }) as never, "acme/shop", 2, head, judge)).toBeUndefined();
   });
 });

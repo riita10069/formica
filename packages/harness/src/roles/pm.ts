@@ -12,7 +12,7 @@ import type { RoleRuntime } from "../worker.ts";
 import { waitsForBetterSpec } from "./planner.ts";
 import { ASK_FIRST_PATH, leaksScenarios, renderSpec, slackPostFacts, SlackDoc, specTexts, summarizeSignals } from "./spec.ts";
 import { asSession, githubExtension, openRole, outputRefusal, type RoleDeps } from "./common.ts";
-import { issueOfBranch } from "./judge.ts";
+import { issueOfBranch, LIMIT_MARK, NEEDS_CODEOWNERS_MARK, NEEDS_HUMAN_MARK } from "./judge.ts";
 import { nextHour, nextWeekday } from "./schedule.ts";
 
 const text = (value: string) => [{ type: "text" as const, text: value }];
@@ -197,6 +197,27 @@ export async function overWip(
     }
   }
   return open >= wip ? `${open} issues are already ready, the WIP limit is ${wip}. Wait for one to close.` : undefined;
+}
+
+/**
+ * builder が持つ Issue の作業が止まったか。前に見た head と今の head が違うか、初めて見るなら、今を覚え直す (note)。同じ head の
+ * まま STALE_HOURS を過ぎたら止まった (stale)、まだなら fresh。builder が持っていなければ、覚えを消すために note を返す。
+ */
+export function progressOf(held: boolean, seen: { readonly at: number; readonly head: string } | undefined, head: string, now: number): "note" | "fresh" | "stale" {
+  if (!held || seen === undefined || seen.head !== head) return "note";
+  return now - seen.at < STALE_HOURS * 3_600_000 ? "fresh" : "stale";
+}
+
+/**
+ * builder の PR の今の head で、judge が採点を終えて待っているか。人の Code Owner に回したなら human、講評の回数の上限で止めたなら
+ * limit を返す。どれも judge が書いたまま誰も書き換えていない COMMENTED のレビューだけを数える。
+ */
+export async function judgeHolds(github: Pick<GitHubClient, "listReviews">, repo: string, number: number, head: string, judge: string | undefined): Promise<"human" | "limit" | undefined> {
+  if (judge === undefined) return undefined;
+  const mine = (await github.listReviews(repo, number)).filter((r) => r.user?.login === judge && r.state === "COMMENTED" && r.edited !== true && r.commit_id === head);
+  if (mine.some((r) => (r.body ?? "").startsWith(NEEDS_HUMAN_MARK) || (r.body ?? "").startsWith(NEEDS_CODEOWNERS_MARK))) return "human";
+  if (mine.some((r) => (r.body ?? "").startsWith(LIMIT_MARK))) return "limit";
+  return undefined;
 }
 
 /**
@@ -477,10 +498,17 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
           const issue = await identity.github.getIssue(args.repo, args.number);
           const held = builder !== undefined && issue.state === "open" && (issue.assignees ?? []).some((a) => a.login === builder);
           const owner = args.repo.split("/")[0]!;
-          const head = held ? ((await identity.github.listPullRequests(args.repo, `${owner}:formica/issue-${args.number}`))[0]?.head.sha ?? "none") : "";
+          const pr = held ? (await identity.github.listPullRequests(args.repo, `${owner}:formica/issue-${args.number}`))[0] : undefined;
+          const head = held ? (pr?.head.sha ?? "none") : "";
+          // judge が人に回した PR と、講評の回数の上限で止めた PR は、head が動かなくても builder の作業が止まったのではない。外すと
+          // builder が取り直し、人が見ている head を作り直した commit で上書きするか、上限のまま予算を使い切るまで作り直す。
+          const waiting = pr === undefined ? undefined : await judgeHolds(identity.github, args.repo, pr.number, pr.head.sha, deps.colleagues?.judge);
+          if (waiting === "human") return { output: text(`${key} waits for a human Code Owner on its pull request; leave the builder on it.`) };
+          if (waiting === "limit") return { output: text(`${key} reached the judge's review limit; label it ${LABELS.gaveUp} with github_label and say why, or split it.`) };
           const seen = (await api.snapshot(PmDoc, ctx))?.watch?.[key];
           const now = api.now();
-          if (!held || seen === undefined || seen.head !== head) {
+          const moved = progressOf(held, seen, head, now);
+          if (moved === "note") {
             await api.commit(async (tx) => {
               const doc = await tx.doc(PmDoc);
               const watch = { ...(doc.watch ?? {}) };
@@ -490,7 +518,7 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
             }, ctx);
             return { output: text(held ? `Noted the state of ${key}; look again later.` : `${key} is not held by the builder.`) };
           }
-          if (now - seen.at < STALE_HOURS * 3_600_000) return { output: text(`${key} last moved ${((now - seen.at) / 3_600_000).toFixed(1)} hours ago.`) };
+          if (moved === "fresh" || seen === undefined || builder === undefined) return { output: text(`${key} last moved ${(((now - (seen?.at ?? now)) / 3_600_000)).toFixed(1)} hours ago.`) };
           // 担当を外すと、役割の外の worker がその Issue の builder の作業を止める。
           await identity.github.removeAssignees(args.repo, args.number, [builder]);
           await commentOnce(identity.github, args.repo, args.number, `The builder's work on this issue did not move for ${STALE_HOURS} hours, so the PM took the builder off it. Split it or label it ready again.`, `stale:${key}:${seen.at}`, identity.login);
