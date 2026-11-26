@@ -315,8 +315,11 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       const scenarios = await signaledBy(identity.github, args.repo, args.number, LABELS.scenarios, deps.colleagues?.qa);
       if (!planned || !scenarios) return { output: text(`The labels on #${args.number} were not set by the planner and QA.`), isError: true };
       const spec = await latestMarked(identity.github, args.repo, args.number, deps.colleagues?.pm, MARKS.spec);
-      const plan = parsePlan(await latestMarked(identity.github, args.repo, args.number, deps.colleagues?.planner, MARKS.plan));
+      const planText = await latestMarked(identity.github, args.repo, args.number, deps.colleagues?.planner, MARKS.plan);
+      const plan = parsePlan(planText);
       if (spec === undefined || plan === undefined) return { output: text(`#${args.number} has no spec from the PM or no plan from the planner.`), isError: true };
+      // 最新の plan が低い確信度なら、planned の合図が残っていても作らない。PM が spec を埋めて planner が立て直すのを待つ。
+      if (planText?.includes("\nConfidence: low.") === true) return { output: text(`The latest plan on #${args.number} has low confidence; wait for the planner to plan it again.`), isError: true };
       for (const dependency of dependenciesOf(spec)) {
         if ((await identity.github.getIssue(args.repo, dependency)).state !== "closed") return { output: text(`#${args.number} depends on #${dependency}, which is still open.`), isError: true };
       }

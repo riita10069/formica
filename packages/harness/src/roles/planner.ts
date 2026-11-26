@@ -134,6 +134,8 @@ export function plannerRole(deps: RoleDeps): RoleRuntime {
           // 確かな plan を立てられなければ、builder に渡さず、足りない情報を書いて PM に戻す。人の承認を待つのではなく、PM が spec を
           // 直すと合図が外れ、planner が立て直す。
           if (level === "low") {
+            // 立て直した plan が低い確信度なら、前の確かな plan に付けた planned の合図を外し、builder に渡さない。
+            if ((await identity.github.labelers(input.repo, input.number))[LABELS.planned] === identity.login) await identity.github.removeLabel(input.repo, input.number, LABELS.planned);
             await signal(identity.github, input.repo, input.number, LABELS.lowConfidence, identity.login);
             return { done: `Posted a low-confidence plan on ${input.repo}#${input.number} and labeled it ${LABELS.lowConfidence} for the PM.` };
           }
