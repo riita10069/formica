@@ -97,5 +97,9 @@ describe("looksLikeSecret", () => {
     const { looksLikeSecret } = await import("../src/index.ts");
     for (const secret of ["AKIAABCDEFGHIJKLMNOP", "ghp_abcdefghijklmnopqrstuvwxyz", "xoxb-1234567890-abc", "-----BEGIN RSA PRIVATE KEY-----", "password: hunter2hunter2"]) expect(looksLikeSecret(secret), secret).toBe(true);
     for (const lesson of ["Run the tests with CI=1", "cli.js reads products.json from the working directory", "use pnpm, not npm"]) expect(looksLikeSecret(lesson), lesson).toBe(false);
+    // commit の SHA と sha256 の digest は秘密ではない。base64 に見える長い並びは、これまでどおり秘密とみなす。
+    expect(looksLikeSecret("git checkout 8ce18fa018b6e421e31f3c953ecafc6bba87c93e")).toBe(false);
+    expect(looksLikeSecret(`sha256 ${"ab12".repeat(16)}`)).toBe(false);
+    expect(looksLikeSecret("key wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY01")).toBe(true);
   });
 });
