@@ -62,7 +62,7 @@ export function prune(messages: readonly Message[]): readonly Message[] | undefi
   if (elide.size === 0) return undefined;
   return messages.map((message, i) => {
     const note = elide.get(i);
-    return note === undefined ? message : ({ ...message, content: [{ type: "text", text: note }] } as Message);
+    return note === undefined ? message : ({ ...message, content: [{ type: "text", text: note }] });
   });
 }
 
