@@ -44,7 +44,8 @@ describe("Inbox", () => {
     await bus.publish({ ...base, id: "ready", type: "github.issues.labeled", actor: app(logins.pm), refs: { repo: "acme/shop", issue: 2 }, labels: [{ name: "formica:ready", by: app(logins.pm) }] });
     // QA は、planner が確かな plan を立てて formica:planned を付けたあとに scenario を書く。
     await bus.publish({ ...base, id: "planned", type: "github.issues.labeled", actor: app(logins.planner), refs: { repo: "acme/shop", issue: 2 }, labels: [{ name: "formica:planned", by: app(logins.planner) }] });
-    await bus.publish({ ...base, id: "asked", type: "github.pull_request.review_requested", actor: app(logins.builder), refs: { repo: "acme/shop", pullRequest: 3, author: logins.builder, reviewer: logins.judge } });
+    // judge は、builder が自分の PR に書いた印のコメントで見る。ほかの人の PR のコメントでは起きない。
+    await bus.publish({ ...base, id: "asked", type: "github.pr_comment.created", actor: app(logins.builder), refs: { repo: "acme/shop", pullRequest: 3, author: logins.builder } });
     await bus.publish({ ...base, id: "review", type: "github.pull_request_review.changes_requested", actor: app(logins.judge), refs: { repo: "acme/shop", pullRequest: 3, author: logins.builder } });
     // CI と決めていない App の check suite は、先に成功しても builder に知らせない。
     await bus.publish({ ...base, id: "lint", type: "github.check_suite.success", actor: { kind: "system", name: "github" }, refs: { repo: "acme/shop", pullRequest: 3, commit: "abc", ciApp: "some-linter", branch: "formica/issue-2" } });
@@ -61,7 +62,7 @@ describe("Inbox", () => {
     expect(heard("triage")).toEqual(["notice:stranger", "notice:vouched"]);
     expect(heard("planner")).toEqual(["notice:ready"]);
     expect(heard("qa")).toEqual(["notice:planned", "notice:closed"]);
-    expect(heard("judge")).toEqual(["notice:asked"]);
+    expect(heard("judge")).toEqual(["notice:asked", "notice:own"]);
     expect(heard("builder")).toEqual(["notice:planned", "notice:review", "notice:ci", "notice:closed"]);
     expect(heard("pm")).toEqual(["notice:closed"]);
     // 知らせには本文を載せない。役割は github_read で、信頼ポリシーを通して読む。

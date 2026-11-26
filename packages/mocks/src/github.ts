@@ -627,6 +627,8 @@ export class MockGitHub {
         const pr = this.#issue(repo, Number(p.number));
         if (pr.pull_request === undefined) return { status: 404, body: { message: "Not Found" } };
         const { reviewers } = request.json<{ reviewers: string[] }>();
+        // 本物の GitHub と同じく、App の bot にはレビューを頼めない。collaborator でない相手は 422 で断る。
+        if (reviewers.some((reviewer) => reviewer.endsWith("[bot]"))) return { status: 422, body: { message: "Reviews may only be requested from collaborators." } };
         pr.pull_request.requested = [...new Set([...(pr.pull_request.requested ?? []), ...reviewers])];
         for (const reviewer of reviewers) {
           this.#record("pull_request.review_requested", repo, { number: pr.number, reviewer, by: app.login });

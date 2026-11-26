@@ -184,7 +184,6 @@ export function builderRole(deps: RoleDeps & { readonly lsp?: readonly LspServer
 async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: RoleDeps, context: Context) {
   const identity = deps.identity;
   if (identity === undefined) throw new Error("builder needs its GitHub App");
-  const judge = deps.colleagues?.judge;
 
   const Work = createDeskTask<WorkInput>({
     name: "formica.work-issue",
@@ -249,10 +248,10 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       await commentOnce(identity.github, input.repo, number, `${MARKS.pushed}\nPushed ${progress.last.sha}.`, `pushed:${progress.last.sha}`, identity.login);
       assertOutput(deps, "builder", "github_comment", input.repo);
       await commentOnce(identity.github, input.repo, number, renderVerified(progress.last.sha, rig), `verified:${progress.last.sha}`, identity.login);
-      if (judge !== undefined) await identity.github.requestReviewers(input.repo, number, [judge]);
+      // judge には印のコメントで頼む。GitHub はレビューの依頼先に App の bot を受けず、422 で断る。
       // merge の判断は builder ではなく ruleset がする。CI と judge の approve がそろったら GitHub が merge する。
       if (pr.node_id !== undefined && (pr.auto_merge === null || pr.auto_merge === undefined)) await identity.github.enableAutoMerge(pr.node_id);
-      return { done: `Pushed ${progress.last.sha.slice(0, 12)} to ${input.branch} and asked the judge to review ${input.repo}#${number}.` };
+      return { done: `Pushed ${progress.last.sha.slice(0, 12)} to ${input.branch} so the judge reviews ${input.repo}#${number}.` };
     },
     ...(deps.log === undefined ? {} : { log: deps.log }),
   });

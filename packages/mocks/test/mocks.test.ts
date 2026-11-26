@@ -298,7 +298,8 @@ describe("mock-github's collaboration between role apps", () => {
       await expect(g("push", "-q", "origin", "HEAD:main")).rejects.toThrow(/refused by the ruleset/);
       await expect(g("push", "-q", "--force", "origin", "HEAD:refs/heads/release")).rejects.toThrow(/refused by the ruleset/);
       const pr = await as("ghs_builder").createPullRequest("acme/shop", { title: "Add search", head: "formica/search", base: "main", body: `Closes #${issue}` });
-      await as("ghs_builder").requestReviewers("acme/shop", pr.number, ["formica-judge[bot]"]);
+      // App の bot にはレビューを頼めない。
+      await expect(as("ghs_builder").requestReviewers("acme/shop", pr.number, ["formica-judge[bot]"])).rejects.toThrow(/422/);
       await as("ghs_builder").enableAutoMerge(pr.node_id!);
       // App が直接 merge しようとしても、ruleset が拒む。
       await expect(as("ghs_builder").mergePullRequest("acme/shop", pr.number, pr.head.sha)).rejects.toThrow(/rule/);

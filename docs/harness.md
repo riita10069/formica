@@ -62,7 +62,7 @@ Ralph は Geoffrey Huntley が 2025-07-14 に書いた手法で、いちばん�
 │ afterRun の hook  手順まで通れば commit して tag を打ち、plan を更新 ─────┘         │
 │      │ plan が空になった                                                            │
 │      ▼                                                                              │
-│ PR を出して judge にレビューを頼む。changes requested なら講評を plan に足して戻る  │
+│ PR を出して judge に印で頼む。changes requested なら講評を plan に足して戻る  │
 │                                                                                     │
 └─────────────────────────────────────────────────────────────────────────────────────┘
   止める条件は task の予算と回数の上限だけ。超えたら Issue の担当を外し、理由を Issue に書く

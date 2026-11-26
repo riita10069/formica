@@ -747,9 +747,8 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       // judge のレビューとして数えるのは、approve と changes requested と、人に回した記録。Review の task と同じ決まりにする。
       // 人に回した記録を数えないと、人が見るまで見回りのたびに sandbox を取り直して採点をやり直し、最後に済んでいたと分かる。
       const reviews = (await identity.github.listReviews(args.repo, args.number)).filter((r) => r.user?.login === identity.login && countsAsReview(r));
-      const asked = (pr.requested_reviewers ?? []).some((r) => r.login === identity.login);
-      if (!asked && reviews.some((r) => r.commit_id === pr.head.sha)) return { output: text(`You already reviewed the head of #${args.number}; wait for new commits.`), isError: true };
-      if (!asked && reviews.length === 0) return { output: text(`Nobody asked you to review #${args.number}.`), isError: true };
+      // 頼みは、builder の App が今の head を指して書いた印のコメント。上の pushedByBuilder がそれを確かめている。
+      if (reviews.some((r) => r.commit_id === pr.head.sha)) return { output: text(`You already reviewed the head of #${args.number}; wait for new commits.`), isError: true };
       // 講評の回数の上限は固定層で決める。builder が PR を閉じて出し直しても数えが戻らないよう、同じ Issue の branch の builder の
       // PR をすべて数える。PM が改善を待たせたあとの PR だけが今の試みのもの。越えたら、もう採点せずに諦めたことを書く。
       const rounds = await judgeRounds(identity, deps.colleagues, args.repo, issue, pr.head.ref);

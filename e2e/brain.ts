@@ -138,7 +138,7 @@ function script(role: string, prompt: string, done: number): Step {
       return steps[done] ?? say("The item is done.");
     }
     case "judge": {
-      if (heard?.type !== "github.pull_request.review_requested" && heard?.type !== "github.pull_request.synchronize") return say("Noted.");
+      if (heard?.type !== "github.pr_comment.created" && heard?.type !== "github.pull_request.synchronize") return say("Noted.");
       return done === 0 ? call("review_pull_request", { repo: heard.repo, number: heard.number }) : say("Reviewing.");
     }
     case "judge-desk": {
