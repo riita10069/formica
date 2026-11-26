@@ -3,6 +3,13 @@ import { fileURLToPath } from "node:url";
 import { NativeConnection, Worker } from "@temporalio/worker";
 import { controlQueueOf, taskQueueOf, type ControlActivities, type DriveInput, type DriveResult } from "./names.ts";
 
+/**
+ * dispatcher の役割ごとの control の worker の上限。八つの役割の worker は一つの process と一つの DB の pool を分け合う。役割は
+ * 自分の namespace に期限の workflow を好きなだけ始められるので、上限が無いと一つの役割の知らせが pool を埋め、ほかの役割の
+ * 期限、定期実行、見張りが止まる。役割ごとに同時の数と一秒あたりの数を絞り、一つの役割が使えるのを pool の一部にする。
+ */
+export const CONTROL_LIMITS = { maxConcurrentActivityTaskExecutions: 4, maxActivitiesPerSecond: 10 } as const;
+
 export interface RoleWorkerOptions {
   /** Temporal の frontend。cluster の中の ClusterIP の Service。 */
   readonly address: string;
@@ -53,7 +60,7 @@ export async function runRoleWorker(options: RoleWorkerOptions): Promise<void> {
       ...(options.capacity === undefined ? {} : { maxConcurrentActivityTaskExecutions: options.capacity }),
       // dispatcher の Pod は役割の数だけ control の worker を持つ。既定は heap の大きさから cache を決め、worker ごとに V8 の
       // thread を持つので、役割が増えると Pod の memory を超える。workflow は信号を待つ間ほとんど眠るので、cache は小さくてよい。
-      ...(control === undefined ? {} : { maxCachedWorkflows: 100, workflowThreadPoolSize: 1 }),
+      ...(control === undefined ? {} : { maxCachedWorkflows: 100, workflowThreadPoolSize: 1, ...CONTROL_LIMITS }),
       shutdownGraceTime: options.shutdownGraceMs ?? 60_000,
     });
     const stop = () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { keepRunning } from "../src/worker.ts";
+import { CONTROL_LIMITS, keepRunning } from "../src/worker.ts";
 
 describe("keepRunning", () => {
   it("落ちた役割の worker を投げずに動かし直し、止める知らせで終わる", async () => {
@@ -46,5 +46,13 @@ describe("keepRunning", () => {
     // 四回待ち終え、どの聞き手も外した。五回目で止めたので、待たずに終わる。
     expect(added).toBe(4);
     expect(removed).toBe(4);
+  });
+});
+
+describe("CONTROL_LIMITS", () => {
+  it("一つの役割の control の worker が使えるのを、dispatcher の DB の pool の半分より少なくする", () => {
+    // dispatcher の process の pool は 20 の接続を持つ (packages/harness/src/main.ts)。
+    expect(CONTROL_LIMITS.maxConcurrentActivityTaskExecutions).toBeLessThan(20 / 2);
+    expect(CONTROL_LIMITS.maxActivitiesPerSecond).toBeGreaterThan(0);
   });
 });

@@ -270,6 +270,9 @@ describe("the deploy manifests", () => {
   it("run every Temporal service twice and let a node drain stop only one at a time", () => {
     const values = parseAllDocuments(readFileSync(join(deploy, "../tools/install/temporal-values.yaml"), "utf8"))[0]!.toJSON() as { server: Record<string, unknown> & { replicaCount?: number } };
     expect(values.server.replicaCount).toBe(2);
+    // 一つの namespace の要求の数を絞り、一つの役割が workflow を大量に始めてほかの役割を止めないようにする。
+    const dynamic = (values.server as { dynamicConfig?: Record<string, { value: unknown }[]> }).dynamicConfig ?? {};
+    expect(dynamic["frontend.namespaceRPS"]?.[0]?.value).toBe(100);
     for (const service of ["frontend", "internal-frontend", "history", "matching", "worker"]) {
       const settings = values.server[service] as { replicaCount?: number; podDisruptionBudget?: { maxUnavailable?: number } };
       expect(settings.replicaCount ?? values.server.replicaCount, service).toBeGreaterThanOrEqual(2);

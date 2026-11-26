@@ -82,6 +82,10 @@ server:
     # 作業の session はリポジトリごとに公平に配る。
     matching.enableFairness:
       - value: true
+    # 一つの namespace が frontend に送れる一秒あたりの要求の数。役割は自分の namespace の writer なので、workflow を大量に始めて
+    # Temporal と dispatcher を埋められる。formica の仕事の量には十分で、一つの役割の洪水がほかの役割を止めない数にする。
+    frontend.namespaceRPS:
+      - value: 100
   # どの部品が落ちても session は動き続ける。Auto Mode は使われていない node を畳むので、一つずつの Pod では畳むたびに Temporal が
   # 止まり、dispatcher と役割の worker の poll がつながらなくなる。どの部品も二つ動かし、畳むときも一つずつしか止めさせない。
   replicaCount: 2
