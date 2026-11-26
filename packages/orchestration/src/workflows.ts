@@ -14,6 +14,7 @@ import {
   defineQuery,
   defineSignal,
   isCancellation,
+  patched,
   proxyActivities,
   setHandler,
   upsertSearchAttributes,
@@ -60,6 +61,12 @@ export async function sessionWorkflow(input: SessionWorkflowInput): Promise<stri
   const { park } = proxyActivities<ControlActivities>({ startToCloseTimeout: "1 minute", retry: { maximumInterval: "1 minute", maximumAttempts: 10 } });
   const parkBeforeClosing = () => park({ sessionId: input.sessionId }).catch(() => undefined);
 
+  // 待ちの途中で continue-as-new する道は、あとから足した。前の版のコードで動き始めた run の履歴を新しいコードで読み直すと、
+  // 前の版が何もしなかった workflow task で continue-as-new か activity のキャンセルを出し、履歴と食い違って止まる。run の初めに
+  // 一度だけ印を確かめ、印の無い run は前の版の動きを続ける。
+  const rollWhileWaiting = patched("continue-as-new-while-waiting");
+  const suggested = () => rollWhileWaiting && workflowInfo().continueAsNewSuggested;
+
   let pending = input.pending ?? true;
   let paused = input.paused ?? false;
   let stopped: string | undefined;
@@ -103,9 +110,9 @@ export async function sessionWorkflow(input: SessionWorkflowInput): Promise<stri
       mark(paused ? "paused" : "waiting");
       // 止めている間も、配られない activity を待つ間も、dispatcher の仕事の知らせは履歴に積もる。履歴が長くなれば、待ちの途中
       // でも continue-as-new で履歴を新しくする。放っておくと Temporal の履歴の上限で workflow が終わらされ、誰にも知らされない。
-      await condition(() => stopped !== undefined || (!paused && pending) || workflowInfo().continueAsNewSuggested);
+      await condition(() => stopped !== undefined || (!paused && pending) || suggested());
       if (stopped !== undefined) break;
-      if (workflowInfo().continueAsNewSuggested) {
+      if (suggested()) {
         await continueAsNew<typeof sessionWorkflow>({ ...input, pending, paused, drives });
       }
       pending = false;
@@ -117,7 +124,7 @@ export async function sessionWorkflow(input: SessionWorkflowInput): Promise<stri
       cancelled = false;
       const watcher = new CancellationScope();
       const watching = watcher
-        .run(() => condition(() => workflowInfo().continueAsNewSuggested))
+        .run(() => condition(suggested))
         .then(
           () => {
             rolled = true;
