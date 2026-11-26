@@ -199,26 +199,29 @@ export function triageRole(deps: RoleDeps): RoleRuntime {
           const candidate = candidateFrom(deps.policy(), found, args);
           if (typeof candidate === "string") return { output: text(candidate), isError: true };
           if (candidate.incident === undefined) return { output: text("These events name no incident; use mark_triaged for issues and open_issue_from_thread for Slack."), isError: true };
-          // まとめた障害のどれか一つでも Issue を持っていれば、その Issue に書く。一つの鍵にしか結び付けないと、まとめた障害の
-          // 別の一つだけがまた届いたときに、同じ障害の Issue をもう一つ立ててしまう。
+          // まとめた障害のどれかが開いている Issue を持っていれば、その Issue に書き、まとめた障害のすべてをその Issue に結び付ける。
+          // 一つの鍵にしか結び付けないと、まとめた障害の別の一つだけがまた届いたときに、同じ障害の Issue をもう一つ立ててしまう。
+          // 閉じた Issue と allowlist の外の Issue は飛ばす。
           const incidents = candidate.incidents ?? [candidate.key];
           const doc = await api.snapshot(TriageDoc, ctx);
-          const known = incidents.map((i) => doc?.incidents[i]).find((issue) => issue !== undefined);
           const digest = createHash("sha256").update([...args.eventIds].sort().join("\n")).digest("hex").slice(0, 16);
-          if (known !== undefined) {
+          const bind = (issue: string) =>
+            api.commit(async (tx) => {
+              const doc = await tx.doc(TriageDoc);
+              for (const incident of incidents) doc.incidents[incident] = issue;
+            }, ctx);
+          for (const known of new Set(incidents.flatMap((i) => (doc?.incidents[i] === undefined ? [] : [doc.incidents[i]])))) {
             const [repo, number] = [known.slice(0, known.lastIndexOf("#")), Number(known.slice(known.lastIndexOf("#") + 1))];
-            if ((await identity.github.getIssue(repo, number)).state === "open") {
-              await commentOnce(identity.github, repo, number, `The incident ${candidate.key} was seen again in ${args.eventIds.length} event(s).`, `seen:${digest}`, identity.login);
-              return { output: text(`Noted on ${known}.`) };
-            }
+            if (allowed(repo) !== undefined) continue;
+            if ((await identity.github.getIssue(repo, number)).state !== "open") continue;
+            await commentOnce(identity.github, repo, number, `The incident ${candidate.key} was seen again in ${args.eventIds.length} event(s).`, `seen:${digest}`, identity.login);
+            await bind(known);
+            return { output: text(`Noted on ${known}.`) };
           }
           // 直したあとに再発したら、新しいイベントの組から新しい Issue を立てる。
           const created = await openIssueOnce(identity.github, args.repo, { title: args.title, body: `${args.summary}\n\n${INCIDENTS_MARK}\n${(candidate.incidents ?? [candidate.key]).map((i) => `Incident: ${i}`).join("\n")}\nEvents: ${args.eventIds.join(", ")}` }, `incident:${candidate.key}:${digest}`, identity.login);
           await label(args.repo, created.number, args.kind);
-          await api.commit(async (tx) => {
-            const doc = await tx.doc(TriageDoc);
-            for (const incident of incidents) doc.incidents[incident] = issueKey(args.repo, created.number);
-          }, ctx);
+          await bind(issueKey(args.repo, created.number));
           return { output: text(`Opened #${created.number} for ${candidate.key}.`) };
         },
       });

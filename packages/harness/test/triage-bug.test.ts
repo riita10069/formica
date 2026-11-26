@@ -99,7 +99,7 @@ describe("triage and formica's own bugs", () => {
 });
 
 describe("triage and incidents", () => {
-  it("files one issue for incidents it grouped, and notes on that issue when only one of them comes back", async () => {
+  it("files one issue for incidents it grouped, ties every grouped incident to the open issue, and notes there when only one comes back", async () => {
     const files = await loadPolicyFiles();
     const policy = TrustPolicy.load({ policies: files.examplePolicies, schema: files.schema, rules: exampleRules, tools: TOOL_CATALOG });
     const faux = fauxProvider({ provider: "faux-triage-incident" });
@@ -111,6 +111,8 @@ describe("triage and incidents", () => {
       ["sentry-a", { id: "sentry-a", source: "sentry", type: "sentry.issue.created", occurredAt: at, actor: { kind: "system", name: "sentry" }, refs: { repo: "acme/shop", incident: "sentry:a" } }],
       ["alarm-b", { id: "alarm-b", source: "cloudwatch", type: "cloudwatch.alarm.alarm", occurredAt: at, actor: { kind: "system", name: "cloudwatch" }, refs: { repo: "acme/shop", incident: "alarm:b" } }],
       ["sentry-a-2", { id: "sentry-a-2", source: "sentry", type: "sentry.issue.created", occurredAt: at, actor: { kind: "system", name: "sentry" }, refs: { repo: "acme/shop", incident: "sentry:a" } }],
+      ["sentry-c", { id: "sentry-c", source: "sentry", type: "sentry.issue.created", occurredAt: at, actor: { kind: "system", name: "sentry" }, refs: { repo: "acme/shop", incident: "sentry:c" } }],
+      ["sentry-d", { id: "sentry-d", source: "sentry", type: "sentry.issue.created", occurredAt: at, actor: { kind: "system", name: "sentry" }, refs: { repo: "acme/shop", incident: "sentry:d" } }],
     ]);
     const store = { put: () => Promise.resolve(), get: (id: string) => Promise.resolve(known.get(id)), record: () => Promise.resolve(), since: () => Promise.resolve([]), expect: () => Promise.resolve(), find: () => Promise.resolve(undefined) };
     const deps: RoleDeps = {
@@ -137,12 +139,23 @@ describe("triage and incidents", () => {
         fauxAssistantMessage(fauxToolCall("open_incident_issue", { ...incident, eventIds: ["sentry-a", "alarm-b"] }), { stopReason: "toolUse" }),
         // A だけがまた届いても、同じ Issue に書く。
         fauxAssistantMessage(fauxToolCall("open_incident_issue", { ...incident, eventIds: ["sentry-a-2"] }), { stopReason: "toolUse" }),
+        // 開いている Issue に書き足すときも、新しくまとめた C をその Issue に結び付け、C だけが届いても同じ Issue に書く。
+        fauxAssistantMessage(fauxToolCall("open_incident_issue", { ...incident, eventIds: ["sentry-a", "sentry-c"] }), { stopReason: "toolUse" }),
+        fauxAssistantMessage(fauxToolCall("open_incident_issue", { ...incident, eventIds: ["sentry-c"] }), { stopReason: "toolUse" }),
+        // 別の障害 D は別の Issue にする。
+        fauxAssistantMessage(fauxToolCall("open_incident_issue", { ...incident, title: "Search fails", eventIds: ["sentry-d"] }), { stopReason: "toolUse" }),
         fauxAssistantMessage("Filed."),
       ]);
       await (await root.submit({ type: "input", content: "Checkout is failing." }, context)).wait(context);
       const issues = github.issues("acme/shop").slice(before);
-      expect(issues).toHaveLength(1);
-      expect(issues[0]!.comments.map((c) => c.body).join("\n")).toContain("seen again");
+      expect(issues).toHaveLength(2);
+      expect(issues[0]!.comments.filter((c) => c.body.includes("seen again"))).toHaveLength(3);
+      // 一つ目の Issue を閉じたあと、A と D をまとめて渡すと、閉じた Issue ではなく開いている D の Issue に書く。
+      issues[0]!.state = "closed";
+      faux.setResponses([fauxAssistantMessage(fauxToolCall("open_incident_issue", { ...incident, eventIds: ["sentry-a", "sentry-d"] }), { stopReason: "toolUse" }), fauxAssistantMessage("Noted.")]);
+      await (await root.submit({ type: "input", content: "Both are failing again." }, context)).wait(context);
+      expect(github.issues("acme/shop").slice(before)).toHaveLength(2);
+      expect(issues[1]!.comments.map((c) => c.body).join("\n")).toContain("seen again");
     } finally {
       await opened.harness.close(context);
       await router.close(context);
