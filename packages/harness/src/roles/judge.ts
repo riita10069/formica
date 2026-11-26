@@ -465,6 +465,9 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
   };
 }
 
+/** judge が付けたレビューのうち、その commit を採点し終えたしるしになるもの。approve と changes requested と、人に回した記録。 */
+export const countsAsReview = (review: { state?: string; body?: string | null }) => review.state !== "COMMENTED" || (review.body ?? "").startsWith(NEEDS_HUMAN_MARK);
+
 /** builder の PR の branch から、閉じようとする Issue の番号を読む。branch は builder が formica/issue-<番号> と決めて作る。 */
 export function issueOfBranch(branch: string): number | undefined {
   const match = /^formica\/issue-(\d+)$/.exec(branch);
@@ -709,9 +712,7 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       const sha = typeof memo === "string" ? memo : input.sha;
       // やり直しで同じ commit に二つ目のレビューを出さない。
       const reviews = await identity.github.listReviews(input.repo, input.number);
-      const reviewed = reviews.some(
-        (r) => r.user?.login === identity.login && r.commit_id === sha && (r.state !== "COMMENTED" || (r.body ?? "").startsWith(NEEDS_HUMAN_MARK)),
-      );
+      const reviewed = reviews.some((r) => r.user?.login === identity.login && r.commit_id === sha && countsAsReview(r));
       if (reviewed) return { done: `Already reviewed ${sha.slice(0, 12)} of #${input.number}.` };
       const satisfaction = Number(result.satisfaction ?? 0);
       // 前回の講評は、judge が印を付けて書いた最後の changes requested。取り下げられても本文と印は残る。
@@ -743,7 +744,9 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       // 採点するのは、builder の App が push したと印を残した commit だけ。書き込める協力者が branch に commit を積んでも、その
       // コードを judge の approve で merge させない。
       if (!(await pushedByBuilder(identity.github, args.repo, args.number, deps.colleagues?.builder, pr.head.sha))) return { output: text(`The head of #${args.number} was not pushed by the builder.`), isError: true };
-      const reviews = (await identity.github.listReviews(args.repo, args.number)).filter((r) => r.user?.login === identity.login && r.state !== "COMMENTED");
+      // judge のレビューとして数えるのは、approve と changes requested と、人に回した記録。Review の task と同じ決まりにする。
+      // 人に回した記録を数えないと、人が見るまで見回りのたびに sandbox を取り直して採点をやり直し、最後に済んでいたと分かる。
+      const reviews = (await identity.github.listReviews(args.repo, args.number)).filter((r) => r.user?.login === identity.login && countsAsReview(r));
       const asked = (pr.requested_reviewers ?? []).some((r) => r.login === identity.login);
       if (!asked && reviews.some((r) => r.commit_id === pr.head.sha)) return { output: text(`You already reviewed the head of #${args.number}; wait for new commits.`), isError: true };
       if (!asked && reviews.length === 0) return { output: text(`Nobody asked you to review #${args.number}.`), isError: true };

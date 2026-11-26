@@ -4,7 +4,7 @@ import { dependenciesOf, renderVerified, renderWorkpad } from "../src/roles/buil
 import { issueOfBranch } from "../src/roles/judge.ts";
 import { deskSession, parsePlan, renderPlan } from "../src/roles/planner.ts";
 import { attemptRecord, budgetedTasks, withTask } from "../src/roles/builder-doc.ts";
-import { compareCritiques, explorationEvidence, finalVerdict, NEEDS_HUMAN_MARK, reviewDecision } from "../src/roles/judge.ts";
+import { compareCritiques, countsAsReview, explorationEvidence, finalVerdict, NEEDS_HUMAN_MARK, reviewDecision } from "../src/roles/judge.ts";
 import { exampleRules } from "../../core/test/rules.ts";
 import { triageDecision } from "../src/roles/triage.ts";
 import { attemptOf, HARNESS_IMPROVED_MARK, improvedSinceWaiting, WAITING_MARK } from "../src/roles/pm.ts";
@@ -148,6 +148,10 @@ describe("the signals the roles leave each other on GitHub", () => {
     expect(human.body.startsWith(NEEDS_HUMAN_MARK)).toBe(true);
     expect(human.body).toContain("- .github/workflows/ci.yml");
     expect(human.body).not.toContain("- cli.js");
+    // 人に回した記録も、その commit を採点し終えたしるしに数える。数えないと、人が見るまで見回りのたびに採点をやり直す。
+    expect(countsAsReview({ state: "COMMENTED", body: human.body })).toBe(true);
+    expect(countsAsReview({ state: "COMMENTED", body: "a note" })).toBe(false);
+    expect(countsAsReview({ state: "CHANGES_REQUESTED", body: "" })).toBe(true);
     // ほかのリポジトリの決まりは当てない。通らなければ、どのパスでも changes requested にする。
     expect(reviewDecision(good, rules, "acme/other", ["products.json"], sha).event).toBe("APPROVE");
     // 製品のリポジトリの中の tenets に触る PR は、固定層の設定に無くても人間に回す。
