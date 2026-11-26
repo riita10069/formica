@@ -57,6 +57,8 @@ Pod の数は、未処理の session と動いている session を Agent の ca
 
 縮めるときは、持っている session を引き継いでから止めます。KEDA が Pod を減らすと、その Pod は SIGTERM を受けて新しい activity の poll をやめ、動いている activity にキャンセルを送ります。activity は Pi Durable の session を、今のモデル呼び出しかツール呼び出しが終わったところで閉じ、lease を手放し、キャンセルとして終わります。activity は引き継いだことを結果として返し、workflow がすぐに次の activity を出して別の worker に配り、その worker が storage から続けます。引き継ぎは試し直しに数えません。固定層の停止スイッチが入っている間は、activity が間を延ばしながら試し直し、見張りはそれを試し直しの滞りに数えません。役割の Pod の terminationGracePeriodSeconds は、その役割のツール呼び出しの上限より長くとり、builder と judge は十五分にします。減らす速さは一分に一つまでにし、五分続けて仕事が少ないときだけ減らします。増やすときは三十秒に四つまで速く増やします。仕事が無い役割は、動いている session も未処理の session も無くなってから五分で 0 になります。session の workflow は常に動く dispatcher の Pod が進めるので、役割の Pod が 0 でも仕事の知らせは失われず、activity が役割の task queue に積まれて待ちます。
 
+session の workflow は何日も動き続けるので、版を上げると、前の版のコードで記録した履歴を新しいコードで読み直します。dispatcher の二つの Pod は順に入れ替わるので、入れ替えの途中は、新しい Pod の dispatcher の知らせを古い Pod の worker が処理することもあります。workflow のコードで command の出し方を変えるときは、変えた道を patched で囲み、印の無い run には前の版の動きを残します。前の版で記録した履歴は packages/orchestration/test/fixtures に置き、replay.test.ts が今のコードで読み直します。patched で囲まずに出荷した版があれば、その版で新しい道を通った run は、次の版で読み直すと食い違います。そうした run は検索で探して ops reset で戻すか、止めて始め直します。
+
 Temporal の本体は Helm の chart で cluster の中に置き、永続化と検索の store は Aurora の別の database に置きます。frontend は ClusterIP の Service だけで外には開けず、NetworkPolicy で formica の namespace の Pod だけを 7233 に通します。KEDA は Aurora の desired_replicas を読むので、Temporal には届きません。formica の namespace のほかの Pod が届いても、ServiceAccount に Temporal の権限が無ければ、ClaimMapper は何も与えません。sandbox の Pod からは届きません。Temporal の namespace、検索の属性、dynamic config は、ほかの manifest と同じく YAML で置きます。
 
 | 層の境目 | 決めたこと |
