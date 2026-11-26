@@ -349,6 +349,11 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       if (issue.state !== "open" || issue.pull_request !== undefined) return { output: text(`#${args.number} is not an open issue.`), isError: true };
       const notReady = await startRefusal(identity.github, args.repo, args.number, labels, deps.colleagues);
       if (notReady !== undefined) return { output: text(notReady), isError: true };
+      // その Issue の branch に自分の開いた PR があれば、作り直さずに直す。作り直すと同じ branch に force push し、人の Code Owner
+      // が見ている head や、judge が採点した head を消してしまう。
+      const owner = args.repo.split("/")[0]!;
+      const open = (await identity.github.listPullRequests(args.repo, `${owner}:formica/issue-${args.number}`)).find((p) => p.user?.login === identity.login);
+      if (open !== undefined) return { output: text(`#${args.number} already has your open pull request #${open.number}; use revise_pull_request on it instead.`), isError: true };
       const spec = await latestMarked(identity.github, args.repo, args.number, deps.colleagues?.pm, MARKS.spec);
       const planText = await latestMarked(identity.github, args.repo, args.number, deps.colleagues?.planner, MARKS.plan);
       const plan = parsePlan(planText);
