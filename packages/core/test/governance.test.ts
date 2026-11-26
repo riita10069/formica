@@ -90,6 +90,9 @@ describe("the rules that keep the fixed layer for humans", () => {
     const review = product.rules.find((x) => x.type === "pull_request")?.parameters;
     expect(review?.required_approving_review_count).toBeGreaterThanOrEqual(1);
     expect(review?.dismiss_stale_reviews_on_push).toBe(true);
+    // judge は humanReview のパスと tenets.md に触る PR を approve せずに人間に回し、status は success にする。製品の CODEOWNERS
+    // に書いたそのパスを Code Owner のレビューに縛らないと、書き込める協力者の誰の approve でも auto-merge で入ってしまう。
+    expect((review as { require_code_owner_review?: boolean } | undefined)?.require_code_owner_review).toBe(true);
     // App が push できる branch は formica/ の下だけ。既定の branch は PR でしか動かず、ほかの branch は作ることも更新することも
     // できない。bypass できるのは人間の admin の role だけで、formica の App は入れない。
     for (const path of [".github/rulesets/branches.json", "fixed-layer/examples/rulesets/branches.json"]) {
