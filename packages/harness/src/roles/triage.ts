@@ -6,7 +6,7 @@ import { CANDIDATE_KINDS, isStopped, looksLikeSecret, textOf, type FormicaEvent,
 import { viewForAgent, type TrustPolicy } from "@formica/policy";
 import { createPatrol } from "../colleague.ts";
 import { createContextExtension } from "../extensions/context.ts";
-import { carriesMark, commentOnce, INCIDENTS_MARK, LABELS, openIssueOnce } from "../extensions/github.ts";
+import { carriesMark, commentOnce, INCIDENTS_MARK, LABELS, openIssueOnce, signal } from "../extensions/github.ts";
 
 /** モデルが書いた Issue の題と要約に、formica の印や、鍵の節に見える行が無いか。あれば理由を返す。 */
 export function forgedIssueText(title: string, summary: string): string | undefined {
@@ -140,7 +140,7 @@ export function triageRole(deps: RoleDeps): RoleRuntime {
       const label = async (repo: string, number: number, kind: string, summary?: string) => {
         const body = summary === undefined ? `Triaged as ${kind}.` : `Triaged as ${kind}. What a trusted person accepted when labeling this issue:\n\n${summary}`;
         await commentOnce(identity.github, repo, number, body, `triaged:${repo}#${number}`, identity.login);
-        await identity.github.addLabels(repo, number, [LABELS.triaged]);
+        await signal(identity.github, repo, number, LABELS.triaged, identity.login);
       };
 
       const markTriaged = defineTool({

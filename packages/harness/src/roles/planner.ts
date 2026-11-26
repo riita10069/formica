@@ -9,7 +9,7 @@ import { createDeskTask, working } from "../desk.ts";
 import { ResultDoc } from "../docs.ts";
 import { findTool, grepTool, readTool } from "../extensions/coding.ts";
 import { createContextExtension } from "../extensions/context.ts";
-import { commentOnce, LABELS, latestMarked, MARKS, signaledBy } from "../extensions/github.ts";
+import { commentOnce, LABELS, latestMarked, MARKS, signal, signaledBy } from "../extensions/github.ts";
 import { fetchBranch } from "../git-remote.ts";
 import type { RoleRuntime } from "../worker.ts";
 import { asSession, assertOutput, githubExtension, openRole, type RoleDeps } from "./common.ts";
@@ -123,10 +123,10 @@ export function plannerRole(deps: RoleDeps): RoleRuntime {
           // 確かな plan を立てられなければ、builder に渡さず、足りない情報を書いて PM に戻す。人の承認を待つのではなく、PM が spec を
           // 直すと合図が外れ、planner が立て直す。
           if (level === "low") {
-            await identity.github.addLabels(input.repo, input.number, [LABELS.lowConfidence]);
+            await signal(identity.github, input.repo, input.number, LABELS.lowConfidence, identity.login);
             return { done: `Posted a low-confidence plan on ${input.repo}#${input.number} and labeled it ${LABELS.lowConfidence} for the PM.` };
           }
-          await identity.github.addLabels(input.repo, input.number, [LABELS.planned]);
+          await signal(identity.github, input.repo, input.number, LABELS.planned, identity.login);
           return { done: `Posted a ${items.length}-item plan on ${input.repo}#${input.number} and labeled it ${LABELS.planned}.` };
         },
         ...(deps.log === undefined ? {} : { log: deps.log }),

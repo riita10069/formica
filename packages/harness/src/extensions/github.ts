@@ -55,6 +55,16 @@ export async function signaledBy(github: Pick<GitHubClient, "labelers">, repo: s
   return login !== undefined && (await github.labelers(repo, number))[label] === login;
 }
 
+/**
+ * 合図のラベルを付ける。同じラベルをほかの人が先に付けていれば、外してから付け直す。付いているラベルを足しても GitHub は
+ * labeled のイベントを出さず、signaledBy は先に付けた人を見続けるので、信頼しない協力者が先に付けると仕事が黙って止まる。
+ */
+export async function signal(github: Pick<GitHubClient, "labelers" | "addLabels" | "removeLabel">, repo: string, number: number, label: string, self: string): Promise<void> {
+  const by = (await github.labelers(repo, number))[label];
+  if (by !== undefined && by !== self) await github.removeLabel(repo, number, label);
+  await github.addLabels(repo, number, [label]);
+}
+
 /** 文章に formica の印が紛れていないか。役割の道具は、モデルの書いた文章をコメントにするとき、印を含むものを拒む。 */
 export const carriesMark = (...texts: readonly (string | undefined)[]): boolean => texts.some((t) => t !== undefined && t.includes("<!-- formica:"));
 

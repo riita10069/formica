@@ -11,7 +11,7 @@ import { quote } from "@formica/policy";
 import { createPatrol } from "../colleague.ts";
 import { createDeskTask, working } from "../desk.ts";
 import { RequestDoc, ResultDoc } from "../docs.ts";
-import { commentOnce, exposureOfAuthor, LABELS, latestMarked, MARKS, signaledBy } from "../extensions/github.ts";
+import { commentOnce, exposureOfAuthor, LABELS, latestMarked, MARKS, signal, signaledBy } from "../extensions/github.ts";
 import { taskPrefix } from "../holdout.ts";
 import type { RoleRuntime } from "../worker.ts";
 import { asSession, assertOutput, githubExtension, issueKey, openRole, rigFor, type RoleDeps } from "./common.ts";
@@ -310,7 +310,7 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       assertOutput(deps, "qa", "github_comment", input.repo);
       if (input.label) assertOutput(deps, "qa", "github_label", input.repo);
       await commentOnce(identity.github, input.repo, input.number, `${MARKS.scenarios}\n${input.comment.replace("{count}", String(count))}`, `scenarios:${taskId}`, identity.login);
-      if (input.label) await identity.github.addLabels(input.repo, input.number, [LABELS.scenarios]);
+      if (input.label) await signal(identity.github, input.repo, input.number, LABELS.scenarios, identity.login);
       return { done: `Wrote ${count} scenario(s) for ${input.repo}#${input.number}.` };
     },
     ...(deps.log === undefined ? {} : { log: deps.log }),

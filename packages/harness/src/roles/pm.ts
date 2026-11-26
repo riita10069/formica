@@ -5,7 +5,7 @@ import { arr, int, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import { isStopped, textOf } from "@formica/core";
 import { createPatrol } from "../colleague.ts";
 import { createContextExtension } from "../extensions/context.ts";
-import { carriesMark, commentOnce, LABELS, latestMarked, MARKS, signaledBy } from "../extensions/github.ts";
+import { carriesMark, commentOnce, LABELS, latestMarked, MARKS, signal, signaledBy } from "../extensions/github.ts";
 import { withRetries } from "../phases.ts";
 import type { RoleRuntime } from "../worker.ts";
 import { leaksScenarios, renderSpec, slackPostFacts, SlackDoc, specTexts, summarizeSignals } from "./spec.ts";
@@ -95,7 +95,7 @@ export function harnessWaitTools(deps: RoleDeps, identity: NonNullable<RoleDeps[
         if (reopen !== undefined) return { output: text(reopen), isError: true };
         await identity.github.reopenIssue(args.repo, issue);
       }
-      await identity.github.addLabels(args.repo, issue, [LABELS.blocked]);
+      await signal(identity.github, args.repo, issue, LABELS.blocked, identity.login);
       await commentOnce(identity.github, args.repo, issue, `${WAITING_MARK}\n#${args.pullRequest} was ${event.type.endsWith("reverted") ? "reverted" : "closed without merging"}. This issue waits for a harness improvement and is then implemented again from scratch.`, `waiting:${args.pullRequest}`, identity.login);
       return { output: text(`#${issue} waits for a harness improvement.`) };
     },
@@ -262,7 +262,7 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
           for (const repo of deps.rules().allowlist.repos) open += (await identity.github.listIssues(repo, { state: "open", labels: [LABELS.ready] })).filter((i) => i.pull_request === undefined && i.number !== args.number).length;
           const wip = deps.rules().wip.maxRunningTasks;
           if (open >= wip) return { output: text(`${open} issues are already ready, the WIP limit is ${wip}. Wait for one to close.`), isError: true };
-          await identity.github.addLabels(args.repo, args.number, [LABELS.ready]);
+          await signal(identity.github, args.repo, args.number, LABELS.ready, identity.login);
           return { output: text(`Marked #${args.number} ready.`) };
         },
       });

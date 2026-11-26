@@ -1,3 +1,4 @@
+import { signal } from "../src/extensions/github.ts";
 import { describe, expect, it } from "vitest";
 import { noticeText } from "../src/notices.ts";
 import { dependenciesOf, renderVerified, renderWorkpad } from "../src/roles/builder.ts";
@@ -229,5 +230,24 @@ describe("the judge's progress report", () => {
     expect(compareCritiques(undefined, now)).toBeUndefined();
     const body = reviewDecision({ total: 1, satisfaction: 1, checksPassed: false, checksFailed: ["the test check failed"], tenets: "upheld" }, exampleRules, "acme/shop", [], "c".repeat(40), last).body;
     expect(body).toContain("- still failing: the test check failed");
+  });
+});
+
+describe("合図のラベル", () => {
+  it("ほかの人が先に付けた合図は、外してから付け直し、合図を付けた人が自分になるようにする", async () => {
+    const labels: Record<string, string> = { "formica:triaged": "mallory" };
+    const calls: string[] = [];
+    const github = {
+      labelers: () => Promise.resolve({ ...labels }),
+      removeLabel: (_r: string, _n: number, label: string) => (calls.push(`remove ${label}`), delete labels[label], Promise.resolve()),
+      addLabels: (_r: string, _n: number, added: readonly string[]) => (calls.push(`add ${added.join(",")}`), added.forEach((l) => (labels[l] = "formica-triage[bot]")), Promise.resolve()),
+    };
+    await signal(github, "acme/shop", 1, "formica:triaged", "formica-triage[bot]");
+    expect(calls).toEqual(["remove formica:triaged", "add formica:triaged"]);
+    expect(labels["formica:triaged"]).toBe("formica-triage[bot]");
+    // 自分が付けた合図は、外さずにそのまま付ける。
+    calls.length = 0;
+    await signal(github, "acme/shop", 1, "formica:triaged", "formica-triage[bot]");
+    expect(calls).toEqual(["add formica:triaged"]);
   });
 });
