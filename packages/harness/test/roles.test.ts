@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { DirectoryObjectStore } from "@formica/adapters";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
@@ -13,7 +14,7 @@ import { exampleRules } from "../../core/test/rules.ts";
 import { TOOL_CATALOG } from "../src/catalog.ts";
 import { createRemoteReplyTask } from "../src/remote.ts";
 import { builderRole } from "../src/roles/builder.ts";
-import { DEFAULT_THINKING, selectExtensions, WEB_ROLES, type RoleDeps } from "../src/roles/common.ts";
+import { DEFAULT_THINKING, SELECTABLE_EXTENSIONS, selectExtensions, WEB_ROLES, type RoleDeps } from "../src/roles/common.ts";
 import { judgeRole } from "../src/roles/judge.ts";
 import { metaRole } from "../src/roles/meta.ts";
 import { outerRole } from "../src/roles/outer.ts";
@@ -116,6 +117,14 @@ describe("roles", () => {
     } finally {
       await router.close(context);
     }
+  });
+
+  it("let the Agent YAML select exactly the extensions the harness can leave out, prune and rules included", () => {
+    const crd = readFileSync(new URL("../../../operator/config/crd/formica.dev_agents.yaml", import.meta.url), "utf8");
+    const listed = /extensions:[\s\S]*?enum:\n((?:\s+- \w+\n)+)/.exec(crd)![1]!.trim().split("\n").map((line) => line.replace(/^\s*- /, ""));
+    expect([...listed].sort()).toEqual([...SELECTABLE_EXTENSIONS].sort());
+    expect(SELECTABLE_EXTENSIONS).toContain("prune");
+    expect(SELECTABLE_EXTENSIONS).toContain("rules");
   });
 
   it("keep guard and role tools when the Agent YAML selects only some extensions", () => {

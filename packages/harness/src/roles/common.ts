@@ -153,7 +153,7 @@ export interface RoleSpec {
 }
 
 /** Agent の YAML で選べる extension。harness.md の表の道具に当たる。 */
-export const SELECTABLE_EXTENSIONS = ["coding", "lsp", "mcp", "subagent", "memory", "context", "review", "ralph", "provision", "web"] as const;
+export const SELECTABLE_EXTENSIONS = ["coding", "lsp", "mcp", "subagent", "memory", "context", "review", "ralph", "provision", "web", "prune", "rules"] as const;
 
 /**
  * web で調べる役割。計画を立て、コードを書き、改善を選ぶ役割は、今の文書や版を確かめる。triage は外の文章に最初に触れる役割なので
@@ -251,7 +251,9 @@ export async function openRole(session: SessionContext, deps: RoleDeps, spec: Ro
   // 決めた hook が勝つので、後ろに置くと ralph がいつも先に決め、steady の戻しが働かない。
   registry.install(SteadyExtension);
   // 読み直したファイルの古い結果と、何も見つからなかった検索の結果を request から外し、context を空ける。モデルは呼ばない。
-  registry.install(PruneExtension);
+  // Agent の YAML で extensions を書いたときは、prune を選んだときだけ入れる。
+  const chosen = (name: string) => deps.selectedExtensions === undefined || deps.selectedExtensions.includes(name);
+  if (chosen("prune")) registry.install(PruneExtension);
   // LLM の呼び出しを、固定層のモデルごとの TPM と同時の数に収める。どの役割のコードが何をしても、この extension は役割の外で入る。
   if (deps.callWindow !== undefined) {
     registry.install(createRateExtension({ window: deps.callWindow, role: spec.role, holder: deps.holder ?? spec.role, limits: () => deps.rules().scaling?.models, ...(deps.log === undefined ? {} : { log: deps.log }) }));
@@ -270,7 +272,7 @@ export async function openRole(session: SessionContext, deps: RoleDeps, spec: Ro
     return [];
   });
   let rulesReadAt = (deps.now ?? Date.now)();
-  registry.install(createRulesExtension(() => writingRules));
+  if (chosen("rules")) registry.install(createRulesExtension(() => writingRules));
   const rootRef: { id?: Conversation["id"] } = {};
   const harness = await Harness.open(
     session.storage,

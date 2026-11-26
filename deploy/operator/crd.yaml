@@ -235,6 +235,8 @@ spec:
                   - ralph
                   - provision
                   - web
+                  - prune
+                  - rules
                   type: string
                 type: array
               harness:
