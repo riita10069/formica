@@ -6,7 +6,7 @@ import { dependenciesOf, renderVerified, renderWorkpad } from "../src/roles/buil
 import { issueOfBranch } from "../src/roles/judge.ts";
 import { deskSession, parsePlan, renderPlan, waitsForBetterSpec } from "../src/roles/planner.ts";
 import { attemptRecord, budgetedTasks, withTask } from "../src/roles/builder-doc.ts";
-import { compareCritiques, countsAsReview, explorationEvidence, NEEDS_CODEOWNERS_MARK, finalVerdict, NEEDS_HUMAN_MARK, reviewDecision } from "../src/roles/judge.ts";
+import { compareCritiques, countsAsReview, explorationEvidence, NEEDS_CODEOWNERS_MARK, ownedByCodeOwners, finalVerdict, NEEDS_HUMAN_MARK, reviewDecision } from "../src/roles/judge.ts";
 import { exampleRules } from "../../core/test/rules.ts";
 import { triageDecision } from "../src/roles/triage.ts";
 import { attemptOf, HARNESS_IMPROVED_MARK, improvedSinceWaiting, WAITING_MARK } from "../src/roles/pm.ts";
@@ -148,9 +148,14 @@ describe("the signals the roles leave each other on GitHub", () => {
     const human = reviewDecision(good, rules, "acme/shop", ["cli.js", ".github/workflows/ci.yml"], sha, undefined, "# owners\n/.github/ @acme/maintainers\n");
     expect(human).toMatchObject({ event: "COMMENT", status: "success" });
     // 製品の CODEOWNERS がそのファイルを覆っていなければ、書き込める誰かの approve で merge されてしまうので、status を失敗にする。
-    for (const codeowners of [undefined, "*.md @acme/docs\n", "/.github/ @acme/maintainers\n/.github/workflows/\n"]) {
+    // 持ち主の形でない文字列と、GitHub が誤りと見た行は、持ち主に数えない。
+    expect(ownedByCodeOwners("/.github/ alice\n", ".github/workflows/ci.yml")).toBe(false);
+    expect(ownedByCodeOwners("/.github/ @bob\n", ".github/workflows/ci.yml", new Set([1]))).toBe(false);
+    expect(ownedByCodeOwners("/.github/ @bob\n", ".github/workflows/ci.yml")).toBe(true);
+    expect(ownedByCodeOwners("/.github/ dev@acme.example\n", ".github/workflows/ci.yml")).toBe(true);
+    for (const codeowners of [undefined, "*.md @acme/docs\n", "/.github/ @acme/maintainers\n/.github/workflows/\n", { text: "/.github/ @bob\n", invalidLines: new Set([1]) }]) {
       const unowned = reviewDecision(good, rules, "acme/shop", ["cli.js", ".github/workflows/ci.yml"], sha, undefined, codeowners);
-      expect(unowned, String(codeowners)).toMatchObject({ event: "COMMENT", status: "failure" });
+      expect(unowned, JSON.stringify(codeowners)).toMatchObject({ event: "COMMENT", status: "failure" });
       expect(unowned.body).toContain("Add them to CODEOWNERS");
       // この記録は採点し終えたしるしに数えない。CODEOWNERS が直れば、judge は status を書き直す。
       expect(unowned.body.startsWith(NEEDS_CODEOWNERS_MARK)).toBe(true);

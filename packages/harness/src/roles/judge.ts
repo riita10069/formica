@@ -576,22 +576,31 @@ export function compareCritiques(previous: string | undefined, current: string):
  * 製品の CODEOWNERS が、そのファイルに Code Owner を求めるか。GitHub と同じく、当たる行のうち最後のものの持ち主で決め、持ち主
  * の無い行はそのファイルの持ち主を外す。
  */
-export function ownedByCodeOwners(codeowners: string | undefined, file: string): boolean {
+export function ownedByCodeOwners(codeowners: string | undefined, file: string, invalidLines: ReadonlySet<number> = new Set()): boolean {
   let owned = false;
-  for (const raw of (codeowners ?? "").split("\n")) {
+  for (const [index, raw] of (codeowners ?? "").split("\n").entries()) {
     const line = raw.replace(/(^|\s)#.*$/, "").trim();
-    if (line === "") continue;
+    // GitHub が誤りと見た行は、持ち主を数えない。
+    if (line === "" || invalidLines.has(index + 1)) continue;
     const [path, ...owners] = line.split(/\s+/);
-    if (codeownersPattern(path!).test(file)) owned = owners.length > 0;
+    // 持ち主として GitHub が受けるのは、@user と @org/team とメールアドレスの形だけ。ほかの形の文字列は持ち主にならない。
+    if (codeownersPattern(path!).test(file)) owned = owners.some((owner) => OWNER.test(owner));
   }
   return owned;
 }
 
-/** 既定の branch の CODEOWNERS を、GitHub が探す順に読む。 */
-export async function readCodeOwners(github: Pick<GitHubClient, "fileContent">, repo: string, ref = "main"): Promise<string | undefined> {
+const OWNER = /^(?:@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\/[A-Za-z0-9._-]+)?|[^@\s]+@[^@\s]+\.[^@\s]+)$/;
+
+/**
+ * 既定の branch の CODEOWNERS を、GitHub が探す順に読み、GitHub が誤りと見た行の番号を添える。持ち主の書き方を誤った行や、
+ * 書き込めない人を持ち主にした行は、GitHub が飛ばすので、judge も持ち主に数えない。
+ */
+export async function readCodeOwners(github: Pick<GitHubClient, "fileContent" | "codeownersErrors">, repo: string, ref = "main"): Promise<{ readonly text: string; readonly invalidLines: ReadonlySet<number> } | undefined> {
   for (const path of [".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"]) {
     const text = await github.fileContent(repo, path, ref);
-    if (text !== undefined) return text;
+    if (text === undefined) continue;
+    const errors = await github.codeownersErrors(repo, ref);
+    return { text, invalidLines: new Set(errors.filter((e) => e.path === path).map((e) => e.line)) };
   }
   return undefined;
 }
@@ -603,7 +612,7 @@ export function reviewDecision(
   files: readonly string[],
   sha: string,
   previousCritique?: string,
-  codeowners?: string,
+  codeowners?: string | { readonly text: string; readonly invalidLines: ReadonlySet<number> },
 ): { readonly event: "APPROVE" | "REQUEST_CHANGES" | "COMMENT"; readonly body: string; readonly status: "success" | "failure"; readonly summary: string } {
   const verdict = finalVerdict(result, rules.judge.threshold);
   // 製品の tenets のファイルに触る変更は、固定層の設定にかかわらず人間が決める。
@@ -623,7 +632,8 @@ export function reviewDecision(
   if (human.length > 0) {
     // 人に回すファイルを製品の CODEOWNERS が覆っていなければ、ruleset は Code Owner を求めず、書き込める誰かの approve で
     // merge されてしまう。judge の status を失敗にして止め、CODEOWNERS に足すよう書き残す。
-    const unowned = human.filter((f) => !ownedByCodeOwners(codeowners, f));
+    const owners = typeof codeowners === "string" ? { text: codeowners, invalidLines: new Set<number>() } : codeowners;
+    const unowned = human.filter((f) => !ownedByCodeOwners(owners?.text, f, owners?.invalidLines));
     if (unowned.length > 0) {
       return {
         event: "COMMENT",
@@ -800,7 +810,7 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       const stoppedForOwners = (await identity.github.listReviews(args.repo, args.number)).some((r) => r.user?.login === identity.login && r.commit_id === pr.head.sha && (r.body ?? "").startsWith(NEEDS_CODEOWNERS_MARK));
       if (stoppedForOwners) {
         const codeowners = await readCodeOwners(identity.github, args.repo);
-        const unowned = humanFiles(rules, args.repo, await identity.github.pullRequestFiles(args.repo, args.number)).filter((f) => !ownedByCodeOwners(codeowners, f));
+        const unowned = humanFiles(rules, args.repo, await identity.github.pullRequestFiles(args.repo, args.number)).filter((f) => !ownedByCodeOwners(codeowners?.text, f, codeowners?.invalidLines));
         if (unowned.length > 0) return { output: text(`#${args.number} waits for CODEOWNERS on the default branch to cover ${unowned.join(", ")}.`), isError: true };
         assertOutput(deps, "judge", "github_review", args.repo);
         await identity.github.createReview(args.repo, args.number, { event: "COMMENT", body: `${NEEDS_HUMAN_MARK}\nCODEOWNERS now covers the files that need a human Code Owner, so the review at ${pr.head.sha.slice(0, 12)} goes to a human.`, commitId: pr.head.sha });

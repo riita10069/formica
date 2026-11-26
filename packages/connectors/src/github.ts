@@ -133,6 +133,16 @@ export class GitHubClient {
     return this.#request<{ number: number; state?: string; body?: string | null; user?: { login?: string } | null }[]>("GET", `/repos/${repo}/issues?state=all&sort=created&direction=desc&per_page=100`);
   }
 
+  /** CODEOWNERS の誤り。GitHub は誤りのある行の持ち主を数えない。読めなければ空の一覧を返す。 */
+  async codeownersErrors(repo: string, ref: string): Promise<readonly { readonly line: number; readonly path: string; readonly kind: string }[]> {
+    try {
+      return (await this.#request<{ errors?: { line: number; path: string; kind: string }[] }>("GET", `/repos/${repo}/codeowners/errors?ref=${encodeURIComponent(ref)}`)).errors ?? [];
+    } catch (error) {
+      if (error instanceof GitHubError && error.status === 404) return [];
+      throw error;
+    }
+  }
+
   /** リポジトリのファイルの中身。無ければ undefined。judge が既定の branch の CODEOWNERS を読むのに使う。 */
   async fileContent(repo: string, path: string, ref: string): Promise<string | undefined> {
     try {

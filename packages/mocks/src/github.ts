@@ -498,6 +498,8 @@ export class MockGitHub {
         void this.#ci(repo, number, sha);
         return { status: 201, body: { number, node_id: `PR_${repo.replace("/", "__")}_${number}`, html_url: `http://mock-github/${repo}/pull/${number}`, head: { sha } } };
       }))
+      // 本物の GitHub は持ち主の誤りをここで返す。mock は誤りの無い CODEOWNERS として空を返す。
+      .on("GET", "/repos/:owner/:repo/codeowners/errors", write(() => ({ status: 200, body: { errors: [] } })))
       .on("GET", "/repos/:owner/:repo/contents/:dir/:file", write((request, p) => this.#contents(`${p.owner}/${p.repo}`, `${decodeURIComponent(p.dir!)}/${decodeURIComponent(p.file!)}`, request.query.get("ref") ?? "main")))
       .on("GET", "/repos/:owner/:repo/contents/:file", write((request, p) => this.#contents(`${p.owner}/${p.repo}`, decodeURIComponent(p.file!), request.query.get("ref") ?? "main")))
       .on("GET", "/repos/:owner/:repo/pulls", write((request, p) => {
