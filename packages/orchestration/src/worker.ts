@@ -98,9 +98,17 @@ export async function keepRunning(
       if (options.signal.aborted) return;
       options.log?.("a role's worker failed; starting it again", { role, error: String(error) });
     }
+    // 待つ間だけ止める知らせを聞き、待ち終えたら外す。動かし直すたびに聞き手が signal に積もらないようにする。
     await new Promise<void>((resolve) => {
-      const timer = setTimeout(resolve, options.retryMs ?? 60_000);
-      options.signal.addEventListener("abort", () => (clearTimeout(timer), resolve()), { once: true });
+      const wake = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer = setTimeout(() => {
+        options.signal.removeEventListener("abort", wake);
+        resolve();
+      }, options.retryMs ?? 60_000);
+      options.signal.addEventListener("abort", wake, { once: true });
     });
   }
 }

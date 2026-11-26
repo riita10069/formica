@@ -28,4 +28,23 @@ describe("keepRunning", () => {
     await keepRunning("pm", run, { signal: stop.signal, retryMs: 60_000 });
     expect(runs).toBe(1);
   });
+
+  it("動かし直しを待ち終えるたびに、止める知らせの聞き手を外す", async () => {
+    const stop = new AbortController();
+    let added = 0;
+    let removed = 0;
+    const signal = {
+      get aborted() {
+        return stop.signal.aborted;
+      },
+      addEventListener: (...args: Parameters<AbortSignal["addEventListener"]>) => (added++, stop.signal.addEventListener(...args)),
+      removeEventListener: (...args: Parameters<AbortSignal["removeEventListener"]>) => (removed++, stop.signal.removeEventListener(...args)),
+    } as unknown as AbortSignal;
+    let runs = 0;
+    await keepRunning("meta", () => (++runs === 5 && stop.abort(), Promise.reject(new Error("PermissionDenied"))), { signal, retryMs: 1 });
+    expect(runs).toBe(5);
+    // 四回待ち終え、どの聞き手も外した。五回目で止めたので、待たずに終わる。
+    expect(added).toBe(4);
+    expect(removed).toBe(4);
+  });
 });
