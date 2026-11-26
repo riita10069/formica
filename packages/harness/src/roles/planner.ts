@@ -152,8 +152,10 @@ export function plannerRole(deps: RoleDeps): RoleRuntime {
           const labels = issue.labels.map((l) => l.name);
           if (issue.state !== "open" || !labels.includes(LABELS.ready)) return { output: text(`#${args.number} is not an open ${LABELS.ready} issue.`), isError: true };
           if (!(await signaledBy(identity.github, args.repo, args.number, LABELS.ready, deps.colleagues?.pm))) return { output: text(`${LABELS.ready} on #${args.number} was not set by the PM.`), isError: true };
-          if (labels.includes(LABELS.planned)) return { output: text(`#${args.number} already has a plan.`), isError: true };
-          if (labels.includes(LABELS.lowConfidence)) return { output: text(`#${args.number} waits for the PM to fill the gaps in the spec.`), isError: true };
+          // 合図は自分の App が付けたものだけを数える。書き込める協力者が先に付けたラベルで止まらないよう、ほかの人のラベルは無い
+          // ものとして進み、signal が付け直す。
+          if (labels.includes(LABELS.planned) && (await signaledBy(identity.github, args.repo, args.number, LABELS.planned, identity.login))) return { output: text(`#${args.number} already has a plan.`), isError: true };
+          if (labels.includes(LABELS.lowConfidence) && (await signaledBy(identity.github, args.repo, args.number, LABELS.lowConfidence, identity.login))) return { output: text(`#${args.number} waits for the PM to fill the gaps in the spec.`), isError: true };
           // spec は PM の App が書いた印の付いたコメントだけを読む。ほかの人が spec を名乗って書いても、plan のもとにしない。
           const spec = await latestMarked(identity.github, args.repo, args.number, deps.colleagues?.pm, MARKS.spec);
           if (spec === undefined) return { output: text(`#${args.number} has no spec from the PM yet.`), isError: true };

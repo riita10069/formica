@@ -235,7 +235,10 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
           // 立ったあとに spec を変えない。
           // 合図は planner の App が付けたものだけを数える。Issue に書き込める人なら誰でもラベルを付けられる。
           const clarifying = labels.includes(LABELS.lowConfidence) && (await signaledBy(identity.github, args.repo, args.number, LABELS.lowConfidence, deps.colleagues?.planner));
-          if (!clarifying && (labels.includes(LABELS.planned) || labels.includes(LABELS.scenarios))) return { output: text(`#${args.number} is already planned; its spec cannot change now.`), isError: true };
+          // planner と QA の App が付けた合図だけで spec を固める。書き込める協力者がラベルを先に付けても、spec は固まらない。
+          const planned = labels.includes(LABELS.planned) && (await signaledBy(identity.github, args.repo, args.number, LABELS.planned, deps.colleagues?.planner));
+          const scenarios = labels.includes(LABELS.scenarios) && (await signaledBy(identity.github, args.repo, args.number, LABELS.scenarios, deps.colleagues?.qa));
+          if (!clarifying && (planned || scenarios)) return { output: text(`#${args.number} is already planned; its spec cannot change now.`), isError: true };
           const body = [MARKS.spec, renderSpec(args.title, args), ...(args.dependsOn ?? []).map((n) => `Depends on #${n}`)].join("\n");
           const digest = createHash("sha256").update(body).digest("hex").slice(0, 16);
           await commentOnce(identity.github, args.repo, args.number, body, `spec:${digest}`, identity.login);

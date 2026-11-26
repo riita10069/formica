@@ -340,7 +340,8 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       const labels = issue.labels.map((l) => l.name);
       if (issue.state !== "open" || !labels.includes(LABELS.ready)) return { output: text(`#${args.number} is not an open ${LABELS.ready} issue.`), isError: true };
       if (!(await signaledBy(identity.github, args.repo, args.number, LABELS.ready, deps.colleagues?.pm))) return { output: text(`${LABELS.ready} on #${args.number} was not set by the PM.`), isError: true };
-      if (labels.includes(LABELS.scenarios)) return { output: text(`#${args.number} already has scenarios.`), isError: true };
+      // 自分の App が付けた合図だけを数え、ほかの人が先に付けたラベルは無いものとして進み、signal が付け直す。
+      if (labels.includes(LABELS.scenarios) && (await signaledBy(identity.github, args.repo, args.number, LABELS.scenarios, identity.login))) return { output: text(`#${args.number} already has scenarios.`), isError: true };
       // scenario は、planner が spec から確かな plan を立てて formica:planned を付けたあとに書く。planner が spec の穴を見つけて PM が
       // spec を書き直すことがあり、先に書くと、古い spec の scenario で採点されてしまう。
       if (!labels.includes(LABELS.planned) || !(await signaledBy(identity.github, args.repo, args.number, LABELS.planned, deps.colleagues?.planner))) {
