@@ -145,6 +145,8 @@ export function triageRole(deps: RoleDeps): RoleRuntime {
 
       const markTriaged = defineTool({
         name: "mark_triaged",
+        // 読んで、立てて、結び付けるまでを一つずつ流す。同じ回に並べて呼ぶと、同じ障害や同じ頼みに Issue を二つ立てる。
+        executionMode: "sequential",
         description:
           "Accept an issue as work for formica: label it formica:triaged so the PM writes its spec. Only issues opened by a trusted person, or labeled by one (pass that labeled notification's eventId and a summary of what you read with read_notification), and only kinds the sender may create.",
         parameters: obj({ repo: str(), number: int({ minimum: 1 }), kind: oneOf(CANDIDATE_KINDS), eventId: opt(str()), summary: opt(str({ minLength: 1, maxLength: 4000 })) }),
@@ -187,6 +189,8 @@ export function triageRole(deps: RoleDeps): RoleRuntime {
 
       const openIncident = defineTool({
         name: "open_incident_issue",
+        // 読んで、立てて、結び付けるまでを一つずつ流す。同じ回に並べて呼ぶと、同じ障害や同じ頼みに Issue を二つ立てる。
+        executionMode: "sequential",
         description: "Open one issue for Sentry errors, alarms or GitHub security alerts about the same incident, or comment on the issue already open for it, and label it formica:triaged.",
         parameters: obj({ repo: str(), kind: oneOf(CANDIDATE_KINDS), title: str({ minLength: 1, maxLength: 200 }), summary: str({ minLength: 1, maxLength: 4000 }), eventIds: arr(str(), { minItems: 1 }) }),
         execute: async (args, api, ctx) => {
@@ -282,6 +286,8 @@ export function triageRole(deps: RoleDeps): RoleRuntime {
 
       const fromThread = defineTool({
         name: "open_issue_from_thread",
+        // 読んで、立てて、結び付けるまでを一つずつ流す。同じ回に並べて呼ぶと、同じ障害や同じ頼みに Issue を二つ立てる。
+        executionMode: "sequential",
         description: "Open an issue for what a trusted person asked of formica in a Slack thread, label it formica:triaged, and remember the thread so you can report back when the issue closes.",
         parameters: obj({ repo: str(), kind: oneOf(CANDIDATE_KINDS), title: str({ minLength: 1, maxLength: 200 }), summary: str({ minLength: 1, maxLength: 4000 }), eventId: str() }),
         execute: async (args, api, ctx) => {

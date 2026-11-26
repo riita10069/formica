@@ -143,8 +143,8 @@ describe("triage and incidents", () => {
         // 開いている Issue に書き足すときも、新しくまとめた C をその Issue に結び付け、C だけが届いても同じ Issue に書く。
         fauxAssistantMessage(fauxToolCall("open_incident_issue", { ...incident, eventIds: ["sentry-a", "sentry-c"] }), { stopReason: "toolUse" }),
         fauxAssistantMessage(fauxToolCall("open_incident_issue", { ...incident, eventIds: ["sentry-c"] }), { stopReason: "toolUse" }),
-        // 別の障害 D は別の Issue にする。
-        fauxAssistantMessage(fauxToolCall("open_incident_issue", { ...incident, title: "Search fails", eventIds: ["sentry-d"] }), { stopReason: "toolUse" }),
+        // 別の障害 D は別の Issue にする。同じ障害のイベントを同じ回に二つに分けて呼んでも、Issue は一つ。
+        fauxAssistantMessage([fauxToolCall("open_incident_issue", { ...incident, title: "Search fails", eventIds: ["sentry-d"] }), fauxToolCall("open_incident_issue", { ...incident, title: "Search fails", eventIds: ["sentry-d-2"] })], { stopReason: "toolUse" }),
         fauxAssistantMessage("Filed."),
       ]);
       await (await root.submit({ type: "input", content: "Checkout is failing." }, context)).wait(context);
