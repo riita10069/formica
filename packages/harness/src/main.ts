@@ -27,7 +27,7 @@ import { readSession } from "./loops/costs.ts";
 import { JobEvaluations, plantedIn, SnapshotConfigs, type ConfigSnapshot } from "./loops/evaluation.ts";
 import { KubeJobRunner } from "./loops/jobs.ts";
 import { prepareCandidate } from "./loops/candidate.ts";
-import { decideMeta, decideOuter, reportScorerStatus, runScorer, type RunnerReport } from "./loops/scorer.ts";
+import { decideMeta, decideOuter, reportScorerStatus, runScorer, type RunnerReport, type Score } from "./loops/scorer.ts";
 import { startFormica } from "./runtime.ts";
 import { createMcpExtension } from "./extensions/mcp.ts";
 import { proxyFetch, startMcpProxy, TokenReviewVerifier, type ProxiedServer } from "./mcp-proxy.ts";
@@ -494,7 +494,24 @@ async function main(): Promise<void> {
           kind: flag(argv, "kind") === "replay" ? "replay" : "benchmark",
           ...(flag(argv, "kind") === "replay" ? { replayConditions: { budget: Number(flag(argv, "budget")), from: flag(argv, "from") ?? "", to: flag(argv, "to") ?? "" } } : {}),
           eventBodies: objects,
-          ...(regression === undefined ? {} : { regression: { holdout, prefix: regression } }),
+          // Outer の候補は、比べる今の版が流した回帰 scenario の組だけを流す。
+          ...(regression === undefined
+            ? {}
+            : {
+                regression: {
+                  holdout,
+                  prefix: regression,
+                  ...(flag(argv, "adopt") === "outer" && flag(argv, "against") !== undefined
+                    ? {
+                        only: async () => {
+                          const text = textOf(await objects.get(`evaluations/scores/${flag(argv, "against")!}/score.json`));
+                          const results = text === undefined ? undefined : (JSON.parse(text) as Score).regression.results;
+                          return results === undefined ? undefined : new Set(Object.keys(results));
+                        },
+                      }
+                    : {}),
+                },
+              }),
           // Meta の候補は、比べる今の版の採点する Job が書いた採点用の scenario で測る。
           ...(flag(argv, "adopt") === "meta" && flag(argv, "against") !== undefined ? { scenariosFrom: new PrefixedObjectStore(holdout, `evaluations/${flag(argv, "against")!}/`) } : {}),
           // 再生では、採点する側も同じ範囲を自分で archive から読み、そこから仕事の数を決める。

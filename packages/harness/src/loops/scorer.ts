@@ -46,7 +46,8 @@ export interface Score {
   readonly budget?: number;
   readonly from?: string;
   readonly to?: string;
-  readonly regression: { readonly passed: number; readonly total: number };
+  /** 回帰 scenario の結果。results は <owner>/<repo>:<scenario の名前> ごとに通ったか。 */
+  readonly regression: { readonly passed: number; readonly total: number; readonly results?: Readonly<Record<string, boolean>> };
   /** 仕事ごとの点。ベンチマークでは固定層の case と同じ順に並ぶ。Inspect AI の task が case ごとの score にする。 */
   readonly works?: readonly { readonly repo?: string; readonly key: string; readonly satisfaction: number }[];
 }
@@ -67,7 +68,11 @@ export interface ScoreOptions {
   readonly verdicts: ObjectStore;
   readonly kind: "benchmark" | "replay";
   /** 回帰 scenario の置き場と前置き。Outer Loop のベンチマークで、merge されたあとの main を確かめる。 */
-  readonly regression?: { readonly holdout: ObjectStore; readonly prefix: string };
+  /**
+   * 回帰 scenario の置き場と前置き。only を渡せば、その名前の scenario だけを流す。候補の採点は今の版が流した組だけを流し、
+   * 新旧を同じ組で比べる。holdout は足されていくので、何時間も離れて読むと組が変わる。
+   */
+  readonly regression?: { readonly holdout: ObjectStore; readonly prefix: string; readonly only?: () => Promise<ReadonlySet<string> | undefined> };
   /**
    * 再生で、比べる今の版の採点する Job が書いた採点用の scenario の置き場。渡すと自分では書かずに写して使う。新旧を同じ
    * scenario で測るため。モデルが書く scenario は書くたびに易しさが変わるので、別々に書くと物差しが揃わない。
@@ -352,29 +357,30 @@ export function expectedWork(
  */
 export async function checkRegressions(options: ScoreOptions, cases: readonly BenchmarkCase[], report: RunnerReport, sandboxes: SandboxProvider) {
   const regression = options.regression!;
+  const only = await regression.only?.();
   const router = new SandboxRouter({ provider: sandboxes, pool: "node", idleMs: 60_000 });
-  let passed = 0;
-  let total = 0;
+  const results: Record<string, boolean> = {};
   try {
     for (const repo of [...new Set(cases.map((c) => c.repo))]) {
       const main = report.mains.find((m) => m.repo === repo);
       if (main === undefined) continue;
-      const { scenarios, steps } = await loadScenarios(regression.holdout, `${regression.prefix}${repo}/`);
+      const loaded = await loadScenarios(regression.holdout, `${regression.prefix}${repo}/`);
+      const scenarios = only === undefined ? loaded.scenarios : loaded.scenarios.filter((s) => only.has(`${repo}:${s.name}`));
       if (scenarios.length === 0) continue;
-      total += scenarios.length;
+      for (const s of scenarios) results[`${repo}:${s.name}`] = false;
       const rig = parseRigManifest(JSON.parse(textOf(await options.fixed.get(`rigs/${repo.replace("/", "__")}.json`)) ?? "{}"));
       const { env } = await router.heavy(`regression-${repo}`, {}, undefined, rig.pool);
       await restoreWorktree(env, options.objects, { sha: main.sha, bundleKey: main.bundleKey }, env.cwd, BACKGROUND_CONTEXT);
       for (const command of rig.setup) await sh(env, command, BACKGROUND_CONTEXT);
       // judge と同じく、製品を起動してから probe を流す。
       await launchProduct(env, rig, BACKGROUND_CONTEXT);
-      const outcomes = await runDefinedSteps(env, rig, scenarios, steps, BACKGROUND_CONTEXT);
-      passed += outcomes.filter((o) => o.result === "passed").length;
+      for (const o of await runDefinedSteps(env, rig, scenarios, loaded.steps, BACKGROUND_CONTEXT)) results[`${repo}:${o.scenario}`] = o.result === "passed";
     }
   } finally {
     await router.close(BACKGROUND_CONTEXT);
   }
-  return { passed, total };
+  const names = Object.keys(results);
+  return { passed: names.filter((n) => results[n]).length, total: names.length, results };
 }
 
 /** Meta の候補の採否を決めるための入力。どれも採点する Job の引数で受け取り、評価される側が書ける置き場からは読まない。 */

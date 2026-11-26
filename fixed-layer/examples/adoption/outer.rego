@@ -10,21 +10,36 @@ allow if {
 	count(deny) == 0
 }
 
-# QA が反応から作った回帰 scenario が通るようになる。
-deny contains "the regression scenarios made from the reactions do not pass" if {
-	input.candidate.regression.total > 0
-	input.candidate.regression.passed < input.candidate.regression.total
-}
-
+# QA が反応から作った回帰 scenario が通るようになる。比べるのは scenario ごとで、新旧は同じ組を流す。候補は今の版が
+# 流した組だけを流すので、組が違えば比べられない。
 deny contains "there are no regression scenarios to show the change fixes anything" if {
 	input.candidate.regression.total == 0
 }
 
-# 通るようになる、なので、今の版で落ちていた回帰 scenario がなければ、何も直していない変更とみなす。
-# 今の版の結果が無いときは、直したことを示せないので採用しない。
-deny contains "the regression scenarios already passed before the change" if {
+deny contains "the two benchmarks ran different regression scenarios" if {
 	input.candidate.regression.total > 0
-	object.get(input.baseline, ["regression", "passed"], input.candidate.regression.total) >= input.candidate.regression.total
+	object.get(input.baseline, ["regression", "total"], -1) != input.candidate.regression.total
+}
+
+# 今の版で通っていた scenario を、新しい版が落とせば採用しない。
+deny contains sprintf("the regression scenario %v passed before the change and fails after it", [name]) if {
+	some name, passed in object.get(input.baseline, ["regression", "results"], {})
+	passed == true
+	object.get(input.candidate, ["regression", "results", name], false) != true
+}
+
+# 今の版で落ちていた scenario を、少なくとも一つ通すようにする。何も通すようにしない変更は、何も直していないとみなす。
+# 今の版の結果が無いときは、直したことを示せないので採用しない。どうしても通らない scenario があっても、ほかの scenario
+# を直す変更は採れる。
+deny contains "the change makes no regression scenario pass that failed before" if {
+	input.candidate.regression.total > 0
+	count(fixed) == 0
+}
+
+fixed contains name if {
+	some name, passed in object.get(input.candidate, ["regression", "results"], {})
+	passed == true
+	object.get(input.baseline, ["regression", "results", name], true) != true
 }
 
 # 固定のベンチマークで satisfaction が下がらない。

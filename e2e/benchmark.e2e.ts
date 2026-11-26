@@ -44,7 +44,9 @@ describe("benchmark and replay on the mocks", () => {
     const result = { satisfaction: score.satisfaction, cost: report.cost, regression: score.regression, works: score.works };
     expect(score.works?.map((w) => w.satisfaction)).toEqual([1]);
     expect(result.satisfaction).toBe(1);
-    expect(result.regression).toEqual({ passed: 1, total: 1 });
+    expect(result.regression).toMatchObject({ passed: 1, total: 1 });
+    // scenario ごとの結果を残す。Outer の候補は今の版が流したこの組だけを流し、採用条件は scenario ごとに比べる。
+    expect(Object.entries(result.regression.results ?? {}).map(([name, passed]) => [name.split(":")[0], passed])).toEqual([["acme/shop", true]]);
     expect(result.cost).toBeGreaterThanOrEqual(0);
     // 検査の script は、この結果を Inspect AI の task に渡して score にする。
     const out = process.env.FORMICA_BENCHMARK_RESULT;
