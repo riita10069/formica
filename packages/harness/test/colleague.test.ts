@@ -395,6 +395,24 @@ describe("spec の Ask first のパス", () => {
     expect(reviewDecision(good, exampleRules, "acme/shop", ["cli.js"], "a".repeat(40), undefined, owners, askFirst).event).toBe("APPROVE");
   });
 
+  it("は plan の元になった spec から読み、その spec を消されるか書き換えられたら、PM が書き戻すまで読まない", async () => {
+    const { renderPlan } = await import("../src/roles/planner.ts");
+    const pm = "formica-pm[bot]";
+    const planner = "formica-planner[bot]";
+    const v1 = { login: pm, body: `${spec([])}\n\n<!-- formica:once:spec:a -->`, edited: false };
+    const v2 = { login: pm, body: `${spec(["products.json"])}\n\n<!-- formica:once:spec:b -->`, edited: false };
+    const plan = { login: planner, body: renderPlan(1, [{ title: "x", detail: "" }], { level: "high", gaps: [] }, v2.body), edited: false };
+    const read = (comments: { login: string; body: string; edited: boolean }[]) => askFirstOf({ issueComments: () => Promise.resolve(comments) } as never, "acme/shop", 1, pm, planner);
+    expect(await read([v1, v2, plan])).toEqual(["products.json"]);
+    // 最新の spec を消されても、Ask first のパスの無い古い spec には戻らない。
+    expect(await read([v1, plan])).toBeUndefined();
+    // PM が同じ本文を書き戻せば、once の印が違っても同じ spec として読む。
+    const restored = { login: pm, body: `${spec(["products.json"])}\n\n<!-- formica:once:spec-restored:9 -->`, edited: false };
+    expect(await read([v1, plan, restored])).toEqual(["products.json"]);
+    // plan が書き換えられていれば、元の spec を決められないので読まない。
+    expect(await read([v1, v2, { ...plan, edited: true }])).toBeUndefined();
+  });
+
   it("は PM が書いた最新の spec からだけ読み、書き換えられていれば PM が書き直すまで読まない", async () => {
     const read = (comments: { login: string; body: string; edited: boolean }[]) => askFirstOf({ issueComments: () => Promise.resolve(comments) } as never, "acme/shop", 1, "formica-pm[bot]");
     expect(await read([{ login: "mallory", body: spec(["products.json"]), edited: false }])).toEqual([]);

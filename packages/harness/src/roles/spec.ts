@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { defineDoc } from "@earendil-works/pi-durable";
 import type { FormicaEvent } from "@formica/core";
 
@@ -28,6 +29,17 @@ export function specTexts(spec: Spec): string[] {
   const b = spec.boundaries ?? {};
   return [spec.intent ?? "", ...spec.userStories, ...spec.requirements, ...spec.successCriteria, ...(spec.nonGoals ?? []), ...(b.always ?? []), ...(b.askFirst ?? []), ...(b.askFirstPaths ?? []), ...(b.never ?? [])];
 }
+
+/**
+ * spec のコメントの中身の digest。commentOnce が末尾に足す once の印は外して数えるので、PM が同じ spec を書き直したコメントも
+ * 同じ digest になる。planner は plan に元にした spec の digest を書き、judge はそれと同じ spec からだけ Ask first のパスを読む。
+ */
+export function specDigest(body: string): string {
+  return createHash("sha256").update(body.replace(/\n\n<!-- formica:once:[^>]*-->$/, "")).digest("hex").slice(0, 16);
+}
+
+/** plan のコメントに書く、元にした spec の digest の行。 */
+export const SPEC_DIGEST_LINE = /^Spec: ([0-9a-f]{16})$/m;
 
 /** Ask first のパスに書ける形。CODEOWNERS のパスと同じく空白を含まず、見出しや印に見える文字を含まない。 */
 export const ASK_FIRST_PATH = /^[A-Za-z0-9_.*?/[\]{},!@+=-]{1,200}$/;

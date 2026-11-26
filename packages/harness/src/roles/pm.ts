@@ -234,6 +234,25 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
         return undefined;
       };
 
+      /**
+       * plan が立ったあとの spec が、PM が最後に書いたままかを確かめ、書き換えられたか消されていれば、doc に残した本文を書き戻す。
+       * 最後の spec を消されると、ほかの役割は一つ前の版を読み、judge は plan の元の spec を見つけられずに採点を止める。本文が
+       * 残っていなければ、止まった理由を Issue に書く。
+       */
+      const restoreSpec = async (repo: string, number: number, api: { snapshot: (doc: typeof PmDoc, ctx: Context) => Promise<{ specBodies?: Record<string, string> } | undefined> }, ctx: Context): Promise<"intact" | "restored" | "lost"> => {
+        const latestSpec = await latestMarked(identity.github, repo, number, identity.login, MARKS.spec);
+        const stored = (await api.snapshot(PmDoc, ctx))?.specBodies?.[`${repo}#${number}`];
+        if (latestSpec !== undefined && (stored === undefined || latestSpec === stored || latestSpec.startsWith(`${stored}\n\n<!-- formica:once:`))) return "intact";
+        const comments = await identity.github.issueComments(repo, number);
+        const edited = comments.filter((c) => c.login === identity.login && c.body.startsWith(MARKS.spec)).at(-1);
+        if (stored === undefined) {
+          await commentOnce(identity.github, repo, number, `Someone edited the PM's last spec on #${number} after it was planned, and the PM has no copy to restore. The planner, QA and builder do not read an edited spec, so this issue waits. A human can remove ${LABELS.planned} and ${LABELS.scenarios} so the PM writes the spec again.`, `spec-edited:${edited?.id ?? 0}`, identity.login);
+          return "lost";
+        }
+        await commentOnce(identity.github, repo, number, stored, `spec-restored:${edited?.id ?? 0}`, identity.login);
+        return "restored";
+      };
+
       const writeSpec = defineTool({
         name: "write_spec",
         description:
@@ -286,18 +305,9 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
             // doc から読み、そのまま書き戻す。モデルが渡した中身は使わない。書き換えられた spec はモデルからも読めず、会話から消えて
             // いれば同じ中身を渡せないからだ。本文が残っていなければ、止まった理由を Issue に書く。
             // 最後の spec を消されると、ほかの役割は一つ前の版を読む。doc に残した本文と違えば、消されたか書き換えられたとみなして戻す。
-            const latestSpec = await latestMarked(identity.github, args.repo, args.number, identity.login, MARKS.spec);
-            const stored = (await api.snapshot(PmDoc, ctx))?.specBodies?.[issueKeyOf];
-            if (latestSpec !== undefined && (stored === undefined || latestSpec === stored || latestSpec.startsWith(`${stored}\n\n<!-- formica:once:`))) {
-              return { output: text(`#${args.number} is already planned; its spec cannot change now.`), isError: true };
-            }
-            const comments = await identity.github.issueComments(args.repo, args.number);
-            const edited = comments.filter((c) => c.login === identity.login && c.body.startsWith(MARKS.spec)).at(-1);
-            if (stored === undefined) {
-              await commentOnce(identity.github, args.repo, args.number, `Someone edited the PM's last spec on #${args.number} after it was planned, and the PM has no copy to restore. The planner, QA and builder do not read an edited spec, so this issue waits. A human can remove ${LABELS.planned} and ${LABELS.scenarios} so the PM writes the spec again.`, `spec-edited:${edited?.id ?? 0}`, identity.login);
-              return { output: text(`#${args.number} waits for a human: your last spec was edited after it was planned and there is no copy to restore.`), isError: true };
-            }
-            await commentOnce(identity.github, args.repo, args.number, stored, `spec-restored:${edited?.id ?? 0}`, identity.login);
+            const restored = await restoreSpec(args.repo, args.number, api, ctx);
+            if (restored === "intact") return { output: text(`#${args.number} is already planned; its spec cannot change now.`), isError: true };
+            if (restored === "lost") return { output: text(`#${args.number} waits for a human: your last spec was edited after it was planned and there is no copy to restore.`), isError: true };
             return { output: text(`Restored your last spec on #${args.number}, which someone had edited.`) };
           }
           const plan = specToWrite(await identity.github.issueComments(args.repo, args.number), identity.login, body);
@@ -352,6 +362,9 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
           if (refusal !== undefined) return { output: text(refusal), isError: true };
           const key = `${args.repo}#${args.number}`;
           const builder = deps.colleagues?.builder;
+          // builder が持つ Issue の spec が消されるか書き換えられていれば、見回りのたびに書き戻す。モデルは消されたコメントを
+          // 見られないので、気づくのを任せない。
+          if ((await api.snapshot(PmDoc, ctx))?.specBodies?.[key] !== undefined) await restoreSpec(args.repo, args.number, api, ctx);
           const issue = await identity.github.getIssue(args.repo, args.number);
           const held = builder !== undefined && issue.state === "open" && (issue.assignees ?? []).some((a) => a.login === builder);
           const owner = args.repo.split("/")[0]!;

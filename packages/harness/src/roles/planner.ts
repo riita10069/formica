@@ -14,6 +14,7 @@ import { commentOnce, LABELS, latestMarked, MARKS, signal, signaledBy } from "..
 import { fetchBranch } from "../git-remote.ts";
 import type { RoleRuntime } from "../worker.ts";
 import { asSession, assertOutput, githubExtension, openRole, type RoleDeps } from "./common.ts";
+import { specDigest } from "./spec.ts";
 
 export type PlanItem = {
   title: string;
@@ -36,10 +37,12 @@ export async function waitsForBetterSpec(github: Pick<GitHubClient, "issueCommen
 }
 
 /** plan のコメント。人間が読める手順と、builder が読む JSON を一緒に置く。 */
-export function renderPlan(number: number, items: readonly PlanItem[], confidence?: { readonly level: Confidence; readonly gaps: readonly string[] }): string {
+export function renderPlan(number: number, items: readonly PlanItem[], confidence?: { readonly level: Confidence; readonly gaps: readonly string[] }, spec?: string): string {
   return [
     MARKS.plan,
     `Plan for #${number}:`,
+    // 元にした spec。judge は、これと同じ spec からだけ人に回すパスを読む。最新の spec を消されても、古い spec に戻らない。
+    ...(spec === undefined ? [] : [`Spec: ${specDigest(spec)}`]),
     ...items.map((item, i) => `${i + 1}. ${item.title}${item.detail === "" ? "" : ` - ${item.detail}`}`),
     ...(confidence === undefined ? [] : ["", `Confidence: ${confidence.level}.`, ...confidence.gaps.map((g) => `- Missing: ${g.replace(/\s+/g, " ").slice(0, 300)}`)]),
     "",
@@ -130,7 +133,7 @@ export function plannerRole(deps: RoleDeps): RoleRuntime {
           if (latest !== input.spec) return { done: `The PM rewrote the spec of ${input.repo}#${input.number} while it was being planned; the plan was dropped. Plan it again from the new spec.` };
           assertOutput(deps, "planner", "github_comment", input.repo);
           assertOutput(deps, "planner", "github_label", input.repo);
-          await commentOnce(identity.github, input.repo, input.number, renderPlan(input.number, items, { level, gaps }), `plan:${taskId}`, identity.login);
+          await commentOnce(identity.github, input.repo, input.number, renderPlan(input.number, items, { level, gaps }, input.spec), `plan:${taskId}`, identity.login);
           // 確かな plan を立てられなければ、builder に渡さず、足りない情報を書いて PM に戻す。人の承認を待つのではなく、PM が spec を
           // 直すと合図が外れ、planner が立て直す。
           if (level === "low") {

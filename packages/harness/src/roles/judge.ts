@@ -20,7 +20,7 @@ import { RequestDoc, ResultDoc } from "../docs.ts";
 import { fetchBranch } from "../git-remote.ts";
 import type { RoleRuntime } from "../worker.ts";
 import { incidentKeys, MARKS, pushedByBuilder } from "../extensions/github.ts";
-import { askFirstPathsOf } from "./spec.ts";
+import { askFirstPathsOf, SPEC_DIGEST_LINE, specDigest } from "./spec.ts";
 import { productTenetsKey, TENETS_FILE } from "../extensions/tenets.ts";
 import { asSession, assertOutput, githubExtension, issueKey, loadRig, openRole, outputRefusal, rigFor, type RoleDeps } from "./common.ts";
 import { createBrowserExtension, describeCharter } from "../extensions/browser.ts";
@@ -550,13 +550,29 @@ export const humanFiles = (rules: FixedLayerRules, repo: string, files: readonly
 };
 
 /**
- * PR の Issue の、PM が書いた最新の spec の Ask first のパス。最新の spec が書き換えられていれば undefined を返す。書き込める
- * 人が spec のコメントを書き換えて Ask first のパスを消し、人の Code Owner を通さずに merge させられないよう、PM が書き直す
- * まで採点しない。
+ * PR の Issue の、builder が作った plan の元になった spec の Ask first のパス。planner は plan に元にした spec の digest を
+ * 書くので、PM の App が書いて誰も書き換えていない spec のうち、それと同じ digest のものから読む。見つからなければ undefined を
+ * 返し、PM が書き直すまで採点しない。書き込める人が最新の spec を書き換えるか消すと、Ask first のパスの無い古い spec に戻して、
+ * 人の Code Owner を通さずに merge させられるため。digest の無い古い plan では、最新の spec が書き換えられていないときだけ読む。
  */
-export async function askFirstOf(github: Pick<GitHubClient, "issueComments">, repo: string, issue: number, pm: string | undefined): Promise<string[] | undefined> {
+export async function askFirstOf(
+  github: Pick<GitHubClient, "issueComments">,
+  repo: string,
+  issue: number,
+  pm: string | undefined,
+  planner?: string,
+): Promise<string[] | undefined> {
   if (pm === undefined) return [];
-  const latest = (await github.issueComments(repo, issue)).filter((c) => c.login === pm && c.body.startsWith(MARKS.spec)).at(-1);
+  const comments = await github.issueComments(repo, issue);
+  const specs = comments.filter((c) => c.login === pm && c.body.startsWith(MARKS.spec));
+  const plan = planner === undefined ? undefined : comments.filter((c) => c.login === planner && c.body.startsWith(MARKS.plan)).at(-1);
+  if (plan?.edited === true) return undefined;
+  const digest = plan === undefined ? undefined : SPEC_DIGEST_LINE.exec(plan.body)?.[1];
+  if (digest !== undefined) {
+    const planned = specs.find((c) => !c.edited && specDigest(c.body) === digest);
+    return planned === undefined ? undefined : askFirstPathsOf(planned.body);
+  }
+  const latest = specs.at(-1);
   if (latest === undefined) return [];
   return latest.edited ? undefined : askFirstPathsOf(latest.body);
 }
@@ -795,8 +811,8 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
     next: async (input, memo, reply, taskId) => {
       if (reply === undefined) {
         // 人に回すパスを読めない spec のままなら、評価を流す前にやめる。流してから気づくと、見回りのたびに同じ評価を流しては捨てる。
-        if ((await askFirstOf(identity.github, input.repo, input.issue, deps.colleagues?.pm)) === undefined) {
-          return { done: `The latest spec of ${input.repo}#${input.issue} was edited; wait for the PM to write it again before reviewing #${input.number}.` };
+        if ((await askFirstOf(identity.github, input.repo, input.issue, deps.colleagues?.pm, deps.colleagues?.planner)) === undefined) {
+          return { done: `The spec ${input.repo}#${input.issue} was planned from was edited or removed; wait for the PM to write it again before reviewing #${input.number}.` };
         }
         const head = await fetchBranch(identity.git, deps.objects, input.repo, input.branch, "judge");
         // 確かめたあとに branch が動いていたら、builder が push したと確かめた commit ではないので採点しない。
@@ -827,7 +843,7 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       // 前回の講評は、judge が印を付けて書いた最後の changes requested。取り下げられても本文と印は残る。
       const previous = reviews.filter((r) => r.user?.login === identity.login && (r.body ?? "").startsWith(CHANGES_MARK)).at(-1)?.body;
       const files = await identity.github.pullRequestFiles(input.repo, input.number);
-      const askFirst = await askFirstOf(identity.github, input.repo, input.issue, deps.colleagues?.pm);
+      const askFirst = await askFirstOf(identity.github, input.repo, input.issue, deps.colleagues?.pm, deps.colleagues?.planner);
       if (askFirst === undefined) return { done: `The latest spec of ${input.repo}#${input.issue} was edited; wait for the PM to write it again before reviewing #${input.number}.` };
       const decision = reviewDecision(result, deps.rules(), input.repo, files, sha, previous, await readCodeOwners(identity.github, input.repo), askFirst);
       assertOutput(deps, "judge", "github_review", input.repo);
@@ -870,8 +886,8 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
         (r) => r.user?.login === identity.login && r.commit_id === pr.head.sha && r.state === "COMMENTED" && r.edited !== true && (r.body ?? "").startsWith(NEEDS_CODEOWNERS_MARK),
       );
       // 人に回すパスを読めない spec のままなら、採点を始めない。評価を流してから気づくと、その費用を見回りのたびに捨てる。
-      const askFirst = await askFirstOf(identity.github, args.repo, issue, deps.colleagues?.pm);
-      if (askFirst === undefined) return { output: text(`The latest spec of #${issue} was edited; wait for the PM to write it again.`), isError: true };
+      const askFirst = await askFirstOf(identity.github, args.repo, issue, deps.colleagues?.pm, deps.colleagues?.planner);
+      if (askFirst === undefined) return { output: text(`The spec #${issue} was planned from was edited or removed; wait for the PM to write it again.`), isError: true };
       const needsHuman = stoppedForOwners ? humanFiles(rules, args.repo, await identity.github.pullRequestFiles(args.repo, args.number), askFirst) : [];
       if (stoppedForOwners && needsHuman.length > 0) {
         const codeowners = await readCodeOwners(identity.github, args.repo);
