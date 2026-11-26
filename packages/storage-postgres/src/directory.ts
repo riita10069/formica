@@ -112,7 +112,9 @@ export class PostgresSessionDirectory implements SessionDirectory {
     try {
       await client.query("BEGIN");
       const inserted = await client.query(
-        `INSERT INTO ${this.#mailbox} (id, session_id, message) VALUES ($1, $2, $3) ON CONFLICT (session_id, id) DO NOTHING`,
+        // 衝突の対象を書かない。対象を書くと PostgreSQL は新しい行に SELECT の決まりも当てるので、評価の候補の利用者は、読めない
+        // judge と QA の作業の session に依頼を書けない。一意な鍵は (session_id, id) だけなので、対象を書かなくても同じ衝突を受ける。
+        `INSERT INTO ${this.#mailbox} (id, session_id, message) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
         [id, sessionId, JSON.stringify(message)],
       );
       if (inserted.rowCount !== 1) {

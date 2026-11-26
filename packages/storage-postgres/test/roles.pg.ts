@@ -204,10 +204,13 @@ describe("the Meta candidate's database user", () => {
       // judge の会話には holdout の scenario が入る。候補は judge に依頼を送れるが、judge の記録は読めず書けない。
       await candidate.query(`INSERT INTO ${ours}.sessions (session_id, role, status) VALUES ('judge-1', 'judge', 'open'), ('builder-1', 'builder', 'open')`);
       await candidate.query(`INSERT INTO ${ours}.mailbox (id, session_id, message) VALUES ('ask', 'judge-1', '{}')`);
+      // PostgresSessionDirectory.send と同じ文でも書ける。衝突の対象を書くと、読めない行への SELECT の決まりで断られる。
+      await candidate.query(`INSERT INTO ${ours}.mailbox (id, session_id, message) VALUES ('ask-2', 'judge-1', '{}') ON CONFLICT DO NOTHING`);
+      await expect(candidate.query(`INSERT INTO ${ours}.mailbox (id, session_id, message) VALUES ('ask-3', 'judge-1', '{}') ON CONFLICT (session_id, id) DO NOTHING`)).rejects.toThrow(/row-level security/);
       const scorer = as("formica_evaluation", "e");
       await scorer.connect();
       try {
-        expect((await scorer.query(`SELECT id FROM ${ours}.mailbox WHERE session_id = 'judge-1'`)).rows).toEqual([{ id: "ask" }]);
+        expect((await scorer.query(`SELECT id FROM ${ours}.mailbox WHERE session_id = 'judge-1' ORDER BY id`)).rows).toEqual([{ id: "ask" }, { id: "ask-2" }]);
       } finally {
         await scorer.end();
       }
