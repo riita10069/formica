@@ -40,6 +40,7 @@ import { createEnvFactory } from "../sandbox-env.ts";
 import type { OpenedSession, SessionContext } from "../worker.ts";
 import { DEFAULT_CONFIGS } from "./prompts.ts";
 import { loadSkills, type Skill } from "../skills.ts";
+import type { Waits } from "../waits.ts";
 
 /** 役割の実装が使う部品。役割ごとの Pod には、その役割に要るものだけを渡す。 */
 /**
@@ -121,6 +122,8 @@ export interface RoleDeps {
    * 省けば役割の既定の skill を読む。
    */
   readonly skills?: readonly Skill[];
+  /** 期限付きの待ち。Temporal につながる process でだけ渡す。役割を渡すと、その役割の namespace と session で待つ。 */
+  readonly waits?: (role: Role) => Waits;
   /** Agent の YAML で決めた、会話ごとの turn の上限。省けば会話ごとの既定。 */
   readonly maxTurns?: number;
   /** Agent の YAML で上書きした Pi Durable の Harness の設定。省いたものは HARNESS_SETTINGS の値。 */

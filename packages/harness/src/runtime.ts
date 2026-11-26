@@ -1,4 +1,5 @@
 import { namespaceOf, runRoleWorker } from "@formica/orchestration";
+import { temporalWaits } from "./waits.ts";
 import { ScalingStore } from "@formica/storage-postgres";
 import { driveActivities } from "./orchestrated.ts";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
@@ -222,8 +223,11 @@ export async function startFormica(options: FormicaOptions): Promise<Formica> {
     ...(options.log === undefined ? {} : { onLog: (text: string) => options.log?.(text) }),
   });
   const scaling = new ScalingStore(options.pool, options.schema);
+  const orchestration = options.orchestration;
   const deps: RoleDeps = {
     callWindow: scaling,
+    // 役割の会話は well-known の session で動くので、期限が来た知らせはその session に届ける。
+    ...(orchestration === undefined ? {} : { waits: (role: Role) => temporalWaits(orchestration, role, (WELL_KNOWN_SESSIONS as Partial<Record<Role, string>>)[role] ?? role) }),
     holder: options.holder,
     models: options.models,
     model: options.model,

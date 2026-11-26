@@ -3,7 +3,7 @@ import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { createRegistry, defineExtension, defineTask, Harness } from "@earendil-works/pi-durable";
-import { controlQueueOf, Dispatcher, namespaceOf, patrol, reconcileSchedules, runRoleWorker, SEARCH_ATTRIBUTES, SessionOps, startDevServer, workflowIdOf } from "@formica/orchestration";
+import { controlQueueOf, Dispatcher, namespaceOf, patrol, reconcileSchedules, runRoleWorker, SEARCH_ATTRIBUTES, SessionOps, settleWait, startDevServer, startWait, waitIdOf, workflowIdOf } from "@formica/orchestration";
 import { ApplicationFailure } from "@temporalio/common";
 import { createPool, migrate, PostgresSessionDirectory } from "@formica/storage-postgres";
 import { Client, Connection } from "@temporalio/client";
@@ -392,6 +392,24 @@ describe("sessions on Temporal", () => {
     });
     await expect(forged).rejects.toThrow();
     expect((await pool.query(`SELECT 1 FROM ${schema}.mailbox WHERE session_id = $1`, [qaSession])).rowCount).toBe(0);
+  }, 60_000);
+
+  it("lets a role wait for a person with a deadline once per key, stop the wait when the answer comes, and hear about it when none comes", async () => {
+    const directory = new Worker({ pool, schema, role: pmRole, holder: "directory" }).directory;
+    const pmSession = `pm-${randomUUID()}`;
+    await directory.create({ sessionId: pmSession, role: "pm" });
+    const key = `human:acme/shop#${randomUUID()}`;
+    expect(await startWait(client("pm"), "pm", { key, timeoutSeconds: 1, sessionId: pmSession, content: "nobody answered" })).toBe("started");
+    expect(await startWait(client("pm"), "pm", { key, timeoutSeconds: 1, sessionId: pmSession, content: "nobody answered" })).toBe("already waiting");
+    expect(await client("pm").workflow.getHandle(waitIdOf(key)).result()).toBe("expired");
+    const mail = await pool.query<{ message: string }>(`SELECT message FROM ${schema}.mailbox WHERE session_id = $1`, [pmSession]);
+    expect(mail.rows.map((r) => (JSON.parse(r.message) as { content: string }).content)).toEqual(["nobody answered"]);
+    // 答えが来れば、期限の前に止まり、知らせは書かない。終わった待ちを止めても何も起きない。
+    const answered = `human:acme/shop#${randomUUID()}`;
+    await startWait(client("pm"), "pm", { key: answered, timeoutSeconds: 60, sessionId: pmSession, content: "late" });
+    expect(await settleWait(client("pm"), answered, "pm")).toBe("settled");
+    expect(await client("pm").workflow.getHandle(waitIdOf(answered)).result()).toBe("settled");
+    expect(await settleWait(client("pm"), `human:none#${randomUUID()}`, "pm")).toBe("not waiting");
   }, 60_000);
 
   it("keeps the role's Temporal schedules in step with the Agent's schedules, and a scheduled run asks the role's session for the work", async () => {

@@ -75,6 +75,8 @@ export const TOOL_CATALOG: readonly ToolDescriptor[] = [
   { name: "write_spec", group: "pm", location: "harness", readsHoldout: false },
   { name: "mark_ready", group: "pm", location: "harness", readsHoldout: false },
   { name: "wait_for_harness", group: "pm", location: "harness", readsHoldout: false },
+  { name: "wait_for_human", group: "pm", location: "harness", readsHoldout: false },
+  { name: "stop_waiting", group: "pm", location: "harness", readsHoldout: false },
   { name: "resume_issue", group: "pm", location: "harness", readsHoldout: false },
   { name: "check_progress", group: "pm", location: "harness", readsHoldout: false },
   { name: "slack_post", group: "pm", location: "harness", readsHoldout: false },

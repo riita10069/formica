@@ -33,6 +33,46 @@ type WakeState = { phase: "wait" } | { phase: "fire"; at: number };
 /**
  * 閉じられた PR の Issue に改善を待たせる道具と、改善の知らせを見て待ちを外す道具。PM の会話で使い、試験からも直接呼ぶ。
  */
+/** 人の答えを待つ key。Issue ごとに一つで、同じ Issue を二度待たない。 */
+export const humanWaitKey = (repo: string, number: number) => `human:${repo}#${number}`;
+
+/**
+ * 人の答えを期限付きで待つ道具。PM が Issue で人に判断を求めたら、答えが無いまま期限が来たときに PM の会話に知らせが届く。
+ * 答えを待つ Issue が ready のまま WIP を使い続けて、ほかの仕事を止めないようにする。待ちは Temporal の期限付きの workflow で、
+ * Pod が入れ替わっても続く。答えが来たら止めるが、止め忘れても、知らせを受けた PM が Issue を読み直して判断する。
+ */
+export function humanWaitTools(deps: RoleDeps, allowed: (repo: string) => string | undefined) {
+  const text = (value: string) => [{ type: "text" as const, text: value }];
+  const waits = deps.waits?.("pm");
+  const waitForHuman = defineTool({
+    name: "wait_for_human",
+    description:
+      "After you ask a person to decide something on an issue, start a deadline. If no trusted person has answered by then, you are told so, and you decide whether to ask again on Slack or to take the issue out of ready so it stops holding a WIP slot.",
+    parameters: obj({ repo: str(), number: int({ minimum: 1 }), hours: int({ minimum: 1, maximum: 336 }) }),
+    execute: async (args) => {
+      const refusal = allowed(args.repo);
+      if (refusal !== undefined) return { output: text(refusal), isError: true };
+      if (waits === undefined) return { output: text("Deadlines need Temporal, which this process is not connected to."), isError: true };
+      const content = `No trusted person has answered your question on ${args.repo}#${args.number} within ${args.hours} hours. Read the issue again. If someone answered, act on it. If not, ask again on Slack, or take the issue out of ready so it does not keep holding a WIP slot.`;
+      const started = await waits.start(humanWaitKey(args.repo, args.number), args.hours * 3600, content);
+      return { output: text(started === "started" ? `Waiting up to ${args.hours} hours for an answer on #${args.number}.` : `You are already waiting for an answer on #${args.number}.`) };
+    },
+  });
+  const stopWaiting = defineTool({
+    name: "stop_waiting",
+    description: "A trusted person answered on an issue you were waiting on. Stop its deadline.",
+    parameters: obj({ repo: str(), number: int({ minimum: 1 }) }),
+    execute: async (args) => {
+      const refusal = allowed(args.repo);
+      if (refusal !== undefined) return { output: text(refusal), isError: true };
+      if (waits === undefined) return { output: text("Deadlines need Temporal, which this process is not connected to."), isError: true };
+      const result = await waits.settle(humanWaitKey(args.repo, args.number), "pm");
+      return { output: text(result === "settled" ? `Stopped waiting on #${args.number}.` : `You were not waiting on #${args.number}.`) };
+    },
+  });
+  return { waitForHuman, stopWaiting };
+}
+
 export function harnessWaitTools(deps: RoleDeps, identity: NonNullable<RoleDeps["identity"]>, allowed: (repo: string) => string | undefined) {
   const waitForHarness = defineTool({
     name: "wait_for_harness",
@@ -228,6 +268,7 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
       });
 
       const { waitForHarness, resume } = harnessWaitTools(deps, identity, allowed);
+      const { waitForHuman, stopWaiting } = humanWaitTools(deps, allowed);
 
       const checkProgress = defineTool({
         name: "check_progress",
@@ -321,7 +362,7 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
           tasks: [Wake],
           extensions: [
             githubExtension(deps, "pm", ["comment", "label", "open_issue"]),
-            defineExtension({ name: "formica.pm", tools: [writeSpec, markReady, waitForHarness, resume, checkProgress, slackPost, recentSignals] }),
+            defineExtension({ name: "formica.pm", tools: [writeSpec, markReady, waitForHarness, resume, waitForHuman, stopWaiting, checkProgress, slackPost, recentSignals] }),
             defineExtension({
               name: "formica.pm-context",
               // 固定層の vision と constitution と KPI を読む。書き換える道具は持たない。

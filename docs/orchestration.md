@@ -28,7 +28,7 @@ session を動かす activity は、Pi Durable の session を開いて仕事が
 | agent、ブラウザ、コード実行を別のサービスとしてつなぐ | コード実行とブラウザは Agent Sandbox の sandbox の Pod で、web の読み込みは web の proxy で、MCP は MCP の proxy で、それぞれ権限を分けた別のサービスとして動く。session をまたぐ制御は、dispatcher の Pod が制御の activity として受ける |
 | task の依存を持つ (A と B のあとに C) | task のグラフの step に after を書き、そこに挙げた step がすべて終わってから始める |
 | 親のキャンセルを子に伝える | 子の workflow は親が閉じたら止める設定で始め、activity はキャンセルを受けたら Pi Durable の session を止めて sandbox を手放す |
-| 外の承認と webhook を待ち、期限が来たら別の処理に分ける | 期限付きの待ちの workflow が settle の signal を待ち、来ないまま期限が来たら、決めた session の mailbox に知らせを書く |
+| 外の承認と webhook を待ち、期限が来たら別の処理に分ける | 期限付きの待ちの workflow が settle の signal を待ち、来ないまま期限が来たら、決めた session の mailbox に知らせを書く。PM は Issue で人に判断を求めたら wait_for_human で待ちを始め、答えが来たら stop_waiting で止める。答えを待つ Issue が ready のまま WIP を使い続けない |
 | 定期実行と時刻指定で agent を起こす | Agent の schedules に書いた cron を、コントローラが ConfigMap に集め、dispatcher が Temporal の Schedule にそろえる |
 | 長く動く道具の worker の生存と進み具合を見る | activity の heartbeat に、動いているツールと経った時間を載せる。heartbeat が途切れれば別の worker に移す |
 | 動いている、落ちた、待っている task を横断で探す | workflow に検索の属性を付ける。役割、リポジトリ、Issue、依頼した人、今の状態 |
