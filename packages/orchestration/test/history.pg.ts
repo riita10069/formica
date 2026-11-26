@@ -1,6 +1,6 @@
 import { Client, Connection } from "@temporalio/client";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { controlQueueOf, namespaceOf, runRoleWorker, SIGNALS, startDevServer, workflowIdOf } from "../src/index.ts";
+import { controlQueueOf, namespaceOf, runRoleWorker, SEARCH_ATTRIBUTES, SIGNALS, startDevServer, workflowIdOf } from "../src/index.ts";
 
 // Temporal が continue-as-new を勧める履歴の長さを短くした dev server で、session の workflow が待ちの間も履歴を新しくすることを見る。
 let server: Awaited<ReturnType<typeof startDevServer>>;
@@ -77,6 +77,20 @@ describe("a session workflow that waits", () => {
     await handle.cancel();
     await expect(handle.result()).rejects.toThrow();
     expect(parked).toContain(sessionId);
+  }, 150_000);
+
+  it("learns a work session's repository from the dispatcher's notice when the run was started without one", async () => {
+    const client = new Client({ connection, namespace: namespaceOf("pm") });
+    const sessionId = `pm-acme-shop-3-${Date.now()}`;
+    // repo を持たずに始まった run。前の版の dispatcher が始めた workflow と同じ形。
+    const handle = await client.workflow.start("sessionWorkflow", { workflowId: workflowIdOf(sessionId), taskQueue: controlQueueOf("pm"), args: [{ sessionId, role: "pm", pending: false, paused: true }] });
+    await handle.signal(SIGNALS.work, { repo: "acme/shop" });
+    let repo: unknown;
+    for (const until = Date.now() + 60_000; Date.now() < until && repo === undefined; await new Promise((r) => setTimeout(r, 200))) {
+      repo = ((await handle.describe()).searchAttributes as Record<string, unknown[]>)[SEARCH_ATTRIBUTES.repo]?.[0];
+    }
+    expect(repo).toBe("acme/shop");
+    await handle.signal(SIGNALS.stop, "the test is over");
   }, 150_000);
 });
 

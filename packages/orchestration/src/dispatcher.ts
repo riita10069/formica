@@ -56,13 +56,15 @@ export class Dispatcher {
         if (this.#signalled.has(sessionId)) continue;
         try {
           const repo = repoOfDesk(sessionId, this.#options.repos?.() ?? [])?.repo;
+          const signalArgs: unknown[] = repo === undefined ? [] : [{ repo }];
           const args: [SessionWorkflowInput] = [{ sessionId, role, ...(repo === undefined ? {} : { repo }), ...(this.#options.timeouts === undefined ? {} : { timeouts: this.#options.timeouts }) }];
           await this.#options.client(role).workflow.signalWithStart("sessionWorkflow", {
             workflowId: workflowIdOf(sessionId),
             taskQueue: controlQueueOf(role),
             args,
             signal: SIGNALS.work,
-            signalArgs: [],
+            // 前の版で始まった workflow は入力にリポジトリを持たないので、知らせにも添える。
+            signalArgs,
             priority: dispatchOf(role, sessionId, repo),
             workflowIdReusePolicy: WorkflowIdReusePolicy.REJECT_DUPLICATE,
           });

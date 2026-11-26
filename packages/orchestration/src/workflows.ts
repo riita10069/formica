@@ -22,7 +22,8 @@ import {
 } from "@temporalio/workflow";
 import { controlQueueOf, dispatchOf, QUERIES, SEARCH_ATTRIBUTES, SIGNALS, taskQueueOf, workflowIdOf, type ControlActivities, type DriveInput, type DriveResult, type SessionState } from "./names.ts";
 
-export const workSignal = defineSignal(SIGNALS.work);
+/** 仕事の知らせ。dispatcher は、allowlist から決めた作業の session のリポジトリも添える。 */
+export const workSignal = defineSignal<[{ readonly repo?: string }?]>(SIGNALS.work);
 export const pauseSignal = defineSignal<[string?]>(SIGNALS.pause);
 export const resumeSignal = defineSignal(SIGNALS.resume);
 export const stopSignal = defineSignal<[string?]>(SIGNALS.stop);
@@ -47,8 +48,9 @@ export interface SessionWorkflowInput {
 const DRIVES_PER_RUN = 200;
 
 export async function sessionWorkflow(input: SessionWorkflowInput): Promise<string> {
-  const dispatch = dispatchOf(input.role, input.sessionId, input.repo);
-  const { drive } = proxyActivities<{ drive(input: DriveInput): Promise<DriveResult> }>({
+  // 作業の session のリポジトリ。始めたときに渡されなかった run も、dispatcher の知らせで受け取って覚え、continue-as-new で引き継ぐ。
+  let repo = input.repo;
+  const driveActivity = () => proxyActivities<{ drive(input: DriveInput): Promise<DriveResult> }>({
     taskQueue: taskQueueOf(input.role),
     // 長いツール呼び出しも一つの activity の中で動く。worker の生存は heartbeat で見る。
     startToCloseTimeout: "6 hours",
@@ -56,8 +58,8 @@ export async function sessionWorkflow(input: SessionWorkflowInput): Promise<stri
     // キャンセルは activity が session を閉じ終えるまで待つ。閉じる前に別の worker が開くと、lease の token が古い書き込みを拒む。
     cancellationType: ActivityCancellationType.WAIT_CANCELLATION_COMPLETED,
     retry: { initialInterval: `${input.timeouts?.retrySeconds ?? 5} seconds`, backoffCoefficient: 2, maximumInterval: "5 minutes" },
-    priority: dispatch,
-  });
+    priority: dispatchOf(input.role, input.sessionId, repo),
+  }).drive;
 
   // 止められたか落ちて閉じる前に、Aurora の session に始め直さない印を付ける。dispatcher の Pod が受ける制御の activity。
   const { park } = proxyActivities<ControlActivities>({ startToCloseTimeout: "1 minute", retry: { maximumInterval: "1 minute", maximumAttempts: 10 } });
@@ -88,10 +90,14 @@ export async function sessionWorkflow(input: SessionWorkflowInput): Promise<stri
     state = next;
     upsertSearchAttributes({ [SEARCH_ATTRIBUTES.state]: [next] });
   };
-  upsertSearchAttributes({ [SEARCH_ATTRIBUTES.role]: [input.role], [SEARCH_ATTRIBUTES.session]: [input.sessionId], ...(dispatch.fairnessKey.includes("/") ? { [SEARCH_ATTRIBUTES.repo]: [dispatch.fairnessKey] } : {}) });
+  upsertSearchAttributes({ [SEARCH_ATTRIBUTES.role]: [input.role], [SEARCH_ATTRIBUTES.session]: [input.sessionId], ...(repo === undefined ? {} : { [SEARCH_ATTRIBUTES.repo]: [repo] }) });
 
-  setHandler(workSignal, () => {
+  setHandler(workSignal, (work) => {
     pending = true;
+    if (repo === undefined && typeof work?.repo === "string") {
+      repo = work.repo;
+      upsertSearchAttributes({ [SEARCH_ATTRIBUTES.repo]: [repo] });
+    }
   });
   // 運用者が止める。動いている activity にはキャンセルを送り、session を閉じさせる。次の resume まで仕事を出さない。
   setHandler(pauseSignal, (why) => {
@@ -125,7 +131,7 @@ export async function sessionWorkflow(input: SessionWorkflowInput): Promise<stri
       if (holdWhilePaused && paused !== held && stopped === undefined) continue;
       if (stopped !== undefined) break;
       if (suggested()) {
-        await continueAsNew<typeof sessionWorkflow>({ ...input, pending, paused, held, drives });
+        await continueAsNew<typeof sessionWorkflow>({ ...input, ...(repo === undefined ? {} : { repo }), pending, paused, held, drives });
       }
       pending = false;
       mark("queued");
@@ -147,6 +153,7 @@ export async function sessionWorkflow(input: SessionWorkflowInput): Promise<stri
         );
       try {
         current = new CancellationScope();
+        const drive = driveActivity();
         result = await current.run(() => drive({ sessionId: input.sessionId, role: input.role }));
       } catch (error) {
         // pause と stop で止めたときだけ続ける。そのほかの落ちは activity の retry が尽きたもので、workflow を落として履歴に残す。
@@ -167,7 +174,7 @@ export async function sessionWorkflow(input: SessionWorkflowInput): Promise<stri
       // continue-as-new すると止めた session がまた動く。
       if (stopped !== undefined) break;
       if (drives % DRIVES_PER_RUN === 0 || workflowInfo().continueAsNewSuggested) {
-        await continueAsNew<typeof sessionWorkflow>({ ...input, pending, paused, held, drives });
+        await continueAsNew<typeof sessionWorkflow>({ ...input, ...(repo === undefined ? {} : { repo }), pending, paused, held, drives });
       }
     }
   } catch (error) {
