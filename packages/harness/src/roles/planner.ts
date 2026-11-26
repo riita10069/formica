@@ -27,10 +27,12 @@ export const deskSession = (role: string, repo: string, number: number, taskId: 
 
 /** 最後の plan が低い確信度で、そのあとに PM の書き直した spec が無いか。コメントは書いた順に並ぶ。 */
 export async function waitsForBetterSpec(github: Pick<GitHubClient, "issueComments">, repo: string, number: number, planner: string, pm: string | undefined): Promise<boolean> {
-  const comments = (await github.issueComments(repo, number)).filter((c) => !c.edited);
+  const comments = await github.issueComments(repo, number);
   const lastPlan = comments.map((c, i) => [c, i] as const).filter(([c]) => c.login === planner && c.body.startsWith(MARKS.plan)).at(-1);
-  if (lastPlan === undefined || !lastPlan[0].body.includes("\nConfidence: low.")) return false;
-  return !comments.slice(lastPlan[1] + 1).some((c) => pm !== undefined && c.login === pm && c.body.startsWith(MARKS.spec));
+  if (lastPlan === undefined) return false;
+  // 最後の plan が書き換えられていれば、低い確信度だったかを確かめられないので、PM が書き直すまで待つ側に倒す。
+  if (!lastPlan[0].edited && !lastPlan[0].body.includes("\nConfidence: low.")) return false;
+  return !comments.slice(lastPlan[1] + 1).some((c) => pm !== undefined && c.login === pm && !c.edited && c.body.startsWith(MARKS.spec));
 }
 
 /** plan のコメント。人間が読める手順と、builder が読む JSON を一緒に置く。 */

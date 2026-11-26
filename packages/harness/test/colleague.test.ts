@@ -1,5 +1,5 @@
 import { specToWrite } from "../src/roles/pm.ts";
-import { MARKS, signal } from "../src/extensions/github.ts";
+import { latestMarked, MARKS, signal } from "../src/extensions/github.ts";
 import { describe, expect, it } from "vitest";
 import { noticeText } from "../src/notices.ts";
 import { dependenciesOf, renderVerified, renderWorkpad } from "../src/roles/builder.ts";
@@ -294,6 +294,20 @@ describe("PM の spec の書き直し", () => {
     expect(specToWrite(comments, pm, b)).toEqual({ kind: "write", after: 1 });
     comments.push({ id: 2, login: pm, body: `${b}\n\n<!-- formica:once:spec:y:after-1 -->`, edited: false });
     expect(specToWrite(comments, pm, a)).toEqual({ kind: "write", after: 2 });
+  });
+});
+
+describe("書き換えられた印", () => {
+  it("最新の spec か plan が書き換えられていれば一つ前の版を使わず、書き換えられた低い確信度の plan のあとは PM を待つ", async () => {
+    const pm = "formica-pm[bot]";
+    const comments = [
+      { id: 1, login: pm, body: `${MARKS.spec}\nv1`, edited: false },
+      { id: 2, login: pm, body: `${MARKS.spec}\nv2`, edited: true },
+    ];
+    expect(await latestMarked({ issueComments: () => Promise.resolve(comments) }, "acme/shop", 1, pm, MARKS.spec)).toBeUndefined();
+    const planner = "formica-planner[bot]";
+    const plans = [{ id: 3, login: planner, body: `${MARKS.plan}\nPlan for #1:\n1. a`, edited: true }];
+    expect(await waitsForBetterSpec({ issueComments: () => Promise.resolve(plans) }, "acme/shop", 1, planner, pm)).toBe(true);
   });
 });
 

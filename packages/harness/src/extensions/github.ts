@@ -43,8 +43,10 @@ export const MARKS = {
 export async function latestMarked(github: Pick<GitHubClient, "issueComments">, repo: string, number: number, login: string | undefined, mark: string): Promise<string | undefined> {
   if (login === undefined) return undefined;
   // 印は本文の頭にあるものだけを数える。専用の道具は印から書き始めるので、モデルの文章の途中に紛れた印を合図とみなさない。
-  const found = (await github.issueComments(repo, number)).filter((c) => c.login === login && !c.edited && c.body.startsWith(mark)).at(-1);
-  return found?.body;
+  // 書き換えられた印は飛ばさず、最後の印が書き換えられていれば何も返さない。飛ばすと、書き込める人が最新の spec や plan を
+  // 一文字書き換えるだけで、一つ前の版を選ばせられる。
+  const found = (await github.issueComments(repo, number)).filter((c) => c.login === login && c.body.startsWith(mark)).at(-1);
+  return found === undefined || found.edited ? undefined : found.body;
 }
 
 /**
