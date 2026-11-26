@@ -137,6 +137,9 @@ export function triageRole(deps: RoleDeps): RoleRuntime {
         }
         return undefined;
       };
+      // 製品の仕事を作る道具は、formica 自身のリポジトリには作らない。formica の不具合は report_formica_bug が立て、formica の
+      // 開発者と Harness Improvement Loop が直す。製品の流れに入れると、builder は取らないので ready のまま見回りと予算を使い続ける。
+      const productAllowed = (repo: string) => (repo === deps.formicaRepo ? `${repo} is formica itself; its bugs go to formica's developers and the Harness Improvement Loop, not to the product roles.` : allowed(repo));
       const label = async (repo: string, number: number, kind: string, summary?: string) => {
         const body = summary === undefined ? `Triaged as ${kind}.` : `Triaged as ${kind}. What a trusted person accepted when labeling this issue:\n\n${summary}`;
         await commentOnce(identity.github, repo, number, body, `triaged:${repo}#${number}`, identity.login);
@@ -151,7 +154,7 @@ export function triageRole(deps: RoleDeps): RoleRuntime {
           "Accept an issue as work for formica: label it formica:triaged so the PM writes its spec. Only issues opened by a trusted person, or labeled by one (pass that labeled notification's eventId and a summary of what you read with read_notification), and only kinds the sender may create.",
         parameters: obj({ repo: str(), number: int({ minimum: 1 }), kind: oneOf(CANDIDATE_KINDS), eventId: opt(str()), summary: opt(str({ minLength: 1, maxLength: 4000 })) }),
         execute: async (args) => {
-          const refusal = allowed(args.repo);
+          const refusal = productAllowed(args.repo);
           if (refusal !== undefined) return { output: text(refusal), isError: true };
           const issue = await identity.github.getIssue(args.repo, args.number);
           if (issue.state !== "open" || issue.pull_request !== undefined) return { output: text(`#${args.number} is not an open issue.`), isError: true };
@@ -194,7 +197,7 @@ export function triageRole(deps: RoleDeps): RoleRuntime {
         description: "Open one issue for Sentry errors, alarms or GitHub security alerts about the same incident, or comment on the issue already open for it, and label it formica:triaged.",
         parameters: obj({ repo: str(), kind: oneOf(CANDIDATE_KINDS), title: str({ minLength: 1, maxLength: 200 }), summary: str({ minLength: 1, maxLength: 4000 }), eventIds: arr(str(), { minItems: 1 }) }),
         execute: async (args, api, ctx) => {
-          const refusal = allowed(args.repo);
+          const refusal = productAllowed(args.repo);
           if (refusal !== undefined) return { output: text(refusal), isError: true };
           const forged = forgedIssueText(args.title, args.summary);
           if (forged !== undefined) return { output: text(forged), isError: true };
@@ -216,7 +219,7 @@ export function triageRole(deps: RoleDeps): RoleRuntime {
             }, ctx);
           for (const known of new Set(incidents.flatMap((i) => (doc?.incidents[i] === undefined ? [] : [doc.incidents[i]])))) {
             const [repo, number] = [known.slice(0, known.lastIndexOf("#")), Number(known.slice(known.lastIndexOf("#") + 1))];
-            if (allowed(repo) !== undefined) continue;
+            if (productAllowed(repo) !== undefined) continue;
             if ((await identity.github.getIssue(repo, number)).state !== "open") continue;
             await commentOnce(identity.github, repo, number, `The incident ${candidate.key} was seen again in ${args.eventIds.length} event(s).`, `seen:${digest}`, identity.login);
             await bind(known);
@@ -300,7 +303,7 @@ export function triageRole(deps: RoleDeps): RoleRuntime {
         description: "Open an issue for what a trusted person asked of formica in a Slack thread, label it formica:triaged, and remember the thread so you can report back when the issue closes.",
         parameters: obj({ repo: str(), kind: oneOf(CANDIDATE_KINDS), title: str({ minLength: 1, maxLength: 200 }), summary: str({ minLength: 1, maxLength: 4000 }), eventId: str() }),
         execute: async (args, api, ctx) => {
-          const refusal = allowed(args.repo);
+          const refusal = productAllowed(args.repo);
           if (refusal !== undefined) return { output: text(refusal), isError: true };
           const forged = forgedIssueText(args.title, args.summary);
           if (forged !== undefined) return { output: text(forged), isError: true };

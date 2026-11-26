@@ -265,6 +265,9 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
         const rules = deps.rules();
         if (isStopped(rules, "inner")) return "The Inner Loop is stopped.";
         if (!rules.allowlist.repos.includes(repo)) return `${repo} is not on the allowlist.`;
+        // formica 自身のリポジトリの Issue は製品の仕事にしない。builder は取らないので、spec を書いて ready にすると、進まない
+        // まま見回りと予算を使い続ける。
+        if (repo === deps.formicaRepo) return `${repo} is formica itself; its bugs go to formica's developers and the Harness Improvement Loop, not to the product roles.`;
         for (const action of ["github_comment", "github_label", "github_assign"] as const) {
           const refusal = outputRefusal(deps, "pm", action, repo);
           if (refusal !== undefined) return refusal;

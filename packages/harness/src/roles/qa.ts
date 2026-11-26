@@ -347,7 +347,7 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
     description: "Write acceptance scenarios for a formica:ready issue the planner has labeled formica:planned, from its spec and the vision, keep them in the holdout, and label the issue formica:scenarios.",
     parameters: obj({ repo: str(), number: int({ minimum: 1 }) }),
     execute: async (args, api, ctx) => {
-      const refusal = ready(args.repo);
+      const refusal = args.repo === deps.formicaRepo ? `${args.repo} is formica itself; its bugs go to formica's developers and the Harness Improvement Loop, not to the product roles.` : ready(args.repo);
       if (refusal !== undefined) return { output: text(refusal), isError: true };
       const issue = await identity.github.getIssue(args.repo, args.number);
       const labels = issue.labels.map((l) => l.name);

@@ -155,6 +155,7 @@ export function plannerRole(deps: RoleDeps): RoleRuntime {
           const rules = deps.rules();
           if (isStopped(rules, "inner")) return { output: text("The Inner Loop is stopped."), isError: true };
           if (!rules.allowlist.repos.includes(args.repo)) return { output: text(`${args.repo} is not on the allowlist.`), isError: true };
+          if (args.repo === deps.formicaRepo) return { output: text(`${args.repo} is formica itself; its bugs go to formica's developers and the Harness Improvement Loop, not to the product roles.`), isError: true };
           const issue = await identity.github.getIssue(args.repo, args.number);
           const labels = issue.labels.map((l) => l.name);
           if (issue.state !== "open" || !labels.includes(LABELS.ready)) return { output: text(`#${args.number} is not an open ${LABELS.ready} issue.`), isError: true };

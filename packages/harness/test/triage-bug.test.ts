@@ -80,6 +80,8 @@ describe("triage and formica's own bugs", () => {
         fauxAssistantMessage(fauxToolCall("report_formica_bug", { ...report, title: "The harness printed a credential in its error", evidence: "token=ghp_abcdefghijklmnopqrstuvwxyz0123456789" }), { stopReason: "toolUse" }),
         // 手順の欄に書いた token も書かせない。
         fauxAssistantMessage(fauxToolCall("report_formica_bug", { ...report, title: "The patrol call fails with my token", steps: ["curl -H 'Authorization: Bearer ghp_abcdefghijklmnopqrstuvwxyz0123456789' http://patrol"] }), { stopReason: "toolUse" }),
+        // formica 自身のリポジトリの Issue は、製品の仕事として受けない。
+        fauxAssistantMessage(fauxToolCall("mark_triaged", { repo: "acme/formica", number: 1, kind: "fix" }), { stopReason: "toolUse" }),
         fauxAssistantMessage("Reported."),
       ]);
       await (await root.submit({ type: "input", content: "The patrol says a builder session is stuck." }, context)).wait(context);
@@ -101,6 +103,7 @@ describe("triage and formica's own bugs", () => {
       expect(github.issues("acme/formica").map((i) => i.state)).toEqual(["closed", "open"]);
       const { items } = await root.entries({ order: "ascending" }, 500, undefined, context);
       expect(JSON.stringify(items)).toContain("looks like it holds a secret");
+      expect(JSON.stringify(items)).toContain("acme/formica is formica itself");
       expect(JSON.stringify(github.issues("acme/formica"))).not.toContain("ghp_abcdefghijklmnopqrstuvwxyz0123456789");
     } finally {
       await opened.harness.close(context);
