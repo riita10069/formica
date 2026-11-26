@@ -79,6 +79,8 @@ export async function sessionWorkflow(input: SessionWorkflowInput): Promise<stri
   const parkUntilMatches = holdWhilePaused && patched("park-until-matches");
   // 印を書けなかったときに間を空けて試し直す道も、あとから足した。印の無い run は、前の版どおりすぐに試し直す。
   const parkBackoff = parkUntilMatches && patched("park-backoff");
+  // 待ちの間に resume か pause が届いて書く値が要らなくなったら起きる道も、あとから足した。
+  const backoffWakes = parkBackoff && patched("park-backoff-wakes");
   let parkFailures = 0;
 
   let pending = input.pending ?? true;
@@ -150,7 +152,7 @@ export async function sessionWorkflow(input: SessionWorkflowInput): Promise<stri
           }
           // ほかの落ちは、Aurora が戻るのを待つ。間を一分から倍にして三十分までにし、止められたらすぐ起きる。
           parkFailures++;
-          await condition(() => stopped !== undefined, `${Math.min(30, 2 ** Math.min(parkFailures - 1, 5))} minutes`);
+          await condition(() => stopped !== undefined || (backoffWakes && paused !== want), `${Math.min(30, 2 ** Math.min(parkFailures - 1, 5))} minutes`);
           break;
         }
         parkFailures = 0;
