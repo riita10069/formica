@@ -280,14 +280,15 @@ export async function openRole(session: SessionContext, deps: RoleDeps, spec: Ro
   );
   const model = spec.model ?? deps.model;
   const thinkingLevel = deps.thinkingLevel ?? DEFAULT_THINKING[spec.role];
+  const maxTurns = deps.maxTurns ?? spec.maxTurns;
   const root = await harness.root(context, {
-    agent: { model, thinkingLevel, ...((deps.maxTurns ?? spec.maxTurns) === undefined ? {} : { maxTurns: deps.maxTurns ?? spec.maxTurns }) },
+    agent: { model, thinkingLevel, ...(maxTurns === undefined ? {} : { maxTurns }) },
   });
-  // root は会話を作るときにだけ agent を書く。常駐の会話は何か月も続くので、Agent の YAML でモデルや考える深さを変えたら、
+  // root は会話を作るときにだけ agent を書く。常駐の会話は何か月も続くので、Agent の YAML でモデルや考える深さや turn の上限を変えたら、
   // 開き直したときに今の会話にも書き直す。
   const stored = await root.agent(context);
-  if (stored.model?.provider !== model.provider || stored.model.modelId !== model.modelId || stored.thinkingLevel !== thinkingLevel) {
-    await root.configure({ model, thinkingLevel }, context);
+  if (stored.model?.provider !== model.provider || stored.model.modelId !== model.modelId || stored.thinkingLevel !== thinkingLevel || stored.maxTurns !== maxTurns) {
+    await root.configure({ model, thinkingLevel, maxTurns: maxTurns ?? null }, context);
   }
   rootRef.id = root.id;
   let checkedAt = 0;

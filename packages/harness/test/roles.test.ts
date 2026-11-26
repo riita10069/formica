@@ -110,6 +110,9 @@ describe("roles", () => {
       const changed = await reopen(pmRole({ ...deps, thinkingLevel: "low", model: { provider: "faux-roles", modelId: "other" } }));
       expect(changed.thinkingLevel).toBe("low");
       expect(changed.model).toEqual({ provider: "faux-roles", modelId: "other" });
+      // turn の上限も、Agent の YAML で変えれば今の会話に書き直す。
+      expect((await reopen(pmRole({ ...deps, maxTurns: 25 }))).maxTurns).toBe(25);
+      expect((await reopen(pmRole(deps))).maxTurns).toBe(40);
     } finally {
       await router.close(context);
     }
