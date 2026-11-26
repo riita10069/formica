@@ -54,6 +54,8 @@ export interface OrchestrationOptions {
 
 export interface FormicaOptions {
   readonly orchestration?: OrchestrationOptions;
+  /** 一つの Pod が役割ごとに同時に開く session の数。KEDA は Agent の capacity で Pod の数を割り出すので、lease の worker もこれに従う。 */
+  readonly capacity?: number;
   readonly pool: Pool;
   readonly schema: string;
   /** Pod の名前。 */
@@ -274,6 +276,7 @@ export async function startFormica(options: FormicaOptions): Promise<Formica> {
         // builder の作業の session は、担当を外された Issue と閉じた Issue のものなら止める。PM が止まった Issue の担当を外すと、
         // builder のコードが何をしても、その Issue の作業は続かない。
         ...(role === "builder" && options.identities?.builder !== undefined ? { released: releasedDesk(options.identities.builder, () => options.rules().allowlist.repos) } : {}),
+        ...(options.capacity === undefined ? {} : { capacity: options.capacity }),
         ...(options.pollMs === undefined ? {} : { pollMs: options.pollMs }),
         ...(options.idleGraceMs === undefined ? {} : { idleGraceMs: options.idleGraceMs }),
         ...(options.leaseTtlMs === undefined ? {} : { leaseTtlMs: options.leaseTtlMs }),

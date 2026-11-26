@@ -66,6 +66,8 @@ export interface ProcessConfig {
   readonly command: "worker" | "connector" | "benchmark" | "replay" | "score" | "watch" | "mcp-proxy" | "mock" | "dispatch";
   /** session を Temporal で配るときの接続。渡さなければ、worker が Aurora の lease を見て自分で拾う。 */
   readonly temporal?: { readonly address: string; readonly namespacePrefix?: string; readonly tokenFile?: string; readonly capacity?: number; readonly shutdownGraceMs?: number };
+  /** 一つの Pod が同時に動かす session の数。operator が Agent の capacity から渡す。Temporal を使わない lease の動き方でも効かせる。 */
+  readonly capacity?: number;
   readonly databaseUrl: string;
   readonly schema: string;
   readonly holder: string;
@@ -172,6 +174,7 @@ export function parseProcessConfig(argv: readonly string[], env: Env): ProcessCo
             ...(env.FORMICA_SHUTDOWN_GRACE_MS === undefined ? {} : { shutdownGraceMs: Number(env.FORMICA_SHUTDOWN_GRACE_MS) }),
           },
         }),
+    ...(env.FORMICA_CAPACITY === undefined ? {} : { capacity: Number(env.FORMICA_CAPACITY) }),
     databaseUrl: verifiedDatabaseUrl(secretOrFile(env, "DATABASE_URL")),
     schema: env.FORMICA_SCHEMA ?? "formica",
     holder: env.POD_NAME ?? `local-${process.pid}`,

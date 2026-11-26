@@ -37,6 +37,8 @@ describe("process config", () => {
     });
     expect(config.bus).toMatchObject({ kind: "eventbridge", eventBusName: "formica" });
     expect(config.sandbox).toEqual({ kind: "agent-sandbox", namespace: "formica-sandbox" });
+    // Temporal を使わない lease の動き方でも、operator が渡した同時の数を読む。KEDA は同じ数で Pod の数を割り出す。
+    expect(parseProcessConfig(["worker"], { ...base, FORMICA_CAPACITY: "4" }).capacity).toBe(4);
     expect(parseProcessConfig(["worker"], { ...base, FORMICA_BUS: "nats", FORMICA_NATS_URL: "nats://nats:4222" }).bus).toEqual({ kind: "nats", servers: "nats://nats:4222", stream: "formica" });
   });
 

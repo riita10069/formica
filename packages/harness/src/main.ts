@@ -698,6 +698,7 @@ async function main(): Promise<void> {
           },
         }),
     ...(config.formicaRepo === undefined ? {} : { formicaRepo: config.formicaRepo }),
+    ...(config.capacity === undefined ? {} : { capacity: config.capacity }),
     pool,
     schema: config.schema,
     ...(process.env.FORMICA_CONFIGS_SCHEMA === undefined ? {} : { configsSchema: process.env.FORMICA_CONFIGS_SCHEMA }),
