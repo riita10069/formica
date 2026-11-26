@@ -595,5 +595,8 @@ describe("回帰の scenario のもとにする言葉", () => {
     // revert の PR の本文をほかの人が書き換えていれば、本文は渡さない。revert でなければ、元の PR だけを読む。
     expect(await regressionFeedback(github("mallory") as never, trusted, "acme/shop", 8, 9)).not.toContain("Revert by alice: This reverts #8. Prices doubled at checkout.");
     expect(await regressionFeedback(github() as never, trusted, "acme/shop", 8, undefined)).toEqual([]);
+    // Revert ボタンが書く既定の本文だけなら、理由として数えない。
+    const plain = { ...github(), listReviews: () => Promise.resolve([]), issueComments: () => Promise.resolve([]), getPullRequest: () => Promise.resolve({ user: { login: "alice" }, body: "Reverts acme/shop#8" }) };
+    expect(await regressionFeedback(plain as never, trusted, "acme/shop", 8, 9)).toEqual([]);
   });
 });

@@ -237,7 +237,10 @@ export async function regressionFeedback(
     const pr = await github.getPullRequest(repo, revert);
     const edits = await github.contentEdits(repo, revert);
     const author = pr.user?.login ?? undefined;
-    if (trusted(author) && (!edits.bodyEdited || edits.bodyEditor === author) && (pr.body ?? "").trim() !== "") feedback.push(`Revert by ${author}: ${pr.body}`);
+    // GitHub の Revert ボタンが書く既定の本文の Reverts owner/repo#N は、戻した理由ではない。それを除いて何も残らなければ、理由と
+    // して数えない。数えると、理由の無いまま推測で回帰の scenario を書かせ、あとで本当の理由が書かれても書き直せない。
+    const reason = (pr.body ?? "").replace(/^\s*(?:This reverts|Reverts) [\w./-]*#\d+\.?\s*$/gim, "").trim();
+    if (trusted(author) && (!edits.bodyEdited || edits.bodyEditor === author) && reason !== "") feedback.push(`Revert by ${author}: ${pr.body}`);
     feedback.push(...(await said(revert, " of the revert")));
   }
   return feedback;
