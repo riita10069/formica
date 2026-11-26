@@ -565,10 +565,13 @@ async function main(): Promise<void> {
           const usagePrefix = process.env.FORMICA_USAGE_PREFIX;
           const runnerRole = process.env.FORMICA_RUNNER_ROLE_NAME;
           if (usageBucket === undefined || usagePrefix === undefined || runnerRole === undefined) throw new Error("the scorer needs FORMICA_USAGE_BUCKET, FORMICA_USAGE_PREFIX and FORMICA_RUNNER_ROLE_NAME");
-          // 印の置き場は、始めた側が流す Job の形から決めて渡す。今の版の再生も、base の commit のソースで流すときは候補の置き場になる。
-          const place = flag(argv, "mark");
-          if (place !== "candidate" && place !== "trusted") throw new Error("the scorer needs --mark candidate or --mark trusted");
-          const mark = JSON.parse(textOf(await objects.get(`evaluations/locks/${place}/${id}.json`)) ?? "{}") as { at?: number };
+          // 印の置き場は、始めた側が流す Job の形で決まる。今の版の再生も、base の commit のソースで流すときは候補の置き場になる。
+          // --adopt から推し量ると食い違うので、両方の置き場を読む。印は Outer と Meta のほかは書けず、一つの回には一つしか置かない。
+          // 両方にあれば、早い方の時刻から数え、費用を数え落とさない。採点する Job の引数は admission policy が形を固めているので、
+          // 置き場を引数では渡さない。
+          const marks = await Promise.all(["candidate", "trusted"].map(async (place) => JSON.parse(textOf(await objects.get(`evaluations/locks/${place}/${id}.json`)) ?? "{}") as { at?: number }));
+          const times = marks.map((m) => m.at).filter((at): at is number => typeof at === "number");
+          const mark = { at: times.length === 0 ? undefined : Math.min(...times) };
           if (typeof mark.at !== "number") throw new Error("the evaluation mark is missing; its spending cannot be counted");
           const settleMs = Number(process.env.FORMICA_USAGE_SETTLE_MS ?? 15 * 60_000);
           const meter = new BedrockInvocationLogMeter({

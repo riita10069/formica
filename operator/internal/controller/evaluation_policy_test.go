@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -107,6 +108,23 @@ func TestEvaluationJobsKeepTheirFixedShape(t *testing.T) {
 
 	if err := c.Create(ctx, evaluationJob(t, "scorer")); err != nil {
 		t.Fatalf("the job KubeJobRunner creates must be allowed: %v", err)
+	}
+	// harness の JobEvaluations が作る採点の引数の形を、どれも policy に通す。形の一覧は harness の evaluation.test.ts が
+	// JobEvaluations の作るものと同じだと確かめている。
+	shapesRaw, err := os.ReadFile(filepath.Join("..", "..", "test", "fixtures", "scorer-args.json"))
+	if err != nil {
+		t.Fatalf("read scorer args: %v", err)
+	}
+	var shapes [][]string
+	if err := json.Unmarshal(shapesRaw, &shapes); err != nil {
+		t.Fatalf("decode scorer args: %v", err)
+	}
+	for i, args := range shapes {
+		job := evaluationJob(t, fmt.Sprintf("shape-%d", i))
+		job.Spec.Template.Spec.Containers[0].Args = args
+		if err := c.Create(ctx, job); err != nil {
+			t.Errorf("the scorer arguments JobEvaluations makes must be allowed (%v): %v", args, err)
+		}
 	}
 	sha := strings.Repeat("a", 40)
 	adopting := evaluationJob(t, "adopting")

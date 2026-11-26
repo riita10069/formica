@@ -52,17 +52,18 @@ describe("JobEvaluations", () => {
     expect(run.args).toContain("replay");
     // 候補が走っている間は、ほかの評価も始めない。
     await expect(evaluations.startBenchmark("outer-9-builder-baseline", { role: "builder" })).rejects.toBeInstanceOf(EvaluationBusy);
-    expect(score).toEqual({ image: "registry/formica/fixed/evaluator:v1", serviceAccountName: "formica-evaluation-scorer", args: ["score", "--run", id, "--kind", "replay", "--from", "f", "--to", "t", "--budget", "30", "--adopt", "meta", "--against", await runOf("meta-1-old"), "--bundle", "bundles/meta/a.bundle", "--sha", "a".repeat(40), "--base", "b".repeat(40), "--mark", "candidate"],
+    expect(score).toEqual({ image: "registry/formica/fixed/evaluator:v1", serviceAccountName: "formica-evaluation-scorer", args: ["score", "--run", id, "--kind", "replay", "--from", "f", "--to", "t", "--budget", "30", "--adopt", "meta", "--against", await runOf("meta-1-old"), "--bundle", "bundles/meta/a.bundle", "--sha", "a".repeat(40), "--base", "b".repeat(40)],
     });
   });
 
-  it("tells the scorer where the mark is, so the current version replayed from the base source is metered from the candidate mark", async () => {
+  it("puts the mark of the current version replayed from the base source where the candidate's goes, without adding scorer arguments", async () => {
     const { started, objects, evaluations, runOf } = setup();
     await evaluations.startReplay("meta-2-old", { ref: "current", source: { sha: "b".repeat(40), bundleKey: "bases/meta/b.bundle" }, from: "f", to: "t", budget: 30 });
     const id = await runOf("meta-2-old");
     expect(started.get(`formica-${id}-run`)!.args[0]).toBe("candidate");
-    // 今の版でも、base のソースで流すなら印は候補の置き場にあり、採点する Job はそこを読む。
-    expect(started.get(`formica-${id}-score`)!.args.slice(-2)).toEqual(["--mark", "candidate"]);
+    // 今の版でも、base のソースで流すなら印は候補の置き場にある。採点する Job は両方の置き場を読む。引数は admission policy が
+    // 固めた形のままにする。
+    expect(started.get(`formica-${id}-score`)!.args).toEqual(["score", "--run", id, "--kind", "replay", "--from", "f", "--to", "t", "--budget", "30"]);
     expect(await objects.get(`evaluations/locks/candidate/${id}.json`)).toBeDefined();
     expect(await objects.get(`evaluations/locks/trusted/${id}.json`)).toBeUndefined();
   });
@@ -143,7 +144,7 @@ describe("JobEvaluations", () => {
     await evaluations.benchmarkResult("outer-1-builder-baseline");
     await evaluations.startBenchmark("outer-1-builder-2", { role: "builder", version: 2, regressionPrefix: "holdout/regression/", against: "outer-1-builder-baseline" });
     const run = await runOf("outer-1-builder-2");
-    expect(started.get(`formica-${run}-score`)?.args).toEqual(["score", "--run", run, "--kind", "benchmark", "--regression", "holdout/regression/", "--adopt", "outer", "--against", await runOf("outer-1-builder-baseline"), "--role", "builder", "--version", "2", "--mark", "trusted"]);
+    expect(started.get(`formica-${run}-score`)?.args).toEqual(["score", "--run", run, "--kind", "benchmark", "--regression", "holdout/regression/", "--adopt", "outer", "--against", await runOf("outer-1-builder-baseline"), "--role", "builder", "--version", "2"]);
     expect(await evaluations.benchmarkResult("outer-1-builder-2")).toBeUndefined();
     states.set(`formica-${run}-run`, "succeeded");
     states.set(`formica-${run}-score`, "succeeded");
@@ -218,3 +219,31 @@ describe("the job the operator test feeds to the admission policy", () => {
   });
 });
 
+
+describe("the scorer's arguments", () => {
+  it("take only the shapes the evaluation jobs' admission policy accepts, which the operator's envtest also creates", async () => {
+    // 採点する Job の引数は、deploy/jobs/evaluation.yaml の admission policy が形を固めている。JobEvaluations が作る形をすべて
+    // 並べ、operator の envtest がその一つずつを policy に通す。引数を足すときは両方が落ちて気づける。
+    const shapes: string[][] = [];
+    const sha = "a".repeat(40);
+    const base = "b".repeat(40);
+    const runs: [string, (e: JobEvaluations) => Promise<void>][] = [
+      ["outer-1-builder-baseline", (e) => e.startBenchmark("outer-1-builder-baseline", { role: "builder" })],
+      ["outer-2-builder-baseline", (e) => e.startBenchmark("outer-2-builder-baseline", { role: "builder", regressionPrefix: "holdout/regression/" })],
+      ["outer-3-builder-2", (e) => e.startBenchmark("outer-3-builder-2", { role: "builder", version: 2, against: "outer-3-builder-2" })],
+      ["outer-4-builder-2", (e) => e.startBenchmark("outer-4-builder-2", { role: "builder", version: 2, against: "outer-4-builder-2", regressionPrefix: "holdout/regression/" })],
+      ["meta-5-old", (e) => e.startReplay("meta-5-old", { ref: "current", from: "2026-11-17T00:00:00.000Z", to: "2026-11-24T00:00:00.000Z", budget: 30 })],
+      ["meta-6-old", (e) => e.startReplay("meta-6-old", { ref: "current", source: { sha: base, bundleKey: `bases/meta/${base}.bundle` }, from: "2026-11-17T00:00:00.000Z", to: "2026-11-24T00:00:00.000Z", budget: 30 })],
+      ["meta-7-new", (e) => e.startReplay("meta-7-new", { candidate: { sha, bundleKey: `bundles/meta/${sha}.bundle`, base, against: "meta-7-new" }, from: "2026-11-17T00:00:00.000Z", to: "2026-11-24T00:00:00.000Z", budget: 30 })],
+    ];
+    for (const [id, start] of runs) {
+      const { started, evaluations, runOf } = setup();
+      await start(evaluations);
+      const run = await runOf(id);
+      // 乱数の部分は決まった値に替えて、fixture と比べられるようにする。
+      shapes.push(started.get(`formica-${run}-score`)!.args.map((a) => a.replace(/-[0-9a-f]{8}-[0-9a-f]{8}$/, "-00000000-00000000")));
+    }
+    const fixture = JSON.parse(readFileSync(new URL("../../../operator/test/fixtures/scorer-args.json", import.meta.url), "utf8")) as string[][];
+    expect(shapes).toEqual(fixture);
+  });
+});
