@@ -244,6 +244,19 @@ describe("the planner's confidence", () => {
     expect(noticeRoles(event("github.issues.labeled", logins.planner) as never, logins, [])).toEqual(["pm"]);
     expect(noticeRoles(event("github.issues.unlabeled", logins.pm) as never, logins, [])).toEqual(["planner"]);
   });
+
+  it("tells the builder that its pull request merged even when GitHub sends the auto-merge in the builder's name", async () => {
+    const { noticeRoles } = await import("../src/notices.ts");
+    const logins = { pm: "formica-pm[bot]", builder: "formica-builder[bot]" };
+    const builder = { kind: "system" as const, name: "github" as const, login: logins.builder };
+    const merged = { id: "m", source: "github" as const, type: "github.pull_request.merged", occurredAt: "", actor: builder, refs: { repo: "acme/shop", pullRequest: 2, author: logins.builder } };
+    expect(noticeRoles(merged as never, logins, []).sort()).toEqual(["builder", "pm"]);
+    const closed = { id: "c", source: "github" as const, type: "github.issues.closed", occurredAt: "", actor: builder, refs: { repo: "acme/shop", issue: 1 } };
+    expect(noticeRoles(closed as never, logins, [])).toContain("builder");
+    // builder 自身のコメントは、これまでどおり builder に返さない。
+    const comment = { id: "k", source: "github" as const, type: "github.pr_comment.created", occurredAt: "", actor: builder, refs: { repo: "acme/shop", pullRequest: 2, author: logins.builder } };
+    expect(noticeRoles(comment as never, logins, [])).not.toContain("builder");
+  });
 });
 
 describe("the builder's evidence on the pull request", () => {

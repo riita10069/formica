@@ -65,7 +65,11 @@ export function noticeRoles(event: FormicaEvent, logins: RoleLogins, ciApps: rea
   // CI の結果は、固定層が CI と決めた App のものだけを、formica/ の branch の持ち主の builder に知らせる。
   if (type.startsWith("github.check_suite.") && refs.branch?.startsWith("formica/") === true && typeof refs.ciApp === "string" && ciApps.includes(refs.ciApp)) out.add("builder");
   const self = roleOfLogin(logins, githubLogin(event));
-  if (self !== undefined) out.delete(self as ColleagueRole);
+  // builder は PR も Issue も自分では閉じない。GitHub の auto-merge は、merge と、それで閉じた Issue を auto-merge を有効にした
+  // builder の App の名で送ることがあるので、閉じた知らせは自分の書き込みとして外さない。外すと builder は merge を知らず、
+  // 手放すのが見回りまで遅れる。
+  const closedByMerge = type === "github.pull_request.merged" || type === "github.pull_request.closed" || type === "github.issues.closed";
+  if (self !== undefined && !(self === "builder" && closedByMerge)) out.delete(self as ColleagueRole);
   return [...out];
 }
 
