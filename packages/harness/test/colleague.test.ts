@@ -5,7 +5,7 @@ import { dependenciesOf, renderVerified, renderWorkpad } from "../src/roles/buil
 import { issueOfBranch } from "../src/roles/judge.ts";
 import { deskSession, parsePlan, renderPlan, waitsForBetterSpec } from "../src/roles/planner.ts";
 import { attemptRecord, budgetedTasks, withTask } from "../src/roles/builder-doc.ts";
-import { compareCritiques, countsAsReview, explorationEvidence, finalVerdict, NEEDS_HUMAN_MARK, reviewDecision } from "../src/roles/judge.ts";
+import { compareCritiques, countsAsReview, explorationEvidence, NEEDS_CODEOWNERS_MARK, finalVerdict, NEEDS_HUMAN_MARK, reviewDecision } from "../src/roles/judge.ts";
 import { exampleRules } from "../../core/test/rules.ts";
 import { triageDecision } from "../src/roles/triage.ts";
 import { attemptOf, HARNESS_IMPROVED_MARK, improvedSinceWaiting, WAITING_MARK } from "../src/roles/pm.ts";
@@ -151,6 +151,9 @@ describe("the signals the roles leave each other on GitHub", () => {
       const unowned = reviewDecision(good, rules, "acme/shop", ["cli.js", ".github/workflows/ci.yml"], sha, undefined, codeowners);
       expect(unowned, String(codeowners)).toMatchObject({ event: "COMMENT", status: "failure" });
       expect(unowned.body).toContain("Add them to CODEOWNERS");
+      // この記録は採点し終えたしるしに数えない。CODEOWNERS が直れば、judge は status を書き直す。
+      expect(unowned.body.startsWith(NEEDS_CODEOWNERS_MARK)).toBe(true);
+      expect(countsAsReview({ state: "COMMENTED", body: unowned.body })).toBe(false);
     }
     expect(human.body.startsWith(NEEDS_HUMAN_MARK)).toBe(true);
     expect(human.body).toContain("- .github/workflows/ci.yml");

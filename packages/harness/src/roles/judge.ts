@@ -536,6 +536,14 @@ export const CHANGES_MARK = "<!-- formica:changes-requested -->";
 
 /** 人間の Code Owner に回したレビューの印。同じ commit に二度書かないために見る。 */
 export const NEEDS_HUMAN_MARK = "<!-- formica:needs-human -->";
+/**
+ * 人に回すファイルを CODEOWNERS が覆っていないので止めた記録の印。採点し終えたしるしには数えず、CODEOWNERS が直れば、採点は
+ * やり直さずに status を書き直す。
+ */
+export const NEEDS_CODEOWNERS_MARK = "<!-- formica:needs-codeowners -->";
+
+/** 人の Code Owner の承認が要るファイル。固定層の humanReview と、どの場所の tenets.md も。 */
+export const humanFiles = (rules: FixedLayerRules, repo: string, files: readonly string[]): string[] => [...new Set([...needsHumanReview(rules, repo, files), ...files.filter((f) => TENETS_FILE.test(f))])];
 
 /**
  * judge が出すレビューと status。本文は、何を確かめ、何を根拠にしたかの記録にする。Addy Osmani の Own the Outer Loop が勧める、
@@ -599,7 +607,7 @@ export function reviewDecision(
 ): { readonly event: "APPROVE" | "REQUEST_CHANGES" | "COMMENT"; readonly body: string; readonly status: "success" | "failure"; readonly summary: string } {
   const verdict = finalVerdict(result, rules.judge.threshold);
   // 製品の tenets のファイルに触る変更は、固定層の設定にかかわらず人間が決める。
-  const human = [...new Set([...needsHumanReview(rules, repo, files), ...files.filter((f) => TENETS_FILE.test(f))])];
+  const human = humanFiles(rules, repo, files);
   const evidence = explorationEvidence(result);
   const record = [
     `Reviewed ${sha.slice(0, 12)} against the fixed layer ${rules.version}.`,
@@ -619,7 +627,7 @@ export function reviewDecision(
     if (unowned.length > 0) {
       return {
         event: "COMMENT",
-        body: [NEEDS_HUMAN_MARK, ...record, "", "The fixed layer asks a human Code Owner to approve changes to these files, but the CODEOWNERS on the default branch names no owner for them, so anyone who can write could approve and merge the pull request. Add them to CODEOWNERS:", ...unowned.map((f) => `- ${f}`)].join("\n"),
+        body: [NEEDS_CODEOWNERS_MARK, ...record, "", "The fixed layer asks a human Code Owner to approve changes to these files, but the CODEOWNERS on the default branch names no owner for them, so anyone who can write could approve and merge the pull request. Add them to CODEOWNERS:", ...unowned.map((f) => `- ${f}`)].join("\n"),
         status: "failure",
         summary: "A human Code Owner must approve, but CODEOWNERS does not cover every such file",
       };
@@ -787,6 +795,18 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       const reviews = (await identity.github.listReviews(args.repo, args.number)).filter((r) => r.user?.login === identity.login && countsAsReview(r));
       // 頼みは、builder の App が今の head を指して書いた印のコメント。上の pushedByBuilder がそれを確かめている。
       if (reviews.some((r) => r.commit_id === pr.head.sha)) return { output: text(`You already reviewed the head of #${args.number}; wait for new commits.`), isError: true };
+      // CODEOWNERS が人に回すファイルを覆っていないので止めた head は、採点し直さない。人が CODEOWNERS を直していれば、
+      // status を書き直して人に回す。
+      const stoppedForOwners = (await identity.github.listReviews(args.repo, args.number)).some((r) => r.user?.login === identity.login && r.commit_id === pr.head.sha && (r.body ?? "").startsWith(NEEDS_CODEOWNERS_MARK));
+      if (stoppedForOwners) {
+        const codeowners = await readCodeOwners(identity.github, args.repo);
+        const unowned = humanFiles(rules, args.repo, await identity.github.pullRequestFiles(args.repo, args.number)).filter((f) => !ownedByCodeOwners(codeowners, f));
+        if (unowned.length > 0) return { output: text(`#${args.number} waits for CODEOWNERS on the default branch to cover ${unowned.join(", ")}.`), isError: true };
+        assertOutput(deps, "judge", "github_review", args.repo);
+        await identity.github.createReview(args.repo, args.number, { event: "COMMENT", body: `${NEEDS_HUMAN_MARK}\nCODEOWNERS now covers the files that need a human Code Owner, so the review at ${pr.head.sha.slice(0, 12)} goes to a human.`, commitId: pr.head.sha });
+        await identity.github.createStatus(args.repo, pr.head.sha, { state: "success", context: JUDGE_STATUS, description: "Checked; a human Code Owner approves" });
+        return { output: text(`CODEOWNERS now covers the files of #${args.number}; handed it to a human Code Owner.`) };
+      }
       // 講評の回数の上限は固定層で決める。builder が PR を閉じて出し直しても数えが戻らないよう、同じ Issue の branch の builder の
       // PR をすべて数える。PM が改善を待たせたあとの PR だけが今の試みのもの。越えたら、もう採点せずに諦めたことを書く。
       const rounds = await judgeRounds(identity, deps.colleagues, args.repo, issue, pr.head.ref);
