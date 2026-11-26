@@ -99,4 +99,23 @@ describe("patrol", () => {
     await patrol(() => fakeOps(states), ["builder"], notify, { ...options, now: 3_600_000 * 11 + 1 });
     expect(told.filter((id) => id.startsWith("patrol:stuck:"))).toHaveLength(5);
   });
+
+  it("上限に数えるのは新しく届いた知らせだけで、前の版が同じ ID で書いた知らせはもう知らせたものとして扱う", async () => {
+    const memory = { told: new Set<string>(), sent: new Map<string, number[]>() };
+    const calls: string[] = [];
+    // 起動し直したあとの dispatcher が出し直す知らせは mailbox が同じものとして捨て、前の版の文で書かれた ID は取られている。
+    const notify = (input: { requestId: string }) => {
+      calls.push(input.requestId);
+      if (input.requestId.includes("old-failed")) return Promise.reject(Object.assign(new Error("taken"), { type: "MailboxIdTaken" }));
+      return Promise.resolve(input.requestId.includes("seen") ? ("duplicate" as const) : ("sent" as const));
+    };
+    const states = { "qa-seen-1": "failed", "qa-seen-2": "failed", "qa-old-failed": "failed", "qa-new": "waiting" } as const;
+    const options = { thresholdMs: 1, sessions: sessionsOf({ qa: Object.keys(states) }), memory, perHour: 1, now: 3_600_000 };
+    expect(await patrol(() => fakeOps(states), ["qa"], notify, options)).toBe(1);
+    expect(memory.sent.get("qa")).toHaveLength(1);
+    // 次の見張りでは、取られていた ID も出し直さない。
+    calls.length = 0;
+    await patrol(() => fakeOps(states), ["qa"], notify, { ...options, now: 3_600_000 + 60_000 });
+    expect(calls).toEqual([]);
+  });
 });

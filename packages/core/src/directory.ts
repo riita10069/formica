@@ -74,7 +74,8 @@ export interface SessionDirectory {
    * 同じ session に同じ id で二度送っても一度しか届かない。id は宛先の session ごとに数え、ほかの session に先に同じ id を
    * 取られて届かなくなることはない。
    */
-  send(id: string, sessionId: string, message: MailboxMessage): Promise<void>;
+  /** 実装は、新しく書いたかどうかを返してよい。呼ぶ側の多くは見ない。 */
+  send(id: string, sessionId: string, message: MailboxMessage): Promise<unknown>;
   pending(sessionId: string, limit: number): Promise<readonly PendingMessage[]>;
   ack(message: Pick<PendingMessage, "id" | "sessionId">): Promise<void>;
   /**

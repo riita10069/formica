@@ -42,7 +42,7 @@ export function controlActivities(directory: Pick<PostgresSessionDirectory, "sen
         throw ApplicationFailure.nonRetryable(`the ${role} control queue may only notify the ${role} role's sessions, not ${input.sessionId}`, "ForeignSession");
       }
       try {
-        await directory.send(`control:${input.requestId}`, input.sessionId, { kind: "submit", requestId: input.requestId, content: input.content });
+        return (await directory.send(`control:${input.requestId}`, input.sessionId, { kind: "submit", requestId: input.requestId, content: input.content })) ? "sent" : "duplicate";
       } catch (error) {
         // 同じ id が別の中身で取られていれば、試し直しても変わらない。試し直し続けると、重ならないように動く定期実行が先に進めない。
         if (error instanceof MailboxIdTakenError) throw ApplicationFailure.nonRetryable(error.message, "MailboxIdTaken");

@@ -54,5 +54,6 @@ export interface DriveResult {
 
 /** 制御の activity。dispatcher の Pod が、役割の session の mailbox に知らせを書く。 */
 export interface ControlActivities {
-  notify(input: { readonly sessionId: string; readonly requestId: string; readonly content: string }): Promise<void>;
+  /** 新しく書けば sent、同じ知らせがもう届いていれば duplicate。 */
+  notify(input: { readonly sessionId: string; readonly requestId: string; readonly content: string }): Promise<"sent" | "duplicate">;
 }

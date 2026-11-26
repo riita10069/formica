@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { controlActivities } from "../src/orchestrated.ts";
 
 /** Aurora を立てずに、期限と定期実行の知らせが mailbox の誤りをどう扱うかを確かめる偽の session の一覧。 */
-const directory = (send: () => Promise<void>) => ({ get: (sessionId: string) => Promise.resolve({ sessionId, role: "pm" as const, status: "open" as const }), send });
+const directory = (send: () => Promise<boolean>) => ({ get: (sessionId: string) => Promise.resolve({ sessionId, role: "pm" as const, status: "open" as const }), send });
 
 describe("期限と定期実行の知らせ", () => {
   it("同じ宛先の同じ id が別の中身で取られていれば、試し直しても変わらないので、試し直さない失敗にする", async () => {
@@ -20,5 +20,11 @@ describe("期限と定期実行の知らせ", () => {
     const failure = await control.notify({ sessionId: "pm", requestId: "schedule:pm-morning", content: "plan the day" }).catch((error: unknown) => error);
     expect(failure).not.toBeInstanceOf(ApplicationFailure);
     expect(String(failure)).toContain("the database is away");
+  });
+
+  it("新しく書けば sent、同じ知らせがもうあれば duplicate を返す", async () => {
+    const input = { sessionId: "pm", requestId: "schedule:pm-morning", content: "plan the day" };
+    expect(await controlActivities(directory(() => Promise.resolve(true)), "pm").notify(input)).toBe("sent");
+    expect(await controlActivities(directory(() => Promise.resolve(false)), "pm").notify(input)).toBe("duplicate");
   });
 });

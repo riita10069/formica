@@ -229,7 +229,7 @@ export interface PatrolOptions {
 export async function patrol(
   ops: (role: string) => SessionOps,
   roles: readonly string[],
-  notify: (input: { readonly requestId: string; readonly content: string }) => Promise<void>,
+  notify: (input: { readonly requestId: string; readonly content: string }) => Promise<unknown>,
   options: PatrolOptions,
 ): Promise<number> {
   let sent = 0;
@@ -243,7 +243,7 @@ export async function patrol(
   return sent;
 }
 
-async function patrolRole(ops: SessionOps, role: string, notify: (input: { readonly requestId: string; readonly content: string }) => Promise<void>, options: PatrolOptions): Promise<number> {
+async function patrolRole(ops: SessionOps, role: string, notify: (input: { readonly requestId: string; readonly content: string }) => Promise<unknown>, options: PatrolOptions): Promise<number> {
   let sent = 0;
   // 知らせの文は、同じ知らせの ID なら毎回同じにする。mailbox は同じ ID の別の中身を断るので、分や回数を入れると二回目の
   // 見張りから断られる。一つの知らせが断られても、残りの知らせは続ける。
@@ -255,19 +255,24 @@ async function patrolRole(ops: SessionOps, role: string, notify: (input: { reado
   let flooded = false;
   const tell = async (requestId: string, content: string) => {
     if (options.memory?.told.has(requestId) === true) return;
-    if (options.memory !== undefined) {
-      const recent = (options.memory.sent.get(role) ?? []).filter((at) => now - at < 3_600_000);
-      if (recent.length >= limit) {
-        flooded = true;
-        return;
-      }
-      options.memory.sent.set(role, [...recent, now]);
+    const recent = (options.memory?.sent.get(role) ?? []).filter((at) => now - at < 3_600_000);
+    if (options.memory !== undefined && recent.length >= limit) {
+      flooded = true;
+      return;
     }
     try {
-      await notify({ requestId, content });
+      // 上限に数えるのは、新しく届いた知らせだけにする。dispatcher を起動し直したあとに出し直した知らせは、mailbox が同じ
+      // ものとして捨てるので数えない。前の版が別の文で同じ ID の知らせを書いていれば、もう知らせたものとして扱う。
+      const delivered = await notify({ requestId, content });
       options.memory?.told.add(requestId);
+      if (delivered === "duplicate") return;
+      options.memory?.sent.set(role, [...recent, now]);
       sent++;
     } catch (error) {
+      if ((error as { type?: unknown }).type === "MailboxIdTaken") {
+        options.memory?.told.add(requestId);
+        return;
+      }
       options.log?.("telling triage failed", { requestId, error: String(error) });
     }
   };

@@ -86,7 +86,8 @@ export class PostgresSessionDirectory implements SessionDirectory {
     ]);
   }
 
-  async send(id: string, sessionId: string, message: MailboxMessage): Promise<void> {
+  /** 新しく書けば true、同じ宛先に同じ中身がもうあれば false を返す。 */
+  async send(id: string, sessionId: string, message: MailboxMessage): Promise<boolean> {
     const client = await this.#pool.connect();
     try {
       await client.query("BEGIN");
@@ -115,6 +116,7 @@ export class PostgresSessionDirectory implements SessionDirectory {
         await client.query("SELECT pg_notify($1, $2)", [MAILBOX_CHANNEL, role.rows[0].role]);
       }
       await client.query("COMMIT");
+      return inserted.rowCount === 1;
     } catch (error) {
       await client.query("ROLLBACK").catch(() => undefined);
       throw error;
