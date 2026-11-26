@@ -112,6 +112,8 @@ describe("looksLikeSecret", () => {
       "src/main/java/com/acme/shop/OAuth2LoginHandler.java",
       "packages/aws/src/main/kotlin/S3UploadService.kt",
       "https://github.com/Acme/Shop2Web/blob/main/src/components/Header.tsx",
+      "https://github.com/Acme/WebApp/commit/8ce18fa018b6e421e31f3c953ecafc6bba87c93e",
+      "https://github.com/Microsoft/TypeScript/pull/123/commits/8ce18fa018b6e421e31f3c953ecafc6bba87c93e",
     ]) expect(looksLikeSecret(path), path).toBe(false);
   });
 });

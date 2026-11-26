@@ -35,7 +35,9 @@ const looksRandom = (run: string): boolean => {
   // 含むパスも、これでパスとみなす。
   const parts = body.split("/").filter((p) => p !== "");
   const nameLike = (p: string) => /^[0-9a-fA-F]+$/.test(p) || (/^[A-Za-z]/.test(p) && (p.match(/[0-9]/g)?.length ?? 0) <= 4);
-  const lower = parts.filter((p) => /^[a-z][a-z0-9-]{1,}$/.test(p)).length;
+  // 16 進だけの部分 (commit の SHA) も、乱数の鍵には現れないので、小文字の部分と同じく数える。大文字の org や PascalCase の
+  // ディレクトリを含む commit や blob の URL も、これでパスとみなす。
+  const lower = parts.filter((p) => /^[a-z][a-z0-9-]{1,}$/.test(p) || /^[0-9a-f]{7,}$/.test(p)).length;
   if (parts.length >= 3 && parts.every(nameLike) && lower * 2 >= parts.length) return false;
   return true;
 };
