@@ -5,6 +5,7 @@ import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { MemoryObjectStore } from "@formica/core";
 import { describe, expect, it } from "vitest";
 import { checkFixedLayer } from "../src/fixed-check.ts";
+import { writingRulesOf } from "../src/roles/common.ts";
 import { createRulesExtension, loadRules, matchingRules, parseRule, writtenBy, type Rule } from "../src/extensions/rules.ts";
 
 const examples = fileURLToPath(new URL("../../../fixed-layer/examples/rules/", import.meta.url));
@@ -69,5 +70,20 @@ describe("固定層の書き込みの決まり", () => {
     await fixed.put("rules/broken.md", "---\nname: broken\n---\nbody");
     await expect(loadRules(fixed)).rejects.toThrow(/broken needs a condition/);
     expect((await checkFixedLayer(fixed)).some((p) => p.startsWith("rules/: rule broken needs a condition"))).toBe(true);
+  });
+});
+
+describe("書き込みの決まりを読み直すとき", () => {
+  it("壊れた決まりが置かれたあとに開いた session も、この process が前に読めた決まりで続け、一度も読めていなければ開かない", async () => {
+    const fixed = new MemoryObjectStore();
+    await fixed.put("rules/broken.md", "---\nname: broken\n---\nbody");
+    await expect(writingRulesOf({ fixed }, "builder")).rejects.toThrow(/needs a condition/);
+    await fixed.remove("rules/broken.md");
+    await fixed.put("rules/no-skipped-tests.md", readFileSync(join(examples, "no-skipped-tests.md"), "utf8"));
+    expect((await writingRulesOf({ fixed }, "builder")).map((r) => r.name)).toEqual(["no-skipped-tests"]);
+    await fixed.put("rules/broken.md", "---\nname: broken\n---\nbody");
+    const logged: string[] = [];
+    expect((await writingRulesOf({ fixed, log: (m) => void logged.push(m) }, "builder")).map((r) => r.name)).toEqual(["no-skipped-tests"]);
+    expect(logged).toEqual(["could not read the fixed layer's rules"]);
   });
 });

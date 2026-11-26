@@ -183,6 +183,29 @@ export interface OpenedRole {
 
 const CONFIG_POLL_MS = 15_000;
 const RULES_POLL_MS = 5 * 60_000;
+/**
+ * 固定層ごとに、最後に読めた書き込みの決まり。session は開くたびに決まりを読むので、壊れた決まりが置かれたあとに開いた session
+ * も、この process が前に読めた決まりで続ける。
+ */
+const lastReadRules = new WeakMap<object, readonly Rule[]>();
+
+/**
+ * 固定層の書き込みの決まりを読む。読めなければ、この process が前に読めた決まりを返す。一度も読めていなければ投げ、決まりの
+ * 無いまま session を開かない。止めるはずの書き込みを黙って通すより、仕事を止めて見張りに知らせさせる。
+ */
+export async function writingRulesOf(deps: Pick<RoleDeps, "fixed" | "log">, role: string): Promise<readonly Rule[]> {
+  if (deps.fixed === undefined) return [];
+  try {
+    const rules = await loadRules(deps.fixed);
+    lastReadRules.set(deps.fixed, rules);
+    return rules;
+  } catch (error) {
+    const last = lastReadRules.get(deps.fixed);
+    deps.log?.("could not read the fixed layer's rules", { role, error: String(error), keeping: last === undefined ? "none" : "the rules read before" });
+    if (last === undefined) throw error;
+    return last;
+  }
+}
 
 /**
  * 有効な設定の版を system prompt の節にする extension。同じ名前で入れ直すと、次の request から新しい版になる。Agent の YAML で
@@ -267,10 +290,7 @@ export async function openRole(session: SessionContext, deps: RoleDeps, spec: Ro
   registry.install(configExtension(config, declared));
   registry.install(createGuardExtension({ role: spec.role, loop: spec.loop, policy: deps.policy, rules: deps.rules }));
   // 書き込みの決まりは guard のあとに置く。信頼ポリシーが通した書き込みだけを、決まりで確かめる。
-  let writingRules: readonly Rule[] = await loadRules(deps.fixed).catch((error: unknown) => {
-    deps.log?.("could not read the fixed layer's rules", { role: spec.role, error: String(error) });
-    return [];
-  });
+  let writingRules = chosen("rules") ? await writingRulesOf(deps, spec.role) : [];
   let rulesReadAt = (deps.now ?? Date.now)();
   if (chosen("rules")) registry.install(createRulesExtension(() => writingRules));
   const rootRef: { id?: Conversation["id"] } = {};
@@ -319,13 +339,9 @@ export async function openRole(session: SessionContext, deps: RoleDeps, spec: Ro
     async refresh() {
       // 固定層の決まりは五分ごとに読み直す。壊れた決まりが置かれても、前に読めた決まりで続ける。
       const at = (deps.now ?? Date.now)();
-      if (at - rulesReadAt >= RULES_POLL_MS) {
+      if (chosen("rules") && at - rulesReadAt >= RULES_POLL_MS) {
         rulesReadAt = at;
-        try {
-          writingRules = await loadRules(deps.fixed);
-        } catch (error) {
-          deps.log?.("could not read the fixed layer's rules", { role: spec.role, error: String(error) });
-        }
+        writingRules = await writingRulesOf(deps, spec.role).catch(() => writingRules);
       }
       // 固定層の prompt で動く役割は、Outer Loop の設定の版を読まない。
       if (fixedPrompt !== undefined) return;
