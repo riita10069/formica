@@ -25,6 +25,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/manager"
 
 	formicav1alpha1 "github.com/riita10069/formica/operator/api/v1alpha1"
 )
@@ -686,6 +687,29 @@ func mutateDeployment(deployment *appsv1.Deployment, agent *formicav1alpha1.Agen
 
 // SetupWithManager は Agent と、Agent が持つものの変化で Reconcile を呼ぶ。
 func (r *AgentReconciler) SetupWithManager(mgr ctrl.Manager) error {
+	// 集めた ConfigMap は Agent の変わり目にしか作り直さない。operator が止まっている間に最後の Agent が消えると、起きたあとも
+	// 変わり目が来ないので、消えた定期実行と Temporal の権限が残る。起きたときに、集めた ConfigMap のある namespace を一度ずつ
+	// 作り直す。
+	if err := mgr.Add(manager.RunnableFunc(func(ctx context.Context) error {
+		var maps corev1.ConfigMapList
+		if err := mgr.GetClient().List(ctx, &maps); err != nil {
+			return fmt.Errorf("list config maps: %w", err)
+		}
+		for _, cm := range maps.Items {
+			if cm.Name != schedulesConfigMap {
+				continue
+			}
+			if err := r.reconcileSchedules(ctx, cm.Namespace); err != nil {
+				return err
+			}
+			if err := r.reconcileTemporalPermissions(ctx, cm.Namespace); err != nil {
+				return err
+			}
+		}
+		return nil
+	})); err != nil {
+		return err
+	}
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&formicav1alpha1.Agent{}).
 		Owns(&corev1.ConfigMap{}).
