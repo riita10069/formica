@@ -133,6 +133,17 @@ export class GitHubClient {
     return this.#request<{ number: number; state?: string; body?: string | null; user?: { login?: string } | null }[]>("GET", `/repos/${repo}/issues?state=all&sort=created&direction=desc&per_page=100`);
   }
 
+  /** リポジトリのファイルの中身。無ければ undefined。judge が既定の branch の CODEOWNERS を読むのに使う。 */
+  async fileContent(repo: string, path: string, ref: string): Promise<string | undefined> {
+    try {
+      const file = await this.#request<{ content?: string; encoding?: string }>("GET", `/repos/${repo}/contents/${path.split("/").map(encodeURIComponent).join("/")}?ref=${encodeURIComponent(ref)}`);
+      return file.content === undefined ? undefined : Buffer.from(file.content, (file.encoding ?? "base64") as BufferEncoding).toString("utf8");
+    } catch (error) {
+      if (error instanceof GitHubError && error.status === 404) return undefined;
+      throw error;
+    }
+  }
+
   createIssue(repo: string, issue: { title: string; body: string }) {
     return this.#request<{ number: number; html_url: string }>("POST", `/repos/${repo}/issues`, issue);
   }

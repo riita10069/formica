@@ -195,6 +195,14 @@ export class MockGitHub {
     this.#ciWorkflows.set(repo, workflows);
   }
 
+  #contents(repo: string, path: string, ref: string) {
+    try {
+      return { status: 200, body: { encoding: "base64", content: Buffer.from(this.fileOnBranch(repo, ref, path)).toString("base64") } };
+    } catch {
+      return { status: 404, body: { message: "Not Found" } };
+    }
+  }
+
   fileOnBranch(repo: string, branch: string, path: string): string {
     return git(this.#repoPath(repo), "show", `${branch}:${path}`);
   }
@@ -490,6 +498,8 @@ export class MockGitHub {
         void this.#ci(repo, number, sha);
         return { status: 201, body: { number, node_id: `PR_${repo.replace("/", "__")}_${number}`, html_url: `http://mock-github/${repo}/pull/${number}`, head: { sha } } };
       }))
+      .on("GET", "/repos/:owner/:repo/contents/:dir/:file", write((request, p) => this.#contents(`${p.owner}/${p.repo}`, `${decodeURIComponent(p.dir!)}/${decodeURIComponent(p.file!)}`, request.query.get("ref") ?? "main")))
+      .on("GET", "/repos/:owner/:repo/contents/:file", write((request, p) => this.#contents(`${p.owner}/${p.repo}`, decodeURIComponent(p.file!), request.query.get("ref") ?? "main")))
       .on("GET", "/repos/:owner/:repo/pulls", write((request, p) => {
         const repo = `${p.owner}/${p.repo}`;
         const head = request.query.get("head")?.split(":").at(-1);

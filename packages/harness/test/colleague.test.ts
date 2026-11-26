@@ -144,8 +144,14 @@ describe("the signals the roles leave each other on GitHub", () => {
     expect(approve.body).toContain("Checks and playbook: passed.");
     expect(approve.body).toContain("Changed files: 2.");
     // 人間の承認が要るパスに触れば、確かめが通っても approve せず、judge の status だけを付ける。
-    const human = reviewDecision(good, rules, "acme/shop", ["cli.js", ".github/workflows/ci.yml"], sha);
+    const human = reviewDecision(good, rules, "acme/shop", ["cli.js", ".github/workflows/ci.yml"], sha, undefined, "# owners\n/.github/ @acme/maintainers\n");
     expect(human).toMatchObject({ event: "COMMENT", status: "success" });
+    // 製品の CODEOWNERS がそのファイルを覆っていなければ、書き込める誰かの approve で merge されてしまうので、status を失敗にする。
+    for (const codeowners of [undefined, "*.md @acme/docs\n", "/.github/ @acme/maintainers\n/.github/workflows/\n"]) {
+      const unowned = reviewDecision(good, rules, "acme/shop", ["cli.js", ".github/workflows/ci.yml"], sha, undefined, codeowners);
+      expect(unowned, String(codeowners)).toMatchObject({ event: "COMMENT", status: "failure" });
+      expect(unowned.body).toContain("Add them to CODEOWNERS");
+    }
     expect(human.body.startsWith(NEEDS_HUMAN_MARK)).toBe(true);
     expect(human.body).toContain("- .github/workflows/ci.yml");
     expect(human.body).not.toContain("- cli.js");

@@ -7,7 +7,8 @@ import type { JsonValue } from "@earendil-works/chord/json";
 import { defineDoc, defineExtension, defineTool, type ToolExecutionApi } from "@earendil-works/pi-durable";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { arr, bool, int, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
-import { isStopped, needsHumanReview, parseRigManifest, textOf, type FixedLayerRules, type ObjectStore, type RigManifest } from "@formica/core";
+import { codeownersPattern, isStopped, needsHumanReview, parseRigManifest, textOf, type FixedLayerRules, type ObjectStore, type RigManifest } from "@formica/core";
+import type { GitHubClient } from "@formica/connectors";
 import { tail } from "../checks.ts";
 import { findTool, grepTool, readTool } from "../extensions/coding.ts";
 import { launchProduct, runProbe, verifyRig } from "../rig-run.ts";
@@ -563,6 +564,30 @@ export function compareCritiques(previous: string | undefined, current: string):
   ].join("\n");
 }
 
+/**
+ * 製品の CODEOWNERS が、そのファイルに Code Owner を求めるか。GitHub と同じく、当たる行のうち最後のものの持ち主で決め、持ち主
+ * の無い行はそのファイルの持ち主を外す。
+ */
+export function ownedByCodeOwners(codeowners: string | undefined, file: string): boolean {
+  let owned = false;
+  for (const raw of (codeowners ?? "").split("\n")) {
+    const line = raw.replace(/(^|\s)#.*$/, "").trim();
+    if (line === "") continue;
+    const [path, ...owners] = line.split(/\s+/);
+    if (codeownersPattern(path!).test(file)) owned = owners.length > 0;
+  }
+  return owned;
+}
+
+/** 既定の branch の CODEOWNERS を、GitHub が探す順に読む。 */
+export async function readCodeOwners(github: Pick<GitHubClient, "fileContent">, repo: string, ref = "main"): Promise<string | undefined> {
+  for (const path of [".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"]) {
+    const text = await github.fileContent(repo, path, ref);
+    if (text !== undefined) return text;
+  }
+  return undefined;
+}
+
 export function reviewDecision(
   result: Readonly<Record<string, JsonValue | undefined>>,
   rules: FixedLayerRules,
@@ -570,6 +595,7 @@ export function reviewDecision(
   files: readonly string[],
   sha: string,
   previousCritique?: string,
+  codeowners?: string,
 ): { readonly event: "APPROVE" | "REQUEST_CHANGES" | "COMMENT"; readonly body: string; readonly status: "success" | "failure"; readonly summary: string } {
   const verdict = finalVerdict(result, rules.judge.threshold);
   // 製品の tenets のファイルに触る変更は、固定層の設定にかかわらず人間が決める。
@@ -587,6 +613,17 @@ export function reviewDecision(
     return { event: "REQUEST_CHANGES", body: [CHANGES_MARK, ...record, "", verdict.critique, ...(progress === undefined ? [] : ["", progress])].join("\n"), status: "failure", summary: verdict.summary };
   }
   if (human.length > 0) {
+    // 人に回すファイルを製品の CODEOWNERS が覆っていなければ、ruleset は Code Owner を求めず、書き込める誰かの approve で
+    // merge されてしまう。judge の status を失敗にして止め、CODEOWNERS に足すよう書き残す。
+    const unowned = human.filter((f) => !ownedByCodeOwners(codeowners, f));
+    if (unowned.length > 0) {
+      return {
+        event: "COMMENT",
+        body: [NEEDS_HUMAN_MARK, ...record, "", "The fixed layer asks a human Code Owner to approve changes to these files, but the CODEOWNERS on the default branch names no owner for them, so anyone who can write could approve and merge the pull request. Add them to CODEOWNERS:", ...unowned.map((f) => `- ${f}`)].join("\n"),
+        status: "failure",
+        summary: "A human Code Owner must approve, but CODEOWNERS does not cover every such file",
+      };
+    }
     return {
       event: "COMMENT",
       body: [NEEDS_HUMAN_MARK, ...record, "", "The fixed layer asks a human Code Owner to approve changes to these files, so the judge does not approve them:", ...human.map((f) => `- ${f}`)].join("\n"),
@@ -717,7 +754,8 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       const satisfaction = Number(result.satisfaction ?? 0);
       // 前回の講評は、judge が印を付けて書いた最後の changes requested。取り下げられても本文と印は残る。
       const previous = reviews.filter((r) => r.user?.login === identity.login && (r.body ?? "").startsWith(CHANGES_MARK)).at(-1)?.body;
-      const decision = reviewDecision(result, deps.rules(), input.repo, await identity.github.pullRequestFiles(input.repo, input.number), sha, previous);
+      const files = await identity.github.pullRequestFiles(input.repo, input.number);
+      const decision = reviewDecision(result, deps.rules(), input.repo, files, sha, previous, await readCodeOwners(identity.github, input.repo));
       assertOutput(deps, "judge", "github_review", input.repo);
       await identity.github.createReview(input.repo, input.number, { event: decision.event, body: decision.body, commitId: sha });
       // approve は書き込める人なら誰でも付けられるので、製品のリポジトリの ruleset は、judge の App だけが付けられる status を
