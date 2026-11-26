@@ -61,6 +61,8 @@ describe("Inner Loop on the mocks", () => {
       const builderClaims = sandboxes.claims.filter((k) => k.startsWith("builder"));
       const judgeClaims = sandboxes.claims.filter((k) => k.startsWith("judge"));
       expect(builderClaims.length).toBeGreaterThan(0);
+      // 本物の toolchain が要るのは builder と judge の作業だけで、triage と PM と planner と QA は軽い sandbox で済ませる。
+      expect(sandboxes.claims.filter((k) => !k.startsWith("builder") && !k.startsWith("judge"))).toEqual([]);
       expect(new Set(judgeClaims).size).toBe(2);
       expect(judgeClaims.some((k) => builderClaims.includes(k))).toBe(false);
       // 検索が main に merge されている。merge したのは ruleset の条件がそろったときの GitHub で、どの役割の App でもない。
