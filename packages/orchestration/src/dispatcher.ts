@@ -103,6 +103,12 @@ export class Dispatcher {
         const state = await handle.query<{ state: string }>(QUERIES.state).catch(() => undefined);
         if (state === undefined || state.state === "paused" || state.state === "stopped") continue;
         await unpark(sessionId);
+        // 読んでから外すまでの間に止められ、workflow が先に印を付けていれば、外した印をまた付ける。
+        const after = await handle.query<{ state: string }>(QUERIES.state).catch(() => undefined);
+        if (after === undefined || after.state === "paused" || after.state === "stopped") {
+          await this.#options.park?.(role, sessionId);
+          continue;
+        }
         this.#signalled.delete(sessionId);
         revived.push(sessionId);
       }

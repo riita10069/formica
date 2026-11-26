@@ -167,4 +167,16 @@ describe("revive", () => {
     expect(await dispatcher.revive(page, unpark, 2)).toEqual(["builder-p-4"]);
     expect(unparked).toEqual(["builder-p-4"]);
   });
+
+  it("parks a session again when it was paused between reading its state and unparking it", async () => {
+    let paused = false;
+    const client = { workflow: { getHandle: () => ({ describe: () => Promise.resolve({ status: { name: "RUNNING" } }), query: () => Promise.resolve({ state: paused ? "paused" : "waiting" }) }) } };
+    const parkedAgain: string[] = [];
+    const dispatcher = new Dispatcher({ client: () => client as never, roles: ["builder"], claimable: () => Promise.resolve([]), park: (_role, id) => (parkedAgain.push(id), Promise.resolve()) });
+    // 外している最中に運用者が止める。
+    const unpark = () => ((paused = true), Promise.resolve());
+    expect(await dispatcher.revive(() => Promise.resolve(["builder-q-1"]), unpark)).toEqual([]);
+    expect(parkedAgain).toEqual(["builder-q-1"]);
+  });
 });
+
