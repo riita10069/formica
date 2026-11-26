@@ -101,7 +101,17 @@ function script(role: string, prompt: string, done: number, revising: boolean): 
     }
     case "pm": {
       if (heard?.type !== "github.issues.labeled" || heard.label !== "formica:triaged") return say("Noted.");
+      const spec = {
+        repo: heard.repo,
+        number: heard.number,
+        title: "Add product search",
+        userStories: ["As a clerk, I type part of a product name and see the matching products."],
+        requirements: ["The CLI has a search command that prints every product whose name contains the query, one per line."],
+        successCriteria: ["Searching finds every matching product and nothing else."],
+      };
+      // 最初は受け入れ条件を Gherkin で書こうとする。write_spec が断り、PM は条件を外して書き直す。
       const steps = [
+        call("write_spec", { ...spec, successCriteria: ["Given the catalog, when a clerk searches for shoe, then the running shoe is listed."] }),
         call("write_spec", {
           repo: heard.repo,
           number: heard.number,

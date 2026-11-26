@@ -107,6 +107,9 @@ describe("Inner Loop on the mocks", () => {
       expect(reviewBodies.join("\n")).not.toMatch(/Given|Then|Scenario:|running shoe|searching for/);
       expect(pr.comments.filter((c) => c.user.login === MOCK_LOGINS.judge).map((c) => c.body).join("\n")).not.toMatch(/Given|Then|Scenario:|running shoe|searching for/);
       // scenario は holdout にだけあり、builder と planner と PM は holdout の道具を一度も呼んでいない。
+      // PM が受け入れ条件を書こうとした最初の spec は断られ、Issue には書き直した spec だけが残る。
+      expect(log.calls.filter((c) => c.role === "pm" && c.tool === "write_spec")).toHaveLength(2);
+      expect(comments.filter((c) => c.startsWith(`${MOCK_LOGINS.pm}: <!-- formica:spec -->`))).toHaveLength(1);
       expect(textOf(await holdout.get("holdout/tasks/acme/shop/acme/shop#1/search.feature"))).toContain("Scenario:");
       expect(log.calls.filter((c) => !c.role.startsWith("judge") && c.tool === "read_scenarios")).toEqual([]);
       expect(log.calls.map((c) => `${c.role}:${c.tool}`)).toEqual(
