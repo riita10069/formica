@@ -16,6 +16,7 @@ import { loadPolicySchema, TrustPolicy, type ToolDescriptor } from "@formica/pol
 import { AgentSandboxProvider, kubeObjects, LocalDaemonProvider, ScopedSandboxProvider, type SandboxProvider } from "@formica/sandbox";
 import { createPool, createSchemaExclusively, dropEvaluationSchema, grantCandidate, PostgresConfigRegistry, waitForSchema } from "@formica/storage-postgres";
 import { TOOL_CATALOG } from "./catalog.ts";
+import { loadSkills } from "./skills.ts";
 import { flag, parseAgentConfig, parseProcessConfig, parseRequiredStatuses, parseServeConfig, parseStoreLocation, type ProcessConfig, type StoreLocation } from "./config.ts";
 import { OpaAdoption } from "./loops/adoption.ts";
 import { BedrockInvocationLogMeter, meteredCost, parsePrices } from "./loops/usage-meter.ts";
@@ -705,6 +706,10 @@ async function main(): Promise<void> {
     ...(agent.role === "triage" ? { bus: (await bus(config))! } : {}),
     ...(agent.lsp === undefined ? {} : { lsp: agent.lsp }),
     ...(agent.extensions === undefined ? {} : { selectedExtensions: agent.extensions }),
+    // skill は起動するときに読み、読めなければ起動しない。宣言が無ければ役割の既定の skill を読む。
+    skills: loadSkills(agent.role, agent.skills),
+    ...(agent.maxTurns === undefined ? {} : { maxTurns: agent.maxTurns }),
+    ...(agent.harness === undefined ? {} : { harness: agent.harness }),
     ...(mcp === undefined ? {} : { extraExtensions: [mcp.extension] }),
     ...(agent.contextWindow === undefined ? {} : { contextWindow: agent.contextWindow }),
     ...(agent.thinkingLevel === undefined ? {} : { thinkingLevel: agent.thinkingLevel }),

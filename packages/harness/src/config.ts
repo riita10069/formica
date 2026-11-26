@@ -3,6 +3,8 @@ import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { ROLES, type Role } from "@formica/core";
 import type { LspServerConfig } from "./extensions/lsp.ts";
 import type { McpServerConfig } from "./extensions/mcp.ts";
+import type { HarnessOverrides } from "./roles/common.ts";
+import type { SkillRef } from "./skills.ts";
 
 /**
  * Agent の CRD から operator が作る設定。operator はこれを ConfigMap にし、harness の Pod に /etc/formica/agent.json として渡す。
@@ -19,6 +21,12 @@ export interface AgentConfig {
   readonly lsp?: readonly LspServerConfig[];
   readonly mcp?: readonly McpServerConfig[];
   readonly sandbox?: { readonly pool: string; readonly idleSeconds?: number };
+  /** 宣言した skill。省けば役割の既定、空の list なら skill を入れない。 */
+  readonly skills?: readonly SkillRef[];
+  /** 会話ごとの turn の上限。省けば会話ごとの既定。 */
+  readonly maxTurns?: number;
+  /** Pi Durable の Harness の設定の上書き。 */
+  readonly harness?: HarnessOverrides;
 }
 
 /** Pi の考える深さ。Agent の CRD の enum と同じ。 */
@@ -29,6 +37,12 @@ export function parseAgentConfig(text: string): AgentConfig {
   if (value.role === undefined || !(ROLES as readonly string[]).includes(value.role)) throw new Error(`agent config has an unknown role: ${String(value.role)}`);
   if (value.model?.provider === undefined || value.model.modelId === undefined) throw new Error("agent config needs a model");
   if (value.thinkingLevel !== undefined && !THINKING_LEVELS.includes(value.thinkingLevel)) throw new Error(`agent config has an unknown thinkingLevel: ${String(value.thinkingLevel)}`);
+  if (value.skills !== undefined && !Array.isArray(value.skills)) throw new Error("agent config skills must be a list");
+  if (value.maxTurns !== undefined && !(Number.isInteger(value.maxTurns) && value.maxTurns >= 1)) throw new Error("agent config maxTurns must be a positive integer");
+  const h = value.harness;
+  if (h?.cacheRetention !== undefined && !["none", "short", "long"].includes(h.cacheRetention)) throw new Error(`agent config has an unknown cacheRetention: ${String(h.cacheRetention)}`);
+  if (h?.retries !== undefined && !(Number.isInteger(h.retries) && h.retries >= 0)) throw new Error("agent config harness.retries must be zero or more");
+  if (h?.compactionReserveTokens !== undefined && !(Number.isInteger(h.compactionReserveTokens) && h.compactionReserveTokens >= 1024)) throw new Error("agent config harness.compactionReserveTokens must be 1024 or more");
   return value as AgentConfig;
 }
 

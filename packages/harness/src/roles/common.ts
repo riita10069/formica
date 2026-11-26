@@ -39,6 +39,7 @@ import { createWebExtension } from "../extensions/web.ts";
 import { createEnvFactory } from "../sandbox-env.ts";
 import type { OpenedSession, SessionContext } from "../worker.ts";
 import { DEFAULT_CONFIGS } from "./prompts.ts";
+import { loadSkills, type Skill } from "../skills.ts";
 
 /** 役割の実装が使う部品。役割ごとの Pod には、その役割に要るものだけを渡す。 */
 /**
@@ -115,6 +116,15 @@ export interface RoleDeps {
    * guard と設定の節と返事の task は、選ばなくても必ず入れる。省けば役割の既定のすべてを入れる。
    */
   readonly selectedExtensions?: readonly string[];
+  /**
+   * Agent の YAML で宣言した skill。どの会話の system prompt にも、Outer Loop の設定の版の skill より前に置く。
+   * 省けば役割の既定の skill を読む。
+   */
+  readonly skills?: readonly Skill[];
+  /** Agent の YAML で決めた、会話ごとの turn の上限。省けば会話ごとの既定。 */
+  readonly maxTurns?: number;
+  /** Agent の YAML で上書きした Pi Durable の Harness の設定。省いたものは HARNESS_SETTINGS の値。 */
+  readonly harness?: HarnessOverrides;
   readonly contextWindow?: number;
   readonly now?: () => number;
   /** Harness の timer。テストで時計を進めるために差し替える。 */
@@ -168,15 +178,38 @@ export interface OpenedRole {
 
 const CONFIG_POLL_MS = 15_000;
 
-/** 有効な設定の版を system prompt の節にする extension。同じ名前で入れ直すと、次の request から新しい版になる。 */
-function configExtension(config: RoleConfig): Extension {
+/**
+ * 有効な設定の版を system prompt の節にする extension。同じ名前で入れ直すと、次の request から新しい版になる。Agent の YAML で
+ * 宣言した skill を先に置き、同じ名前の skill を設定の版が持てば、Outer Loop が書き直した設定の版のほうを使う。
+ */
+export function configExtension(config: RoleConfig, declared: readonly Skill[]): Extension {
+  const own = new Set(config.skills.map((skill) => skill.name));
   return defineExtension({
     name: "formica.config",
     sections: [
       section("role", () => config.instructions),
+      ...declared.filter((skill) => !own.has(skill.name)).map((skill) => section(`skill-${skill.name}`, () => skill.text)),
       ...config.skills.map((skill) => section(`skill-${skill.name}`, () => skill.text)),
     ],
   });
+}
+
+/** Agent の YAML で上書きできる Harness の設定。 */
+export interface HarnessOverrides {
+  readonly retries?: number;
+  readonly compactionReserveTokens?: number;
+  readonly cacheRetention?: "none" | "short" | "long";
+}
+
+/** Agent の YAML の上書きを、役割の既定の Harness の設定に重ねる。書かなかったものは既定のまま。 */
+export function harnessSettings(overrides: HarnessOverrides | undefined): typeof HARNESS_SETTINGS | Record<string, unknown> {
+  if (overrides === undefined) return HARNESS_SETTINGS;
+  return {
+    ...HARNESS_SETTINGS,
+    retry: { ...HARNESS_SETTINGS.retry, ...(overrides.retries === undefined ? {} : { maxRetries: overrides.retries }) },
+    compaction: { ...HARNESS_SETTINGS.compaction, ...(overrides.compactionReserveTokens === undefined ? {} : { reserveTokens: overrides.compactionReserveTokens }) },
+    stream: { ...HARNESS_SETTINGS.stream, ...(overrides.cacheRetention === undefined ? {} : { cacheRetention: overrides.cacheRetention }) },
+  };
 }
 
 /**
@@ -220,7 +253,8 @@ export async function openRole(session: SessionContext, deps: RoleDeps, spec: Ro
   const fixedPrompt = spec.instructions === undefined ? await fixedInstructions(deps, spec.role) : ((await fixedInstructions(deps, spec.role, true)) ?? spec.instructions);
   let current = fixedPrompt === undefined ? ((await deps.configs.active(spec.role)) ?? undefined) : undefined;
   let config = fixedPrompt === undefined ? (current?.data ?? DEFAULT_CONFIGS[spec.role]) : { ...DEFAULT_CONFIGS[spec.role], instructions: fixedPrompt, skills: [] };
-  registry.install(configExtension(config));
+  const declared = deps.skills ?? loadSkills(spec.role, undefined);
+  registry.install(configExtension(config, declared));
   registry.install(createGuardExtension({ role: spec.role, loop: spec.loop, policy: deps.policy, rules: deps.rules }));
   const rootRef: { id?: Conversation["id"] } = {};
   const harness = await Harness.open(
@@ -238,7 +272,7 @@ export async function openRole(session: SessionContext, deps: RoleDeps, spec: Ro
         root: () => rootRef.id as never,
         ...(deps.log === undefined ? {} : { log: (m: string) => deps.log?.(m, { sessionId: session.sessionId }) }),
       }),
-      settings: HARNESS_SETTINGS,
+      settings: harnessSettings(deps.harness),
       ...(deps.now === undefined ? {} : { now: deps.now }),
       ...(deps.setTimer === undefined ? {} : { setTimer: deps.setTimer }),
     },
@@ -247,7 +281,7 @@ export async function openRole(session: SessionContext, deps: RoleDeps, spec: Ro
   const model = spec.model ?? deps.model;
   const thinkingLevel = deps.thinkingLevel ?? DEFAULT_THINKING[spec.role];
   const root = await harness.root(context, {
-    agent: { model, thinkingLevel, ...(spec.maxTurns === undefined ? {} : { maxTurns: spec.maxTurns }) },
+    agent: { model, thinkingLevel, ...((deps.maxTurns ?? spec.maxTurns) === undefined ? {} : { maxTurns: deps.maxTurns ?? spec.maxTurns }) },
   });
   // root は会話を作るときにだけ agent を書く。常駐の会話は何か月も続くので、Agent の YAML でモデルや考える深さを変えたら、
   // 開き直したときに今の会話にも書き直す。
@@ -274,7 +308,7 @@ export async function openRole(session: SessionContext, deps: RoleDeps, spec: Ro
       if (active === undefined || active.version === current?.version) return;
       current = active;
       config = active.data;
-      registry.install(configExtension(config));
+      registry.install(configExtension(config, declared));
       deps.log?.("installed a new configuration", { role: spec.role, version: active.version });
     },
   };

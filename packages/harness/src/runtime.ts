@@ -104,6 +104,10 @@ export interface FormicaOptions {
   readonly shareWith?: readonly string[];
   /** Agent の YAML で選んだ extension と、足した extension。 */
   readonly selectedExtensions?: readonly string[];
+  /** Agent の YAML で宣言した skill、turn の上限、Harness の設定の上書き。 */
+  readonly skills?: RoleDeps["skills"];
+  readonly maxTurns?: number;
+  readonly harness?: RoleDeps["harness"];
   readonly extraExtensions?: RoleDeps["extraExtensions"];
   readonly contextWindow?: number;
   /** 考える深さ。省けば役割の既定。 */
@@ -238,6 +242,9 @@ export async function startFormica(options: FormicaOptions): Promise<Formica> {
     ...(options.logins === undefined ? {} : { colleagues: options.logins }),
     ...(options.slack === undefined ? {} : { slack: options.slack }),
     ...(options.selectedExtensions === undefined ? {} : { selectedExtensions: options.selectedExtensions }),
+    ...(options.skills === undefined ? {} : { skills: options.skills }),
+    ...(options.maxTurns === undefined ? {} : { maxTurns: options.maxTurns }),
+    ...(options.harness === undefined ? {} : { harness: options.harness }),
     ...(options.extraExtensions === undefined ? {} : { extraExtensions: options.extraExtensions }),
     ...(options.contextWindow === undefined ? {} : { contextWindow: options.contextWindow }),
     ...(options.thinkingLevel === undefined ? {} : { thinkingLevel: options.thinkingLevel }),

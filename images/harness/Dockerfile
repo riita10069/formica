@@ -41,6 +41,8 @@ COPY tools/install /app/tools/install
 COPY fixed-layer /app/fixed-layer
 COPY terraform/outputs.tf terraform/dev.tfvars.example /app/terraform/
 COPY docs/tenets.md /app/docs/tenets.md
+# Agent の YAML で名前だけを書く skill。harness は /app/skills/<名前>/SKILL.md を読む。
+COPY skills /app/skills
 # 開発の instance の mock の GitHub が持って起動する製品のリポジトリ。e2e と同じ acme/shop の雛形。
 COPY e2e/fixtures/shop /app/mock-repos/shop
 # Aurora の証明書を確かめる RDS の CA の束。接続の URL に sslmode=verify-full&sslrootcert=/etc/formica-ca/rds-ca.pem を書く。
