@@ -34,6 +34,17 @@ type WakeState = { phase: "wait" } | { phase: "fire"; at: number };
  * 閉じられた PR の Issue に改善を待たせる道具と、改善の知らせを見て待ちを外す道具。PM の会話で使い、試験からも直接呼ぶ。
  */
 /** 人の答えを待つ key。Issue ごとに一つで、同じ Issue を二度待たない。 */
+/**
+ * spec を書くかどうか。最新の spec と同じ中身なら書き直したことにしない。足りないところを埋めずに合図だけを外すと、planner は
+ * 同じ spec では立て直さず、合図も無いので PM も呼ばれず、Issue が黙って止まる。違えば、一度きりの印に今の最新の spec の
+ * コメントの ID を足して書く。A、B、A と書き直したときも三つ目の A を書き、同じ書き直しを試し直しても一つだけ書く。
+ */
+export function specToWrite(comments: readonly { readonly id: number; readonly login: string; readonly body: string; readonly edited: boolean }[], self: string, body: string): { kind: "same" } | { kind: "write"; after: number } {
+  const latest = comments.filter((c) => c.login === self && !c.edited && c.body.startsWith(MARKS.spec)).at(-1);
+  if (latest !== undefined && (latest.body === body || latest.body.startsWith(`${body}\n\n<!-- formica:once:`))) return { kind: "same" };
+  return { kind: "write", after: latest?.id ?? 0 };
+}
+
 export const humanWaitKey = (repo: string, number: number) => `human:${repo}#${number}`;
 
 /**
@@ -241,7 +252,12 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
           if (!clarifying && (planned || scenarios)) return { output: text(`#${args.number} is already planned; its spec cannot change now.`), isError: true };
           const body = [MARKS.spec, renderSpec(args.title, args), ...(args.dependsOn ?? []).map((n) => `Depends on #${n}`)].join("\n");
           const digest = createHash("sha256").update(body).digest("hex").slice(0, 16);
-          await commentOnce(identity.github, args.repo, args.number, body, `spec:${digest}`, identity.login);
+          const plan = specToWrite(await identity.github.issueComments(args.repo, args.number), identity.login, body);
+          if (plan.kind === "same") {
+            if (clarifying) return { output: text(`The spec of #${args.number} is the same as the last one; fill the gaps the planner listed before writing it again.`), isError: true };
+            return { output: text(`#${args.number} already has this spec.`) };
+          }
+          await commentOnce(identity.github, args.repo, args.number, body, `spec:${digest}:after-${plan.after}`, identity.login);
           // 新しい spec を書いたら合図を外し、planner に立て直させる。
           if (clarifying) await identity.github.removeLabel(args.repo, args.number, LABELS.lowConfidence);
           return { output: text(`Wrote the spec of #${args.number}. Mark it ready with mark_ready when the WIP limit allows.`) };

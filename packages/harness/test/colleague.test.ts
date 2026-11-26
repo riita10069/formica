@@ -1,3 +1,4 @@
+import { specToWrite } from "../src/roles/pm.ts";
 import { MARKS, signal } from "../src/extensions/github.ts";
 import { describe, expect, it } from "vitest";
 import { noticeText } from "../src/notices.ts";
@@ -272,5 +273,18 @@ describe("低い確信度の plan のあと", () => {
     expect(await waitsForBetterSpec(github as never, "acme/shop", 4, "formica-planner[bot]", "formica-pm[bot]")).toBe(true);
     comments.push({ id: 3, login: "formica-pm[bot]", body: `${MARKS.spec}\nv2`, edited: false });
     expect(await waitsForBetterSpec(github as never, "acme/shop", 4, "formica-planner[bot]", "formica-pm[bot]")).toBe(false);
+  });
+});
+
+describe("PM の spec の書き直し", () => {
+  it("最新と同じ spec は書き直したことにせず、A、B、A と戻したときは三つ目の A も書く", () => {
+    const pm = "formica-pm[bot]";
+    const a = `${MARKS.spec}\nA`;
+    const b = `${MARKS.spec}\nB`;
+    const comments = [{ id: 1, login: pm, body: `${a}\n\n<!-- formica:once:spec:x:after-0 -->`, edited: false }];
+    expect(specToWrite(comments, pm, a)).toEqual({ kind: "same" });
+    expect(specToWrite(comments, pm, b)).toEqual({ kind: "write", after: 1 });
+    comments.push({ id: 2, login: pm, body: `${b}\n\n<!-- formica:once:spec:y:after-1 -->`, edited: false });
+    expect(specToWrite(comments, pm, a)).toEqual({ kind: "write", after: 2 });
   });
 });
