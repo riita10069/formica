@@ -29,7 +29,9 @@ import (
 )
 
 const (
-	configMountPath  = "/etc/formica"
+	configMountPath = "/etc/formica"
+	// ConfigMap から読む skill を置く場所。skill ごとに <名前>/SKILL.md として置く。
+	skillsMountPath  = "/etc/formica-skills"
 	secretsMountPath = "/var/run/formica/secrets" //nolint:gosec // 秘密を置くディレクトリの場所で、秘密そのものではない
 
 	roleLabel  = "formica.dev/role"
@@ -430,6 +432,24 @@ func agentConfig(agent *formicav1alpha1.Agent) (string, error) {
 	if agent.Spec.Sandbox != nil {
 		config["sandbox"] = agent.Spec.Sandbox
 	}
+	// skills は、書かなかったときと空の list を書いたときを分けて渡す。書かなければ役割の既定、空なら skill を入れない。
+	if agent.Spec.Skills != nil {
+		skills := make([]map[string]string, 0, len(agent.Spec.Skills))
+		for _, skill := range agent.Spec.Skills {
+			entry := map[string]string{"name": skill.Name}
+			if skill.ConfigMap != nil {
+				entry["path"] = skillsMountPath + "/" + skill.Name + "/SKILL.md"
+			}
+			skills = append(skills, entry)
+		}
+		config["skills"] = skills
+	}
+	if agent.Spec.MaxTurns != nil {
+		config["maxTurns"] = *agent.Spec.MaxTurns
+	}
+	if agent.Spec.Harness != nil {
+		config["harness"] = agent.Spec.Harness
+	}
 	out, err := json.Marshal(config)
 	return string(out), err
 }
@@ -518,6 +538,26 @@ func mutateDeployment(deployment *appsv1.Deployment, agent *formicav1alpha1.Agen
 			Sources: []corev1.VolumeProjection{{ServiceAccountToken: &corev1.ServiceAccountTokenProjection{Audience: "formica-web", ExpirationSeconds: ptr.To[int64](3600), Path: "web-token"}}},
 		}}})
 		mounts = append(mounts, corev1.VolumeMount{Name: "web-token", MountPath: "/var/run/secrets/formica-web", ReadOnly: true})
+	}
+	// ConfigMap の skill は、一つの読み取り専用の volume にまとめて <名前>/SKILL.md として置く。ConfigMap を書き換えれば、
+	// Pod を作り直したときに新しい skill になる。
+	var skillSources []corev1.VolumeProjection
+	for _, skill := range agent.Spec.Skills {
+		if skill.ConfigMap == nil {
+			continue
+		}
+		key := skill.ConfigMap.Key
+		if key == "" {
+			key = "SKILL.md"
+		}
+		skillSources = append(skillSources, corev1.VolumeProjection{ConfigMap: &corev1.ConfigMapProjection{
+			LocalObjectReference: corev1.LocalObjectReference{Name: skill.ConfigMap.Name},
+			Items:                []corev1.KeyToPath{{Key: key, Path: skill.Name + "/SKILL.md"}},
+		}})
+	}
+	if len(skillSources) > 0 {
+		volumes = append(volumes, corev1.Volume{Name: "skills", VolumeSource: corev1.VolumeSource{Projected: &corev1.ProjectedVolumeSource{Sources: skillSources}}})
+		mounts = append(mounts, corev1.VolumeMount{Name: "skills", MountPath: skillsMountPath, ReadOnly: true})
 	}
 	if temporal.Address != "" {
 		// Temporal の server は、この token を TokenReview で確かめ、役割の namespace の権限だけを与える。

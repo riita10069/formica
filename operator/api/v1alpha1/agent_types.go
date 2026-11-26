@@ -73,6 +73,42 @@ type AgentSchedule struct {
 	Content string `json:"content"`
 }
 
+// AgentSkill は役割の system prompt に入れる skill。名前だけを書けば harness のイメージに入っている skill を使い、configMap を
+// 書けば、その ConfigMap の SKILL.md を使う。どちらも Agent の YAML を書き換えるだけで付けたり外したりできる。
+type AgentSkill struct {
+	// +kubebuilder:validation:Pattern=`^[a-z0-9][a-z0-9-]{0,62}$`
+	Name string `json:"name"`
+	// +optional
+	ConfigMap *SkillConfigMap `json:"configMap,omitempty"`
+}
+
+// SkillConfigMap は skill の本文を持つ、Agent と同じ namespace の ConfigMap。
+type SkillConfigMap struct {
+	// +kubebuilder:validation:Pattern=`^[a-z0-9][a-z0-9.-]{0,252}$`
+	Name string `json:"name"`
+	// 省けば SKILL.md。
+	// +optional
+	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9._-]{1,253}$`
+	Key string `json:"key,omitempty"`
+}
+
+// HarnessSettings は Pi Durable の Harness の設定の上書き。省いたものは formica が役割ごとに決めた既定を使う。
+type HarnessSettings struct {
+	// 落ちたモデルの呼び出しを試し直す回数。既定は 3。
+	// +optional
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=10
+	Retries *int32 `json:"retries,omitempty"`
+	// 会話を要約して縮めるときに残しておく token の数。既定は 8192。
+	// +optional
+	// +kubebuilder:validation:Minimum=1024
+	CompactionReserveTokens *int32 `json:"compactionReserveTokens,omitempty"`
+	// provider の prompt cache を残す長さ。既定は long。常駐の会話は間が空くので、短くすると頭から読み直す。
+	// +optional
+	// +kubebuilder:validation:Enum=none;short;long
+	CacheRetention string `json:"cacheRetention,omitempty"`
+}
+
 // AgentSpec は一つの役割のエージェント。operator はこれを読んで、Pi Durable の harness の Deployment を作る。
 type AgentSpec struct {
 	// +kubebuilder:validation:Enum=triage;pm;qa;planner;builder;judge;outer;meta
@@ -86,6 +122,18 @@ type AgentSpec struct {
 	// +optional
 	// +kubebuilder:validation:items:Enum=coding;lsp;mcp;subagent;memory;context;review;ralph;provision;web
 	Extensions []string `json:"extensions,omitempty"`
+	// 役割の skill。省けば役割の既定の skill (builder と meta に karpathy-guidelines) を使い、空の list を書けば skill を入れない。
+	// +optional
+	// +listType=map
+	// +listMapKey=name
+	Skills []AgentSkill `json:"skills,omitempty"`
+	// 会話ごとの turn の上限。省けば formica が会話ごとに決めた既定を使う。
+	// +optional
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=1000
+	MaxTurns *int32 `json:"maxTurns,omitempty"`
+	// +optional
+	Harness *HarnessSettings `json:"harness,omitempty"`
 	// +optional
 	LSP []LSPServer `json:"lsp,omitempty"`
 	// +optional
