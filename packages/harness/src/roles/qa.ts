@@ -81,9 +81,12 @@ export async function reserveScenarioNames(holdout: ObjectStore, prefix: string,
     if (seen.has(scenario)) return scenario;
     seen.add(scenario);
   }
+  // 回帰の置き場では、f9c24e4 より前に PR ごとの置き場で取った予約も、取られた名前として数える。
+  const earlier = /^holdout\/regression\/[^/]+\/[^/]+\/$/.test(prefix) ? new Set((await holdout.list(prefix)).filter((key) => /\/[^/]+\/names\/[0-9a-f]{64}$/.test(key.slice(prefix.length - 1))).map((key) => key.slice(key.lastIndexOf("/") + 1))) : new Set<string>();
   for (const scenario of names) {
-    const key = `${prefix}names/${createHash("sha256").update(scenario).digest("hex")}`;
-    if (!(await holdout.putIfAbsent(key, scenario))) return scenario;
+    const hash = createHash("sha256").update(scenario).digest("hex");
+    if (earlier.has(hash)) return scenario;
+    if (!(await holdout.putIfAbsent(`${prefix}names/${hash}`, scenario))) return scenario;
   }
   return undefined;
 }

@@ -67,6 +67,11 @@ describe("where QA may write", () => {
     const holdout = new MemoryObjectStore();
     expect(await reserveScenarioNames(holdout, namesPrefixOf("holdout/regression/acme/shop/9/"), ["X"])).toBeUndefined();
     expect(await reserveScenarioNames(holdout, namesPrefixOf("holdout/regression/acme/shop/100/"), ["X"])).toBe("X");
+    // リポジトリごとに予約する前に PR ごとの置き場で取った名前も、取られた名前として数える。
+    const { createHash } = await import("node:crypto");
+    await holdout.put(`holdout/regression/acme/shop/9/names/${createHash("sha256").update("Y").digest("hex")}`, "Y");
+    expect(await reserveScenarioNames(holdout, namesPrefixOf("holdout/regression/acme/shop/100/"), ["Y"])).toBe("Y");
+    expect(await reserveScenarioNames(holdout, namesPrefixOf("holdout/regression/acme/shop/100/"), ["Z"])).toBeUndefined();
   });
 
   it("lets a request name only task and regression places, and keeps the scoring place for the scorer's own QA", async () => {
