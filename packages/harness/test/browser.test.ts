@@ -6,7 +6,7 @@ import { LocalDaemonProvider, SandboxRouter } from "@formica/sandbox";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { browse, browserTarget, runBrowserProbe } from "../src/browser-run.ts";
 import { sh } from "../src/checks.ts";
-import { runDir, runPlaybookWithEvidence, runRigChecks } from "../src/rig-run.ts";
+import { launchProduct, runDir, runPlaybookWithEvidence, runRigChecks } from "../src/rig-run.ts";
 
 // sandbox の中の Chromium は、手元では開発の shell の chromium を使う。sandbox のイメージは Playwright の Chromium を入れる。
 const previous = process.env.FORMICA_CHROMIUM;
@@ -42,6 +42,8 @@ http.createServer((q, r) => {
     const hits = ["running shoe", "rain jacket", "trail shoe"].filter((n) => n.includes(term));
     return r.end("<title>Results</title><h1>" + hits.length + " results</h1><ul>" + hits.map((h) => "<li>" + h + "</li>").join("") + "</ul>" + (url.searchParams.has("broken") ? "<script>throw new Error('render failed')</script>" : ""));
   }
+  // 読み込みのあとで script が止まらなくなるページ。
+  if (url.pathname === "/hang") return r.end("<title>Hang</title><script>setTimeout(() => { for (;;) {} }, 200)</script>");
   r.end('<title>Shop</title><h1>Shop</h1><form action="/search"><label for="q">Search</label><input id="q" name="q"><button>Find</button></form>');
 }).listen(Number(process.env.PORT), "127.0.0.1");
 `;
@@ -116,6 +118,31 @@ describe("sandbox browser", () => {
       expect(port).toBeGreaterThan(0);
     } finally {
       await browse(env, { action: "close" }, browserTarget(rig), context);
+      await sh(env, `for p in ${runDir(env)}/*.pid; do kill -TERM -- -$(cat $p) 2>/dev/null || kill $(cat $p) 2>/dev/null; done; true`, context);
+    }
+  }, 90_000);
+
+  it("gives up on a page whose script never stops, and opens the next page in a fresh tab", async () => {
+    const before = process.env.FORMICA_BROWSER_ACTION_MS;
+    process.env.FORMICA_BROWSER_ACTION_MS = "3000";
+    const { env, rig } = await shop();
+    const target = browserTarget(rig);
+    try {
+      await launchProduct(env, rig, context);
+      const started = Date.now();
+      const hung = await browse(env, { action: "open", url: `http://127.0.0.1:${rig.env?.PORT}/hang` }, target, context);
+      // 読み込みが済んで script が止まらなくなる前に snapshot が返ることもあるので、その次の操作で止まったことを見る。
+      const next = hung.ok ? await browse(env, { action: "wait", text: "never" }, target, context) : hung;
+      expect(next.ok).toBe(false);
+      const fresh = await browse(env, { action: "open", url: `http://127.0.0.1:${rig.env?.PORT}/` }, target, context);
+      expect(fresh.ok).toBe(true);
+      expect(fresh.page?.title).toBe("Shop");
+      // 止まったページを、操作の上限の数倍で見切る。見切らないと、外の命令の上限まで待ってから daemon ごとやり直すことになる。
+      expect(Date.now() - started).toBeLessThan(30_000);
+    } finally {
+      if (before === undefined) delete process.env.FORMICA_BROWSER_ACTION_MS;
+      else process.env.FORMICA_BROWSER_ACTION_MS = before;
+      await browse(env, { action: "close" }, target, context);
       await sh(env, `for p in ${runDir(env)}/*.pid; do kill -TERM -- -$(cat $p) 2>/dev/null || kill $(cat $p) 2>/dev/null; done; true`, context);
     }
   }, 90_000);

@@ -105,8 +105,21 @@ const SNAPSHOT_SCRIPT = `(() => {
 
 /** 見えている操作できる要素に番号を振り、ページの文章と一緒に返す。番号は次の snapshot まで有効。 */
 async function snapshot(p: Page): Promise<PageSnapshot> {
-  const read = await p.evaluate<{ title: string; text: string; elements: PageElement[] }>(SNAPSHOT_SCRIPT);
-  return { url: p.url(), title: read.title, text: read.text, elements: read.elements };
+  // page.evaluate は既定の timeout を使わない。ページの script が止まらないと答えが返らず、一つの queue の後ろでブラウザへの
+  // 要求がすべて止まる。上限を過ぎたらページを閉じて誤りにし、次の要求は新しいページで始める。
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      void p.close().catch(() => undefined);
+      reject(new Error(`the page did not answer the snapshot within ${ACTION_MS} ms`));
+    }, ACTION_MS);
+  });
+  try {
+    const read = await Promise.race([p.evaluate<{ title: string; text: string; elements: PageElement[] }>(SNAPSHOT_SCRIPT), deadline]);
+    return { url: p.url(), title: read.title, text: read.text, elements: read.elements };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function target(p: Page, a: BrowserAction) {
