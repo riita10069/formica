@@ -127,6 +127,20 @@ describe("roles", () => {
     expect(SELECTABLE_EXTENSIONS).toContain("rules");
   });
 
+  it("keep prune in every shipped Agent that lists its extensions, and rules in the Agents that write files", () => {
+    const shipped = readFileSync(new URL("../../../deploy/agents/agents.yaml", import.meta.url), "utf8").split(/\n---\n/);
+    const lists = shipped.flatMap((doc) => {
+      const role = /^  role: (\w+)$/m.exec(doc)?.[1];
+      const block = /\n  extensions:\n((?:    - \w+\n)+)/.exec(doc)?.[1];
+      return role === undefined || block === undefined ? [] : [[role, block.trim().split("\n").map((line) => line.replace(/^\s*- /, ""))] as const];
+    });
+    expect(lists.length).toBeGreaterThan(0);
+    for (const [role, extensions] of lists) {
+      expect(extensions, role).toContain("prune");
+      if (extensions.includes("coding")) expect(extensions, role).toContain("rules");
+    }
+  });
+
   it("keep guard and role tools when the Agent YAML selects only some extensions", () => {
     const extensions = [defineExtension({ name: "formica.coding" }), defineExtension({ name: "formica.lsp" }), defineExtension({ name: "formica.planner" })];
     expect(selectExtensions(extensions, ["coding"]).map((e) => e.name)).toEqual(["formica.coding", "formica.planner"]);

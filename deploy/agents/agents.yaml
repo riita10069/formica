@@ -15,6 +15,7 @@ spec:
     modelId: global.anthropic.claude-opus-5-5
   extensions:
     - context
+    - prune
   replicas:
     min: 1
     max: 2
@@ -74,6 +75,7 @@ spec:
   extensions:
     - web
     - context
+    - prune
   replicas:
     min: 1
     max: 2
@@ -179,6 +181,7 @@ spec:
   extensions:
     - web
     - context
+    - prune
   replicas:
     min: 0
     max: 8
@@ -239,6 +242,8 @@ spec:
     - review
     - ralph
     - provision
+    - prune
+    - rules
   sandbox:
     pool: node
     idleSeconds: 600
@@ -362,6 +367,7 @@ spec:
   extensions:
     - web
     - context
+    - prune
   replicas:
     min: 0
     max: 1
@@ -430,6 +436,8 @@ spec:
     - review
     - context
     - provision
+    - prune
+    - rules
   sandbox:
     pool: node
     idleSeconds: 600
