@@ -8,7 +8,11 @@ export interface DispatcherOptions {
   readonly client: (role: string) => Client;
   readonly roles: readonly string[];
   /** 仕事があり、どの worker も持っていない session。Aurora の mailbox と眠りの期限から決まる。 */
-  readonly claimable: (role: string) => Promise<readonly string[]>;
+  /**
+   * 仕事があり、どの worker も持っていない session。exclude には静かな間隔の中で知らせたばかりの session を渡す。一回に読む数を
+   * 絞っても、知らせた session を外して次の session を読むので、待つ session が多くても新しい session に知らせが届く。
+   */
+  readonly claimable: (role: string, exclude: readonly string[]) => Promise<readonly string[]>;
   /** 同じ session に続けて知らせない間隔。知らせた workflow が activity を出し、worker が lease を取るまでの間。 */
   readonly quietMs?: number;
   readonly now?: () => number;
@@ -47,7 +51,7 @@ export class Dispatcher {
     for (const role of this.#options.roles) {
       let ids: readonly string[];
       try {
-        ids = await this.#options.claimable(role);
+        ids = await this.#options.claimable(role, [...this.#signalled.keys()]);
       } catch (error) {
         this.#options.log?.("could not list sessions with work", { role, error: String(error) });
         continue;

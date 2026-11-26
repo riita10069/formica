@@ -802,7 +802,7 @@ async function runDispatcher(options: { pool: ReturnType<typeof createPool>; sch
   const dispatcher = new Dispatcher({
     client: dispatcherClient,
     roles: options.roles,
-    claimable: (role) => directory.claimable(role as Role, 500, [], "all"),
+    claimable: (role, exclude) => directory.claimable(role as Role, 500, exclude, "all"),
     park: (_role, sessionId) => directory.park(sessionId, true),
     repos: options.repos,
     log: options.log,

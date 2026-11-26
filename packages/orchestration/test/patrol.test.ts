@@ -180,3 +180,16 @@ describe("revive", () => {
   });
 });
 
+
+describe("dispatcher tick", () => {
+  it("reads past the sessions it just told, so the newest sessions are told even when many wait", async () => {
+    const waiting = Array.from({ length: 5 }, (_, i) => `builder-w-${i}`);
+    const told: string[] = [];
+    const client = { workflow: { signalWithStart: (_t: string, o: { workflowId: string }) => (told.push(o.workflowId.replace(/^session:/, "")), Promise.resolve()) } };
+    // 一回に読むのは二つまで。知らせたばかりの session は外して読む。
+    const claimable = (_role: string, exclude: readonly string[]) => Promise.resolve(waiting.filter((id) => !exclude.includes(id)).slice(0, 2));
+    const dispatcher = new Dispatcher({ client: () => client as never, roles: ["builder"], claimable, quietMs: 60_000, now: () => 0 });
+    for (let i = 0; i < 3; i++) await dispatcher.tick();
+    expect(told).toEqual(waiting);
+  });
+});
