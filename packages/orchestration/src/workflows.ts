@@ -192,7 +192,9 @@ export async function deadlineWorkflow(input: { readonly key: string; readonly t
   const settled = await condition(() => settledBy !== undefined, `${input.timeoutSeconds} seconds`);
   if (settled) return "settled";
   const { notify } = proxyActivities<ControlActivities>({ startToCloseTimeout: "1 minute", retry: { maximumInterval: "1 minute" } });
-  await notify({ sessionId: input.onTimeout.sessionId, requestId: `deadline:${input.key}`, content: input.onTimeout.content });
+  // 同じ key は、前の待ちが終わればまた待てる。知らせの ID は待ちの一回ごとに分け、二度目の期限の知らせを一度目の ID に
+  // 重ねて落とさない。
+  await notify({ sessionId: input.onTimeout.sessionId, requestId: `deadline:${input.key}:${workflowInfo().runId}`, content: input.onTimeout.content });
   return "expired";
 }
 

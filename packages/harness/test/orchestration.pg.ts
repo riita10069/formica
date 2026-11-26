@@ -410,6 +410,11 @@ describe("sessions on Temporal", () => {
     expect(await settleWait(client("pm"), answered, "pm")).toBe("settled");
     expect(await client("pm").workflow.getHandle(waitIdOf(answered)).result()).toBe("settled");
     expect(await settleWait(client("pm"), `human:none#${randomUUID()}`, "pm")).toBe("not waiting");
+    // 前の待ちが期限で終わった同じ Issue を、もう一度待てる。二度目の期限の知らせも届く。
+    expect(await startWait(client("pm"), "pm", { key, timeoutSeconds: 1, sessionId: pmSession, content: "nobody answered" })).toBe("started");
+    expect(await client("pm").workflow.getHandle(waitIdOf(key)).result()).toBe("expired");
+    const again = await pool.query<{ message: string }>(`SELECT message FROM ${schema}.mailbox WHERE session_id = $1`, [pmSession]);
+    expect(again.rows.map((r) => (JSON.parse(r.message) as { content: string }).content)).toEqual(["nobody answered", "nobody answered"]);
   }, 60_000);
 
   it("keeps the role's Temporal schedules in step with the Agent's schedules, and a scheduled run asks the role's session for the work", async () => {
