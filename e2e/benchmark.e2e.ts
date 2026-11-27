@@ -63,16 +63,19 @@ describe("benchmark and replay on the mocks", () => {
       actor: { kind: "person", github: "alice" },
       refs: { repo: "acme/shop", issue: 1 },
     };
+    // 範囲より前に立った Issue を人が閉じ、雛形の無いリポジトリに Issue が立つ。mock でし直せない動きは飛ばし、再生は落ちない。
+    const earlier: FormicaEvent = { ...issue, id: "github:archived-0", type: "github.issues.closed", refs: { repo: "acme/shop", issue: 7 } };
+    const elsewhere: FormicaEvent = { ...issue, id: "github:archived-2", refs: { repo: "acme/unknown", issue: 3 } };
     async function* events() {
-      yield await Promise.resolve(issue);
+      for (const event of [earlier, issue, elsewhere]) yield await Promise.resolve(event);
     }
     const common = { pool, schema: `formica_replay_${Date.now()}`, models, model, rules: () => exampleRules, policy: () => policy, fixed };
     const { report, score } = await evaluateLocally((objects) => runReplay({ ...common, objects, events: events(), budget: 30, eventBodies: new MemoryObjectStore() }), {
       ...common,
       kind: "replay",
-      replayed: () => Promise.resolve([issue]),
+      replayed: () => Promise.resolve([earlier, issue, elsewhere]),
     });
-    expect(report).toMatchObject({ events: 1, budget: 30 });
+    expect(report).toMatchObject({ events: 3, budget: 30 });
     expect(score).toMatchObject({ satisfaction: 1, tasks: 1 });
   });
 });

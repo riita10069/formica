@@ -337,9 +337,12 @@ export function expectedWork(
   rules?: Pick<FixedLayerRules, "kpi" | "allowlist">,
 ): { repo?: string; key: string; event: FormicaEvent }[] {
   const work = new Map<string, { repo?: string; key: string; event: FormicaEvent }>();
+  // 再生の mock には範囲の中で立った Issue しか無いので、範囲より前に立った Issue へのラベルや開き直しは仕事に数えない。
+  const opened = new Set(events.filter((e) => e.type === "github.issues.opened" && e.refs.repo !== undefined && e.refs.issue !== undefined).map((e) => `${e.refs.repo}#${e.refs.issue}`));
   const kpiAlarms = new Set((rules?.kpi ?? []).flatMap((k) => (k.alarm === undefined ? [] : [k.alarm])));
   for (const event of events) {
     if (!WORK_TYPES.some((t) => t.test(event.type))) continue;
+    if (event.source === "github" && event.type.startsWith("github.issues.") && event.refs.issue !== undefined && !opened.has(`${event.refs.repo}#${event.refs.issue}`)) continue;
     // KPI の alarm は PM に届く知らせで、triage の候補にはならない。allowlist の外のリポジトリの Issue は、PM が渡さない。
     if (event.refs.alarm !== undefined && kpiAlarms.has(event.refs.alarm)) continue;
     if (rules !== undefined && event.refs.repo !== undefined && !rules.allowlist.repos.includes(event.refs.repo)) continue;

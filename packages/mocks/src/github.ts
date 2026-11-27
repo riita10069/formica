@@ -229,6 +229,16 @@ export class MockGitHub {
     return this.#issues.get(repo) ?? [];
   }
 
+  /** そのリポジトリが mock にあるか。 */
+  hasRepo(repo: string): boolean {
+    return this.#issues.has(repo);
+  }
+
+  /** その Issue が mock にあるか。 */
+  hasIssue(repo: string, number: number): boolean {
+    return this.#issues.get(repo)?.some((i) => i.number === number) === true;
+  }
+
   get deliveries(): readonly { event: string; delivery: string; status: number }[] {
     return this.#delivered;
   }

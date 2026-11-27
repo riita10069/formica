@@ -173,6 +173,9 @@ export class MockFactory {
     const { repo, issue } = event.refs;
     const login = event.actor.kind === "person" ? event.actor.github : undefined;
     if (repo === undefined || issue === undefined || login === undefined || Object.values(MOCK_LOGINS).includes(login)) return;
+    // mock には、再生の範囲の中で立った Issue と、固定層のベンチマークの雛形があるリポジトリだけがある。範囲より前に立った Issue と
+    // 雛形の無いリポジトリへの動きはし直せないので飛ばす。投げると、その週の再生が丸ごと落ちる。採点もそれらを仕事に数えない。
+    if (!this.github.hasRepo(repo) || (event.type !== "github.issues.opened" && !this.github.hasIssue(repo, issue))) return;
     const text = body === undefined ? "" : new TextDecoder().decode(body);
     if (event.type === "github.issues.opened") {
       // 立てたときの本文は、題と本文を空行でつないだもの。

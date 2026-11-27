@@ -43,6 +43,12 @@ describe("the work a replay should produce", () => {
     expect(expectedWork([...events, closing("github.issues.closed", "2026-11-24T05:00:00Z")], policy).map((w) => w.key)).toEqual(["sentry:42", "github-dependabot:acme/shop#3"]);
     expect(expectedWork([...events, closing("github.issues.closed", "2026-11-24T05:00:00Z"), closing("github.issues.reopened", "2026-11-24T06:00:00Z")], policy).map((w) => w.key)).toEqual(["acme/shop#1", "sentry:42", "github-dependabot:acme/shop#3"]);
     expect(expectedWork(events, policy).map((w) => w.event.id)).toEqual(["a", "d", "f"]);
+    // 範囲より前に立った Issue へのラベルと開き直しは、再生の mock でし直せないので数えない。
+    const before = [
+      { ...base, id: "x", type: "github.issues.labeled", actor: { kind: "person" as const, github: "alice" }, refs: { repo: "acme/shop", issue: 9 }, labels: [{ name: "bug", by: "alice" }] },
+      { ...base, id: "y", type: "github.issues.reopened", actor: { kind: "person" as const, github: "alice" }, refs: { repo: "acme/shop", issue: 8 } },
+    ];
+    expect(expectedWork([...events, ...before], policy).map((w) => w.event.id)).toEqual(["a", "d", "f"]);
   });
 
   it("leaves out KPI alarms, which go to the PM, and issues in repositories the PM may not dispatch to", async () => {
