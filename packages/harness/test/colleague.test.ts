@@ -3,7 +3,7 @@ import { renderSpec } from "../src/roles/spec.ts";
 import { commentOnce, latestMarked, MARKS, signal } from "../src/extensions/github.ts";
 import { describe, expect, it } from "vitest";
 import { noticeText } from "../src/notices.ts";
-import { dependenciesOf, itemHandoff, openDependency, renderVerified, renderWorkpad, startRefusal } from "../src/roles/builder.ts";
+import { dependenciesOf, itemHandoff, openDependency, renderVerified, renderWorkpad, startPoint, startRefusal } from "../src/roles/builder.ts";
 import { issueOfBranch } from "../src/roles/judge.ts";
 import { deskSession, parsePlan, renderPlan, waitsForBetterSpec } from "../src/roles/planner.ts";
 import { attemptRecord, budgetedTasks, withTask } from "../src/roles/builder-doc.ts";
@@ -621,5 +621,20 @@ describe("PM の見回りの check_progress", () => {
     // 書き換えられた印と、前の head への印は数えない。
     expect(await judgeHolds(reviews("<!-- formica:needs-human -->\nx", { edited: true }) as never, "acme/shop", 2, head, judge)).toBeUndefined();
     expect(await judgeHolds(reviews("<!-- formica:needs-human -->\nx", { commit_id: "b".repeat(40) }) as never, "acme/shop", 2, head, judge)).toBeUndefined();
+  });
+});
+
+describe("builder が取り直した Issue の作業", () => {
+  it("は、自分の開いた PR があればその head から続け、無ければ main から始め、ほかの人が積んだ head からは続けない", async () => {
+    const me = "formica-builder[bot]";
+    const head = "a".repeat(40);
+    const github = (prs: { number: number; user: { login: string }; head: { sha: string } }[], pushed: string) => ({
+      listPullRequests: () => Promise.resolve(prs),
+      issueComments: () => Promise.resolve([{ login: me, body: `<!-- formica:pushed -->\nPushed ${pushed}.`, edited: false }]),
+    });
+    expect(await startPoint(github([], head) as never, "acme/shop", 5, me)).toEqual({ ref: "main" });
+    // 担当を外されたあとや plan を作り直したあとも、開いた PR の head から続けるので、人が見ている head を消さない。
+    expect(await startPoint(github([{ number: 7, user: { login: me }, head: { sha: head } }], head) as never, "acme/shop", 5, me)).toEqual({ ref: "formica/issue-5" });
+    expect((await startPoint(github([{ number: 7, user: { login: me }, head: { sha: head } }], "b".repeat(40)) as never, "acme/shop", 5, me)).refusal).toMatch(/not pushed by you/);
   });
 });

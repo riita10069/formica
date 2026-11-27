@@ -150,6 +150,24 @@ export async function openDependency(github: { getIssue(repo: string, number: nu
 }
 
 /**
+ * builder が Issue の作業をどこから始めるか。その Issue の branch に自分の開いた PR があれば、その head から続け、無ければ main
+ * から始める。開いた PR から続けるのは、builder が push したと印を残した head のときだけ。書き込める協力者が積んだ commit の上で
+ * 作ると、その人のコードが builder の印の commit に入る。
+ */
+export async function startPoint(
+  github: Pick<GitHubClient, "listPullRequests" | "issueComments">,
+  repo: string,
+  number: number,
+  login: string,
+): Promise<{ ref: string; refusal?: undefined } | { ref?: undefined; refusal: string }> {
+  const branch = `formica/issue-${number}`;
+  const open = (await github.listPullRequests(repo, `${repo.split("/")[0]!}:${branch}`)).find((p) => p.user?.login === login);
+  if (open === undefined) return { ref: "main" };
+  if (!(await pushedByBuilder(github, repo, open.number, login, open.head.sha))) return { refusal: `The head of your open pull request #${open.number} was not pushed by you; ask a person to look at it.` };
+  return { ref: branch };
+}
+
+/**
  * builder が Issue を取ってよいかを合図のラベルで決め、取らない理由を返す。plan と scenario は planner と QA の App が付けたもの、
  * ready は PM の App が付けたものだけを数える。WIP は PM が付ける ready で絞るので、PM が ready を外した Issue は、plan と scenario
  * がそろっていても取らない。取ると WIP の上限を越えて作り、人の答えを待っている Issue も実装してしまう。
@@ -349,11 +367,11 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       if (issue.state !== "open" || issue.pull_request !== undefined) return { output: text(`#${args.number} is not an open issue.`), isError: true };
       const notReady = await startRefusal(identity.github, args.repo, args.number, labels, deps.colleagues);
       if (notReady !== undefined) return { output: text(notReady), isError: true };
-      // その Issue の branch に自分の開いた PR があれば、作り直さずに直す。作り直すと同じ branch に force push し、人の Code Owner
-      // が見ている head や、judge が採点した head を消してしまう。
-      const owner = args.repo.split("/")[0]!;
-      const open = (await identity.github.listPullRequests(args.repo, `${owner}:formica/issue-${args.number}`)).find((p) => p.user?.login === identity.login);
-      if (open !== undefined) return { output: text(`#${args.number} already has your open pull request #${open.number}; use revise_pull_request on it instead.`), isError: true };
+      // その Issue の branch に自分の開いた PR があれば、main から作り直さず、その PR の head から続ける。作り直すと同じ branch に
+      // force push し、人の Code Owner が見ている head や、judge が採点した head を消してしまう。担当を外されたあとや plan を
+      // 作り直したあとも、ここから取り直せる。head は builder が push したと印を残した commit に限る。
+      const from = await startPoint(identity.github, args.repo, args.number, identity.login);
+      if (from.refusal !== undefined) return { output: text(from.refusal), isError: true };
       const spec = await latestMarked(identity.github, args.repo, args.number, deps.colleagues?.pm, MARKS.spec);
       const planText = await latestMarked(identity.github, args.repo, args.number, deps.colleagues?.planner, MARKS.plan);
       const plan = parsePlan(planText);
@@ -375,7 +393,7 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       }
       const claim = await claimIssue(identity.github, args.repo, args.number, identity.login);
       if (!claim.took) return { output: text(claim.message), isError: true };
-      const started = await begin(api, ctx, { repo: args.repo, number: args.number, title: `Implement #${args.number}`, branch: `formica/issue-${args.number}`, from: "main", items: plan });
+      const started = await begin(api, ctx, { repo: args.repo, number: args.number, title: `Implement #${args.number}`, branch: `formica/issue-${args.number}`, from: from.ref, items: plan });
       if (started !== undefined) {
         // 名乗ったあとで始められなくなったら、担当を外して手を引く。
         await identity.github.removeAssignees(args.repo, args.number, [identity.login]);
