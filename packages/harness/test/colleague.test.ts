@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { noticeText } from "../src/notices.ts";
 import { readRuns, runsKey } from "../src/roles/builder-doc.ts";
 import { dependenciesOf, itemHandoff, movedSinceChecked, nextWorkStep, runsShort, unheldRefusal, openDependency, renderVerified, renderWorkpad, startPoint, startRefusal } from "../src/roles/builder.ts";
-import { issueOfBranch } from "../src/roles/judge.ts";
+import { headMoved, issueOfBranch } from "../src/roles/judge.ts";
 import { deskSession, parsePlan, renderPlan, waitsForBetterSpec } from "../src/roles/planner.ts";
 import { attemptRecord, budgetedTasks, withTask } from "../src/roles/builder-doc.ts";
 import { askFirstOf, compareCritiques, countsAsReview, judgeRounds, LIMIT_MARK, stopAtReviewLimit, explorationEvidence, NEEDS_CODEOWNERS_MARK, ownedByCodeOwners, finalVerdict, NEEDS_HUMAN_MARK, reviewDecision } from "../src/roles/judge.ts";
@@ -703,5 +703,14 @@ describe("builder が回した run の数の置き場", () => {
     expect(await readRuns(failing("NoSuchKey"), "k")).toBeUndefined();
     await expect(readRuns(failing("SlowDown"), "k")).rejects.toThrow("SlowDown");
     expect(await readRuns({ get: () => Promise.resolve(new TextEncoder().encode("3")) } as never, "k")).toBe(3);
+  });
+});
+
+describe("judge が採点した commit のレビュー", () => {
+  it("は、採点の間に PR の head が動いていれば出さない", async () => {
+    const scored = "a".repeat(40);
+    const github = (head: string) => ({ getPullRequest: () => Promise.resolve({ head: { sha: head } }) }) as never;
+    expect(await headMoved(github(scored), "acme/shop", 9, scored)).toBeUndefined();
+    expect(await headMoved(github("b".repeat(40)), "acme/shop", 9, scored)).toMatch(/moved from aaaaaaaaaaaa while it was scored/);
   });
 });

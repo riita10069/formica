@@ -111,6 +111,15 @@ export const VerdictDoc = defineDoc<{ verdicts: Record<string, Verdict>; undecid
  * scenario の置き場の task の key からリポジトリを決めて固定層から読む。依頼した側が probe を書き換えて、judge に見えるものを
  * 都合よく変えられないようにする。固定層の無い手元のテストでだけ、依頼の rig を使う。
  */
+/**
+ * 採点した commit から PR の head が動いていれば、レビューを出さない理由を返す。人に回すファイルは PR の今の head の一覧から決める
+ * ので、head が動いたあとの一覧で採点した commit の承認と status を決めると、別の commit のファイルで人を通さない承認が残る。
+ */
+export async function headMoved(github: Pick<GitHubClient, "getPullRequest">, repo: string, number: number, sha: string): Promise<string | undefined> {
+  const current = await github.getPullRequest(repo, number);
+  return current.head.sha === sha ? undefined : `The head of #${number} moved from ${sha.slice(0, 12)} while it was scored; score the new head on the next patrol.`;
+}
+
 export async function rigOf(fixed: ObjectStore | undefined, prefix: string, requested: unknown): Promise<RigManifest> {
   if (fixed === undefined) return parseRigManifest(requested);
   const repo = parseTaskPrefix(prefix)?.repo;
@@ -885,7 +894,12 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       const satisfaction = Number(result.satisfaction ?? 0);
       // 前回の講評は、judge が印を付けて書いた最後の changes requested。取り下げられても本文と印は残る。
       const previous = reviews.filter((r) => r.user?.login === identity.login && (r.body ?? "").startsWith(CHANGES_MARK)).at(-1)?.body;
+      // 人に回すファイルは PR の今の head のファイルの一覧から決める。採点の間に head が動いていれば、その一覧は採点した commit の
+      // ものではないので、ここでは出さず、次の見回りで今の head を採点し直す。採点した commit に、別の commit のファイルで決めた
+      // 承認と status を残さない。
       const files = await identity.github.pullRequestFiles(input.repo, input.number);
+      const moved = await headMoved(identity.github, input.repo, input.number, sha);
+      if (moved !== undefined) return { done: moved };
       const askFirst = await askFirstOf(identity.github, input.repo, input.issue, deps.colleagues?.pm, deps.colleagues?.planner);
       if (askFirst === undefined) return { done: `The latest spec of ${input.repo}#${input.issue} was edited; wait for the PM to write it again before reviewing #${input.number}.` };
       const decision = reviewDecision(result, deps.rules(), input.repo, files, sha, previous, await readCodeOwners(identity.github, input.repo), askFirst);
