@@ -84,7 +84,9 @@ export function noticeRoles(event: FormicaEvent, logins: RoleLogins, ciApps: rea
 export function noticeText(event: FormicaEvent): string {
   const { refs } = event;
   const where = refs.pullRequest !== undefined ? `pull request #${refs.pullRequest}` : refs.issue !== undefined ? `issue #${refs.issue}` : `commit ${refs.commit ?? "?"}`;
-  const label = event.labels?.[0]?.name;
+  // ラベルの名前は書き込める人なら誰でも作れるので、github_read の一覧と同じく、formica の合図のラベルだけを名前で渡す。
+  const name = event.labels?.[0]?.name;
+  const label = name === undefined ? undefined : (Object.values(LABELS) as string[]).includes(name) ? name : "a label that is not one of formica's signals";
   const by = githubLogin(event) ?? "someone";
   return [
     `GitHub notification ${event.id}: ${event.type} on ${where} in ${refs.repo ?? "?"} by ${by}${label === undefined ? "" : ` (label ${label})`}.`,
