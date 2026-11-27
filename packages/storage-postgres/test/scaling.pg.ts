@@ -118,6 +118,23 @@ describe("desired replicas", () => {
     expect(await scaling.desiredReplicas("planner", 1, 20, false)).toBe(0);
   });
 
+  it("migrates a schema even while another user of the database holds the old migration lock", async () => {
+    const holder = await pool.connect();
+    try {
+      await holder.query("SELECT pg_advisory_lock(hashtextextended('formica-migrations:' || $1, 0))", [schema]);
+      const client = await pool.connect();
+      try {
+        const done = await Promise.race([migrate(client, schema).then(() => "done"), new Promise((resolve) => setTimeout(() => resolve("blocked"), 5_000))]);
+        expect(done).toBe("done");
+      } finally {
+        client.release();
+      }
+    } finally {
+      await holder.query("SELECT pg_advisory_unlock_all()");
+      holder.release();
+    }
+  });
+
   it("answers KEDA even while another user of the database holds the old scaling lock", async () => {
     await scaling.publish(limits());
     await work("pm", 2);

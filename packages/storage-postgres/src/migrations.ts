@@ -55,7 +55,7 @@ const DESIRED_REPLICAS_V12 = DESIRED_REPLICAS_V10.replace("CREATE FUNCTION", "CR
  * 同じ空きを自分のものとして数え、合わせると Aurora の接続と sandbox の上限を越えて Pod を増やせた。生きている Pod がまだ使って
  * いない分も取り置いていなかった。
  *
- * 一つの advisory lock の下で順に答え、答えた数を scaling_grants に残す。sandbox は、ほかの役割が生きているか許された Pod の数に
+ * 一つの lock の下で順に答え、答えた数を scaling_grants に残す。sandbox は、ほかの役割が生きているか許された Pod の数に
  * Pod ごとの同時数を掛けた分を、まだ使っていなくても取り置く。接続は、ほかの役割が許されたのにまだ立ち上がっていない Pod の分を
  * 取り置く。生きている Pod の接続は pg_stat_activity に入っている。許された数は九十秒で古くなり、聞かれなくなった役割の取り置きは
  * 消える。
@@ -419,11 +419,23 @@ export const MIGRATIONS: readonly { readonly version: number; readonly statement
   },
 ];
 
-/** 何台の Pod が同時に起動しても migration が一度だけ流れるよう、transaction の advisory lock で順に並べる。 */
+/**
+ * migration と権限の入れ直しを順に並べる lock を取る。表がすでにあれば、その表の lock を取る。advisory lock の鍵はコードに書いた
+ * 値で、builder や評価の候補の利用者でも取って持ち続けられ、新しい Pod の migration を止められる。表の lock は、その表に書ける
+ * 利用者しか取れない。表がまだ無い初めての起動だけ、advisory lock で並べる。
+ */
+async function lockFor(client: PoolClient, kind: "migrations" | "configs", schema: string): Promise<void> {
+  const table = kind === "migrations" ? "schema_migrations" : "config_versions";
+  const found = await client.query("SELECT 1 FROM information_schema.tables WHERE table_schema = $1 AND table_name = $2", [schema, table]);
+  if ((found.rowCount ?? 0) > 0) await client.query(`LOCK TABLE ${quoteIdent(schema)}.${table} IN SHARE ROW EXCLUSIVE MODE`);
+  else await client.query(`SELECT pg_advisory_xact_lock(hashtextextended('formica-${kind}:' || $1, 0))`, [schema]);
+}
+
+/** 何台の Pod が同時に起動しても migration が一度だけ流れるよう、transaction の lock で順に並べる。 */
 export async function migrate(client: PoolClient, schema: string): Promise<void> {
   await client.query("BEGIN");
   try {
-    await client.query("SELECT pg_advisory_xact_lock(hashtextextended('formica-migrations:' || $1, 0))", [schema]);
+    await lockFor(client, "migrations", schema);
     // schema を作る権限の無い利用者でも、作り終えた schema の上では動けるよう、在るときは作ろうとしない。
     const exists = await client.query("SELECT 1 FROM pg_namespace WHERE nspname = $1", [schema]);
     if ((exists.rowCount ?? 0) === 0) await client.query(`CREATE SCHEMA ${quoteIdent(schema)}`);
@@ -544,7 +556,7 @@ export async function migrateConfigs(client: PoolClient, schema: string, readers
   const name = quoteIdent(schema);
   await client.query("BEGIN");
   try {
-    await client.query("SELECT pg_advisory_xact_lock(hashtextextended('formica-configs:' || $1, 0))", [schema]);
+    await lockFor(client, "configs", schema);
     // 本番では roles.sql が持ち主を決めて schema を作っておく。在るときは作ろうとしない。作る権限が無くても動けるようにする。
     const exists = await client.query("SELECT 1 FROM pg_namespace WHERE nspname = $1", [schema]);
     if ((exists.rowCount ?? 0) === 0) await client.query(`CREATE SCHEMA ${name}`);
@@ -580,7 +592,7 @@ export async function migrateConfigs(client: PoolClient, schema: string, readers
 export async function confineRole(client: PoolClient, schema: string, confined: Confined, others: readonly string[] = []): Promise<void> {
   await client.query("BEGIN");
   try {
-    await client.query("SELECT pg_advisory_xact_lock(hashtextextended('formica-migrations:' || $1, 0))", [schema]);
+    await lockFor(client, "migrations", schema);
     await confineInTransaction(client, schema, confined, others);
     await client.query("COMMIT");
   } catch (error) {
@@ -670,7 +682,7 @@ async function confineInTransaction(client: PoolClient, schema: string, confined
 }
 
 /**
- * shareSchema と confineRole を、migrate と同じ advisory lock の下で、入れる形が前と変わったときだけ流す。形は、入れる関数の
+ * shareSchema と confineRole を、migrate と同じ lock の下で、入れる形が前と変わったときだけ流す。形は、入れる関数の
  * コード、migration の最後の版、頼まれた利用者と、そのうち database に在る利用者から決める。利用者が後から作られたときや、
  * 表が足されたときにも入れ直す。
  */
@@ -679,7 +691,7 @@ export async function applyGrants(client: PoolClient, schema: string, grants: { 
   const name = quoteIdent(schema);
   await client.query("BEGIN");
   try {
-    await client.query("SELECT pg_advisory_xact_lock(hashtextextended('formica-migrations:' || $1, 0))", [schema]);
+    await lockFor(client, "migrations", schema);
     const users = [...grants.shareWith, ...grants.confine.map((c) => c.user)];
     const known = await client.query<{ rolname: string }>("SELECT rolname FROM pg_roles WHERE rolname = ANY($1) ORDER BY rolname", [users]);
     const fingerprint = createHash("sha256")
