@@ -224,7 +224,9 @@ export function triageRole(deps: RoleDeps): RoleRuntime {
             }, ctx);
           for (const known of new Set(incidents.flatMap((i) => (doc?.incidents[i] === undefined ? [] : [doc.incidents[i]])))) {
             const [repo, number] = [known.slice(0, known.lastIndexOf("#")), Number(known.slice(known.lastIndexOf("#") + 1))];
-            if (repo !== args.repo || productAllowed(repo) !== undefined) continue;
+            // イベントがリポジトリを名指すなら、そのリポジトリの Issue にだけ書き足す。Sentry と alarm はリポジトリを名指さないので、
+            // どのリポジトリにあっても、もう開いている Issue に書き足す。飛ばすと同じ障害の Issue が二つ開く。
+            if ((candidate.repo !== undefined && repo !== candidate.repo) || productAllowed(repo) !== undefined) continue;
             if ((await identity.github.getIssue(repo, number)).state !== "open") continue;
             // まとめた障害の鍵を、本文と同じ節の形でコメントにも書く。judge は評価で Issue の本文の節から鍵を読むので、あとから
             // 結び付けた鍵を書かないと、その障害の採点用の scenario を確かめず、仕事がいつも 0 点になる。
