@@ -104,7 +104,7 @@ export function appendStepsTool(holdout: ObjectStore, scoring: boolean) {
           pattern: str(),
           probe: str(),
           args: opt(arr(str())),
-          expect: opt(obj({ contains: opt(str()), status: opt(str()), exitCode: opt(str()) })),
+          expect: opt(obj({ contains: opt(str()), status: opt(int({ minimum: 100, maximum: 599 })), exitCode: opt(int({ minimum: 0, maximum: 255 })) })),
         }),
         { minItems: 1 },
       ),
@@ -126,8 +126,8 @@ export function appendStepsTool(holdout: ObjectStore, scoring: boolean) {
           : {
               expect: {
                 ...(s.expect.contains === undefined ? {} : { contains: s.expect.contains }),
-                ...(s.expect.status === undefined ? {} : { status: Number(s.expect.status) }),
-                ...(s.expect.exitCode === undefined ? {} : { exitCode: Number(s.expect.exitCode) }),
+                ...(s.expect.status === undefined ? {} : { status: s.expect.status }),
+                ...(s.expect.exitCode === undefined ? {} : { exitCode: s.expect.exitCode }),
               },
             }),
       }));

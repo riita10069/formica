@@ -1,3 +1,4 @@
+import { compile } from "@earendil-works/pi-schema";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { describeProbe, execCommand, parseRigManifest, probeArity } from "@formica/core";
@@ -136,6 +137,16 @@ describe("QA の道具と知らせの通り道", () => {
     const added = await tool.execute({ name: "count", steps: [{ pattern: "^I count$", probe: "cli", args: ["count"] }] }, request(data) as never, BACKGROUND_CONTEXT);
     expect(added.isError).toBeUndefined();
     expect(await holdout.list("")).toEqual(["holdout/tasks/acme/shop/9/count.steps.json"]);
+  });
+
+  it("append_steps は数でない status と exit code を受けない", () => {
+    const validator = compile(appendStepsTool(new MemoryObjectStore(), false).parameters);
+    const step = (expect: Record<string, unknown>) => ({ name: "count", steps: [{ pattern: "^I count$", probe: "cli", expect }] });
+    expect(validator.check(step({ status: 200, exitCode: 0 }))).toBe(true);
+    // holdout は書き直せないので、どの製品でも外れる期待値を書かせると、その step は二度と直せない。
+    expect(validator.check(step({ status: "200 OK" }))).toBe(false);
+    expect(validator.check(step({ exitCode: "zero" }))).toBe(false);
+    expect(validator.check(step({ status: 2000 }))).toBe(false);
   });
 
   it("作業の QA は Issue に数と置き場だけを一度だけ書き、振る舞いの文は書かない", async () => {
