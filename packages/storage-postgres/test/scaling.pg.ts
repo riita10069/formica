@@ -128,6 +128,14 @@ describe("desired replicas", () => {
     await work("planner", 10);
     expect(await scaling.desiredReplicas("pm", 1, 20, false)).toBe(3);
     expect(await scaling.desiredReplicas("planner", 1, 20, false)).toBe(0);
+    // 接続は builder の側とほかの役割の側で分けず、またいで数える。builder が先に三つ取れば、judge には残らない。
+    await pool.query(`DELETE FROM ${schema}.scaling_grants`);
+    const again = Number((await pool.query<{ n: string }>("SELECT count(*) AS n FROM pg_stat_activity")).rows[0]!.n);
+    await scaling.publish(limits({ connectionShare: (again + 65) / max }));
+    await work("judge", 10);
+    // KEDA が builder に五つの Pod を許し、まだ立ち上がっていない。その取り置きの接続は、builder でない側の judge からも引く。
+    await pool.query(`INSERT INTO ${schema}.scaling_grants (role, pods, capacity, connections, sandboxes, at) VALUES ('builder', 5, 1, 20, true, clock_timestamp())`);
+    expect(await scaling.desiredReplicas("judge", 1, 20, false)).toBe(0);
   });
 
   it("migrates a schema even while another user of the database holds the old migration lock", async () => {

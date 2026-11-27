@@ -142,6 +142,20 @@ const DESIRED_REPLICAS_V16 = [
 }, DESIRED_REPLICAS_V15);
 
 /**
+ * Aurora の接続の取り置きは、builder の側とほかの役割の側をまたいで数える desired_replicas。v16 は sandbox を同じ側に絞るために、
+ * ほかの役割に許した Pod の取り置きを同じ側に絞ったので、接続の取り置きまで側ごとになり、合わせると固定層が formica に回した
+ * max_connections の割合を越えて Pod を許せた。scaling_grants は builder の利用者が書けない表なので、接続の取り置きを側をまたいで
+ * 数えても、builder が偽の行で上限を奪うことはできない。sandbox の取り置きだけを同じ側に絞る。
+ */
+const DESIRED_REPLICAS_V17 = [
+  ["FROM scaling_grants g WHERE g.role <> p_role AND (g.role = 'builder') = (p_role = 'builder') AND g.at > now() - interval '90 seconds'", "FROM scaling_grants g WHERE g.role <> p_role AND g.at > now() - interval '90 seconds'"],
+  ["FROM others o FULL JOIN live_others lo ON lo.role = o.role)", "FROM others o FULL JOIN live_others lo ON lo.role = o.role WHERE (coalesce(o.role, lo.role) = 'builder') = (p_role = 'builder'))"],
+].reduce((sql, [from, to]) => {
+  if (!sql.includes(from!)) throw new Error(`DESIRED_REPLICAS_V17 could not find ${from}`);
+  return sql.replace(from!, to!);
+}, DESIRED_REPLICAS_V16);
+
+/**
  * formica の schema の履歴。一度入れた版は書き換えず、変えるときは版を足す。
  * どの表も session_id を先頭の列に持ち、一つの database に多くの session を置く。
  * session ごとに schema を分けないのは、task ごとに session ができるので schema が際限なく増えるため。
@@ -438,6 +452,11 @@ export const MIGRATIONS: readonly { readonly version: number; readonly statement
     // builder とほかの役割で、TPM と sandbox の上限を分けて数える。builder の偽の行が、ほかの役割の上限を減らさない。
     version: 16,
     statements: [DESIRED_REPLICAS_V16],
+  },
+  {
+    // 接続の取り置きは側をまたいで数え、sandbox の取り置きだけを同じ側に絞る。
+    version: 17,
+    statements: [DESIRED_REPLICAS_V17],
   },
 ];
 
