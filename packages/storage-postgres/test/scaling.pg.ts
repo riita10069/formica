@@ -144,6 +144,23 @@ describe("LLM call window", () => {
     expect(await call(4_000)).toBeDefined();
   });
 
+  it("is not held up by another user of the database holding a lock on the model's name", async () => {
+    // advisory lock の鍵は誰でも取れる。前の版の鍵を持ち続けられても、本番の呼び出しは待たずに確かめる。
+    const holder = await pool.connect();
+    try {
+      await holder.query("SELECT pg_advisory_lock(hashtextextended('formica-llm:' || $1, 0))", [MODEL]);
+      const reserved = await Promise.race([
+        scaling.tryReserve({ model: MODEL, role: "pm", holder: "pod-a", estimate: 10 }, { tpm: 1_000_000, concurrency: 5 }),
+        new Promise((resolve) => setTimeout(() => resolve("blocked"), 5_000)),
+      ]);
+      expect(reserved).not.toBe("blocked");
+      expect(reserved).toBeDefined();
+    } finally {
+      await holder.query("SELECT pg_advisory_unlock_all()");
+      holder.release();
+    }
+  });
+
   it("lets many pods ask at once without going past the limit", async () => {
     const limit = { tpm: 1_000_000, concurrency: 5 };
     const results = await Promise.all(Array.from({ length: 20 }, (_, i) => scaling.tryReserve({ model: MODEL, role: "builder", holder: `pod-${i}`, estimate: 10 }, limit)));

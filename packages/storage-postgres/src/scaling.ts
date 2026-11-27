@@ -22,8 +22,8 @@ export interface ModelLimit {
 
 /**
  * スケールの指標と LLM の呼び出しの窓。worker は自分の負荷を書き、KEDA は desired_replicas で Pod の数を読む。LLM の呼び出しは
- * モデルごとに、直近の一分の token と動いている呼び出しの数が上限に収まるときだけ始める。上限の確かめと記録は、モデルごとの
- * advisory lock の中で行い、Pod が何台あっても上限を越えない。
+ * モデルごとに、直近の一分の token と動いている呼び出しの数が上限に収まるときだけ始める。上限の確かめと記録は、serializable
+ * の transaction で行い、Pod が何台あっても上限を越えない。
  */
 export class ScalingStore {
   readonly #pool: Pool;
@@ -72,10 +72,23 @@ export class ScalingStore {
    * 呼ぶ側が間を空けて試し直す。一つの呼び出しが quota より大きいときは quota に丸め、いつまでも待たせない。
    */
   async tryReserve(call: { readonly model: string; readonly role: string; readonly holder: string; readonly estimate: number }, limit: ModelLimit): Promise<number | undefined> {
+    // 窓は serializable の transaction で確かめて書き、同時に確かめた二つの呼び出しの片方を PostgreSQL に断らせて試し直す。
+    // advisory lock は鍵がコードに書いた値で、database のどの利用者でも同じ鍵を取って持ち続けられるので、builder や評価の候補の
+    // コードが本番のすべての役割の呼び出しを止められてしまう。serializable の確かめは誰も待たせない。
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await this.#reserveOnce(call, limit);
+      } catch (error) {
+        if ((error as { code?: string }).code !== "40001" || attempt >= 50) throw error;
+        await new Promise((resolve) => setTimeout(resolve, Math.random() * 20 * Math.min(attempt + 1, 10)));
+      }
+    }
+  }
+
+  async #reserveOnce(call: { readonly model: string; readonly role: string; readonly holder: string; readonly estimate: number }, limit: ModelLimit): Promise<number | undefined> {
     const client = await this.#pool.connect();
     try {
-      await client.query("BEGIN");
-      await client.query("SELECT pg_advisory_xact_lock(hashtextextended('formica-llm:' || $1, 0))", [call.model]);
+      await client.query("BEGIN ISOLATION LEVEL SERIALIZABLE");
       const window = await client.query<{ used: string; inflight: string }>(
         `SELECT coalesce(sum(coalesce(used, reserved)) FILTER (WHERE started_at > now() - interval '60 seconds'), 0) AS used,
                 count(*) FILTER (WHERE finished_at IS NULL AND started_at > now() - interval '10 minutes') AS inflight
