@@ -82,7 +82,7 @@ export function renderVerified(sha: string, rig: RigManifest): string {
  * builder の workpad。Issue ごとに一つのコメントを持ち、plan の進み具合、最後に通した commit、最後の失敗を書き続ける。人間が
  * 同じ Issue の上で作業の今を見るためのもので、OpenAI Symphony の workpad に倣い、書き換えるので通知は増えない。ほかの役割は
  * workpad を読まない。REST は書き換えた人を返さず、書き込める人なら誰でもコメントを書き換えられるので、github_read は書き換え
- * られたコメントを隠し、builder が自分で書き換えた workpad も隠れる。PM は進み具合を check_progress で builder の記録から読む。
+ * られたコメントを隠し、builder が自分で書き換えた workpad も隠れる。PM は進み具合を check_progress で PR の head から読み、workpad も builder の書ける置き場も読まない。
  * 失敗の文は builder の sandbox の確かめの出力で、コードの囲みに入れる。
  */
 export function renderWorkpad(input: { readonly items: readonly PlanItem[]; readonly index: number; readonly builds: number; readonly failures: number; readonly sha?: string; readonly lastFailure?: string; readonly state: string }): string {
