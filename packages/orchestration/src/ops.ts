@@ -136,7 +136,8 @@ export class SessionOps {
   }
 
   /**
-   * 履歴から落ちたところを追う。activity の落ちと workflow の落ちを、起きた順に event の ID と一緒に返す。event の ID は reset の地点に使う。
+   * 履歴から落ちたところを追う。activity の落ちと workflow の落ちを、起きた順に event の ID と一緒に返す。event の ID は reset の地点に
+   * 渡せる。reset はその前に終えた最後の workflow task に寄せて戻す。
    */
   async failures(sessionId: string): Promise<{ eventId: number; kind: string; message: string; at?: Date }[]> {
     const history = await this.#client.workflow.getHandle(workflowIdOf(sessionId)).fetchHistory();
@@ -151,7 +152,9 @@ export class SessionOps {
   }
 
   /**
-   * 落ちた workflow を、指定した workflow task の地点からやり直す。地点を省けば、最初の落ちより前に終えた最後の workflow task から。
+   * 落ちた workflow を、指定した地点からやり直す。地点を省けば、最初の落ちより前に終えた最後の workflow task から。Temporal が戻せる
+   * のは workflow task を終えた event だけなので、failures が返す落ちの event の ID を渡されたら、その地点までに終えた最後の
+   * workflow task に寄せる。寄せないと、Temporal は workflow task の境目でないと断る。
    * session の中身は Pi Durable の checkpoint から続くので、Temporal は session をまたぐ流れだけをやり直す。新しい run の ID を返す。
    */
   async reset(sessionId: string, reason: string, eventId?: number): Promise<string> {
@@ -162,7 +165,7 @@ export class SessionOps {
     // 省けば、最初の落ちより前に終えた最後の workflow task に戻す。落ちたあとの地点に戻すと、同じ落ちをもう一度読み直す。
     const failed = events.find((e) => (e.activityTaskFailedEventAttributes ?? e.workflowExecutionFailedEventAttributes ?? e.workflowTaskFailedEventAttributes) != null);
     const before = failed === undefined ? completed : completed.filter((id) => id < Number(failed.eventId));
-    const point = eventId ?? before.at(-1) ?? completed.at(-1);
+    const point = eventId === undefined ? (before.at(-1) ?? completed.at(-1)) : completed.filter((id) => id <= eventId).at(-1);
     if (point === undefined) throw new Error(`the session ${sessionId} has no point to reset to`);
     const described = await handle.describe();
     const result = (await this.#client.workflowService.resetWorkflowExecution({

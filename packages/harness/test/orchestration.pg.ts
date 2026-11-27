@@ -335,7 +335,8 @@ describe("sessions on Temporal", () => {
       expect(await revive()).not.toContain(fragileId);
       // 直してから、落ちる前の地点に戻してやり直す。
       broken = false;
-      await ops.reset(fragileId, "the role was fixed");
+      // failures が返す落ちの event の ID をそのまま地点に渡しても、その前に終えた workflow task に寄せて戻す。
+      await ops.reset(fragileId, "the role was fixed", failures[0]!.eventId);
       // reset で workflow がまた動けば、印を外して、また知らせる。
       expect(await revive()).toContain(fragileId);
       await until(async () => (await handle.query<{ drives: number }>("state")).drives >= 1, dispatcher);
