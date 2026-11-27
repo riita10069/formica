@@ -209,7 +209,9 @@ export class SessionOps {
       // 変えると、同じ滞りを回のたびに知らせてしまう。
       const id = part(activity.activityId);
       if (started === undefined && scheduled !== undefined && now - scheduled > thresholdMs) return { sessionId, kind: "waiting", reason: `waiting for a worker for ${Math.round((now - scheduled) / 1000)} s`, episode: `${run}:${id}:${scheduled}` };
-      if (started !== undefined && now - (beat ?? started) > thresholdMs) return { sessionId, kind: "silent", reason: `no heartbeat for ${Math.round((now - (beat ?? started)) / 1000)} s`, episode: `${run}:${id}:${started}` };
+      // 試し直しても前の回の heartbeat の時刻は消えないので、今の回が始まった時刻より古い heartbeat は数えない。
+      const alive = started === undefined ? undefined : Math.max(beat ?? 0, started);
+      if (alive !== undefined && now - alive > thresholdMs) return { sessionId, kind: "silent", reason: `no heartbeat for ${Math.round((now - alive) / 1000)} s`, episode: `${run}:${id}:${started}` };
       if ((activity.attempt ?? 1) > 5 && !HANDOFF_FAILURES.has(activity.lastFailure?.applicationFailureInfo?.type ?? "")) return { sessionId, kind: "retrying", reason: `retried ${activity.attempt} times`, episode: `${run}:${id}` };
     }
     return undefined;

@@ -150,6 +150,13 @@ describe("inspect", () => {
     expect(await closed("TERMINATED").inspect("builder-1", 60_000)).toBeUndefined();
   });
 
+  it("counts silence from the current attempt's start when the heartbeat left is from an earlier attempt", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    // 前の回の heartbeat は十五分前、今の回は今始まったところで、まだ heartbeat を打っていない。
+    const retried = describing({ attempt: 2, lastStartedTime: { seconds: now }, lastHeartbeatTime: { seconds: now - 900 } });
+    expect(await retried.inspect("builder-1", 60_000)).toBeUndefined();
+  });
+
   it("does not count a session waiting for a lease or for the halt switch as retrying", async () => {
     for (const type of ["SessionHaltedError", "SessionBusyError"]) {
       expect(await describing({ attempt: 9, lastStartedTime: started, lastHeartbeatTime: started, lastFailure: { applicationFailureInfo: { type } } }).inspect("builder-1", 60_000)).toBeUndefined();
