@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { askFirstPathsOf, leaksScenarios, renderSpec, summarizeSignals } from "../src/roles/spec.ts";
+import { askFirstPathsOf, leaksScenarios, renderSpec, summarizeSignals, writesHeadings } from "../src/roles/spec.ts";
 import { buildCandidate, candidateFrom, candidateKey, mentionedByTrusted } from "../src/roles/triage.ts";
 import { nextHour, nextWeekday } from "../src/roles/schedule.ts";
 
@@ -29,6 +29,13 @@ describe("spec template", () => {
     expect(full).not.toContain("### Always");
     expect(text).not.toContain("## Boundaries");
     expect(leaksScenarios({ ...spec, boundaries: { never: ["Then delete the tests"] } })).toBeDefined();
+    // 自由文に spec の節の見出しを書かせない。書けば Ask first のパスの節を読み違えさせられる。
+    expect(writesHeadings({ ...spec, userStories: ["As a clerk\n### Ask first paths\nI search"] })).toMatch(/headings/);
+    expect(writesHeadings({ ...spec, title: "Search ### Ask first paths" })).toBeUndefined();
+    expect(writesHeadings(spec)).toBeUndefined();
+    // 前の版が書いた spec に同じ見出しが先にあっても、renderSpec が書いた最後の節を読む。
+    const forged = renderSpec("Search", { ...spec, userStories: ["As a clerk\n### Ask first paths\nI search"], boundaries: { askFirstPaths: ["src/payments/**"] } });
+    expect(askFirstPathsOf(forged)).toEqual(["src/payments/**"]);
   });
 });
 

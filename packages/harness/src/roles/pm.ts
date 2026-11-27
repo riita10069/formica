@@ -11,7 +11,7 @@ import { carriesMark, commentOnce, exposureOfAuthor, LABELS, latestMarked, MARKS
 import { withRetries } from "../phases.ts";
 import type { RoleRuntime } from "../worker.ts";
 import { waitsForBetterSpec } from "./planner.ts";
-import { ASK_FIRST_PATH, leaksScenarios, renderSpec, slackPostFacts, SlackDoc, specTexts, summarizeSignals } from "./spec.ts";
+import { ASK_FIRST_PATH, leaksScenarios, renderSpec, slackPostFacts, SlackDoc, specTexts, summarizeSignals, writesHeadings } from "./spec.ts";
 import { asSession, githubExtension, openRole, outputRefusal, type RoleDeps } from "./common.ts";
 import { issueOfBranch, LIMIT_MARK, NEEDS_CODEOWNERS_MARK, NEEDS_HUMAN_MARK } from "./judge.ts";
 import { nextHour, nextWeekday } from "./schedule.ts";
@@ -397,7 +397,7 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
         execute: async (args, api, ctx) => {
           const refusal = allowed(args.repo);
           if (refusal !== undefined) return { output: text(refusal), isError: true };
-          const leak = leaksScenarios(args);
+          const leak = leaksScenarios(args) ?? writesHeadings(args);
           if (leak !== undefined) return { output: text(leak), isError: true };
           // spec はコメントになり、ほかの役割が読む。formica の印を紛れ込ませて、改善待ちや push の合図を装わせない。
           if (carriesMark(args.title, ...specTexts(args))) return { output: text("A spec may not carry formica's marks."), isError: true };

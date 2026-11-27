@@ -52,7 +52,8 @@ const ASK_FIRST_PATHS_HEADING = "### Ask first paths";
  */
 export function askFirstPathsOf(body: string): string[] {
   const lines = body.split(/\r?\n/);
-  const start = lines.indexOf(ASK_FIRST_PATHS_HEADING);
+  // spec の自由文には見出しを書かせないが、前の版が書いた spec も読むので、最後の見出しを renderSpec の書いたものとして読む。
+  const start = lines.lastIndexOf(ASK_FIRST_PATHS_HEADING);
   if (start === -1) return [];
   const paths: string[] = [];
   for (const line of lines.slice(start + 1)) {
@@ -112,6 +113,15 @@ export function leaksScenarios(spec: Spec): string | undefined {
     return "Specs must not contain Gherkin steps or scenarios; QA writes them.";
   }
   return undefined;
+}
+
+/**
+ * spec の題と自由文に Markdown の見出しがあれば、断る理由を返す。spec の節の見出しは renderSpec が書く。自由文に同じ行を書けば、
+ * judge が Ask first のパスの節を読み違え、人の Code Owner に回すはずの PR を回さない。
+ */
+export function writesHeadings(spec: Spec & { readonly title?: string }): string | undefined {
+  const lines = [spec.title ?? "", ...specTexts(spec)].join("\n").split(/\r?\n/);
+  return lines.some((line) => /^\s{0,3}#{1,6}\s/.test(line)) ? "Specs may not contain Markdown headings in their texts; formica writes the sections." : undefined;
 }
 
 /**
