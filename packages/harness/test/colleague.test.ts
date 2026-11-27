@@ -421,6 +421,10 @@ describe("WIP と依存", () => {
     const stranger = { listIssues: () => Promise.resolve([{ number: 7, labels: [{ name: "formica:ready" }] }, { number: 8, labels: [{ name: "formica:ready" }] }]), labelers: (_r: string, n: number) => Promise.resolve<Record<string, string>>({ "formica:ready": n === 7 ? "mallory" : pm }) };
     expect(await overWip(stranger, ["acme/shop"], 2, "acme/shop", 6, pm)).toBeUndefined();
     expect(await overWip(stranger, ["acme/shop"], 1, "acme/shop", 6, pm)).toMatch(/1 issues are already ready/);
+    // 信頼しない人が開き直した Issue は、PM の ready が残っていても数えない。builder はそれを取らない。
+    const reopened = { ...stranger, labelers: () => Promise.resolve<Record<string, string>>({ "formica:ready": pm }), reopenedBy: (_r: string, n: number) => Promise.resolve(n === 7 ? "mallory" : n === 8 ? "alice" : undefined) };
+    expect(await overWip(reopened, ["acme/shop"], 1, "acme/shop", 6, pm, (login) => login === "alice")).toMatch(/1 issues are already ready/);
+    expect(await overWip(reopened, ["acme/shop"], 2, "acme/shop", 6, pm, (login) => login === "alice")).toBeUndefined();
   });
 
   it("PM は答えの来ない Issue を ready から外して WIP の枠を空け、spec は残す", async () => {

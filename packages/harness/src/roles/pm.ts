@@ -135,7 +135,7 @@ export function harnessWaitTools(deps: RoleDeps, identity: NonNullable<RoleDeps[
       const issue = await identity.github.getIssue(args.repo, args.number);
       if (issue.labels.some((l) => l.name === LABELS.ready)) {
         const products = deps.rules().allowlist.repos.filter((r) => r !== deps.formicaRepo);
-        const over = await overWip(identity.github, products, deps.rules().wip.maxRunningTasks, args.repo, args.number, identity.login);
+        const over = await overWip(identity.github, products, deps.rules().wip.maxRunningTasks, args.repo, args.number, identity.login, (login) => deps.policy().isTrusted({ kind: "person", github: login }));
         if (over !== undefined) return { output: text(`#${args.number} stays blocked for now: ${over}`), isError: true };
       }
       await identity.github.removeLabel(args.repo, args.number, LABELS.blocked);
@@ -175,12 +175,14 @@ export async function overWip(
   github: {
     listIssues(repo: string, query: { state: "open"; labels: readonly string[] }): Promise<readonly { number: number; pull_request?: unknown; labels?: readonly { name: string }[] }[]>;
     labelers?(repo: string, number: number): Promise<Readonly<Record<string, string>>>;
+    reopenedBy?(repo: string, number: number): Promise<string | undefined>;
   },
   repos: readonly string[],
   wip: number,
   repo: string,
   number: number,
   pm?: string,
+  trusted: (login: string) => boolean = () => false,
 ): Promise<string | undefined> {
   let open = 0;
   // 諦めた Issue と、harness の改善を待つ Issue は、ready のまま開いていても誰も進めないので数えない。数えないのは、その合図を
@@ -191,7 +193,11 @@ export async function overWip(
     const marks = (i.labels ?? []).map((l) => l.name).filter((n) => n === LABELS.gaveUp || n === LABELS.blocked);
     if (pm === undefined || github.labelers === undefined) return marks.length > 0;
     const by = await github.labelers(target, i.number);
-    return by[LABELS.ready] !== pm || marks.some((m) => by[m] === pm);
+    if (by[LABELS.ready] !== pm || marks.some((m) => by[m] === pm)) return true;
+    // 信頼しない人が閉じた Issue を開き直しても、合図のラベルは残る。builder はそういう Issue を取らないので、数えると、開き直す
+    // だけで WIP の枠を埋められる。
+    const reopener = github.reopenedBy === undefined ? undefined : await github.reopenedBy(target, i.number);
+    return reopener !== undefined && reopener !== pm && !trusted(reopener);
   };
   for (const allowed of repos) {
     for (const i of await github.listIssues(allowed, { state: "open", labels: [LABELS.ready] })) {
@@ -511,7 +517,7 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
           if (!triaged && target.user?.login !== identity.login) return { output: text(`#${args.number} is not triaged by formica's triage.`), isError: true };
           // WIP は製品の仕事の数。formica 自身のリポジトリの Issue は builder が取らないので数えない。
           const products = deps.rules().allowlist.repos.filter((r) => r !== deps.formicaRepo);
-          const over = await overWip(identity.github, products, deps.rules().wip.maxRunningTasks, args.repo, args.number, identity.login);
+          const over = await overWip(identity.github, products, deps.rules().wip.maxRunningTasks, args.repo, args.number, identity.login, (login) => deps.policy().isTrusted({ kind: "person", github: login }));
           if (over !== undefined) return { output: text(over), isError: true };
           await signal(identity.github, args.repo, args.number, LABELS.ready, identity.login);
           return { output: text(`Marked #${args.number} ready.`) };
