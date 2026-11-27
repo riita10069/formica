@@ -24,6 +24,13 @@ const all = documents();
 const find = (kind: string, name: string, namespace?: string) =>
   all.find((d) => d.kind === kind && d.metadata?.name === name && (namespace === undefined || d.metadata?.namespace === namespace));
 
+/** 役割の Pod が読む環境変数。役割の既定の ConfigMap に Agent の env を重ねる。operator は ConfigMap を envFrom でつなぎ、Agent の env を後ろに並べる。 */
+const roleEnv = (role: string): Record<string, string> => {
+  const agent = all.find((d) => d.kind === "Agent" && (d.spec as { role: string }).role === role)!.spec as { env?: { name: string; value: string }[] };
+  const defaults = ((find("ConfigMap", `formica-role-${role}`, "formica") as { data?: Record<string, string> } | undefined)?.data ?? {});
+  return { ...defaults, ...Object.fromEntries((agent.env ?? []).map((e) => [e.name, e.value])) };
+};
+
 describe("the deploy manifests", () => {
   it("open no door to the outside of the cluster", () => {
     for (const doc of all.filter((d) => d.kind === "Service")) {
@@ -49,11 +56,27 @@ describe("the deploy manifests", () => {
     }
   });
 
+  // operator/internal/controller/agent_controller.go の secretNamesOf と同じ既定。operator の試験が同じ値を確かめる。
+  const defaultSecrets: Record<string, string[]> = {
+    triage: ["formica-database", "formica-slack", "formica-github-triage"],
+    pm: ["formica-database", "formica-slack", "formica-github-pm"],
+    qa: ["formica-database", "formica-github-qa"],
+    planner: ["formica-database", "formica-github-planner"],
+    builder: ["formica-database-builder", "formica-github-builder"],
+    judge: ["formica-database", "formica-github-judge"],
+    outer: ["formica-database-outer", "formica-github-outer"],
+    meta: ["formica-database", "formica-github-meta"],
+  };
+
   it("let only the Outer improver own the configuration versions, and the builder write only its own sessions", () => {
     const agents = all.filter((d) => d.kind === "Agent");
+    expect(agents).toHaveLength(8);
     for (const agent of agents) {
       const spec = agent.spec as { role: string; secretNames?: string[]; env?: { name: string; value: string }[] };
-      const env = Object.fromEntries((spec.env ?? []).map((e) => [e.name, e.value]));
+      // Pod が読むのは、役割の既定の ConfigMap に Agent の env を重ねたもの。Secret は Agent が書かなければ operator の既定を使う。
+      const defaults = (find("ConfigMap", `formica-role-${spec.role}`, "formica")?.data ?? {}) as Record<string, string>;
+      const env = { ...defaults, ...Object.fromEntries((spec.env ?? []).map((e) => [e.name, e.value])) } as Record<string, string | undefined>;
+      spec.secretNames ??= defaultSecrets[spec.role];
       expect(env.FORMICA_CONFIGS_SCHEMA, spec.role).toBe("formica_configs");
       if (spec.role === "outer") {
         expect(spec.secretNames).toEqual(["formica-database-outer", "formica-github-outer"]);
@@ -380,7 +403,7 @@ describe("the deploy manifests", () => {
   });
 
   it("let the improvement loops start evaluation jobs only in their own namespace, as the runner and the fixed scorer", () => {
-    const env = (role: string) => Object.fromEntries(((all.find((d) => d.kind === "Agent" && (d.spec as { role: string }).role === role)!.spec as { env: { name: string; value: string }[] }).env).map((e) => [e.name, e.value]));
+    const env = roleEnv;
     for (const role of ["outer", "meta"]) {
       expect(env(role)).toMatchObject({
         FORMICA_JOB_NAMESPACE: "formica-evaluation",
@@ -400,24 +423,23 @@ describe("the deploy manifests", () => {
     expect(secret?.spec.dataFrom).toEqual([{ extract: { key: "${NAME}/mcp" } }]);
     const users = all.filter((d) => ["Deployment", "Job", "SandboxTemplate"].includes(d.kind ?? "") && JSON.stringify(d).includes('"formica-mcp"'));
     expect(users.map((d) => d.metadata?.name)).toEqual(["formica-mcp-proxy"]);
-    for (const agent of all.filter((d) => d.kind === "Agent")) expect((agent.spec as { secretNames?: string[] }).secretNames ?? []).not.toContain("formica-mcp");
+    for (const agent of all.filter((d) => d.kind === "Agent")) expect((agent.spec as { role: string; secretNames?: string[] }).secretNames ?? defaultSecrets[(agent.spec as { role: string }).role]).not.toContain("formica-mcp");
   });
 
   it("tell every role and the scorer which repository is formica itself", () => {
     // triage は formica の不具合をここに報告し、builder はここの Issue を製品の仕事として取らない。渡さないと、どちらの決まりも効かない。
     for (const role of ["triage", "pm", "qa", "planner", "builder", "judge", "outer", "meta"]) {
-      const spec = all.find((d) => d.kind === "Agent" && (d.spec as { role: string }).role === role)!.spec as { env: { name: string; value: string }[] };
-      expect(spec.env, role).toContainEqual({ name: "FORMICA_REPO", value: "${FORMICA_REPO}" });
+      expect(roleEnv(role).FORMICA_REPO, role).toBe("${FORMICA_REPO}");
     }
     expect((find("ConfigMap", "formica-evaluation") as { data: Record<string, string> }).data.FORMICA_REPO).toBe("${FORMICA_REPO}");
   });
 
   it("give each role only its own GitHub App's token, named after its own login", () => {
     for (const agent of all.filter((d) => d.kind === "Agent")) {
-      const spec = agent.spec as { role: string; secretNames?: string[]; env?: { name: string; value: string }[] };
-      const github = (spec.secretNames ?? []).filter((n) => n.startsWith("formica-github"));
+      const spec = agent.spec as { role: string; secretNames?: string[] };
+      const github = (spec.secretNames ?? defaultSecrets[spec.role] ?? []).filter((n) => n.startsWith("formica-github"));
       expect(github, spec.role).toEqual([`formica-github-${spec.role}`]);
-      expect(spec.env, spec.role).toContainEqual({ name: "FORMICA_GITHUB_LOGIN", value: `\${NAME}-${spec.role}[bot]` });
+      expect(roleEnv(spec.role).FORMICA_GITHUB_LOGIN, spec.role).toBe(`\${NAME}-${spec.role}[bot]`);
       const secret = find("ExternalSecret", `formica-github-${spec.role}`, "formica") as { spec: { data: { remoteRef: { key: string } }[] } } | undefined;
       expect(secret?.spec.data.map((d) => d.remoteRef.key), spec.role).toEqual([`\${NAME}/github-${spec.role}`]);
     }

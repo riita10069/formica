@@ -18,7 +18,9 @@ describe("render", () => {
     (render as (d: string, t: Table, o: string) => number)(here("../../deploy"), table, out);
     const agents = readFileSync(join(out, "agents/agents.yaml"), "utf8");
     expect(agents).not.toMatch(/\$\{[A-Z]/);
-    expect(agents).toContain("s3://formica-objects-000000000000");
+    const defaults = readFileSync(join(out, "agents/role-defaults.yaml"), "utf8");
+    expect(defaults).not.toMatch(/\$\{[A-Z]/);
+    expect(defaults).toContain("s3://formica-objects-000000000000");
     expect(agents).toContain("formica/fixed/evaluator:2026-11-24");
     expect(readFileSync(join(out, "jobs/evaluation.yaml"), "utf8")).toContain("'000000000000.dkr.ecr.ap-northeast-1.amazonaws.com/formica/fixed/evaluator:2026-11-24'");
   });

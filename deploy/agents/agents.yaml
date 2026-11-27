@@ -25,41 +25,6 @@ spec:
       memory: 512Mi
     limits:
       memory: 1Gi
-  env:
-    # formica 自身のリポジトリ。triage は formica の不具合をここに報告し、builder はここの Issue を製品の仕事として取らない。
-    - name: FORMICA_REPO
-      value: ${FORMICA_REPO}
-    - name: FORMICA_CONFIGS_SCHEMA
-      value: formica_configs
-    - name: FORMICA_SHARE_SCHEMA_WITH
-      value: formica_outer
-    - name: FORMICA_CONFINE_BUILDER
-      value: formica_builder
-    - name: FORMICA_OBJECTS
-      value: s3://${OBJECTS_BUCKET}
-    - name: FORMICA_FIXED
-      value: s3://${FIXED_BUCKET}
-    - name: FORMICA_SLACK_URL
-      value: http://mock-slack.formica-mocks.svc:8080/api
-    - name: FORMICA_BUS
-      value: eventbridge
-    - name: FORMICA_EVENT_BUS
-      value: ${EVENT_BUS}
-    - name: FORMICA_INBOX_QUEUE_URL
-      value: ${INBOX_QUEUE_URL}
-    # 役割は自分の GitHub App の名で GitHub を読み書きする。トークンはこの役割の Secret にだけある。
-    - name: FORMICA_GITHUB_LOGIN
-      value: ${NAME}-triage[bot]
-    - name: FORMICA_GITHUB_LOGINS
-      value: "triage=${NAME}-triage[bot],pm=${NAME}-pm[bot],qa=${NAME}-qa[bot],planner=${NAME}-planner[bot],builder=${NAME}-builder[bot],judge=${NAME}-judge[bot],outer=${NAME}-outer[bot],meta=${NAME}-meta[bot]"
-    - name: FORMICA_GITHUB_URL
-      value: http://mock-github.formica-mocks.svc:8080
-    - name: FORMICA_GIT_URL
-      value: http://mock-github.formica-mocks.svc:8080
-  secretNames:
-    - formica-database
-    - formica-slack
-    - formica-github-triage
 ---
 apiVersion: formica.dev/v1alpha1
 kind: Agent
@@ -88,38 +53,6 @@ spec:
       memory: 512Mi
     limits:
       memory: 1Gi
-  env:
-    # formica 自身のリポジトリ。triage は formica の不具合をここに報告し、builder はここの Issue を製品の仕事として取らない。
-    - name: FORMICA_REPO
-      value: ${FORMICA_REPO}
-    # web_search と web_fetch は web の proxy を通す。AgentCore を呼ぶ権限は proxy だけが持つ。
-    - name: FORMICA_WEB_URL
-      value: http://formica-web.formica.svc:8080
-    - name: FORMICA_CONFIGS_SCHEMA
-      value: formica_configs
-    - name: FORMICA_SHARE_SCHEMA_WITH
-      value: formica_outer
-    - name: FORMICA_CONFINE_BUILDER
-      value: formica_builder
-    - name: FORMICA_OBJECTS
-      value: s3://${OBJECTS_BUCKET}
-    - name: FORMICA_FIXED
-      value: s3://${FIXED_BUCKET}
-    - name: FORMICA_SLACK_URL
-      value: http://mock-slack.formica-mocks.svc:8080/api
-    # 役割は自分の GitHub App の名で GitHub を読み書きする。トークンはこの役割の Secret にだけある。
-    - name: FORMICA_GITHUB_LOGIN
-      value: ${NAME}-pm[bot]
-    - name: FORMICA_GITHUB_LOGINS
-      value: "triage=${NAME}-triage[bot],pm=${NAME}-pm[bot],qa=${NAME}-qa[bot],planner=${NAME}-planner[bot],builder=${NAME}-builder[bot],judge=${NAME}-judge[bot],outer=${NAME}-outer[bot],meta=${NAME}-meta[bot]"
-    - name: FORMICA_GITHUB_URL
-      value: http://mock-github.formica-mocks.svc:8080
-    - name: FORMICA_GIT_URL
-      value: http://mock-github.formica-mocks.svc:8080
-  secretNames:
-    - formica-database
-    - formica-slack
-    - formica-github-pm
 ---
 apiVersion: formica.dev/v1alpha1
 kind: Agent
@@ -144,34 +77,6 @@ spec:
       memory: 512Mi
     limits:
       memory: 1Gi
-  env:
-    # formica 自身のリポジトリ。triage は formica の不具合をここに報告し、builder はここの Issue を製品の仕事として取らない。
-    - name: FORMICA_REPO
-      value: ${FORMICA_REPO}
-    - name: FORMICA_CONFIGS_SCHEMA
-      value: formica_configs
-    # judge と QA は固定層の evaluator のイメージで動き、harness と commit が違う。本番の schema の形と権限を
-    # 入れるのは harness のイメージだけにし、違う版の定義で行の単位の決まりを入れ直させない。
-    - name: FORMICA_MIGRATE
-      value: "false"
-    - name: FORMICA_OBJECTS
-      value: s3://${OBJECTS_BUCKET}
-    - name: FORMICA_FIXED
-      value: s3://${FIXED_BUCKET}
-    - name: FORMICA_HOLDOUT
-      value: s3://${HOLDOUT_BUCKET}
-    # 役割は自分の GitHub App の名で GitHub を読み書きする。トークンはこの役割の Secret にだけある。
-    - name: FORMICA_GITHUB_LOGIN
-      value: ${NAME}-qa[bot]
-    - name: FORMICA_GITHUB_LOGINS
-      value: "triage=${NAME}-triage[bot],pm=${NAME}-pm[bot],qa=${NAME}-qa[bot],planner=${NAME}-planner[bot],builder=${NAME}-builder[bot],judge=${NAME}-judge[bot],outer=${NAME}-outer[bot],meta=${NAME}-meta[bot]"
-    - name: FORMICA_GITHUB_URL
-      value: http://mock-github.formica-mocks.svc:8080
-    - name: FORMICA_GIT_URL
-      value: http://mock-github.formica-mocks.svc:8080
-  secretNames:
-    - formica-database
-    - formica-github-qa
 ---
 apiVersion: formica.dev/v1alpha1
 kind: Agent
@@ -200,35 +105,6 @@ spec:
       memory: 512Mi
     limits:
       memory: 1Gi
-  env:
-    # formica 自身のリポジトリ。triage は formica の不具合をここに報告し、builder はここの Issue を製品の仕事として取らない。
-    - name: FORMICA_REPO
-      value: ${FORMICA_REPO}
-    # web_search と web_fetch は web の proxy を通す。AgentCore を呼ぶ権限は proxy だけが持つ。
-    - name: FORMICA_WEB_URL
-      value: http://formica-web.formica.svc:8080
-    - name: FORMICA_CONFIGS_SCHEMA
-      value: formica_configs
-    - name: FORMICA_SHARE_SCHEMA_WITH
-      value: formica_outer
-    - name: FORMICA_CONFINE_BUILDER
-      value: formica_builder
-    - name: FORMICA_OBJECTS
-      value: s3://${OBJECTS_BUCKET}
-    - name: FORMICA_FIXED
-      value: s3://${FIXED_BUCKET}
-    # 役割は自分の GitHub App の名で GitHub を読み書きする。トークンはこの役割の Secret にだけある。
-    - name: FORMICA_GITHUB_LOGIN
-      value: ${NAME}-planner[bot]
-    - name: FORMICA_GITHUB_LOGINS
-      value: "triage=${NAME}-triage[bot],pm=${NAME}-pm[bot],qa=${NAME}-qa[bot],planner=${NAME}-planner[bot],builder=${NAME}-builder[bot],judge=${NAME}-judge[bot],outer=${NAME}-outer[bot],meta=${NAME}-meta[bot]"
-    - name: FORMICA_GITHUB_URL
-      value: http://mock-github.formica-mocks.svc:8080
-    - name: FORMICA_GIT_URL
-      value: http://mock-github.formica-mocks.svc:8080
-  secretNames:
-    - formica-database
-    - formica-github-planner
 ---
 apiVersion: formica.dev/v1alpha1
 kind: Agent
@@ -279,37 +155,6 @@ spec:
       memory: 512Mi
     limits:
       memory: 1Gi
-  env:
-    # formica 自身のリポジトリ。triage は formica の不具合をここに報告し、builder はここの Issue を製品の仕事として取らない。
-    - name: FORMICA_REPO
-      value: ${FORMICA_REPO}
-    # web_search と web_fetch は web の proxy を通す。AgentCore を呼ぶ権限は proxy だけが持つ。
-    - name: FORMICA_WEB_URL
-      value: http://formica-web.formica.svc:8080
-    - name: FORMICA_CONFIGS_SCHEMA
-      value: formica_configs
-    - name: FORMICA_MIGRATE
-      value: "false"
-    - name: FORMICA_OBJECTS
-      value: s3://${OBJECTS_BUCKET}
-    - name: FORMICA_FIXED
-      value: s3://${FIXED_BUCKET}
-    - name: FORMICA_SANDBOX
-      value: agent-sandbox
-    - name: FORMICA_SANDBOX_NAMESPACE
-      value: formica-sandbox
-    # 役割は自分の GitHub App の名で GitHub を読み書きする。トークンはこの役割の Secret にだけある。
-    - name: FORMICA_GITHUB_LOGIN
-      value: ${NAME}-builder[bot]
-    - name: FORMICA_GITHUB_LOGINS
-      value: "triage=${NAME}-triage[bot],pm=${NAME}-pm[bot],qa=${NAME}-qa[bot],planner=${NAME}-planner[bot],builder=${NAME}-builder[bot],judge=${NAME}-judge[bot],outer=${NAME}-outer[bot],meta=${NAME}-meta[bot]"
-    - name: FORMICA_GITHUB_URL
-      value: http://mock-github.formica-mocks.svc:8080
-    - name: FORMICA_GIT_URL
-      value: http://mock-github.formica-mocks.svc:8080
-  secretNames:
-    - formica-database-builder
-    - formica-github-builder
 ---
 apiVersion: formica.dev/v1alpha1
 kind: Agent
@@ -337,38 +182,6 @@ spec:
       memory: 512Mi
     limits:
       memory: 1Gi
-  env:
-    # formica 自身のリポジトリ。triage は formica の不具合をここに報告し、builder はここの Issue を製品の仕事として取らない。
-    - name: FORMICA_REPO
-      value: ${FORMICA_REPO}
-    - name: FORMICA_CONFIGS_SCHEMA
-      value: formica_configs
-    # judge と QA は固定層の evaluator のイメージで動き、harness と commit が違う。本番の schema の形と権限を
-    # 入れるのは harness のイメージだけにし、違う版の定義で行の単位の決まりを入れ直させない。
-    - name: FORMICA_MIGRATE
-      value: "false"
-    - name: FORMICA_OBJECTS
-      value: s3://${OBJECTS_BUCKET}
-    - name: FORMICA_FIXED
-      value: s3://${FIXED_BUCKET}
-    - name: FORMICA_HOLDOUT
-      value: s3://${HOLDOUT_BUCKET}
-    - name: FORMICA_SANDBOX
-      value: agent-sandbox
-    - name: FORMICA_SANDBOX_NAMESPACE
-      value: formica-judge-sandbox
-    # 役割は自分の GitHub App の名で GitHub を読み書きする。トークンはこの役割の Secret にだけある。
-    - name: FORMICA_GITHUB_LOGIN
-      value: ${NAME}-judge[bot]
-    - name: FORMICA_GITHUB_LOGINS
-      value: "triage=${NAME}-triage[bot],pm=${NAME}-pm[bot],qa=${NAME}-qa[bot],planner=${NAME}-planner[bot],builder=${NAME}-builder[bot],judge=${NAME}-judge[bot],outer=${NAME}-outer[bot],meta=${NAME}-meta[bot]"
-    - name: FORMICA_GITHUB_URL
-      value: http://mock-github.formica-mocks.svc:8080
-    - name: FORMICA_GIT_URL
-      value: http://mock-github.formica-mocks.svc:8080
-  secretNames:
-    - formica-database
-    - formica-github-judge
 ---
 apiVersion: formica.dev/v1alpha1
 kind: Agent
@@ -397,44 +210,6 @@ spec:
       memory: 512Mi
     limits:
       memory: 1Gi
-  env:
-    # web_search と web_fetch は web の proxy を通す。AgentCore を呼ぶ権限は proxy だけが持つ。
-    - name: FORMICA_WEB_URL
-      value: http://formica-web.formica.svc:8080
-    - name: FORMICA_CONFIGS_SCHEMA
-      value: formica_configs
-    - name: FORMICA_CONFIGS_READERS
-      value: formica_app,formica_builder
-    - name: FORMICA_MIGRATE
-      value: "false"
-    - name: FORMICA_OBJECTS
-      value: s3://${OBJECTS_BUCKET}
-    - name: FORMICA_FIXED
-      value: s3://${FIXED_BUCKET}
-    - name: FORMICA_REPO
-      value: ${FORMICA_REPO}
-    - name: FORMICA_JOB_IMAGE
-      value: ${IMAGE_HARNESS}
-    - name: FORMICA_JOB_NAMESPACE
-      value: formica-evaluation
-    - name: FORMICA_JOB_SERVICE_ACCOUNT
-      value: formica-evaluation-runner
-    - name: FORMICA_SCORER_SERVICE_ACCOUNT
-      value: formica-evaluation-scorer
-    - name: FORMICA_SCORER_IMAGE
-      value: ${IMAGE_EVALUATOR}
-    # 役割は自分の GitHub App の名で GitHub を読み書きする。トークンはこの役割の Secret にだけある。
-    - name: FORMICA_GITHUB_LOGIN
-      value: ${NAME}-outer[bot]
-    - name: FORMICA_GITHUB_LOGINS
-      value: "triage=${NAME}-triage[bot],pm=${NAME}-pm[bot],qa=${NAME}-qa[bot],planner=${NAME}-planner[bot],builder=${NAME}-builder[bot],judge=${NAME}-judge[bot],outer=${NAME}-outer[bot],meta=${NAME}-meta[bot]"
-    - name: FORMICA_GITHUB_URL
-      value: http://mock-github.formica-mocks.svc:8080
-    - name: FORMICA_GIT_URL
-      value: http://mock-github.formica-mocks.svc:8080
-  secretNames:
-    - formica-database-outer
-    - formica-github-outer
 ---
 apiVersion: formica.dev/v1alpha1
 kind: Agent
@@ -471,45 +246,3 @@ spec:
       memory: 512Mi
     limits:
       memory: 1Gi
-  env:
-    # web_search と web_fetch は web の proxy を通す。AgentCore を呼ぶ権限は proxy だけが持つ。
-    - name: FORMICA_WEB_URL
-      value: http://formica-web.formica.svc:8080
-    - name: FORMICA_CONFIGS_SCHEMA
-      value: formica_configs
-    - name: FORMICA_SHARE_SCHEMA_WITH
-      value: formica_outer
-    - name: FORMICA_CONFINE_BUILDER
-      value: formica_builder
-    - name: FORMICA_OBJECTS
-      value: s3://${OBJECTS_BUCKET}
-    - name: FORMICA_FIXED
-      value: s3://${FIXED_BUCKET}
-    - name: FORMICA_REPO
-      value: ${FORMICA_REPO}
-    - name: FORMICA_JOB_IMAGE
-      value: ${IMAGE_HARNESS}
-    - name: FORMICA_JOB_NAMESPACE
-      value: formica-evaluation
-    - name: FORMICA_JOB_SERVICE_ACCOUNT
-      value: formica-evaluation-runner
-    - name: FORMICA_SANDBOX
-      value: agent-sandbox
-    - name: FORMICA_SANDBOX_NAMESPACE
-      value: formica-meta-sandbox
-    - name: FORMICA_SCORER_SERVICE_ACCOUNT
-      value: formica-evaluation-scorer
-    - name: FORMICA_SCORER_IMAGE
-      value: ${IMAGE_EVALUATOR}
-    # 役割は自分の GitHub App の名で GitHub を読み書きする。トークンはこの役割の Secret にだけある。
-    - name: FORMICA_GITHUB_LOGIN
-      value: ${NAME}-meta[bot]
-    - name: FORMICA_GITHUB_LOGINS
-      value: "triage=${NAME}-triage[bot],pm=${NAME}-pm[bot],qa=${NAME}-qa[bot],planner=${NAME}-planner[bot],builder=${NAME}-builder[bot],judge=${NAME}-judge[bot],outer=${NAME}-outer[bot],meta=${NAME}-meta[bot]"
-    - name: FORMICA_GITHUB_URL
-      value: http://mock-github.formica-mocks.svc:8080
-    - name: FORMICA_GIT_URL
-      value: http://mock-github.formica-mocks.svc:8080
-  secretNames:
-    - formica-database
-    - formica-github-meta

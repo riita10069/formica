@@ -25,6 +25,7 @@ resources:
   - web-proxy/web-proxy.yaml
   - mocks/mocks.yaml
   - agents/agents.yaml
+  - agents/role-defaults.yaml
   - temporal/temporal.yaml
   - dispatcher/dispatcher.yaml
 configMapGenerator:

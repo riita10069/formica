@@ -1,0 +1,180 @@
+# 役割ごとの既定の環境変数。operator はどの役割の Pod にも formica-role-<役割> の ConfigMap を envFrom でつなぐので、Agent の YAML に
+# env を書かなくても役割が動く。置き場、バケット、mock の URL のように instance で決まる値をここに置き、Agent の env は同じ名前の値を
+# 上書きするときだけ書く。
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: formica-role-triage
+  namespace: formica
+data:
+  FORMICA_REPO: "${FORMICA_REPO}"
+  FORMICA_CONFIGS_SCHEMA: "formica_configs"
+  FORMICA_SHARE_SCHEMA_WITH: "formica_outer"
+  FORMICA_CONFINE_BUILDER: "formica_builder"
+  FORMICA_OBJECTS: "s3://${OBJECTS_BUCKET}"
+  FORMICA_FIXED: "s3://${FIXED_BUCKET}"
+  FORMICA_SLACK_URL: "http://mock-slack.formica-mocks.svc:8080/api"
+  FORMICA_BUS: "eventbridge"
+  FORMICA_EVENT_BUS: "${EVENT_BUS}"
+  FORMICA_INBOX_QUEUE_URL: "${INBOX_QUEUE_URL}"
+  # 役割は自分の GitHub App の名で GitHub を読み書きする。トークンはこの役割の Secret にだけある。
+  FORMICA_GITHUB_LOGIN: "${NAME}-triage[bot]"
+  FORMICA_GITHUB_LOGINS: "triage=${NAME}-triage[bot],pm=${NAME}-pm[bot],qa=${NAME}-qa[bot],planner=${NAME}-planner[bot],builder=${NAME}-builder[bot],judge=${NAME}-judge[bot],outer=${NAME}-outer[bot],meta=${NAME}-meta[bot]"
+  FORMICA_GITHUB_URL: "http://mock-github.formica-mocks.svc:8080"
+  FORMICA_GIT_URL: "http://mock-github.formica-mocks.svc:8080"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: formica-role-pm
+  namespace: formica
+data:
+  FORMICA_REPO: "${FORMICA_REPO}"
+  FORMICA_WEB_URL: "http://formica-web.formica.svc:8080"
+  FORMICA_CONFIGS_SCHEMA: "formica_configs"
+  FORMICA_SHARE_SCHEMA_WITH: "formica_outer"
+  FORMICA_CONFINE_BUILDER: "formica_builder"
+  FORMICA_OBJECTS: "s3://${OBJECTS_BUCKET}"
+  FORMICA_FIXED: "s3://${FIXED_BUCKET}"
+  FORMICA_SLACK_URL: "http://mock-slack.formica-mocks.svc:8080/api"
+  # 役割は自分の GitHub App の名で GitHub を読み書きする。トークンはこの役割の Secret にだけある。
+  FORMICA_GITHUB_LOGIN: "${NAME}-pm[bot]"
+  FORMICA_GITHUB_LOGINS: "triage=${NAME}-triage[bot],pm=${NAME}-pm[bot],qa=${NAME}-qa[bot],planner=${NAME}-planner[bot],builder=${NAME}-builder[bot],judge=${NAME}-judge[bot],outer=${NAME}-outer[bot],meta=${NAME}-meta[bot]"
+  FORMICA_GITHUB_URL: "http://mock-github.formica-mocks.svc:8080"
+  FORMICA_GIT_URL: "http://mock-github.formica-mocks.svc:8080"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: formica-role-qa
+  namespace: formica
+data:
+  FORMICA_REPO: "${FORMICA_REPO}"
+  FORMICA_CONFIGS_SCHEMA: "formica_configs"
+  # schema の形と権限を入れるのは formica_app で動く harness の役割だけ。builder の利用者は作れず、judge と QA の evaluator の
+  # イメージは harness と commit が違うので、違う版の定義で行の単位の決まりを入れ直させない。
+  FORMICA_MIGRATE: "false"
+  FORMICA_OBJECTS: "s3://${OBJECTS_BUCKET}"
+  FORMICA_FIXED: "s3://${FIXED_BUCKET}"
+  FORMICA_HOLDOUT: "s3://${HOLDOUT_BUCKET}"
+  # 役割は自分の GitHub App の名で GitHub を読み書きする。トークンはこの役割の Secret にだけある。
+  FORMICA_GITHUB_LOGIN: "${NAME}-qa[bot]"
+  FORMICA_GITHUB_LOGINS: "triage=${NAME}-triage[bot],pm=${NAME}-pm[bot],qa=${NAME}-qa[bot],planner=${NAME}-planner[bot],builder=${NAME}-builder[bot],judge=${NAME}-judge[bot],outer=${NAME}-outer[bot],meta=${NAME}-meta[bot]"
+  FORMICA_GITHUB_URL: "http://mock-github.formica-mocks.svc:8080"
+  FORMICA_GIT_URL: "http://mock-github.formica-mocks.svc:8080"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: formica-role-planner
+  namespace: formica
+data:
+  FORMICA_REPO: "${FORMICA_REPO}"
+  FORMICA_WEB_URL: "http://formica-web.formica.svc:8080"
+  FORMICA_CONFIGS_SCHEMA: "formica_configs"
+  FORMICA_SHARE_SCHEMA_WITH: "formica_outer"
+  FORMICA_CONFINE_BUILDER: "formica_builder"
+  FORMICA_OBJECTS: "s3://${OBJECTS_BUCKET}"
+  FORMICA_FIXED: "s3://${FIXED_BUCKET}"
+  # 役割は自分の GitHub App の名で GitHub を読み書きする。トークンはこの役割の Secret にだけある。
+  FORMICA_GITHUB_LOGIN: "${NAME}-planner[bot]"
+  FORMICA_GITHUB_LOGINS: "triage=${NAME}-triage[bot],pm=${NAME}-pm[bot],qa=${NAME}-qa[bot],planner=${NAME}-planner[bot],builder=${NAME}-builder[bot],judge=${NAME}-judge[bot],outer=${NAME}-outer[bot],meta=${NAME}-meta[bot]"
+  FORMICA_GITHUB_URL: "http://mock-github.formica-mocks.svc:8080"
+  FORMICA_GIT_URL: "http://mock-github.formica-mocks.svc:8080"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: formica-role-builder
+  namespace: formica
+data:
+  FORMICA_REPO: "${FORMICA_REPO}"
+  FORMICA_WEB_URL: "http://formica-web.formica.svc:8080"
+  FORMICA_CONFIGS_SCHEMA: "formica_configs"
+  # schema の形と権限を入れるのは formica_app で動く harness の役割だけ。builder の利用者は作れず、judge と QA の evaluator の
+  # イメージは harness と commit が違うので、違う版の定義で行の単位の決まりを入れ直させない。
+  FORMICA_MIGRATE: "false"
+  FORMICA_OBJECTS: "s3://${OBJECTS_BUCKET}"
+  FORMICA_FIXED: "s3://${FIXED_BUCKET}"
+  FORMICA_SANDBOX: "agent-sandbox"
+  FORMICA_SANDBOX_NAMESPACE: "formica-sandbox"
+  # 役割は自分の GitHub App の名で GitHub を読み書きする。トークンはこの役割の Secret にだけある。
+  FORMICA_GITHUB_LOGIN: "${NAME}-builder[bot]"
+  FORMICA_GITHUB_LOGINS: "triage=${NAME}-triage[bot],pm=${NAME}-pm[bot],qa=${NAME}-qa[bot],planner=${NAME}-planner[bot],builder=${NAME}-builder[bot],judge=${NAME}-judge[bot],outer=${NAME}-outer[bot],meta=${NAME}-meta[bot]"
+  FORMICA_GITHUB_URL: "http://mock-github.formica-mocks.svc:8080"
+  FORMICA_GIT_URL: "http://mock-github.formica-mocks.svc:8080"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: formica-role-judge
+  namespace: formica
+data:
+  FORMICA_REPO: "${FORMICA_REPO}"
+  FORMICA_CONFIGS_SCHEMA: "formica_configs"
+  # schema の形と権限を入れるのは formica_app で動く harness の役割だけ。builder の利用者は作れず、judge と QA の evaluator の
+  # イメージは harness と commit が違うので、違う版の定義で行の単位の決まりを入れ直させない。
+  FORMICA_MIGRATE: "false"
+  FORMICA_OBJECTS: "s3://${OBJECTS_BUCKET}"
+  FORMICA_FIXED: "s3://${FIXED_BUCKET}"
+  FORMICA_HOLDOUT: "s3://${HOLDOUT_BUCKET}"
+  FORMICA_SANDBOX: "agent-sandbox"
+  FORMICA_SANDBOX_NAMESPACE: "formica-judge-sandbox"
+  # 役割は自分の GitHub App の名で GitHub を読み書きする。トークンはこの役割の Secret にだけある。
+  FORMICA_GITHUB_LOGIN: "${NAME}-judge[bot]"
+  FORMICA_GITHUB_LOGINS: "triage=${NAME}-triage[bot],pm=${NAME}-pm[bot],qa=${NAME}-qa[bot],planner=${NAME}-planner[bot],builder=${NAME}-builder[bot],judge=${NAME}-judge[bot],outer=${NAME}-outer[bot],meta=${NAME}-meta[bot]"
+  FORMICA_GITHUB_URL: "http://mock-github.formica-mocks.svc:8080"
+  FORMICA_GIT_URL: "http://mock-github.formica-mocks.svc:8080"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: formica-role-outer
+  namespace: formica
+data:
+  FORMICA_WEB_URL: "http://formica-web.formica.svc:8080"
+  FORMICA_CONFIGS_SCHEMA: "formica_configs"
+  FORMICA_CONFIGS_READERS: "formica_app,formica_builder"
+  # schema の形と権限を入れるのは formica_app で動く harness の役割だけ。builder の利用者は作れず、judge と QA の evaluator の
+  # イメージは harness と commit が違うので、違う版の定義で行の単位の決まりを入れ直させない。
+  FORMICA_MIGRATE: "false"
+  FORMICA_OBJECTS: "s3://${OBJECTS_BUCKET}"
+  FORMICA_FIXED: "s3://${FIXED_BUCKET}"
+  FORMICA_REPO: "${FORMICA_REPO}"
+  FORMICA_JOB_IMAGE: "${IMAGE_HARNESS}"
+  FORMICA_JOB_NAMESPACE: "formica-evaluation"
+  FORMICA_JOB_SERVICE_ACCOUNT: "formica-evaluation-runner"
+  FORMICA_SCORER_SERVICE_ACCOUNT: "formica-evaluation-scorer"
+  FORMICA_SCORER_IMAGE: "${IMAGE_EVALUATOR}"
+  # 役割は自分の GitHub App の名で GitHub を読み書きする。トークンはこの役割の Secret にだけある。
+  FORMICA_GITHUB_LOGIN: "${NAME}-outer[bot]"
+  FORMICA_GITHUB_LOGINS: "triage=${NAME}-triage[bot],pm=${NAME}-pm[bot],qa=${NAME}-qa[bot],planner=${NAME}-planner[bot],builder=${NAME}-builder[bot],judge=${NAME}-judge[bot],outer=${NAME}-outer[bot],meta=${NAME}-meta[bot]"
+  FORMICA_GITHUB_URL: "http://mock-github.formica-mocks.svc:8080"
+  FORMICA_GIT_URL: "http://mock-github.formica-mocks.svc:8080"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: formica-role-meta
+  namespace: formica
+data:
+  FORMICA_WEB_URL: "http://formica-web.formica.svc:8080"
+  FORMICA_CONFIGS_SCHEMA: "formica_configs"
+  FORMICA_SHARE_SCHEMA_WITH: "formica_outer"
+  FORMICA_CONFINE_BUILDER: "formica_builder"
+  FORMICA_OBJECTS: "s3://${OBJECTS_BUCKET}"
+  FORMICA_FIXED: "s3://${FIXED_BUCKET}"
+  FORMICA_REPO: "${FORMICA_REPO}"
+  FORMICA_JOB_IMAGE: "${IMAGE_HARNESS}"
+  FORMICA_JOB_NAMESPACE: "formica-evaluation"
+  FORMICA_JOB_SERVICE_ACCOUNT: "formica-evaluation-runner"
+  FORMICA_SANDBOX: "agent-sandbox"
+  FORMICA_SANDBOX_NAMESPACE: "formica-meta-sandbox"
+  FORMICA_SCORER_SERVICE_ACCOUNT: "formica-evaluation-scorer"
+  FORMICA_SCORER_IMAGE: "${IMAGE_EVALUATOR}"
+  # 役割は自分の GitHub App の名で GitHub を読み書きする。トークンはこの役割の Secret にだけある。
+  FORMICA_GITHUB_LOGIN: "${NAME}-meta[bot]"
+  FORMICA_GITHUB_LOGINS: "triage=${NAME}-triage[bot],pm=${NAME}-pm[bot],qa=${NAME}-qa[bot],planner=${NAME}-planner[bot],builder=${NAME}-builder[bot],judge=${NAME}-judge[bot],outer=${NAME}-outer[bot],meta=${NAME}-meta[bot]"
+  FORMICA_GITHUB_URL: "http://mock-github.formica-mocks.svc:8080"
+  FORMICA_GIT_URL: "http://mock-github.formica-mocks.svc:8080"
