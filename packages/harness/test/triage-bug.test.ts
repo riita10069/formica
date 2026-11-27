@@ -18,6 +18,7 @@ import { exampleRules } from "../../core/test/rules.ts";
 import { TOOL_CATALOG } from "../src/catalog.ts";
 import { createRemoteReplyTask } from "../src/remote.ts";
 import type { RoleDeps } from "../src/roles/common.ts";
+import { incidentKeys } from "../src/extensions/github.ts";
 import { triageRole } from "../src/roles/triage.ts";
 
 let github: MockGitHub;
@@ -115,7 +116,9 @@ describe("triage and formica's own bugs", () => {
 describe("triage and incidents", () => {
   it("files one issue for incidents it grouped, ties every grouped incident to the open issue, and notes there when only one comes back", async () => {
     const files = await loadPolicyFiles();
-    const policy = TrustPolicy.load({ policies: files.examplePolicies, schema: files.schema, rules: exampleRules, tools: TOOL_CATALOG });
+    // 二つ目の製品を allowlist に入れ、障害の Issue を別の製品に立てられないことも確かめる。
+    const twoProducts = { ...exampleRules, allowlist: { ...exampleRules.allowlist, repos: [...exampleRules.allowlist.repos, "acme/web"] } };
+    const policy = TrustPolicy.load({ policies: files.examplePolicies, schema: files.schema, rules: twoProducts, tools: TOOL_CATALOG });
     const faux = fauxProvider({ provider: "faux-triage-incident" });
     const models = createModels();
     models.setProvider(faux.provider);
@@ -133,7 +136,7 @@ describe("triage and incidents", () => {
     const deps: RoleDeps = {
       models,
       model: { provider: "faux-triage-incident", modelId: faux.getModel().id },
-      rules: () => exampleRules,
+      rules: () => twoProducts,
       policy: () => policy,
       objects: new MemoryObjectStore(),
       fixed: new DirectoryObjectStore(fileURLToPath(new URL("../../../fixed-layer/examples/", import.meta.url))),
@@ -165,12 +168,19 @@ describe("triage and incidents", () => {
       const issues = github.issues("acme/shop").slice(before);
       expect(issues).toHaveLength(2);
       expect(issues[0]!.comments.filter((c) => c.body.includes("seen again"))).toHaveLength(3);
+      // あとからまとめた C の鍵も、judge が読む節の形でコメントに書く。
+      expect(issues[0]!.comments.flatMap((c) => incidentKeys(c.body))).toContain("sentry:c");
       // 一つ目の Issue を閉じたあと、A と D をまとめて渡すと、閉じた Issue ではなく開いている D の Issue に書く。
       issues[0]!.state = "closed";
       faux.setResponses([fauxAssistantMessage(fauxToolCall("open_incident_issue", { ...incident, eventIds: ["sentry-a", "sentry-d"] }), { stopReason: "toolUse" }), fauxAssistantMessage("Noted.")]);
       await (await root.submit({ type: "input", content: "Both are failing again." }, context)).wait(context);
       expect(github.issues("acme/shop").slice(before)).toHaveLength(2);
       expect(issues[1]!.comments.map((c) => c.body).join("\n")).toContain("seen again");
+      // イベントが名指すリポジトリと違う製品には、障害の Issue を立てない。
+      faux.setResponses([fauxAssistantMessage(fauxToolCall("open_incident_issue", { ...incident, repo: "acme/web", title: "Elsewhere", eventIds: ["sentry-c"] }), { stopReason: "toolUse" }), fauxAssistantMessage("Tried.")]);
+      await (await root.submit({ type: "input", content: "File it in the web store." }, context)).wait(context);
+      expect(github.issues("acme/web").some((i) => i.title === "Elsewhere")).toBe(false);
+      expect(JSON.stringify((await root.entries({ order: "ascending" }, 2000, undefined, context)).items)).toContain("These events are about acme/shop");
     } finally {
       await opened.harness.close(context);
       await router.close(context);

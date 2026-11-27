@@ -206,6 +206,9 @@ export function triageRole(deps: RoleDeps): RoleRuntime {
           const candidate = candidateFrom(deps.policy(), found, args);
           if (typeof candidate === "string") return { output: text(candidate), isError: true };
           if (candidate.incident === undefined) return { output: text("These events name no incident; use mark_triaged for issues and open_issue_from_thread for Slack."), isError: true };
+          // イベントがリポジトリを名指すなら、その Issue はそのリポジトリに立てる。別の製品に立てると、直す作業が別の製品に入り、
+          // 採点も alert のリポジトリの仕事として探すので見つからない。
+          if (candidate.repo !== undefined && candidate.repo !== args.repo) return { output: text(`These events are about ${candidate.repo}; open the issue there, not in ${args.repo}.`), isError: true };
           // まとめた障害のどれかが開いている Issue を持っていれば、その Issue に書き、まとめた障害のすべてをその Issue に結び付ける。
           // 一つの鍵にしか結び付けないと、まとめた障害の別の一つだけがまた届いたときに、同じ障害の Issue をもう一つ立ててしまう。
           // 閉じた Issue と allowlist の外の Issue は飛ばす。
