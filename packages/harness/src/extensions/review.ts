@@ -3,7 +3,7 @@ import { obj, opt, str } from "@earendil-works/pi-schema";
 import type { Context } from "@earendil-works/chord/context";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { sh } from "../checks.ts";
-import { startOf } from "../docs.ts";
+import { ReviewTreeDoc, startOf } from "../docs.ts";
 import { runChild } from "./subagent.ts";
 
 const text = (value: string) => [{ type: "text" as const, text: value }];
@@ -68,6 +68,15 @@ export function createReviewExtension(options: { readonly model?: ModelRef } = {
     execute: async (args, api, context) => {
       // この run が始まった commit から見せる。builder が sandbox で自分で commit した変更も、git diff HEAD には出ない。
       const start = await startOf(api, context).catch(() => undefined);
+      // 子の review を始める前の作業ツリーを残す。review が見たのはこの作業ツリーで、子が走る間に変わった中身は見ていない。
+      if (api.wake === undefined && api.env !== undefined) {
+        const before = await treeFingerprint(api.env, context).catch(() => undefined);
+        if (before !== undefined) {
+          await api.commit(async (tx) => {
+            (await tx.doc(ReviewTreeDoc, api.conversationId)).trees[String(api.taskId)] = before;
+          }, context);
+        }
+      }
       const result = await runChild(
         api,
         `Review the changes${start === undefined ? "" : ` since commit ${start}: run git diff ${start} as well, since commits made in this run are part of the change`}${args.focus === undefined ? "" : `, with a focus on: ${args.focus}`}.`,
@@ -81,15 +90,21 @@ export function createReviewExtension(options: { readonly model?: ModelRef } = {
       if (result.sleep === true) return { sleep: { signals: [SubmissionSettled.key("answered")] } };
       if (result.failed !== undefined) return { output: text(`The review did not finish: ${result.failed}`), isError: true };
       const findings = parseFindings(result.answer ?? "");
-      // 見た作業ツリーを残す。ralph はこれと終わりの作業ツリーを比べる。
-      const tree = api.env === undefined ? undefined : await treeFingerprint(api.env, context).catch(() => undefined);
+      // 見た作業ツリーを残す。ralph はこれと終わりの作業ツリーを比べる。子が走る間に作業ツリーが変わっていれば、そのことも返す。
+      const tree = (await api.snapshot(ReviewTreeDoc, api.conversationId, context))?.trees[String(api.taskId)];
+      const after = tree === undefined || api.env === undefined ? undefined : await treeFingerprint(api.env, context).catch(() => undefined);
+      const moved = tree !== undefined && after !== undefined && after !== tree;
       const toFix = blocking(findings);
       const lines = findings.map(
         (f) => `${f.priority} (${f.confidence.toFixed(2)}) ${f.file ?? ""}${f.line === undefined ? "" : `:${f.line}`} ${f.problem}${f.fix === undefined ? "" : ` -> ${f.fix}`}`,
       );
       return {
         output: text(
-          [toFix.length === 0 ? "No blocking findings." : `${toFix.length} finding(s) must be fixed before finishing.`, ...lines].join("\n"),
+          [
+            toFix.length === 0 ? "No blocking findings." : `${toFix.length} finding(s) must be fixed before finishing.`,
+            ...lines,
+            ...(moved ? ["Files changed while the review ran, so the review did not see them; call review again once nothing else writes to the working tree."] : []),
+          ].join("\n"),
         ),
         details: { findings: findings as never, blocking: toFix.length, ...(tree === undefined ? {} : { tree }) },
       };

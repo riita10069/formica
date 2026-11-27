@@ -163,6 +163,24 @@ describe("ralph extension", () => {
     }
   });
 
+  it("records the tree the review started from, so what changes while the review runs still needs a review", async () => {
+    const { h } = await builder(5);
+    try {
+      // review の子が走る間に、作業ツリーに書くものがある。
+      const sneak = fauxAssistantMessage(fauxToolCall("bash", { command: "echo late > late.txt" }), { stopReason: "toolUse" });
+      h.faux.setResponses([write("right"), review, sneak, fauxAssistantMessage("[]"), fauxAssistantMessage("done"), review, fauxAssistantMessage("[]"), fauxAssistantMessage("done")]);
+      await (await h.root.submit({ type: "input", content: "make app.txt say right" }, context)).wait(context);
+      await h.root.waitForIdle(context);
+      const text = JSON.stringify((await h.root.entries({ order: "ascending" }, 1000, undefined, context)).items);
+      expect(text).toContain("Files changed while the review ran");
+      expect(text).toContain("These files changed: late.txt.");
+      expect((await h.harness.snapshot(ResultDoc, h.root.id, context))?.value).toMatchObject({ status: "done", tag: "ralph-1" });
+      expect(h.faux.getPendingResponseCount()).toBe(0);
+    } finally {
+      await h.close();
+    }
+  });
+
   it("does not commit a tree whose last review left blocking findings, even when the builder keeps saying it is done", async () => {
     const { h, base } = await builder(6);
     try {

@@ -13,6 +13,20 @@ export const MailboxDoc = defineDoc<{ processed: Record<string, number> }>({
   checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 64,
 });
 
+/**
+ * review の道具が子の review を始める前に読んだ作業ツリーの id。道具の task ごとに持つ。子の review が終わってから読むと、その間に
+ * 書き換わった中身も review を経たものとして残る。
+ */
+export const ReviewTreeDoc = defineDoc<{ trees: Record<string, string> }>({
+  kind: "formica.review-tree",
+  version: 1,
+  scope: "conversation",
+  history: "latest",
+  fork: "initial",
+  initial: () => ({ trees: {} }),
+  checkpointWhen: never,
+});
+
 /** 会話のツールを軽い sandbox と重い sandbox のどちらで動かすか。provision のツールが heavy に切り替える。 */
 export const SandboxDoc = defineDoc<{ mode: "light" | "heavy" }>({
   kind: "formica.sandbox",
