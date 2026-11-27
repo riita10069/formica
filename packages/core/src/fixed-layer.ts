@@ -84,6 +84,8 @@ export interface ScalingRules {
 export const DEFAULT_EVALUATION_SHARE = 0.25;
 /** 省いたときの、本番のうち builder に分ける割合。 */
 export const DEFAULT_BUILDER_SHARE = 0.5;
+/** 一つの Pod が同時に動かす session の既定の数。operator の defaultCapacity と同じ。sandbox を使う Pod は、その数だけ sandbox を数える。 */
+export const DEFAULT_POD_CAPACITY = 8;
 
 /** 評価に分ける TPM と同時の数。本番はこれを引いた残りを使うので、二つを足しても固定層の上限と同じになる。 */
 const evaluationPart = (limit: { readonly tpm: number; readonly concurrency: number }, share: number) => ({
@@ -186,6 +188,15 @@ export function parseFixedLayerRules(text: string): FixedLayerRules {
     // builder の分とほかの役割の分も、どちらも一つ以上になる割合だけを受ける。
     const builderShare = scaling.builderShare ?? DEFAULT_BUILDER_SHARE;
     if (!(builderShare > 0 && builderShare < 1)) throw new Error("scaling.builderShare must be in (0, 1)");
+    // sandbox の数も、分けた両側が既定の Pod 一つ分を持つ数だけを受ける。KEDA は sandbox の分を Pod の同時の数で割るので、どちらかが
+    // 足りないと、その側の sandbox を使う役割は仕事があっても 0 のまま起きず、誤りも出ない。
+    if (scaling.sandboxes > 0) {
+      const builderSandboxes = Math.floor(scaling.sandboxes * builderShare);
+      const rest = Math.floor(scaling.sandboxes * (1 - builderShare));
+      if (builderSandboxes < DEFAULT_POD_CAPACITY || rest < DEFAULT_POD_CAPACITY) {
+        throw new Error(`scaling.sandboxes ${scaling.sandboxes} split by builderShare ${builderShare} gives ${builderSandboxes} and ${rest}; each side needs at least ${DEFAULT_POD_CAPACITY}, one Pod's worth`);
+      }
+    }
     for (const model of Object.keys(scaling.models)) {
       const parts = (["production", "evaluation"] as const).flatMap((budget) => [modelLimitsFor(scaling, budget, "builder")[model]!, modelLimitsFor(scaling, budget, "pm")[model]!]);
       if (parts.some((p) => p.tpm < 1 || p.concurrency < 1)) {

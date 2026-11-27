@@ -118,5 +118,7 @@ describe("modelLimitsFor", () => {
     expect(() => parseFixedLayerRules(withScaling({ small: { tpm: 100_000, concurrency: 2 } }))).toThrow(/cannot be split by evaluationShare/);
     expect(() => parseFixedLayerRules(withScaling({ m: { tpm: 100_000, concurrency: 8 } }, 0))).toThrow(/must be in \(0, 1\)/);
     expect(() => parseFixedLayerRules(withScaling({ m: { tpm: 100_000, concurrency: 8 } }))).not.toThrow();
+    // sandbox の数を分けた両側が、既定の Pod 一つ分の 8 を持たなければ断る。
+    expect(() => parseFixedLayerRules(JSON.stringify({ ...base, scaling: { ...base.scaling, sandboxes: 12 } }))).toThrow(/each side needs at least 8/);
   });
 });

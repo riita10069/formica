@@ -35,7 +35,7 @@ rules: {
 			"global.anthropic.claude-opus-5-5": {tpm: 2000000, concurrency: 50}
 			"global.anthropic.claude-haiku-5-5": {tpm: 4000000, concurrency: 100}
 		}
-		sandboxes:       24
+		sandboxes:       48
 		connectionShare: 0.8
 		tpmPerSession:   60000
 		headroom:        0.8
