@@ -1,4 +1,4 @@
-formica を自分の Project に当てる手順です。formica のリポジトリは clone も fork もしません。formica は版ごとの配布物として使い、自分の側に置くのは instance のリポジトリ一つだけです。製品のリポジトリには何も足しません。
+formica を自分の Project に当てる手順です。formica のリポジトリは clone も fork もしません。formica は版ごとの配布物として使い、自分の側に置くのは instance のリポジトリ一つだけです。製品のリポジトリに足すのは、五つ目に書く ruleset と CODEOWNERS だけで、formica のコードも設定も置きません。
 
 | 置き場 | 持ち主 | 中身 |
 |---|---|---|
@@ -110,7 +110,7 @@ kubectl --context formica get agents -n formica
 
 七つ目に、固定層を反映します。.formica の PR が main に入ると、CI が固定層の apply role で S3 に置きます。CI の role は、instance の雛形の README.md に書いたとおり、OIDC の信頼を main だけに deploy できる environment に絞って作ります。PR の run は PR の head の workflow のファイルで動くので、信頼を絞らないと、書き込める協力者が承認の前に固定層を書き換えられます。役割は一分ごとに固定層を読み直すので、formica を起動し直す必要はありません。
 
-八つ目に、製品のリポジトリに Issue を一つ立てます。triage が受け、PM が spec を書き、QA が受け入れの scenario を書き、planner が計画を立て、builder が sandbox で作って確かめて PR を出し、judge が自分の sandbox で確かめて approve します。人間は Issue と PR とレビューと Slack で関わり、エージェントに直接 prompt を書きません。
+八つ目に、製品のリポジトリに Issue を一つ立てます。triage が受け、PM が spec を書き、planner が計画を立てて formica:planned を付け、QA が受け入れの scenario を書き、builder が sandbox で作って確かめて PR を出し、judge が自分の sandbox で確かめて approve します。人間は Issue と PR とレビューと Slack で関わり、エージェントに直接 prompt を書きません。
 
 版を上げるときは、.formica-version と deploy/instance.json の tag と infra/main.tf の ref を新しい版にし、まず新しい版のイメージの refresh-scripts で scripts/ をその版の導入の script に書き直します。.formica と deploy/instance.json には触れません。
 
