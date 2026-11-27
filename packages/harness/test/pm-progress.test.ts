@@ -130,7 +130,14 @@ describe("PM の check_progress", { timeout: 30_000 }, () => {
       // 人の Code Owner が三日かけて答え、変更を求める。
       clock.advance(72 * HOUR);
       await patrol();
+      // 人は見回りの直前ではなく、前の見回りから少しあとに答える。次の見回りまでの間も、待った時間として数えない。
+      clock.advance(staleAfterMs(exampleRules) - HOUR);
+      await patrol();
       reviews.push({ user: { login: "alice" }, state: "CHANGES_REQUESTED", commit_id: head, body: "Rename the column." });
+      clock.advance(2 * HOUR);
+      await patrol();
+      expect(removed).toEqual([]);
+      clock.advance(staleAfterMs(exampleRules) - HOUR);
       await patrol();
       expect(removed).toEqual([]);
       // 答えのあと builder が動かないまま決まった時間が過ぎれば、外す。

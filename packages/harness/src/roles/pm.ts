@@ -26,7 +26,7 @@ const text = (value: string) => [{ type: "text" as const, text: value }];
  * specs は d439882 が Issue ごとに残した、PM が最後に書いた spec の digest。specBodies は、その本文そのもの。書き換えられた
  * spec は、モデルに打ち直させずに、この本文をコードがそのまま書き戻す。
  */
-const PmDoc = defineDoc<{ morning: number; weekly: number; watch?: Record<string, { at: number; head: string }>; specs?: Record<string, string>; specBodies?: Record<string, string>; pendingSpecs?: Record<string, string> }>({
+const PmDoc = defineDoc<{ morning: number; weekly: number; watch?: Record<string, { at: number; head: string; waiting?: boolean }>; specs?: Record<string, string>; specBodies?: Record<string, string>; pendingSpecs?: Record<string, string> }>({
   kind: "formica.pm",
   version: 1,
   scope: "session",
@@ -214,8 +214,10 @@ export function staleAfterMs(rules: FixedLayerRules): number {
  * builder が持つ Issue の作業が止まったか。前に見た head と今の head が違うか、初めて見るなら、今を覚え直す (note)。同じ head の
  * まま staleMs を過ぎたら止まった (stale)、まだなら fresh。builder が持っていなければ、覚えを消すために note を返す。
  */
-export function progressOf(held: boolean, seen: { readonly at: number; readonly head: string } | undefined, head: string, now: number, staleMs = STALE_HOURS * 3_600_000): "note" | "fresh" | "stale" {
-  if (!held || seen === undefined || seen.head !== head) return "note";
+export function progressOf(held: boolean, seen: { readonly at: number; readonly head: string; readonly waiting?: boolean } | undefined, head: string, now: number, staleMs = STALE_HOURS * 3_600_000): "note" | "fresh" | "stale" {
+  // 前の見回りで人を待っていたなら、待ちが終わってから初めて見た今から数え直す。待っていた間の見回りの時刻から数えると、人が
+  // 答えてから見回りの間隔の分だけ短い時間で、直している builder を外す。
+  if (!held || seen === undefined || seen.head !== head || seen.waiting === true) return "note";
   return now - seen.at < staleMs ? "fresh" : "stale";
 }
 
@@ -535,7 +537,7 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
           // builder が取り直し、人が見ている head を作り直した commit で上書きするか、上限のまま予算を使い切るまで作り直す。
           const waiting = pr === undefined ? undefined : await judgeHolds(identity.github, args.repo, pr.number, pr.head.sha, deps.colleagues?.judge, (login) => exposureOfAuthor(deps.policy(), login, Object.values(deps.colleagues ?? {}).filter((l): l is string => typeof l === "string")) !== "hidden");
           const now = api.now();
-          const note = (watched: { at: number; head: string } | undefined) =>
+          const note = (watched: { at: number; head: string; waiting?: boolean } | undefined) =>
             api.commit(async (tx) => {
               const doc = await tx.doc(PmDoc);
               const watch = { ...(doc.watch ?? {}) };
@@ -543,9 +545,9 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
               else delete watch[key];
               doc.watch = watch;
             }, ctx);
-          // 待っている間も、今を覚え直す。覚え直さないと、人が答えた直後の見回りで、待った時間を builder が止まった時間として数え、
-          // 直し始める前の builder を外す。
-          if (waiting !== undefined) await note({ at: now, head });
+          // 待っている間は、待っている印を付けて覚える。印が無いと、人が答えたあとの見回りで、待った時間を builder が止まった時間と
+          // して数え、直し始めた builder を外す。
+          if (waiting !== undefined) await note({ at: now, head, waiting: true });
           if (waiting === "human") return { output: text(`${key} waits for a human Code Owner on its pull request; leave the builder on it.`) };
           if (waiting === "limit") return { output: text(`${key} reached the judge's review limit; label it ${LABELS.gaveUp} with github_label and say why, or split it.`) };
           const seen = (await api.snapshot(PmDoc, ctx))?.watch?.[key];

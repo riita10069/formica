@@ -610,6 +610,8 @@ describe("PM の見回りの check_progress", () => {
     expect(progressOf(true, { at: 0, head: "a" }, "a", 25 * hour)).toBe("stale");
     expect(progressOf(true, { at: 0, head: "a" }, "b", 25 * hour)).toBe("note");
     expect(progressOf(false, { at: 0, head: "a" }, "", 25 * hour)).toBe("note");
+    // 人を待っていた印のある覚えは、待ちが終わってから初めて見た今から数え直す。
+    expect(progressOf(true, { at: 0, head: "a", waiting: true }, "a", 49 * hour, 48 * hour)).toBe("note");
   });
 
   it("は、judge が人に回した PR と講評の上限で止めた PR を、止まったとみなさない", async () => {
