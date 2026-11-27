@@ -1,5 +1,8 @@
 import { defineExtension, defineTool, SubmissionSettled, type ModelRef } from "@earendil-works/pi-durable";
 import { obj, opt, str } from "@earendil-works/pi-schema";
+import type { Context } from "@earendil-works/chord/context";
+import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
+import { sh } from "../checks.ts";
 import { runChild } from "./subagent.ts";
 
 const text = (value: string) => [{ type: "text" as const, text: value }];
@@ -38,6 +41,18 @@ export const blocking = (findings: readonly Finding[]): Finding[] =>
   findings.filter((f) => f.priority === "P0" || f.priority === "P1" || (f.priority === "P2" && f.confidence >= 0.8));
 
 /**
+ * 作業ツリーの今の中身の tree の id。afterRun が commit するのと同じく、追跡していないファイルも含める。一時の index に積むので、
+ * 作業ツリーと本物の index は変えない。ralph は review のときの値と終わりの値を比べ、どの道具で書き換えても review のあとの変更に
+ * 気づく。edit と write の道具の名前だけを数えると、bash で書き換えた変更は review を経ずに通る。
+ */
+export async function treeFingerprint(env: ExecutionEnv, context: Context): Promise<string | undefined> {
+  // 本物の index を写すと、その stat の覚えで、同じ大きさで同じ秒に書き換えたファイルを変わっていないとみなす。空の index から積む。
+  const result = await sh(env, 'f=$(mktemp) && rm -f "$f" && GIT_INDEX_FILE="$f" git add -A >/dev/null 2>&1 && GIT_INDEX_FILE="$f" git write-tree; s=$?; rm -f "$f"; exit $s', context);
+  const id = result.output.trim();
+  return result.exitCode === 0 && /^[0-9a-f]{40,64}$/.test(id) ? id : undefined;
+}
+
+/**
  * review の extension。優先度と確信度を付けたレビューを子の会話で行い、judge に渡す前に自分で直させる。
  * 仮置きの実装で済ませる、という Ralph の失敗をここで拾う。Oh My Pi の review を作り直した。
  */
@@ -61,6 +76,8 @@ export function createReviewExtension(options: { readonly model?: ModelRef } = {
       if (result.sleep === true) return { sleep: { signals: [SubmissionSettled.key("answered")] } };
       if (result.failed !== undefined) return { output: text(`The review did not finish: ${result.failed}`), isError: true };
       const findings = parseFindings(result.answer ?? "");
+      // 見た作業ツリーを残す。ralph はこれと終わりの作業ツリーを比べる。
+      const tree = api.env === undefined ? undefined : await treeFingerprint(api.env, context).catch(() => undefined);
       const toFix = blocking(findings);
       const lines = findings.map(
         (f) => `${f.priority} (${f.confidence.toFixed(2)}) ${f.file ?? ""}${f.line === undefined ? "" : `:${f.line}`} ${f.problem}${f.fix === undefined ? "" : ` -> ${f.fix}`}`,
@@ -69,7 +86,7 @@ export function createReviewExtension(options: { readonly model?: ModelRef } = {
         output: text(
           [toFix.length === 0 ? "No blocking findings." : `${toFix.length} finding(s) must be fixed before finishing.`, ...lines].join("\n"),
         ),
-        details: { findings: findings as never, blocking: toFix.length },
+        details: { findings: findings as never, blocking: toFix.length, ...(tree === undefined ? {} : { tree }) },
       };
     },
   });

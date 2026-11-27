@@ -74,6 +74,38 @@ describe("ralph extension", () => {
     }
   });
 
+  it("sends the builder back when the last review found blocking findings it did not fix, or when it changed files with bash after the review", async () => {
+    const { h } = await builder(6);
+    try {
+      const finding = JSON.stringify([{ priority: "P1", confidence: 0.9, file: "app.txt", line: 1, problem: "says the wrong thing", fix: "say right" }]);
+      const bash = (command: string) => fauxAssistantMessage(fauxToolCall("bash", { command }), { stopReason: "toolUse" });
+      h.faux.setResponses([
+        write("right"),
+        review,
+        fauxAssistantMessage(finding),
+        // 所見を直さずに終わろうとする。
+        fauxAssistantMessage("done"),
+        review,
+        fauxAssistantMessage("[]"),
+        // review のあとに bash で書き換えて終わろうとする。
+        bash("printf 'right\\n\\n' > app.txt && printf 'right\\n' > app.txt && echo extra > notes.txt"),
+        fauxAssistantMessage("done"),
+        review,
+        fauxAssistantMessage("[]"),
+        fauxAssistantMessage("done"),
+      ]);
+      await (await h.root.submit({ type: "input", content: "make app.txt say right" }, context)).wait(context);
+      await h.root.waitForIdle(context);
+      const text = JSON.stringify((await h.root.entries({ order: "ascending" }, 1000, undefined, context)).items);
+      expect(text).toContain("The last review found 1 blocking finding(s)");
+      expect(text).toContain("You changed files after the last review");
+      expect((await h.harness.snapshot(ResultDoc, h.root.id, context))?.value).toMatchObject({ status: "done", tag: "ralph-1" });
+      expect(h.faux.getPendingResponseCount()).toBe(0);
+    } finally {
+      await h.close();
+    }
+  });
+
   it("stops after the continue limit and resets the tree to the last passing commit", async () => {
     const { h, router, sessionId, base } = await builder(1);
     try {

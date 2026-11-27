@@ -1,4 +1,5 @@
 import type { Context } from "@earendil-works/chord/context";
+import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import {
   defineDoc,
   defineExtension,
@@ -18,6 +19,7 @@ import { createHash } from "node:crypto";
 import { sh, tail } from "../checks.ts";
 import { runPlaybook, runRigChecks, verifyRig } from "../rig-run.ts";
 import { chartersLeft, describeCharter } from "./browser.ts";
+import { treeFingerprint } from "./review.ts";
 import { RequestDoc, ResultDoc, WorktreeDoc } from "../docs.ts";
 import { conversationCost } from "../usage.ts";
 
@@ -95,17 +97,34 @@ async function rigOf(runtime: AnyRuntime, context: Context) {
   return data.rig === undefined ? undefined : parseRigManifest(data.rig);
 }
 
-/** 今の context の中で、最後の review より後に edit か write があったか。 */
-async function editedSinceReview(runtime: AnyRuntime, context: Context): Promise<boolean> {
+/**
+ * 終わる前に review で直すことが残っているか。残っていれば、builder に返す理由を返す。
+ *
+ * 最後の review が見た作業ツリーと今の作業ツリーを比べ、違えば review のあとに書き換えたとみなす。review が無ければ、最後の commit
+ * と比べる。作業ツリーが同じでも、最後の review が直すべき所見を返していれば、直していないので戻す。作業ツリーを読めないときだけ、
+ * edit と write の道具の呼び出しで判断する。
+ */
+async function reviewPending(runtime: AnyRuntime, env: ExecutionEnv | undefined, context: Context): Promise<string | undefined> {
   const { items } = await runtime.entries({ order: "descending" }, 500, undefined, context);
+  let last: { blocking: number; tree?: string } | undefined;
+  let editedByTools = false;
   for (const entry of items) {
-    if (entry.kind === "pi.reset") return false;
+    if (entry.kind === "pi.reset") break;
     if (!ToolResultEntry.is(entry)) continue;
-    const name = (entry.model?.[0] as { toolName?: string } | undefined)?.toolName;
-    if (name === "review") return false;
-    if (name === "edit" || name === "write") return true;
+    const result = entry.model?.[0] as { toolName?: string; isError?: boolean; details?: { blocking?: number; tree?: string } } | undefined;
+    if (result?.toolName === "review" && result.isError !== true) {
+      last = { blocking: result.details?.blocking ?? 0, ...(result.details?.tree === undefined ? {} : { tree: result.details.tree }) };
+      break;
+    }
+    if (result?.toolName === "edit" || result?.toolName === "write") editedByTools = true;
   }
-  return false;
+  const now = env === undefined ? undefined : await treeFingerprint(env, context).catch(() => undefined);
+  const head = env === undefined || now === undefined ? undefined : (await sh(env, "git rev-parse HEAD^{tree}", context)).output.trim();
+  // review が作業ツリーを残せなかったときも、道具の呼び出しで判断する。最後の commit と比べると、review のあとも直せない差として残る。
+  const edited = now === undefined || (last !== undefined && last.tree === undefined) ? editedByTools : last?.tree !== undefined ? now !== last.tree : now !== head;
+  if (edited) return "You changed files after the last review. Call review and fix every blocking finding.";
+  if (last !== undefined && last.blocking > 0) return `The last review found ${last.blocking} blocking finding(s) and you have not changed anything since. Fix them, then call review again.`;
+  return undefined;
 }
 
 /**
@@ -148,9 +167,10 @@ export function createRalphExtension(options: RalphOptions) {
             if (left.length > 0) shapes.push(`charters left: ${left.map((c) => c.name).join(", ")}`);
             if (left.length > 0) reasons.push(`Explore the product for these charters with the browser tool (or probe), look at your screenshots, and record each with record_exploration:\n\n${left.map((c) => describeCharter(c, rig)).join("\n\n")}`);
           }
-          if (await editedSinceReview(runtime, context)) {
-            reasons.push("You changed files after the last review. Call review and fix every blocking finding.");
-            shapes.push("edited since the last review");
+          const pending = await reviewPending(runtime, env, context);
+          if (pending !== undefined) {
+            reasons.push(pending);
+            shapes.push(pending);
           }
         }
         const signature = reasons.length === 0 ? "" : failureSignature(shapes);
