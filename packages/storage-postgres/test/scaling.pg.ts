@@ -19,7 +19,7 @@ beforeAll(async () => {
 });
 afterAll(() => pool.end());
 beforeEach(async () => {
-  for (const table of ["worker_status", "role_models", "llm_calls", "scaling_limits", "leases", "mailbox", "sessions"]) await pool.query(`DELETE FROM ${schema}.${table}`);
+  for (const table of ["worker_status", "role_models", "llm_calls", "scaling_limits", "scaling_grants", "leases", "mailbox", "sessions"]) await pool.query(`DELETE FROM ${schema}.${table}`);
 });
 
 const limits = (over: Record<string, unknown> = {}) => ({ models: { [MODEL]: { tpm: 100_000, concurrency: 4 } }, sandboxes: 100, connectionShare: 1, tpmPerSession: 1_000, headroom: 1, ...over });
@@ -96,6 +96,26 @@ describe("desired replicas", () => {
     // sandbox を使わない役割は、この上限を受けない。
     await work("pm", 4);
     expect(await scaling.desiredReplicas("pm", 2, 20, false)).toBe(2);
+  });
+
+  it("counts the sandboxes and connections another role was already given, so roles asked one by one stay within the shared limits together", async () => {
+    await scaling.publish(limits({ sandboxes: 8 }));
+    await work("builder", 10);
+    await work("judge", 10);
+    // KEDA は役割ごとに別々に聞く。先に聞いた builder が八つの sandbox を Pod 四つ分として取り、judge には残らない。
+    expect(await scaling.desiredReplicas("builder", 2, 20, true)).toBe(4);
+    expect(await scaling.desiredReplicas("judge", 2, 20, true)).toBe(0);
+    // builder の Pod がまだ立ち上がっていなくても、許された分は取り置いたまま。もう一度聞いても同じ数を返す。
+    expect(await scaling.desiredReplicas("builder", 2, 20, true)).toBe(4);
+    const max = Number((await pool.query<{ setting: string }>("SELECT setting FROM pg_settings WHERE name = 'max_connections'")).rows[0]!.setting);
+    const now = Number((await pool.query<{ n: string }>("SELECT count(*) AS n FROM pg_stat_activity")).rows[0]!.n);
+    // 接続の残りは Pod 三つ分。sandbox を使わない pm が三つ取れば、planner には残らない。
+    await pool.query(`DELETE FROM ${schema}.scaling_grants`);
+    await scaling.publish(limits({ connectionShare: (now + 65) / max }));
+    await work("pm", 10);
+    await work("planner", 10);
+    expect(await scaling.desiredReplicas("pm", 1, 20, false)).toBe(3);
+    expect(await scaling.desiredReplicas("planner", 1, 20, false)).toBe(0);
   });
 
   it("does not grow past the Aurora connections the fixed layer leaves for formica", async () => {

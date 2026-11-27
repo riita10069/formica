@@ -38,7 +38,7 @@ session を動かす activity は、Pi Durable の session を開いて仕事が
 | 多数の実行をまとめてキャンセル、終了、再処理する | 検索の属性で選んだ workflow に、Temporal の batch の操作を掛ける |
 | 多数の workflow を見て、滞留と失敗を見つける | dispatcher が一分ごとに、配られずに待つ activity、heartbeat の途切れた activity、試し直しの続く activity と、落ちた workflow を探し、triage の mailbox に障害として知らせる。同じ滞りと同じ落ちの知らせは一度だけで、ops reset で戻したあとにまた落ちるか、直ったあとにまた滞れば、また知らせる |
 
-スケールは KEDA で、やるべき仕事の量に合わせます。KEDA の trigger は大きい方の値で動くので、上限を trigger で表すことはできません。そこで Aurora の desired_replicas という一つの関数が、仕事の量から決めた Pod の数を上限で抑えてから返し、KEDA の postgresql の trigger はその値をそのまま Pod の数にします。
+スケールは KEDA で、やるべき仕事の量に合わせます。KEDA の trigger は大きい方の値で動くので、上限を trigger で表すことはできません。そこで Aurora の desired_replicas という一つの関数が、仕事の量から決めた Pod の数を上限で抑えてから返し、KEDA の postgresql の trigger はその値をそのまま Pod の数にします。KEDA は役割ごとに別々に聞くので、関数は一つの lock の下で順に答え、答えた Pod の数を役割ごとに残します。Aurora の接続と sandbox は役割どうしで分け合う上限なので、ほかの役割にすでに許した Pod の分を引いてから数えます。
 
 | 指標 | 用途 | 取り方 |
 |---|---|---|

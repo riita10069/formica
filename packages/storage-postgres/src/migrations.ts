@@ -51,6 +51,70 @@ const DESIRED_REPLICAS_V12 = DESIRED_REPLICAS_V10.replace("CREATE FUNCTION", "CR
 );
 
 /**
+ * 役割どうしで分け合う上限を、役割をまたいで数える desired_replicas。KEDA は役割ごとに別々に聞くので、v12 までの形では、どの役割も
+ * 同じ空きを自分のものとして数え、合わせると Aurora の接続と sandbox の上限を越えて Pod を増やせた。生きている Pod がまだ使って
+ * いない分も取り置いていなかった。
+ *
+ * 一つの advisory lock の下で順に答え、答えた数を scaling_grants に残す。sandbox は、ほかの役割が生きているか許された Pod の数に
+ * Pod ごとの同時数を掛けた分を、まだ使っていなくても取り置く。接続は、ほかの役割が許されたのにまだ立ち上がっていない Pod の分を
+ * 取り置く。生きている Pod の接続は pg_stat_activity に入っている。許された数は九十秒で古くなり、聞かれなくなった役割の取り置きは
+ * 消える。
+ */
+const DESIRED_REPLICAS_V14 = `CREATE OR REPLACE FUNCTION desired_replicas(p_role text, p_capacity integer, p_connections integer, p_sandboxes boolean) RETURNS integer
+       LANGUAGE plpgsql VOLATILE SET search_path FROM CURRENT AS $fn$
+       DECLARE
+         v_live integer; v_demand integer; v_tpm integer; v_conn integer; v_sbx integer; v_result integer;
+       BEGIN
+         PERFORM pg_advisory_xact_lock(hashtextextended('formica-scaling', 0));
+         SELECT count(*)::integer INTO v_live FROM worker_status WHERE role = p_role AND updated_at > now() - interval '60 seconds';
+         SELECT ceil((
+           (SELECT count(*) FROM sessions s LEFT JOIN leases l ON l.session_id = s.session_id
+             WHERE s.role = p_role AND s.status = 'open' AND NOT s.parked AND (l.session_id IS NULL OR l.expires_at <= now())
+               AND (s.active OR s.wake_at <= now() OR EXISTS (SELECT 1 FROM mailbox m WHERE m.session_id = s.session_id AND m.acked_at IS NULL)))
+           + (SELECT count(*) FROM sessions s JOIN leases l ON l.session_id = s.session_id WHERE s.role = p_role AND s.status = 'open' AND l.expires_at > now())
+         )::numeric / greatest(p_capacity, 1))::integer INTO v_demand;
+         WITH limits AS (SELECT rules FROM scaling_limits WHERE id),
+         model AS (SELECT model FROM role_models WHERE role = p_role),
+         tpm AS (
+           SELECT
+             (SELECT (l.rules -> 'models' -> m.model ->> 'tpm')::numeric * (l.rules ->> 'headroom')::numeric FROM limits l, model m) AS quota,
+             (SELECT coalesce(sum(coalesce(c.used, c.reserved)), 0) FROM llm_calls c, model m WHERE c.model = m.model AND c.role <> p_role AND c.started_at > now() - interval '60 seconds') AS others,
+             (SELECT coalesce(sum(coalesce(c.used, c.reserved)), 0) / 10.0 FROM llm_calls c WHERE c.role = p_role AND c.started_at > now() - interval '10 minutes') AS mine,
+             (SELECT (l.rules ->> 'tpmPerSession')::numeric FROM limits l) AS per_session
+         )
+         SELECT CASE WHEN tpm.quota IS NULL THEN NULL ELSE
+           floor((tpm.quota - tpm.others) / greatest(
+             CASE WHEN tpm.mine > 0 AND v_live > 0 THEN tpm.mine / v_live ELSE coalesce(tpm.per_session, 1) * greatest(p_capacity, 1) END, 1))::integer END
+         INTO v_tpm FROM tpm;
+         WITH limits AS (SELECT rules FROM scaling_limits WHERE id),
+         others AS (
+           SELECT g.role, g.pods, g.capacity, g.connections, g.sandboxes,
+             (SELECT count(*) FROM worker_status w WHERE w.role = g.role AND w.updated_at > now() - interval '60 seconds')::integer AS live
+           FROM scaling_grants g WHERE g.role <> p_role AND g.at > now() - interval '90 seconds'
+         ),
+         live_others AS (
+           SELECT w.role, count(*)::integer AS live, sum(w.sandboxes) AS used FROM worker_status w
+           WHERE w.role <> p_role AND w.updated_at > now() - interval '60 seconds' GROUP BY w.role
+         )
+         SELECT
+           (SELECT floor(((SELECT setting::numeric FROM pg_settings WHERE name = 'max_connections') * (l.rules ->> 'connectionShare')::numeric
+                     - (SELECT count(*) FROM pg_stat_activity)
+                     - (SELECT coalesce(sum(greatest(o.pods - o.live, 0) * o.connections), 0) FROM others o)) / greatest(p_connections, 1)) + v_live FROM limits l)::integer,
+           CASE WHEN NOT p_sandboxes THEN NULL ELSE
+             (SELECT floor(((l.rules ->> 'sandboxes')::numeric
+                      - (SELECT coalesce(sum(greatest(
+                           CASE WHEN coalesce(o.sandboxes, false) THEN greatest(o.pods, coalesce(lo.live, 0)) * o.capacity ELSE 0 END, coalesce(lo.used, 0))), 0)
+                         FROM others o FULL JOIN live_others lo ON lo.role = o.role)) / greatest(p_capacity, 1)) FROM limits l)::integer
+           END
+         INTO v_conn, v_sbx;
+         v_result := least(v_demand, greatest(coalesce(least(v_tpm, v_conn, v_sbx), v_demand), v_live));
+         INSERT INTO scaling_grants (role, pods, capacity, connections, sandboxes, at) VALUES (p_role, v_result, p_capacity, p_connections, p_sandboxes, clock_timestamp())
+           ON CONFLICT (role) DO UPDATE SET pods = EXCLUDED.pods, capacity = EXCLUDED.capacity, connections = EXCLUDED.connections, sandboxes = EXCLUDED.sandboxes, at = EXCLUDED.at;
+         RETURN v_result;
+       END
+       $fn$`;
+
+/**
  * formica の schema の履歴。一度入れた版は書き換えず、変えるときは版を足す。
  * どの表も session_id を先頭の列に持ち、一つの database に多くの session を置く。
  * session ごとに schema を分けないのは、task ごとに session ができるので schema が際限なく増えるため。
@@ -320,6 +384,22 @@ export const MIGRATIONS: readonly { readonly version: number; readonly statement
        $fn$`,
       `CREATE TRIGGER llm_calls_clamped BEFORE INSERT OR UPDATE ON llm_calls FOR EACH ROW EXECUTE FUNCTION clamp_scaling_row()`,
       `CREATE TRIGGER worker_status_clamped BEFORE INSERT OR UPDATE ON worker_status FOR EACH ROW EXECUTE FUNCTION clamp_scaling_row()`,
+    ],
+  },
+  {
+    // 役割どうしで分け合う上限を、役割をまたいで数える。desired_replicas が答えた数を役割ごとに残し、ほかの役割の取り置きを引く。
+    version: 14,
+    statements: [
+      `CREATE TABLE scaling_grants (
+        role text PRIMARY KEY,
+        pods integer NOT NULL,
+        capacity integer NOT NULL,
+        connections integer NOT NULL,
+        sandboxes boolean NOT NULL,
+        at timestamptz NOT NULL
+      )`,
+      `DROP FUNCTION desired_replicas(text, integer, integer, boolean)`,
+      DESIRED_REPLICAS_V14.replace("CREATE OR REPLACE FUNCTION", "CREATE FUNCTION"),
     ],
   },
 ];
