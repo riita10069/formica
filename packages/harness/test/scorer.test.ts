@@ -59,6 +59,9 @@ describe("the work a replay should produce", () => {
   it("places each task's scenarios under its repository so the judge can find the fixed rig", () => {
     expect(taskPrefix("acme/shop", "sentry:42")).toBe("holdout/tasks/acme/shop/sentry:42/");
     expect(parseTaskPrefix("holdout/tasks/acme/shop/acme/shop#1/")).toEqual({ repo: "acme/shop", key: "acme/shop#1" });
+    // spec の digest で分けた置き場からも、同じリポジトリと key を読む。
+    expect(taskPrefix("acme/shop", "acme/shop#1", "0123456789abcdef")).toBe("holdout/tasks/acme/shop/acme/shop#1/0123456789abcdef/");
+    expect(parseTaskPrefix("holdout/tasks/acme/shop/acme/shop#1/0123456789abcdef/")).toEqual({ repo: "acme/shop", key: "acme/shop#1" });
     expect(parseTaskPrefix("holdout/regression/1/")).toBeUndefined();
   });
 });

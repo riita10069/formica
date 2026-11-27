@@ -553,6 +553,13 @@ export const humanFiles = (rules: FixedLayerRules, repo: string, files: readonly
  * 前に消されれば plan も古い spec から立つので、plan に合う spec を探すだけでは足りない。digest の無い古い plan では、最新の
  * spec が書き換えられていないときだけ読む。
  */
+/** builder が作った plan の元になった spec の digest。plan を書き換えられていれば undefined を返す。 */
+export async function planSpecDigest(github: Pick<GitHubClient, "issueComments">, repo: string, issue: number, planner: string | undefined): Promise<string | undefined> {
+  if (planner === undefined) return undefined;
+  const plan = (await github.issueComments(repo, issue)).filter((c) => c.login === planner && c.body.startsWith(MARKS.plan)).at(-1);
+  return plan === undefined || plan.edited ? undefined : SPEC_DIGEST_LINE.exec(plan.body)?.[1];
+}
+
 export async function askFirstOf(
   github: Pick<GitHubClient, "issueComments">,
   repo: string,
@@ -852,7 +859,9 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
           ask: {
             sessionId: deskSession("judge", input.repo, input.number, taskId),
             content: await reviewRequest(deps, identity, input.repo, input.number),
-            data: { rig: rig as unknown as JsonValue, base: head as unknown as JsonValue, scenarioPrefix: taskPrefix(input.repo, issueKey(input.repo, input.issue)), incidents },
+            // QA は書いた spec の digest の下に scenario を置く。plan の元の spec の digest の下だけを読み、spec が変わる前の scenario
+            // で採点しない。digest の無い前の版の plan では、digest で分けない置き場を読む。
+            data: { rig: rig as unknown as JsonValue, base: head as unknown as JsonValue, scenarioPrefix: taskPrefix(input.repo, issueKey(input.repo, input.issue), await planSpecDigest(identity.github, input.repo, input.issue, deps.colleagues?.planner)), incidents },
           },
           memo: head.sha,
         };

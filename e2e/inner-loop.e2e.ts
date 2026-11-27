@@ -122,7 +122,11 @@ describe("Inner Loop on the mocks", () => {
       const specs = comments.filter((c) => c.startsWith(`${MOCK_LOGINS.pm}: <!-- formica:spec -->`));
       expect(specs).toHaveLength(2);
       expect(specs[1]).toContain("Matching ignores letter case.");
-      expect(textOf(await holdout.get("holdout/tasks/acme/shop/acme/shop#1/search.feature"))).toContain("Scenario:");
+      // scenario は、QA が書いた spec の digest の置き場にある。
+      const features = (await holdout.list("holdout/tasks/acme/shop/acme/shop#1/")).filter((k) => k.endsWith("/search.feature"));
+      expect(features).toHaveLength(1);
+      expect(features[0]).toMatch(/^holdout\/tasks\/acme\/shop\/acme\/shop#1\/[0-9a-f]{16}\/search\.feature$/);
+      expect(textOf(await holdout.get(features[0]!))).toContain("Scenario:");
       expect(log.calls.filter((c) => !c.role.startsWith("judge") && c.tool === "read_scenarios")).toEqual([]);
       expect(log.calls.map((c) => `${c.role}:${c.tool}`)).toEqual(
         expect.arrayContaining([
