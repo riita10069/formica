@@ -6,6 +6,8 @@ import { BROWSER_ACTIONS, parseRigManifest, type BrowserStep, type Charter, type
 import { browse, browserTarget, describeReply, readScreenshot } from "../browser-run.ts";
 import { RequestDoc } from "../docs.ts";
 import { startProduct } from "../rig-run.ts";
+import { treeFingerprint } from "./review.ts";
+import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 
 /** 一つの答えに付ける画像の上限。スクショは大きいので、一枚ずつ見せる。 */
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
@@ -43,27 +45,34 @@ export function describeCharter(charter: Charter, rig: Pick<RigManifest, "assets
   return lines.join("\n");
 }
 
-/** 最後に作業ツリーを書き換えたあとに、通ったと記録された charter。Ralph と judge が、記録の足りない charter を見つけるのに使う。 */
+/**
+ * 最後に作業ツリーを書き換えたあとに、通ったと記録された charter。Ralph と judge が、記録の足りない charter を見つけるのに使う。
+ * now に今の作業ツリーの id を渡すと、記録したときの作業ツリーが今と違う記録を数えない。edit と write の道具の名前だけでは、bash で
+ * 書き換えたあとも前の記録が通ったままになる。
+ */
 type EntryReader = Pick<TaskRuntime<unknown, unknown, unknown, object>, "entries">;
 
-export async function exploredSinceEdit(api: EntryReader, context: Context): Promise<Map<string, { verdict: string; observed: string; screenshots: readonly string[] }>> {
+export async function exploredSinceEdit(api: EntryReader, context: Context, now?: string): Promise<Map<string, { verdict: string; observed: string; screenshots: readonly string[] }>> {
   const found = new Map<string, { verdict: string; observed: string; screenshots: readonly string[] }>();
   const { items } = await api.entries({ order: "descending" }, 1000, undefined, context);
   for (const entry of items) {
     if (entry.kind === "pi.reset") break;
     if (!ToolResultEntry.is(entry)) continue;
-    const result = entry.model?.[0] as { toolName?: string; isError?: boolean; details?: { charter?: string; verdict?: string; observed?: string; screenshots?: string[] } } | undefined;
+    const result = entry.model?.[0] as { toolName?: string; isError?: boolean; details?: { charter?: string; verdict?: string; observed?: string; screenshots?: string[]; tree?: string } } | undefined;
     if (result?.toolName === "edit" || result?.toolName === "write") break;
     if (result?.toolName !== "record_exploration" || result.isError === true) continue;
     const d = result.details;
+    if (now !== undefined && d?.tree !== undefined && d.tree !== now) continue;
     if (d?.charter !== undefined && d.verdict !== undefined && !found.has(d.charter)) found.set(d.charter, { verdict: d.verdict, observed: d.observed ?? "", screenshots: d.screenshots ?? [] });
   }
   return found;
 }
 
 /** まだ通ったと記録されていない charter。 */
-export async function chartersLeft(api: EntryReader, rig: Pick<RigManifest, "explore">, context: Context): Promise<Charter[]> {
-  const explored = await exploredSinceEdit(api, context);
+export async function chartersLeft(api: EntryReader, rig: Pick<RigManifest, "explore">, context: Context, env?: ExecutionEnv): Promise<Charter[]> {
+  if ((rig.explore ?? []).length === 0) return [];
+  const now = env === undefined ? undefined : await treeFingerprint(env, context).catch(() => undefined);
+  const explored = await exploredSinceEdit(api, context, now);
   return (rig.explore ?? []).filter((c) => explored.get(c.name)?.verdict !== "passed");
 }
 
@@ -148,9 +157,11 @@ export function createBrowserExtension(options: BrowserOptions = {}) {
         }
       }
       await options.onRecord?.(api, { charter: charter.name, verdict: args.verdict, observed: args.observed, screenshots: paths }, context);
+      // 歩き回った作業ツリーを残す。Ralph は、そのあとに書き換えた作業ツリーでは、この記録を数えない。
+      const tree = api.env === undefined ? undefined : await treeFingerprint(api.env, context).catch(() => undefined);
       return {
         output: [{ type: "text" as const, text: `Recorded charter ${charter.name} as ${args.verdict}.` }],
-        details: { charter: charter.name, verdict: args.verdict, observed: args.observed, screenshots: paths },
+        details: { charter: charter.name, verdict: args.verdict, observed: args.observed, screenshots: paths, ...(tree === undefined ? {} : { tree }) },
       };
     },
   });

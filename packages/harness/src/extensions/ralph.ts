@@ -163,7 +163,7 @@ export function createRalphExtension(options: RalphOptions) {
           }
           // 探索の charter は、最後に書き換えたあとにブラウザや probe で歩き回り、通ったと記録したものだけを済とする。
           if (rig !== undefined) {
-            const left = await chartersLeft(runtime, rig, context);
+            const left = await chartersLeft(runtime, rig, context, env);
             if (left.length > 0) shapes.push(`charters left: ${left.map((c) => c.name).join(", ")}`);
             if (left.length > 0) reasons.push(`Explore the product for these charters with the browser tool (or probe), look at your screenshots, and record each with record_exploration:\n\n${left.map((c) => describeCharter(c, rig)).join("\n\n")}`);
           }
@@ -223,7 +223,7 @@ export function createRalphExtension(options: RalphOptions) {
         const before = await sandboxFault(env, context);
         if (before !== undefined) return failInfra(runtime, before, cost, context);
         const verified = await verifyRig(env, rig, context);
-        const unexplored = await chartersLeft(runtime, rig, context);
+        const unexplored = await chartersLeft(runtime, rig, context, env);
         const failures = [
           ...verified.checks,
           // 動作確認の手順が通らない作業ツリーは、通ったものとして残さない。

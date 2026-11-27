@@ -249,13 +249,20 @@ describe("ralph extension", () => {
         fauxAssistantMessage(fauxToolCall("browser", { action: "open", url: "/" }), { stopReason: "toolUse" }),
         fauxAssistantMessage(fauxToolCall("browser", { action: "screenshot", name: "home" }), { stopReason: "toolUse" }),
         fauxAssistantMessage(fauxToolCall("record_exploration", { charter: "home-page", verdict: "passed", observed: "The heading reads right, as app.txt says.", screenshots: ["home"] }), { stopReason: "toolUse" }),
+        // 歩き回ったあとに bash で書き換えて終わろうとする。前の記録は今の作業ツリーのものではないので、charter に戻される。
+        fauxAssistantMessage(fauxToolCall("bash", { command: "echo footer > footer.txt" }), { stopReason: "toolUse" }),
+        review,
+        fauxAssistantMessage("[]"),
+        fauxAssistantMessage("done"),
+        fauxAssistantMessage(fauxToolCall("browser", { action: "screenshot", name: "home-again" }), { stopReason: "toolUse" }),
+        fauxAssistantMessage(fauxToolCall("record_exploration", { charter: "home-page", verdict: "passed", observed: "The heading still reads right.", screenshots: ["home-again"] }), { stopReason: "toolUse" }),
         fauxAssistantMessage("done"),
       ]);
       await (await h.root.submit({ type: "input", content: "make app.txt say right" }, context)).wait(context);
       await h.root.waitForIdle(context);
       const { items } = await h.root.entries({ order: "ascending" }, 1000, undefined, context);
       const text = JSON.stringify(items);
-      expect(text).toContain("Charter home-page: The home page shows what app.txt says");
+      expect(text.split("Charter home-page: The home page shows what app.txt says").length - 1).toBe(2);
       // スクショはモデルに画像として返る。
       expect(text).toContain('"type":"image"');
       expect((await h.harness.snapshot(ResultDoc, h.root.id, context))?.value).toMatchObject({ status: "done" });
