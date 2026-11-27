@@ -34,7 +34,8 @@ Oh My Pi は Pi のコーディングエージェントを fork した MIT ラ�
 | contextWindow | context の大きさ | 200000 token |
 | lsp、mcp | sandbox の LSP サーバーと MCP サーバー | 入れない |
 | sandbox | 重い sandbox の雛形と、眠らせるまでの時間 | 重い sandbox を取らない |
-| capacity、replicas | 一つの Pod の同時の session と Pod の数の幅 | 同時に 8、KEDA が仕事の量で 0 から決める |
+| capacity、replicas | 一つの Pod の同時の session と Pod の数の幅 | 同時に 8、KEDA が仕事の量で 0 から 10 までで決める |
+| image | 役割の Pod のイメージ | operator が受けた今の版のイメージ。holdout を読む qa と judge は固定層から作る evaluator のイメージ、ほかの役割は harness のイメージ |
 | schedules | 定期実行の cron と依頼 | 入れない |
 
 skill は Outer Loop の設定の版の skill より前に置きます。同じ名前の skill を Outer Loop の設定の版が持てば、反応から書き直したその版のほうを使います。skill の名前を間違えたり、ConfigMap が無かったりすると、harness は起動しません。名前を間違えた YAML で、skill の無い役割が黙って動くことはありません。

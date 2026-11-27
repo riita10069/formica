@@ -58,7 +58,7 @@ func startEnv(t *testing.T, withKEDA bool, identity ...*PodIdentity) (client.Cli
 	if err != nil {
 		t.Fatalf("manager: %v", err)
 	}
-	reconciler := &AgentReconciler{Client: mgr.GetClient(), Scheme: mgr.GetScheme()}
+	reconciler := &AgentReconciler{Client: mgr.GetClient(), Scheme: mgr.GetScheme(), Images: DefaultImages{Harness: "formica-harness:default", Evaluator: "formica-evaluator:default"}}
 	if len(identity) > 0 {
 		reconciler.PodIdentity = identity[0]
 	}
@@ -183,6 +183,36 @@ func TestAgentBecomesAHarnessDeployment(t *testing.T) {
 	eventually(t, "the status", func() bool {
 		return k8s.Get(ctx, types.NamespacedName{Namespace: "default", Name: "builder"}, &current) == nil && current.Status.ObservedGeneration == current.Generation
 	})
+}
+
+func TestAnAgentThatLeavesImageAndReplicasOutRunsWithTheRoleDefaults(t *testing.T) {
+	k8s, stop := startEnv(t, false)
+	defer stop()
+	ctx := context.Background()
+	for _, role := range []string{"pm", "judge"} {
+		bare := &formicav1alpha1.Agent{
+			ObjectMeta: metav1.ObjectMeta{Name: role, Namespace: "default"},
+			Spec:       formicav1alpha1.AgentSpec{Role: role, Model: formicav1alpha1.ModelRef{Provider: "amazon-bedrock", ModelID: "anthropic.claude"}},
+		}
+		if err := k8s.Create(ctx, bare); err != nil {
+			t.Fatalf("create %s: %v", role, err)
+		}
+		// 書かなかった Pod の数の幅は、API server が 0 から 10 に決める。
+		var stored formicav1alpha1.Agent
+		if err := k8s.Get(ctx, types.NamespacedName{Namespace: "default", Name: role}, &stored); err != nil || stored.Spec.Replicas.Min != 0 || stored.Spec.Replicas.Max != 10 {
+			t.Fatalf("%s replicas = %+v, %v", role, stored.Spec.Replicas, err)
+		}
+	}
+	// image を書かなければ、holdout を読む judge は evaluator のイメージで、ほかの役割は harness のイメージで動く。
+	for role, image := range map[string]string{"pm": "formica-harness:default", "judge": "formica-evaluator:default"} {
+		var deployment appsv1.Deployment
+		eventually(t, "the deployment of "+role, func() bool {
+			return k8s.Get(ctx, types.NamespacedName{Namespace: "default", Name: "formica-" + role}, &deployment) == nil
+		})
+		if got := deployment.Spec.Template.Spec.Containers[0].Image; got != image {
+			t.Fatalf("%s image = %s, want %s", role, got, image)
+		}
+	}
 }
 
 func TestHarnessMCPServersGetAProxyToken(t *testing.T) {

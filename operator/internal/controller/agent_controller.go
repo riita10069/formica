@@ -107,6 +107,21 @@ type TemporalConfig struct {
 }
 
 // AgentReconciler は Agent を読み、役割ごとの harness を動かす。
+// DefaultImages は、Agent が image を書かなかったときのイメージ。holdout を読む qa と judge は、固定層から作る evaluator の
+// イメージで動かす。Meta が自動で merge できる builder のコードが入った harness のイメージで、holdout を読ませないため。
+type DefaultImages struct {
+	Harness   string
+	Evaluator string
+}
+
+// of は役割の既定のイメージを返す。
+func (d DefaultImages) of(role string) string {
+	if role == "qa" || role == "judge" {
+		return d.Evaluator
+	}
+	return d.Harness
+}
+
 type AgentReconciler struct {
 	client.Client
 	Scheme *runtime.Scheme
@@ -114,6 +129,8 @@ type AgentReconciler struct {
 	PodIdentity *PodIdentity
 	// Temporal の接続。空なら harness は Aurora の lease を見て自分で拾う。
 	Temporal TemporalConfig
+	// Images は、image を書かない Agent に使う formica の今の版のイメージ。
+	Images DefaultImages
 	// Direct は cache を通さない client。cache は formica の namespace しか見ないので、Temporal の namespace の権限の対応はこれで書く。
 	Direct client.Client
 }
@@ -154,6 +171,22 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 		meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{
 			Type: "Ready", Status: metav1.ConditionFalse, Reason: "DuplicateRole", ObservedGeneration: agent.Generation,
 			Message: fmt.Sprintf("the Agent %s already runs the %s role in this namespace; remove one of them", owner, agent.Spec.Role),
+		})
+		if err := r.Status().Update(ctx, &agent); err != nil && !apierrors.IsConflict(err) {
+			return ctrl.Result{}, err
+		}
+		return ctrl.Result{RequeueAfter: time.Minute}, nil
+	}
+
+	// image を書かない Agent は、役割の既定のイメージで動かす。既定も無ければ何も作らず、理由を status に書く。
+	if agent.Spec.Image == "" {
+		agent.Spec.Image = r.Images.of(agent.Spec.Role)
+	}
+	if agent.Spec.Image == "" {
+		agent.Status.ObservedGeneration = agent.Generation
+		meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{
+			Type: "Ready", Status: metav1.ConditionFalse, Reason: "NoImage", ObservedGeneration: agent.Generation,
+			Message: "the Agent has no image and the operator was started without a default image for its role",
 		})
 		if err := r.Status().Update(ctx, &agent); err != nil && !apierrors.IsConflict(err) {
 			return ctrl.Result{}, err

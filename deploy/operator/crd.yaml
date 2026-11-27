@@ -222,7 +222,9 @@ spec:
                   type: object
                 type: array
               extensions:
-                description: harness.md の表の extension のうち、この役割で使うもの。guard は選ばなくても必ず入る。
+                description: |-
+                  harness.md の表の extension のうち、この役割で使うもの。guard は選ばなくても必ず入る。
+                  ralph は、review の所見と browser で歩いた charter の記録が揃うまで run を終わらせないので、二つの道具が無いと run が通らない。
                 items:
                   enum:
                   - coding
@@ -244,7 +246,8 @@ spec:
                 type: array
                 x-kubernetes-validations:
                 - message: ralph needs the review and browser extensions
-                  rule: '!(''ralph'' in self) || (''review'' in self && ''browser'' in self)'
+                  rule: '!(''ralph'' in self) || (''review'' in self && ''browser''
+                    in self)'
               harness:
                 description: HarnessSettings は Pi Durable の Harness の設定の上書き。省いたものは
                   formica が役割ごとに決めた既定を使う。
@@ -269,6 +272,9 @@ spec:
                     type: integer
                 type: object
               image:
+                description: |-
+                  省けば、operator が起動の引数で受けた formica の今の版のイメージを使う。qa と judge は固定層の evaluator のイメージ、
+                  ほかの役割は harness のイメージ。
                 minLength: 1
                 type: string
               lsp:
@@ -350,19 +356,23 @@ spec:
                 - provider
                 type: object
               replicas:
-                description: ReplicaSpec は harness の Pod の数。仕事が無ければ min まで縮める。
+                default:
+                  max: 10
+                  min: 0
+                description: 省けば、KEDA が仕事の量で 0 から 10 までの数を決める。
                 properties:
                   max:
+                    default: 10
+                    description: 省けば 10。実際の数は Aurora の desired_replicas が固定層の上限で抑える。
                     format: int32
                     minimum: 1
                     type: integer
                   min:
+                    default: 0
+                    description: 省けば 0。仕事が無ければ Pod を残さない。
                     format: int32
                     minimum: 0
                     type: integer
-                required:
-                - max
-                - min
                 type: object
                 x-kubernetes-validations:
                 - message: min must not exceed max
@@ -552,9 +562,7 @@ spec:
                 - max
                 type: string
             required:
-            - image
             - model
-            - replicas
             - role
             type: object
           status:

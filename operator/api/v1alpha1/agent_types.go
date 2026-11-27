@@ -55,10 +55,16 @@ type SandboxSpec struct {
 // ReplicaSpec は harness の Pod の数。仕事が無ければ min まで縮める。
 // +kubebuilder:validation:XValidation:rule="self.min <= self.max",message="min must not exceed max"
 type ReplicaSpec struct {
+	// 省けば 0。仕事が無ければ Pod を残さない。
+	// +optional
+	// +kubebuilder:default=0
 	// +kubebuilder:validation:Minimum=0
 	Min int32 `json:"min"`
+	// 省けば 10。実際の数は Aurora の desired_replicas が固定層の上限で抑える。
+	// +optional
+	// +kubebuilder:default=10
 	// +kubebuilder:validation:Minimum=1
-	Max int32 `json:"max"`
+	Max int32 `json:"max,omitempty"`
 }
 
 // AgentSchedule は一つの定期実行。
@@ -120,8 +126,11 @@ type AgentSpec struct {
 	Model ModelRef `json:"model"`
 	// +optional
 	SmallModel *ModelRef `json:"smallModel,omitempty"`
+	// 省けば、operator が起動の引数で受けた formica の今の版のイメージを使う。qa と judge は固定層の evaluator のイメージ、
+	// ほかの役割は harness のイメージ。
+	// +optional
 	// +kubebuilder:validation:MinLength=1
-	Image string `json:"image"`
+	Image string `json:"image,omitempty"`
 	// harness.md の表の extension のうち、この役割で使うもの。guard は選ばなくても必ず入る。
 	// +optional
 	// +kubebuilder:validation:items:Enum=coding;lsp;mcp;subagent;memory;context;review;ralph;provision;web;prune;rules;todo;browser
@@ -153,8 +162,11 @@ type AgentSpec struct {
 	// 考える深さ。省けば harness が役割ごとの既定を使う。Pi Durable の既定の off のままにはしない。
 	// +optional
 	// +kubebuilder:validation:Enum=off;minimal;low;medium;high;xhigh;max
-	ThinkingLevel string      `json:"thinkingLevel,omitempty"`
-	Replicas      ReplicaSpec `json:"replicas"`
+	ThinkingLevel string `json:"thinkingLevel,omitempty"`
+	// 省けば、KEDA が仕事の量で 0 から 10 までの数を決める。
+	// +optional
+	// +kubebuilder:default={min:0,max:10}
+	Replicas ReplicaSpec `json:"replicas"`
 	// 一つの Pod が同時に動かす session の数。KEDA はこの数で仕事のある session を割って Pod の数を決める。省けば 8。
 	// +optional
 	// +kubebuilder:validation:Minimum=1

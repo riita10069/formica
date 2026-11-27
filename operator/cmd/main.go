@@ -21,7 +21,7 @@ import (
 )
 
 func main() {
-	var metricsAddr, probeAddr, watchNamespace, clusterName, roleARNs, temporalAddress, temporalPrefix, temporalPermissions string
+	var metricsAddr, probeAddr, watchNamespace, clusterName, roleARNs, temporalAddress, temporalPrefix, temporalPermissions, harnessImage, evaluatorImage string
 	var leaderElection bool
 	// metrics は既定では loopback にだけ出す。health probe は kubelet が Pod の IP に来るので Pod の中で待ち受けるが、Service は作らない。
 	flag.StringVar(&metricsAddr, "metrics-bind-address", "127.0.0.1:8080", "metrics endpoint")
@@ -32,6 +32,8 @@ func main() {
 	flag.StringVar(&clusterName, "cluster-name", "", "the EKS cluster whose Pod Identity associations the operator creates through ACK")
 	flag.StringVar(&roleARNs, "agent-role-arns", "", "a JSON object from each role to its IAM role ARN, Terraform's agent_role_arns")
 	// 渡したときだけ、役割の harness は session を Temporal で受ける。役割ごとの namespace は、この頭に役割の名前を付けたもの。
+	flag.StringVar(&harnessImage, "harness-image", "", "the harness image of this formica version, for Agents that leave image out")
+	flag.StringVar(&evaluatorImage, "evaluator-image", "", "the evaluator image built from the fixed layer, for qa and judge Agents that leave image out")
 	flag.StringVar(&temporalAddress, "temporal-address", "", "the Temporal frontend the harnesses take their sessions from")
 	flag.StringVar(&temporalPrefix, "temporal-namespace-prefix", "formica", "the prefix of the per-role Temporal namespaces")
 	flag.StringVar(&temporalPermissions, "temporal-permissions-namespace", "temporal", "the namespace of the Temporal server, where the operator writes who may use which Temporal namespace")
@@ -57,7 +59,7 @@ func main() {
 		ctrl.Log.Error(err, "could not create the manager")
 		os.Exit(1)
 	}
-	reconciler := &controller.AgentReconciler{Client: mgr.GetClient(), Scheme: mgr.GetScheme(), Temporal: controller.TemporalConfig{Address: temporalAddress, NamespacePrefix: temporalPrefix, PermissionsNamespace: temporalPermissions}}
+	reconciler := &controller.AgentReconciler{Client: mgr.GetClient(), Scheme: mgr.GetScheme(), Temporal: controller.TemporalConfig{Address: temporalAddress, NamespacePrefix: temporalPrefix, PermissionsNamespace: temporalPermissions}, Images: controller.DefaultImages{Harness: harnessImage, Evaluator: evaluatorImage}}
 	if clusterName != "" && roleARNs != "" {
 		identity := &controller.PodIdentity{ClusterName: clusterName}
 		if err := json.Unmarshal([]byte(roleARNs), &identity.RoleARNs); err != nil {
