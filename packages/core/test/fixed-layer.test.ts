@@ -102,6 +102,15 @@ describe("modelLimitsFor", () => {
     expect([sum("tpm"), sum("concurrency")]).toEqual([1_001, 7]);
   });
 
+  it("splits each side again between the builder and the other roles, so the builder's rows cannot use up the others' share", () => {
+    const scaling = { models: { m: { tpm: 1_000_000, concurrency: 20 } }, sandboxes: 1, connectionShare: 1, tpmPerSession: 1, headroom: 1, evaluationShare: 0.25, builderShare: 0.4 };
+    const builder = modelLimitsFor(scaling, "production", "builder").m!;
+    const others = modelLimitsFor(scaling, "production", "judge").m!;
+    expect(builder).toEqual({ tpm: 300_000, concurrency: 6 });
+    expect(others).toEqual({ tpm: 450_000, concurrency: 9 });
+    expect(builder.tpm + others.tpm + modelLimitsFor(scaling, "evaluation").m!.tpm).toBe(1_000_000);
+  });
+
   it("refuses a split that would leave production or evaluation without a concurrent call", () => {
     const base = JSON.parse(readFileSync(fileURLToPath(new URL("../../../fixed-layer/examples/rules.json", import.meta.url)), "utf8")) as Record<string, unknown> & { scaling: Record<string, unknown> };
     const withScaling = (models: Record<string, { tpm: number; concurrency: number }>, evaluationShare?: number) =>

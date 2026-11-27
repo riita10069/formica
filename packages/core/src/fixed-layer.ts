@@ -73,10 +73,17 @@ export interface ScalingRules {
    * 残り本番の窓から見えないので、初めから分けておき、合わせても固定層の上限を越えないようにする。省けば 0.25。
    */
   readonly evaluationShare?: number;
+  /**
+   * 本番の分のうち、builder に分ける割合。モデルの TPM と同時の数と、重い sandbox の数に効く。builder の利用者は builder の名の
+   * 行なら自由に書けるので、分けずに数えると、偽の行でほかの役割の分を奪える。省けば 0.5。
+   */
+  readonly builderShare?: number;
 }
 
 /** 省いたときの、評価の Job に分ける割合。 */
 export const DEFAULT_EVALUATION_SHARE = 0.25;
+/** 省いたときの、本番のうち builder に分ける割合。 */
+export const DEFAULT_BUILDER_SHARE = 0.5;
 
 /** 評価に分ける TPM と同時の数。本番はこれを引いた残りを使うので、二つを足しても固定層の上限と同じになる。 */
 const evaluationPart = (limit: { readonly tpm: number; readonly concurrency: number }, share: number) => ({
@@ -88,12 +95,17 @@ const evaluationPart = (limit: { readonly tpm: number; readonly concurrency: num
  * 本番か評価の process が使ってよいモデルの上限。評価は評価の分だけ、本番はそれを引いた残りを使い、足しても固定層の上限を越えない。
  * どちらの分も一つ以上になることは、parseFixedLayerRules が確かめる。
  */
-export function modelLimitsFor(scaling: ScalingRules, budget: "production" | "evaluation"): ScalingRules["models"] {
+export function modelLimitsFor(scaling: ScalingRules, budget: "production" | "evaluation", role?: string): ScalingRules["models"] {
   const share = scaling.evaluationShare ?? DEFAULT_EVALUATION_SHARE;
+  const builderShare = scaling.builderShare ?? DEFAULT_BUILDER_SHARE;
   return Object.fromEntries(
     Object.entries(scaling.models).map(([model, limit]) => {
       const evaluation = evaluationPart(limit, share);
-      return [model, budget === "evaluation" ? evaluation : { tpm: limit.tpm - evaluation.tpm, concurrency: limit.concurrency - evaluation.concurrency }];
+      const part = budget === "evaluation" ? evaluation : { tpm: limit.tpm - evaluation.tpm, concurrency: limit.concurrency - evaluation.concurrency };
+      // 役割を名指せば、その分をさらに builder とほかの役割に分ける。窓はそれぞれ同じ側の役割の呼び出しだけを数える。
+      if (role === undefined) return [model, part];
+      const builder = evaluationPart(part, builderShare);
+      return [model, role === "builder" ? builder : { tpm: part.tpm - builder.tpm, concurrency: part.concurrency - builder.concurrency }];
     }),
   );
 }
@@ -169,6 +181,15 @@ export function parseFixedLayerRules(text: string): FixedLayerRules {
       const evaluation = evaluationPart(limit, share);
       if (evaluation.tpm < 1 || evaluation.concurrency < 1 || limit.tpm - evaluation.tpm < 1 || limit.concurrency - evaluation.concurrency < 1) {
         throw new Error(`scaling.models.${model} cannot be split by evaluationShare ${share}: both production and evaluation need at least 1 TPM and 1 concurrent call`);
+      }
+    }
+    // builder の分とほかの役割の分も、どちらも一つ以上になる割合だけを受ける。
+    const builderShare = scaling.builderShare ?? DEFAULT_BUILDER_SHARE;
+    if (!(builderShare > 0 && builderShare < 1)) throw new Error("scaling.builderShare must be in (0, 1)");
+    for (const model of Object.keys(scaling.models)) {
+      const parts = (["production", "evaluation"] as const).flatMap((budget) => [modelLimitsFor(scaling, budget, "builder")[model]!, modelLimitsFor(scaling, budget, "pm")[model]!]);
+      if (parts.some((p) => p.tpm < 1 || p.concurrency < 1)) {
+        throw new Error(`scaling.models.${model} cannot be split by builderShare ${builderShare}: the builder and the other roles need at least 1 TPM and 1 concurrent call`);
       }
     }
   }

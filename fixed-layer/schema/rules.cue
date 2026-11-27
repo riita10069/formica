@@ -71,6 +71,8 @@ package formica
 		headroom:        number & >0 & <=1
 		// モデルの TPM と同時の数のうち、評価の Job に分ける割合。本番は残りを使う。省けば 0.25。
 		evaluationShare?: number & >0 & <1
+		// 本番の分のうち builder に分ける割合。モデルの上限と重い sandbox の数に効く。省けば 0.5。
+		builderShare?: number & >0 & <1
 	}
 	candidateKinds: {
 		trustedPerson: [...#CandidateKind]
