@@ -448,6 +448,12 @@ describe("WIP と依存", () => {
     expect(await startRefusal(github({ ...by, "formica:blocked": colleagues.pm }) as never, "acme/shop", 5, [...all, "formica:blocked"], colleagues)).toMatch(/blocked or given up/);
     // PM の App でない人が付けた止める合図は数えない。PM も WIP に数え続けるので、断ると誰も進めない Issue が枠を埋める。
     expect(await startRefusal(github({ ...by, "formica:gave-up": "mallory" }) as never, "acme/shop", 5, [...all, "formica:gave-up"], colleagues)).toBeUndefined();
+    // 閉じても合図のラベルは残る。信頼しない協力者が開き直した Issue は取らず、信頼する人か PM の App が開き直したものは取る。
+    const reopened = (login: string) => ({ ...github(by), reopenedBy: () => Promise.resolve(login) });
+    const trusted = (login: string) => login === "alice";
+    expect(await startRefusal(reopened("mallory") as never, "acme/shop", 5, all, colleagues, trusted)).toMatch(/reopened by someone formica does not take work from/);
+    expect(await startRefusal(reopened("alice") as never, "acme/shop", 5, all, colleagues, trusted)).toBeUndefined();
+    expect(await startRefusal(reopened(colleagues.pm) as never, "acme/shop", 5, all, colleagues, trusted)).toBeUndefined();
   });
 
   it("builder は spec の Depends on の Issue が閉じるまで取らない", async () => {

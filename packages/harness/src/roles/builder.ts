@@ -210,13 +210,18 @@ export async function startPoint(
  * がそろっていても取らない。取ると WIP の上限を越えて作り、人の答えを待っている Issue も実装してしまう。
  */
 export async function startRefusal(
-  github: Pick<GitHubClient, "labelers">,
+  github: Pick<GitHubClient, "labelers"> & Partial<Pick<GitHubClient, "reopenedBy">>,
   repo: string,
   number: number,
   labels: readonly string[],
   colleagues: RoleDeps["colleagues"],
+  trusted: (login: string) => boolean = () => false,
 ): Promise<string | undefined> {
   if (!labels.includes(LABELS.planned) || !labels.includes(LABELS.scenarios)) return `#${number} needs both ${LABELS.planned} and ${LABELS.scenarios}.`;
+  // 閉じても合図のラベルは外れないので、開き直した人も確かめる。信頼しない協力者が、信頼する人の閉じた Issue を開き直すだけで、
+  // builder が作り直してしまわないよう、開き直したのが信頼する人か PM の App のときだけ取る。
+  const reopener = github.reopenedBy === undefined ? undefined : await github.reopenedBy(repo, number);
+  if (reopener !== undefined && reopener !== colleagues?.pm && !trusted(reopener)) return `#${number} was reopened by someone formica does not take work from; a trusted person has to reopen it.`;
   // 止める合図も PM の App が付けたものだけを数える。PM の WIP の数えも同じ決まりなので、ほかの人が付けた gave-up で builder が
   // 断ると、WIP の枠を一つ埋めたまま誰も進めない Issue になる。
   for (const stop of [LABELS.blocked, LABELS.gaveUp]) {
@@ -457,7 +462,7 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       const issue = await identity.github.getIssue(args.repo, args.number);
       const labels = issue.labels.map((l) => l.name);
       if (issue.state !== "open" || issue.pull_request !== undefined) return { output: text(`#${args.number} is not an open issue.`), isError: true };
-      const notReady = await startRefusal(identity.github, args.repo, args.number, labels, deps.colleagues);
+      const notReady = await startRefusal(identity.github, args.repo, args.number, labels, deps.colleagues, (login) => deps.policy().isTrusted({ kind: "person", github: login }));
       if (notReady !== undefined) return { output: text(notReady), isError: true };
       // その Issue の branch に自分の開いた PR があれば、main から作り直さず、その PR の head から続ける。作り直すと同じ branch に
       // force push し、人の Code Owner が見ている head や、judge が採点した head を消してしまう。担当を外されたあとや plan を
