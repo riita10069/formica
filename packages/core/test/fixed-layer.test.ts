@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
-import { codeownersPattern, globPattern, needsHumanReview, parseFixedLayerRules, parseRigManifest } from "../src/index.ts";
+import { codeownersPattern, globPattern, modelLimitsFor, needsHumanReview, parseFixedLayerRules, parseRigManifest } from "../src/index.ts";
 import { exampleRules } from "./rules.ts";
 
 const run = promisify(execFile);
@@ -82,5 +82,19 @@ describe("human review paths", () => {
     for (const [path, file, matches] of cases) expect(codeownersPattern(path).test(file), `${path} ${file}`).toBe(matches);
     const rules = { ...exampleRules, humanReview: [{ repo: "acme/shop", paths: ["/src/auth/"] }] };
     expect(needsHumanReview(rules, "acme/shop", ["src/auth/token.ts", "src/cart.ts"])).toEqual(["src/auth/token.ts"]);
+  });
+});
+
+describe("modelLimitsFor", () => {
+  it("splits each model's TPM and concurrency between production and evaluation, so the two together stay within the fixed layer's quota", () => {
+    const scaling = { models: { m: { tpm: 1_000_000, concurrency: 10 } }, sandboxes: 1, connectionShare: 1, tpmPerSession: 1, headroom: 1, evaluationShare: 0.3 };
+    const production = modelLimitsFor(scaling, "production").m!;
+    const evaluation = modelLimitsFor(scaling, "evaluation").m!;
+    expect(production).toEqual({ tpm: 700_000, concurrency: 7 });
+    expect(evaluation).toEqual({ tpm: 300_000, concurrency: 3 });
+    expect(production.tpm + evaluation.tpm).toBeLessThanOrEqual(1_000_000);
+    // 省けば 0.25 を評価に分ける。
+    const { evaluationShare: _omit, ...plain } = scaling;
+    expect(modelLimitsFor(plain, "evaluation").m!.tpm).toBe(250_000);
   });
 });

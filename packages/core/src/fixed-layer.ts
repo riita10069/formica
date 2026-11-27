@@ -68,6 +68,29 @@ export interface ScalingRules {
   readonly tpmPerSession: number;
   /** quota のうち、上限の計算に使う割合。残りは見積もりの外れのために空けておく。 */
   readonly headroom: number;
+  /**
+   * モデルの TPM と同時の数のうち、評価の Job に分ける割合。評価は本番と同じアカウントの quota を使うが、記録は評価の schema に
+   * 残り本番の窓から見えないので、初めから分けておき、合わせても固定層の上限を越えないようにする。省けば 0.25。
+   */
+  readonly evaluationShare?: number;
+}
+
+/** 省いたときの、評価の Job に分ける割合。 */
+export const DEFAULT_EVALUATION_SHARE = 0.25;
+
+/**
+ * 本番か評価の process が使ってよいモデルの上限。本番は評価の分を引いた残り、評価は評価の分だけを使う。同時の数は一つ以上を残す。
+ */
+export function modelLimitsFor(scaling: ScalingRules, budget: "production" | "evaluation"): ScalingRules["models"] {
+  const share = scaling.evaluationShare ?? DEFAULT_EVALUATION_SHARE;
+  const part = budget === "evaluation" ? share : 1 - share;
+  return Object.fromEntries(
+    Object.entries(scaling.models).map(([model, limit]) => {
+      const evaluation = Math.floor(limit.concurrency * share);
+      const concurrency = Math.max(1, budget === "evaluation" ? evaluation : limit.concurrency - evaluation);
+      return [model, { tpm: Math.max(1, Math.floor(limit.tpm * part)), concurrency }];
+    }),
+  );
 }
 
 export type Loop = "inner" | "outer" | "meta";
@@ -133,6 +156,7 @@ export function parseFixedLayerRules(text: string): FixedLayerRules {
     if (!(scaling.connectionShare > 0 && scaling.connectionShare <= 1)) throw new Error("scaling.connectionShare must be in (0, 1]");
     if (!(scaling.headroom > 0 && scaling.headroom <= 1)) throw new Error("scaling.headroom must be in (0, 1]");
     if (!(scaling.tpmPerSession > 0)) throw new Error("scaling.tpmPerSession must be above 0");
+    if (scaling.evaluationShare !== undefined && !(scaling.evaluationShare >= 0 && scaling.evaluationShare < 1)) throw new Error("scaling.evaluationShare must be in [0, 1)");
   }
   // 同じ process で動く役割のコードが、読んだ決まりの停止スイッチや予算を書き換えて、ほかの確かめを欺けないようにする。
   return deepFreeze(rules);
