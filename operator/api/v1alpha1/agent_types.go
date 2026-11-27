@@ -142,7 +142,7 @@ type TodoSettings struct {
 	NudgeLimit *int32 `json:"nudgeLimit,omitempty"`
 }
 
-// RalphSettings は、一件の run を確かめが通るまで戻す回数。書かなければ Outer の設定の版、それも無ければ 6。
+// RalphSettings は、一件の run を確かめが通るまで戻す回数。Outer が採った設定の版があればそちらを使い、これは版が無いときの既定になる。書かなければ 6。
 type RalphSettings struct {
 	// +optional
 	// +kubebuilder:validation:Minimum=1

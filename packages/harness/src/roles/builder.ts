@@ -263,8 +263,9 @@ export function builderRole(deps: RoleDeps & { readonly lsp?: readonly LspServer
             createRalphExtension({
               objects: deps.objects,
               sessionId: session.sessionId,
-              // Agent の YAML に書けばそれを使い、無ければ Outer が足した設定の版、それも無ければ既定の 6。
-              maxContinues: deps.extensionSettings?.ralph?.maxContinues ?? (await deps.configs.active("builder"))?.data.tools.maxContinues ?? 6,
+              // Outer が採った設定の版があればそれを使う。ベンチマークは版の値で測るので、YAML が版を上書きすると、改善したと
+              // 知らせた harness が本番では変わらない。版が無ければ Agent の YAML、それも無ければ既定の 6。
+              maxContinues: (await deps.configs.active("builder"))?.data.tools.maxContinues ?? deps.extensionSettings?.ralph?.maxContinues ?? 6,
             }),
           ],
           maxTurns: 120,

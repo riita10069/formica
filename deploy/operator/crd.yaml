@@ -238,8 +238,8 @@ spec:
                         type: integer
                     type: object
                   ralph:
-                    description: RalphSettings は、一件の run を確かめが通るまで戻す回数。書かなければ Outer
-                      の設定の版、それも無ければ 6。
+                    description: RalphSettings は、一件の run を確かめが通るまで戻す回数。Outer が採った設定の版があればそちらを使い、これは版が無いときの既定になる。書かなければ
+                      6。
                     properties:
                       maxContinues:
                         format: int32
