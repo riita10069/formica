@@ -380,6 +380,11 @@ async function main(): Promise<void> {
   // 入れられない extension を選んだ YAML では起動しない。黙って無視すると、選んだはずの道具の無い役割が動く。
   const unsupported = unsupportedExtensions(agent.role, agent.extensions, config.sandbox.kind !== "none");
   if (unsupported.length > 0) throw new Error(`the ${agent.role} role cannot take the extensions ${unsupported.join(", ")}`);
+  // builder、judge、Meta のほかの役割は、Agent の YAML に sandbox を書いたときだけ operator が Kubernetes のトークンと sandbox の
+  // 上限と猶予を付ける。FORMICA_SANDBOX だけを渡されても、claim を作れずに毎回落ちる。
+  if (config.sandbox.kind === "agent-sandbox" && agent.sandbox === undefined && !["builder", "judge", "meta"].includes(agent.role)) {
+    throw new Error(`the ${agent.role} role is given FORMICA_SANDBOX but its Agent declares no sandbox; declare sandbox in the Agent`);
+  }
   const dropped = droppedDeclarations(agent);
   if (dropped.length > 0) throw new Error(`the Agent declares ${dropped.join(" and ")}, which would be ignored`);
   const models = createModels();
