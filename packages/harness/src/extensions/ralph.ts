@@ -30,13 +30,14 @@ import { conversationCost } from "../usage.ts";
  */
 /**
  * run は、数えを持つ run の最初の entry の id。afterRun を経ずに終わった run の数えを次の run に持ち越さないよう、onYield は違う
- * run を見たら数えを初めからにする。turn の上限で落ちた run には afterRun が流れない。
+ * run を見たら数えを初めからにする。turn の上限で落ちた run には afterRun が流れない。open は、その run がまだ afterRun で
+ * commit も巻き戻しもされていないこと。新しい run が open のままの run を見つけたら、作業ツリーを最後に通った commit に戻す。
  *
  * seen は、最後の onYield が rig の確かめを流す前に読んだ、builder の残した作業ツリーの id。onYield が builder を戻さなければ run は
  * そのまま終わるので、afterRun はこの id を builder の最後の作業ツリーとして読む。onYield の確かめと、そこで起動した製品があとから
  * 作業ツリーに書いても、builder の変更と取り違えない。
  */
-export const RalphDoc = defineDoc<{ continues: number; tags: number; signature?: string; repeats?: number; seen?: string; run?: number }>({
+export const RalphDoc = defineDoc<{ continues: number; tags: number; signature?: string; repeats?: number; seen?: string; run?: number; open?: boolean }>({
   kind: "formica.ralph",
   version: 1,
   scope: "conversation",
@@ -158,6 +159,55 @@ async function reviewPending(runtime: AnyRuntime, env: ExecutionEnv | undefined,
  * Geoffrey Huntley の Ralph の考え方を、Pi Durable の hook と task で作った。
  */
 export function createRalphExtension(options: RalphOptions) {
+  /**
+   * run の最初の道具の段のあとに、前の run が afterRun を経ずに終わっていれば、作業ツリーを harness が記録した最後に通った commit
+   * に戻す。turn の上限で落ちた run は afterRun が流れず、書きかけの作業ツリーが同じ sandbox に残る。戻さないと、次の run は壊れた
+   * ビルドから始まる。この段の書き換えも戻るので、そのことを builder に伝える。
+   */
+  const Begin = defineTask<null, { phase: "begin" }, null>({
+    name: "formica.ralph-begin",
+    version: 1,
+    initial: () => ({ phase: "begin" }),
+    phases: {
+      begin: async (_task, runtime, context) => {
+        const run = (await runtime.snapshot(LiveDoc, runtime.conversationId, context))?.run?.first as number | undefined;
+        const stored = await runtime.snapshot(RalphDoc, runtime.conversationId, context);
+        let reset: string | undefined;
+        if (run !== undefined && stored?.run !== run && stored?.open === true) {
+          const env = await runtime.env(context).catch(() => undefined);
+          const target = await startOf(runtime, context);
+          if (env !== undefined && target !== undefined) {
+            const done = await sh(env, `git reset -q --hard ${target} && git clean -qfd`, context);
+            if (done.exitCode !== 0) throw new Error(`could not reset the worktree to ${target}: ${tail(done.output, 500)}`);
+            reset = target;
+          }
+        }
+        // 会話は commit の外で開く。commit の中で開くと、その会話の書き込みを待って止まる。
+        const root = reset === undefined ? undefined : await runtime.conversation(runtime.conversationId, context);
+        await runtime.commit(async (tx) => {
+          const doc = await tx.doc(RalphDoc, runtime.conversationId);
+          if (run !== undefined && doc.run !== run) {
+            doc.run = run;
+            doc.open = true;
+            doc.continues = 0;
+            doc.signature = "";
+            doc.repeats = 0;
+            delete doc.seen;
+          }
+          if (reset !== undefined) {
+            await root?.submit(tx, {
+              type: "input",
+              content: `The last run ended before formica could check it, so the working tree was reset to the last passing commit ${reset}. The changes from your first tool calls in this run were reset too; make them again.`,
+              whenBusy: "steer",
+            });
+          }
+          return { status: "terminal", outcome: { status: "completed", result: null } };
+        }, context);
+      },
+    },
+    abort: (_task, runtime, context) => runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), context),
+  });
+
   const Check = defineTask<null, { phase: "check" }, YieldDecision>({
     name: "formica.ralph-check",
     version: 1,
@@ -213,7 +263,10 @@ export function createRalphExtension(options: RalphOptions) {
             doc.signature = "";
             doc.repeats = 0;
           }
-          if (run !== undefined) doc.run = run;
+          if (run !== undefined) {
+            doc.run = run;
+            doc.open = true;
+          }
           if (seen !== undefined) doc.seen = seen;
           else delete doc.seen;
           doc.signature = signature;
@@ -317,6 +370,7 @@ export function createRalphExtension(options: RalphOptions) {
             ralph.signature = "";
             ralph.repeats = 0;
             delete ralph.seen;
+            ralph.open = false;
             return { status: "terminal", outcome: { status: "completed", result: null } };
           }, context);
           return;
@@ -345,6 +399,7 @@ export function createRalphExtension(options: RalphOptions) {
           ralph.signature = "";
           ralph.repeats = 0;
           delete ralph.seen;
+          ralph.open = false;
           return { status: "terminal", outcome: { status: "completed", result: null } };
         }, context);
       }
@@ -388,9 +443,15 @@ export function createRalphExtension(options: RalphOptions) {
   return defineExtension({
     name: "formica.ralph",
     tools: [verify],
-    tasks: [Check, Commit],
+    tasks: [Begin, Check, Commit],
     hooks: [
       hook(GenerationTask, {
+        // 新しい run の最初の道具の段でだけ Begin を流す。ほかの段では何も足さない。
+        afterTools: async (_assistant, _results, api, context) => {
+          const run = (await api.snapshot(LiveDoc, api.conversationId, context))?.run?.first as number | undefined;
+          const stored = await api.snapshot(RalphDoc, api.conversationId, context);
+          return run !== undefined && stored?.run !== run ? { tasks: [hookTask(Begin, null)] } : undefined;
+        },
         onYield: () => ({ tasks: [hookTask(Check, null)] }),
         afterRun: () => ({ tasks: [hookTask(Commit, null)] }),
       }),
