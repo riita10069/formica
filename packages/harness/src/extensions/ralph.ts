@@ -20,7 +20,7 @@ import { sh, tail } from "../checks.ts";
 import { runPlaybook, runRigChecks, verifyRig } from "../rig-run.ts";
 import { chartersLeft, describeCharter } from "./browser.ts";
 import { treeFingerprint } from "./review.ts";
-import { RequestDoc, ResultDoc, WorktreeDoc } from "../docs.ts";
+import { RequestDoc, ResultDoc, startOf, WorktreeDoc } from "../docs.ts";
 import { conversationCost } from "../usage.ts";
 
 /**
@@ -108,14 +108,17 @@ async function rigOf(runtime: AnyRuntime, context: Context) {
  * と比べる。作業ツリーが同じでも、最後の review が直すべき所見を返していれば、直していないので戻す。作業ツリーを読めないときだけ、
  * edit と write の道具の呼び出しで判断する。
  */
-/** 作業ツリーの今の id と、最後の commit の tree の id。rig の確かめを流す前に取り、harness が流した確かめの書き込みを builder の変更と取り違えない。 */
-async function treeState(env: ExecutionEnv | undefined, context: Context): Promise<{ readonly now?: string; readonly head?: string }> {
+/**
+ * 作業ツリーの今の id と、この run が始まった commit の tree の id。rig の確かめを流す前に取り、harness が流した確かめの書き込みを
+ * builder の変更と取り違えない。始まりの commit を知らなければ HEAD と比べる。
+ */
+async function treeState(env: ExecutionEnv | undefined, context: Context, start?: string): Promise<{ readonly now?: string; readonly head?: string }> {
   const now = env === undefined ? undefined : await treeFingerprint(env, context).catch(() => undefined);
   if (env === undefined || now === undefined) return {};
-  return { now, head: (await sh(env, "git rev-parse HEAD^{tree}", context)).output.trim() };
+  return { now, head: (await sh(env, `git rev-parse ${start ?? "HEAD"}^{tree}`, context)).output.trim() };
 }
 
-async function reviewPending(runtime: AnyRuntime, state: { readonly now?: string; readonly head?: string }, context: Context): Promise<string | undefined> {
+async function reviewPending(runtime: AnyRuntime, env: ExecutionEnv | undefined, state: { readonly now?: string; readonly head?: string }, context: Context): Promise<string | undefined> {
   const { items } = await runtime.entries({ order: "descending" }, 500, undefined, context);
   let last: { blocking: number; tree?: string } | undefined;
   let editedByTools = false;
@@ -132,7 +135,13 @@ async function reviewPending(runtime: AnyRuntime, state: { readonly now?: string
   const { now, head } = state;
   // review が作業ツリーを残せなかったときも、道具の呼び出しで判断する。最後の commit と比べると、review のあとも直せない差として残る。
   const edited = now === undefined || (last !== undefined && last.tree === undefined) ? editedByTools : last?.tree !== undefined ? now !== last.tree : now !== head;
-  if (edited) return "You changed files after the last review. Call review and fix every blocking finding.";
+  if (edited) {
+    // 何が変わったかを示す。確かめや製品が書くファイルなら、builder は .gitignore に足して終われる。
+    const from = last?.tree ?? head;
+    const names = env === undefined || now === undefined || from === undefined || from === "" ? "" : (await sh(env, `git diff --name-only ${from} ${now} | head -20`, context)).output.trim();
+    const listed = names === "" ? "" : ` These files changed: ${names.split("\n").join(", ")}.`;
+    return `You changed files after the last review.${listed} Call review and fix every blocking finding. If the product or the rig's checks write some of these files, add them to .gitignore instead.`;
+  }
   if (last !== undefined && last.blocking > 0) return `The last review found ${last.blocking} blocking finding(s) and you have not changed anything since. Fix them, then call review again.`;
   return undefined;
 }
@@ -161,7 +170,7 @@ export function createRalphExtension(options: RalphOptions) {
         if (down === undefined && counts.continues < options.maxContinues) {
           const rig = await rigOf(runtime, context);
           // builder が残した作業ツリーは、rig の確かめを流す前に読む。確かめや製品が作業ツリーに書くファイルを、builder の変更と取り違えない。
-          const state = await treeState(env, context);
+          const state = await treeState(env, context, await startOf(runtime, context));
           if (env !== undefined && rig !== undefined) {
             const verified = await verifyRig(env, rig, context);
             const after = state.now === undefined ? undefined : await treeFingerprint(env, context).catch(() => undefined);
@@ -182,7 +191,7 @@ export function createRalphExtension(options: RalphOptions) {
             if (left.length > 0) shapes.push(`charters left: ${left.map((c) => c.name).join(", ")}`);
             if (left.length > 0) reasons.push(`Explore the product for these charters with the browser tool (or probe), look at your screenshots, and record each with record_exploration:\n\n${left.map((c) => describeCharter(c, rig)).join("\n\n")}`);
           }
-          const pending = await reviewPending(runtime, state, context);
+          const pending = await reviewPending(runtime, env, state, context);
           if (pending !== undefined) {
             reasons.push(pending);
             shapes.push(pending);
@@ -239,13 +248,13 @@ export function createRalphExtension(options: RalphOptions) {
         // sandbox が命令を流せないなら、確かめも作業ツリーの巻き戻しもできない。コードの落ちと取り違えず、基盤の故障として返す。
         const before = await sandboxFault(env, context);
         if (before !== undefined) return failInfra(runtime, before, cost, context);
-        const read = await treeState(env, context);
+        const read = await treeState(env, context, await startOf(runtime, context));
         // onYield の確かめのあと作業ツリーが動いていなければ、確かめを流す前の作業ツリーを builder の残したものとして読む。
         const state = read.now !== undefined && counts.seen !== undefined && read.now === counts.seen.after ? { ...read, now: counts.seen.before } : read;
         const verified = await verifyRig(env, rig, context);
         const unexplored = await chartersLeft(runtime, rig, context, state.now);
         // 同じ失敗の繰り返しや戻す回数の上限で onYield が止めても、review の直すべき所見を残したまま commit しない。
-        const unreviewed = await reviewPending(runtime, state, context);
+        const unreviewed = await reviewPending(runtime, env, state, context);
         const failures = [
           ...verified.checks,
           // 動作確認の手順が通らない作業ツリーは、通ったものとして残さない。

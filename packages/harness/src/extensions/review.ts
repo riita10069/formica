@@ -3,6 +3,7 @@ import { obj, opt, str } from "@earendil-works/pi-schema";
 import type { Context } from "@earendil-works/chord/context";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { sh } from "../checks.ts";
+import { startOf } from "../docs.ts";
 import { runChild } from "./subagent.ts";
 
 const text = (value: string) => [{ type: "text" as const, text: value }];
@@ -65,9 +66,11 @@ export function createReviewExtension(options: { readonly model?: ModelRef } = {
     parameters: obj({ focus: opt(str()) }),
     replay: "safe",
     execute: async (args, api, context) => {
+      // この run が始まった commit から見せる。builder が sandbox で自分で commit した変更も、git diff HEAD には出ない。
+      const start = await startOf(api, context).catch(() => undefined);
       const result = await runChild(
         api,
-        `Review the changes${args.focus === undefined ? "" : ` with a focus on: ${args.focus}`}.`,
+        `Review the changes${start === undefined ? "" : ` since commit ${start}: run git diff ${start} as well, since commits made in this run are part of the change`}${args.focus === undefined ? "" : `, with a focus on: ${args.focus}`}.`,
         {
           instructions: REVIEW_INSTRUCTIONS,
           withoutExtensions: ["formica.subagent", "formica.review", "formica.ralph", "formica.todo", "formica.config"],

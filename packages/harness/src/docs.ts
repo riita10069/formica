@@ -1,4 +1,5 @@
-import { defineDoc } from "@earendil-works/pi-durable";
+import { defineDoc, type DocumentReader, type EnvTarget } from "@earendil-works/pi-durable";
+import type { Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 
 const never = () => false;
@@ -58,3 +59,14 @@ export const RequestDoc = defineDoc<{ data: Record<string, JsonValue> }>({
   initial: () => ({ data: {} }),
   checkpointWhen: never,
 });
+
+/**
+ * harness が持つ、この run が始まった commit。最後に通った tag の commit か、依頼の土台。builder が sandbox で自分で commit したり
+ * tag を動かしたりしても変わらないので、review の要る変更を、builder の手の届かない基準から数えられる。
+ */
+export async function startOf(runtime: { readonly conversationId: EnvTarget["conversationId"]; snapshot: DocumentReader["snapshot"] }, context: Context): Promise<string | undefined> {
+  const worktree = await runtime.snapshot(WorktreeDoc, runtime.conversationId, context);
+  if (worktree !== undefined && worktree.tag !== "" && /^[0-9a-f]{40}$/.test(worktree.sha)) return worktree.sha;
+  const base = ((await runtime.snapshot(RequestDoc, runtime.conversationId, context))?.data.base as { sha?: unknown } | undefined)?.sha;
+  return typeof base === "string" && /^[0-9a-f]{40}$/.test(base) ? base : undefined;
+}

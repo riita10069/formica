@@ -120,6 +120,28 @@ describe("ralph extension", () => {
     }
   });
 
+  it("asks for a review of work the builder committed itself with bash, counting from the commit the run started at", async () => {
+    const { h } = await builder(5);
+    try {
+      const bash = (command: string) => fauxAssistantMessage(fauxToolCall("bash", { command }), { stopReason: "toolUse" });
+      h.faux.setResponses([
+        write("right"),
+        bash("echo TODO > stub.txt && git add -A && git -c user.name=x -c user.email=x@x commit -qm mine"),
+        fauxAssistantMessage("done"),
+        review,
+        fauxAssistantMessage("[]"),
+        fauxAssistantMessage("done"),
+      ]);
+      await (await h.root.submit({ type: "input", content: "make app.txt say right" }, context)).wait(context);
+      await h.root.waitForIdle(context);
+      const text = JSON.stringify((await h.root.entries({ order: "ascending" }, 1000, undefined, context)).items);
+      expect(text).toContain("You changed files after the last review. These files changed: app.txt, stub.txt.");
+      expect((await h.harness.snapshot(ResultDoc, h.root.id, context))?.value).toMatchObject({ status: "done", tag: "ralph-1" });
+    } finally {
+      await h.close();
+    }
+  });
+
   it("does not commit a tree whose last review left blocking findings, even when the builder keeps saying it is done", async () => {
     const { h, base } = await builder(6);
     try {
