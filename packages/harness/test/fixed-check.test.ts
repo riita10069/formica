@@ -1,4 +1,4 @@
-import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -26,6 +26,11 @@ describe("checkFixedLayer", () => {
       writeFileSync(join(dir, "rules.json"), JSON.stringify(rules));
       const cases = JSON.parse(readFileSync(join(dir, "benchmark/cases.json"), "utf8")) as { scenarios: string }[];
       writeFileSync(join(dir, "benchmark/cases.json"), JSON.stringify(cases.map((c) => ({ ...c, scenarios: `${c.scenarios}/v2` }))));
+      // formica の rig の playbook の file は、file があっても Meta の sandbox には置かれない。
+      const formica = JSON.parse(readFileSync(join(dir, "rigs/formica.json"), "utf8")) as Record<string, unknown>;
+      writeFileSync(join(dir, "rigs/formica.json"), JSON.stringify({ ...formica, files: ["e2e/run.sh"] }));
+      mkdirSync(join(dir, "playbooks/acme__formica/e2e"), { recursive: true });
+      writeFileSync(join(dir, "playbooks/acme__formica/e2e/run.sh"), "make check\n");
       const problems = await checkFixedLayer(new DirectoryObjectStore(dir), { formicaRepo: "acme/formica" });
       expect(problems.some((p) => p.startsWith("prompts/judge.md is missing"))).toBe(true);
       expect(problems.some((p) => p.startsWith("rigs/acme__shop.json is missing"))).toBe(true);
@@ -34,6 +39,7 @@ describe("checkFixedLayer", () => {
       expect(problems.some((p) => p.startsWith("rules.json: humanReview names someone/else"))).toBe(true);
       // 採点が投げる形の scenario の置き場は、CI で止める。
       expect(problems.some((p) => p.includes("must be one directory under benchmark/scenarios/"))).toBe(true);
+      expect(problems.some((p) => p.startsWith("rigs/formica.json names playbook files"))).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

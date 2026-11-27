@@ -179,8 +179,9 @@ export function metaRole(deps: MetaDeps): RoleRuntime {
             // commit が作業ツリーに残る。土台がその commit の祖先なら作業ツリーは戻されず、この週の候補もその上に積まれて、同じ
             // 理由で毎週断られる。
             await deps.router.release(session.sessionId);
-            // formica 自身の rig は rigs/formica.json に置く。judge と builder と同じく loadRig で読み、rig が名指す固定層の playbook の
-            // file も sandbox に置かせる。直に読むと file が置かれず、file を使う確かめが毎週落ち、Meta は一度も候補を出せない。
+            // formica 自身の rig は rigs/formica.json に置き、sandbox を作るときの setup にだけ使う。Meta は rig の確かめを harness の
+            // 道具で流さず、モデルが bash で流すので、固定層の playbook の file は置かない。check-fixed-layer は、この rig に file を
+            // 名指させない。
             const rig = (await deps.fixed?.get("rigs/formica.json")) === undefined ? undefined : await loadRig(deps.fixed, deps.formicaRepo, "rigs/formica.json");
             const root = await runtime.conversation(runtime.conversationId, ctx);
             const startCost = await sessionTotal(ctx);

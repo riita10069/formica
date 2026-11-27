@@ -62,6 +62,9 @@ export async function checkFixedLayer(fixed: ObjectStore, options: { readonly fo
     }
     try {
       const rig = parseRigManifest(JSON.parse(raw));
+      // Meta は formica の rig の確かめを、モデルが sandbox の bash で流す。playbook の file を置く道具も FORMICA_PLAYBOOK も無いので、
+      // file を名指す確かめは Meta の sandbox で必ず落ちる。CI を通してから毎週落ちるより、ここで断る。
+      if (repo === options.formicaRepo && (rig.files ?? []).length > 0) problems.push(`${key} names playbook files, but the Meta loop's sandbox does not get them; run formica's checks from its own repository`);
       // rig が sandbox に入れる playbook の file は、固定層に無ければ builder も judge も確かめを始められない。
       for (const file of rig.files ?? []) {
         if ((await text(playbookKey(repo, file))) === undefined) problems.push(`${key} names ${file}, but ${playbookKey(repo, file)} is missing`);
