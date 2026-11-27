@@ -297,6 +297,23 @@ describe("Worker", () => {
     await worker.stop();
   });
 
+  it("hands a session straight back when it is given to a worker that is stopping, without opening it", async () => {
+    const sessionId = `planner-${randomUUID()}`;
+    let opened = 0;
+    const counting: RoleRuntime = {
+      role: "planner",
+      async open(session, ctx) {
+        opened++;
+        return plannerRole.open(session, ctx);
+      },
+    };
+    const worker = new Worker({ pool, schema, role: counting, holder: "stopping-pod", idleGraceMs: 60_000, pollMs: 20 });
+    await worker.directory.create({ sessionId, role: "planner" });
+    await worker.stop();
+    await expect(worker.drive(sessionId, { heartbeat: () => undefined, signal: new AbortController().signal }, context)).rejects.toThrow(/the worker is stopping/);
+    expect(opened).toBe(0);
+  });
+
   it("lets anyone read a session another pod is running, without taking its lease or writing to it", async () => {
     const sessionId = `planner-${randomUUID()}`;
     const worker = new Worker({ pool, schema, role: plannerRole, holder: "busy-pod", idleGraceMs: 60_000 });
