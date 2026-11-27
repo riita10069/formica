@@ -48,4 +48,12 @@ describe("ツールの結果の刈り込み", () => {
     const failed = [...call("read", { path: "a.ts" }, big("e"), true), ...call("read", { path: "a.ts" }, "x"), ...filler()];
     expect(prune(failed)).toBeUndefined();
   });
+
+  it("守る文字数とまとめて外す幅を、Agent の YAML の extensionSettings の値で替える", () => {
+    const messages = [...call("grep", { pattern: "zzz" }, "No matches found."), ...call("bash", { command: "npm test" }, "x".repeat(3_000))];
+    // 既定の幅では、この短い会話は何も外さない。
+    expect(prune(messages)).toBeUndefined();
+    const pruned = prune(messages, { protectedChars: 1_000, batchChars: 1_000 })!;
+    expect(textAt(pruned, 1)).toContain("this grep found nothing");
+  });
 });

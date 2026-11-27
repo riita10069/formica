@@ -26,7 +26,15 @@ const pathOf = (args: unknown) => (args !== null && typeof args === "object" && 
  * どれも新しいほうから PROTECTED_CHARS の外にあるものに限る。外した結果は、何を外したかの一行に置き換える。会話の記録は変えない
  * ので、要ればもう一度読める。
  */
-export function prune(messages: readonly Message[]): readonly Message[] | undefined {
+/** prune の幅。Agent の YAML の extensionSettings で替えられる。 */
+export interface PruneSettings {
+  readonly protectedChars?: number;
+  readonly batchChars?: number;
+}
+
+export function prune(messages: readonly Message[], settings: PruneSettings = {}): readonly Message[] | undefined {
+  const protectedChars = settings.protectedChars ?? PROTECTED_CHARS;
+  const batchChars = settings.batchChars ?? PRUNE_BATCH_CHARS;
   const calls = new Map<string, { name: string; path?: string; whole: boolean }>();
   for (const message of messages) {
     if (message.role !== "assistant") continue;
@@ -43,7 +51,7 @@ export function prune(messages: readonly Message[]): readonly Message[] | undefi
   // は切れない。
   const sizes = messages.map((message) => (message.role === "toolResult" ? textOf(message as unknown as ToolResult).length : 0));
   const total = sizes.reduce((a, b) => a + b, 0);
-  const budget = Math.floor(Math.max(0, total - PROTECTED_CHARS) / PRUNE_BATCH_CHARS) * PRUNE_BATCH_CHARS;
+  const budget = Math.floor(Math.max(0, total - protectedChars) / batchChars) * batchChars;
   if (budget === 0) return undefined;
   let cut = 0;
   for (let seen = 0; cut < messages.length && seen + sizes[cut]! <= budget; cut++) seen += sizes[cut]!;
@@ -71,14 +79,16 @@ export function prune(messages: readonly Message[]): readonly Message[] | undefi
 }
 
 /** 要らなくなったツールの結果を request から外す extension。会話の記録は変えない。 */
-export const PruneExtension = defineExtension({
+export const createPruneExtension = (settings: PruneSettings = {}) => defineExtension({
   name: "formica.prune",
   hooks: [
     hook(GenerationTask, {
       beforeRequest: ({ messages }) => {
-        const pruned = prune(messages);
+        const pruned = prune(messages, settings);
         return pruned === undefined ? undefined : { messages: pruned };
       },
     }),
   ],
 });
+
+export const PruneExtension = createPruneExtension();

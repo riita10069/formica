@@ -135,7 +135,18 @@ function remind(messages: readonly Message[], note: string): readonly Message[] 
  * ツールの結果は先頭と末尾を残して上限で切り、同じ呼び出しを繰り返していれば、次の request でやめるよう割り込む。
  * 割り込みはその request の messages にだけ足すので、会話の記録は変わらず、モデルが別の道を選べば消える。
  */
-export const SteadyExtension = defineExtension({
+/** steady の上限。Agent の YAML の extensionSettings で替えられ、書かなければこの file の既定を使う。 */
+export interface SteadySettings {
+  readonly maxResultChars?: number;
+  readonly repeatLimit?: number;
+  readonly errorStreakLimit?: number;
+}
+
+export const createSteadyExtension = (settings: SteadySettings = {}) => {
+  const maxResultChars = settings.maxResultChars ?? MAX_RESULT_CHARS;
+  const repeatLimit = settings.repeatLimit ?? REPEAT_LIMIT;
+  const errorStreakLimit = settings.errorStreakLimit ?? ERROR_STREAK_LIMIT;
+  return defineExtension({
   name: "formica.steady",
   sections: [section("operating", () => OPERATING)],
   hooks: [
@@ -144,9 +155,9 @@ export const SteadyExtension = defineExtension({
         if (result.output === undefined) return undefined;
         let changed = false;
         const output = result.output.map((part) => {
-          if (part.type !== "text" || part.text.length <= MAX_RESULT_CHARS) return part;
+          if (part.type !== "text" || part.text.length <= maxResultChars) return part;
           changed = true;
-          return { ...part, text: clip(part.text) };
+          return { ...part, text: clip(part.text, maxResultChars) };
         });
         return changed ? ({ ...result, output } satisfies ToolExecutionResult) : undefined;
       },
@@ -156,10 +167,10 @@ export const SteadyExtension = defineExtension({
         const repeats = trailingRepeats(messages);
         const errors = trailingErrors(messages);
         const note =
-          repeats !== undefined && repeats.count >= REPEAT_LIMIT
+          repeats !== undefined && repeats.count >= repeatLimit
             ? `[formica] You have called ${repeats.name} with the same arguments ${repeats.count} times in a row and keep getting the same kind of result. ` +
               "Do not call it again with those arguments. Change the arguments, use another tool, or stop and say what blocks you."
-            : errors !== undefined && errors.count >= ERROR_STREAK_LIMIT
+            : errors !== undefined && errors.count >= errorStreakLimit
               ? `[formica] ${errors.name} has failed ${errors.count} times in a row. Stop retrying variations. Read the error, check your assumption with another tool (read the file, list the directory, look up the docs), then take a different approach.`
               : undefined;
         if (note === undefined) return undefined;
@@ -176,3 +187,6 @@ export const SteadyExtension = defineExtension({
     }),
   ],
 });
+};
+
+export const SteadyExtension = createSteadyExtension();

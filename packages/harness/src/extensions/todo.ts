@@ -35,7 +35,14 @@ const open = (items: readonly Item[]) => items.filter((i) => i.status === "open"
  * 付けさせる。残りがあるうちに終わろうとすると、残りを見せて run に戻す。Oh My Pi の todo の道具と、途中で残りを知らせる
  * mid-run-todo-nudge に倣う。
  */
-export const TodoExtension = defineExtension({
+/** todo の設定。Agent の YAML の extensionSettings で替えられる。 */
+export interface TodoSettings {
+  readonly nudgeLimit?: number;
+}
+
+export const createTodoExtension = (settings: TodoSettings = {}) => {
+  const nudgeLimit = settings.nudgeLimit ?? TODO_NUDGE_LIMIT;
+  return defineExtension({
   name: "formica.todo",
   tools: [
     defineTool({
@@ -99,9 +106,12 @@ export const TodoExtension = defineExtension({
         if (left.length === 0) return undefined;
         // steady の戻しと合わせて数える。別々に数えると、互いの数えを毎回やり直させて止まらなくなる。
         const streak = await nudgeStreak(api, context, TODO_NUDGE);
-        if (streak.own >= TODO_NUDGE_LIMIT || streak.total >= NUDGE_TOTAL_LIMIT) return undefined;
+        if (streak.own >= nudgeLimit || streak.total >= NUDGE_TOTAL_LIMIT) return undefined;
         return { continue: `${TODO_NUDGE}\n${renderTodo(left)}\nFinish them, or drop the ones that no longer apply with a reason, before you answer.` };
       },
     }),
   ],
 });
+};
+
+export const TodoExtension = createTodoExtension();
