@@ -140,10 +140,12 @@ export interface Formica {
  */
 async function runtimeFor(
   role: Role,
-  deps: RoleDeps,
+  given: RoleDeps,
   lsp: readonly LspServerConfig[] | undefined,
   loops: (FormicaOptions["loops"] & { readonly innerResults: () => Promise<readonly InnerResult[]>; readonly innerSession?: (key: string) => Promise<string> }) | undefined,
 ): Promise<RoleRuntime> {
+  // LSP のサーバーは、lsp の extension を入れたどの役割にも渡す。
+  const deps: RoleDeps = lsp === undefined ? given : { ...given, lsp };
   switch (role) {
     case "triage":
       return (await import("./roles/triage.ts")).triageRole(deps);
@@ -154,7 +156,7 @@ async function runtimeFor(
     case "planner":
       return (await import("./roles/planner.ts")).plannerRole(deps);
     case "builder":
-      return (await import("./roles/builder.ts")).builderRole({ ...deps, ...(lsp === undefined ? {} : { lsp }) });
+      return (await import("./roles/builder.ts")).builderRole(deps);
     case "judge":
       return (await import("./roles/judge.ts")).judgeRole(deps);
     case "outer":
