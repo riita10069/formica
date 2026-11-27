@@ -3,13 +3,13 @@ import { createHash } from "node:crypto";
 import type { Context } from "@earendil-works/chord/context";
 import { defineDoc, defineExtension, defineTask, defineTool, section, type ToolExecutionApi } from "@earendil-works/pi-durable";
 import { arr, int, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
-import { isStopped, textOf } from "@formica/core";
+import { type FixedLayerRules, isStopped, textOf } from "@formica/core";
+import { DESK_TIMEOUT_MS } from "../desk.ts";
 import { createPatrol } from "../colleague.ts";
 import { createContextExtension } from "../extensions/context.ts";
 import { carriesMark, commentOnce, exposureOfAuthor, LABELS, latestMarked, MARKS, signal, signaledBy } from "../extensions/github.ts";
 import { withRetries } from "../phases.ts";
 import type { RoleRuntime } from "../worker.ts";
-import { runsOnIssue } from "./builder-doc.ts";
 import { waitsForBetterSpec } from "./planner.ts";
 import { ASK_FIRST_PATH, leaksScenarios, renderSpec, slackPostFacts, SlackDoc, specTexts, summarizeSignals } from "./spec.ts";
 import { asSession, githubExtension, openRole, outputRefusal, type RoleDeps } from "./common.ts";
@@ -201,12 +201,22 @@ export async function overWip(
 }
 
 /**
- * builder が持つ Issue の作業が止まったか。前に見た head と今の head が違うか、初めて見るなら、今を覚え直す (note)。同じ head の
- * まま STALE_HOURS を過ぎたら止まった (stale)、まだなら fresh。builder が持っていなければ、覚えを消すために note を返す。
+ * 同じ head のまま、これだけ過ぎたら builder の作業が止まったとみなす。builder は plan の全件が通るまで push しないので、一つの
+ * 試みの作業は、固定層の run の上限の数だけ机の期限いっぱいに回っても head を動かさないことがある。STALE_HOURS とその長さの
+ * 長いほうを待ち、動いている作業を途中で外して、通した commit を捨てさせない。進み具合は builder が書ける置き場からは読まない。
+ * builder のコードは Meta が自動で merge できるので、そこから読むと、上限の効かない builder が自分を外させない経路になる。
  */
-export function progressOf(held: boolean, seen: { readonly at: number; readonly head: string } | undefined, head: string, now: number): "note" | "fresh" | "stale" {
+export function staleAfterMs(rules: FixedLayerRules): number {
+  return Math.max(STALE_HOURS * 3_600_000, rules.budgets.task.maxBuilderRuns * DESK_TIMEOUT_MS);
+}
+
+/**
+ * builder が持つ Issue の作業が止まったか。前に見た head と今の head が違うか、初めて見るなら、今を覚え直す (note)。同じ head の
+ * まま staleMs を過ぎたら止まった (stale)、まだなら fresh。builder が持っていなければ、覚えを消すために note を返す。
+ */
+export function progressOf(held: boolean, seen: { readonly at: number; readonly head: string } | undefined, head: string, now: number, staleMs = STALE_HOURS * 3_600_000): "note" | "fresh" | "stale" {
   if (!held || seen === undefined || seen.head !== head) return "note";
-  return now - seen.at < STALE_HOURS * 3_600_000 ? "fresh" : "stale";
+  return now - seen.at < staleMs ? "fresh" : "stale";
 }
 
 /**
@@ -506,7 +516,7 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
 
       const checkProgress = defineTool({
         name: "check_progress",
-        description: `Look at an issue the builder holds. If neither its pull request nor the builder's runs have moved for ${STALE_HOURS} hours since you first looked, take the builder off it and say why, so the work can be split or tried again.`,
+        description: `Look at an issue the builder holds. If its pull request has not moved for a long while since you first looked (at least ${STALE_HOURS} hours, longer when the builder may still be working through its plan), take the builder off it and say why, so the work can be split or tried again.`,
         parameters: obj({ repo: str(), number: int({ minimum: 1 }) }),
         execute: async (args, api, ctx) => {
           const refusal = allowed(args.repo);
@@ -520,9 +530,7 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
           const held = builder !== undefined && issue.state === "open" && (issue.assignees ?? []).some((a) => a.login === builder);
           const owner = args.repo.split("/")[0]!;
           const pr = held ? (await identity.github.listPullRequests(args.repo, `${owner}:formica/issue-${args.number}`))[0] : undefined;
-          // 進み具合は、PR の head と、builder が回した run の数の両方で見る。builder は plan の全件が通るまで push しないので、head
-          // だけを見ると、最初の push までに STALE_HOURS を越える長い plan の作業を途中で外し、通した commit を捨てさせる。
-          const head = held ? `${pr?.head.sha ?? "none"}:${await runsOnIssue(deps.objects, args.repo, args.number)}` : "";
+          const head = held ? (pr?.head.sha ?? "none") : "";
           // judge が人に回した PR と、講評の回数の上限で止めた PR は、head が動かなくても builder の作業が止まったのではない。外すと
           // builder が取り直し、人が見ている head を作り直した commit で上書きするか、上限のまま予算を使い切るまで作り直す。
           const waiting = pr === undefined ? undefined : await judgeHolds(identity.github, args.repo, pr.number, pr.head.sha, deps.colleagues?.judge, (login) => exposureOfAuthor(deps.policy(), login, Object.values(deps.colleagues ?? {}).filter((l): l is string => typeof l === "string")) !== "hidden");
@@ -530,7 +538,8 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
           if (waiting === "limit") return { output: text(`${key} reached the judge's review limit; label it ${LABELS.gaveUp} with github_label and say why, or split it.`) };
           const seen = (await api.snapshot(PmDoc, ctx))?.watch?.[key];
           const now = api.now();
-          const moved = progressOf(held, seen, head, now);
+          const staleMs = staleAfterMs(deps.rules());
+          const moved = progressOf(held, seen, head, now, staleMs);
           if (moved === "note") {
             await api.commit(async (tx) => {
               const doc = await tx.doc(PmDoc);
@@ -544,7 +553,7 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
           if (moved === "fresh" || seen === undefined || builder === undefined) return { output: text(`${key} last moved ${(((now - (seen?.at ?? now)) / 3_600_000)).toFixed(1)} hours ago.`) };
           // 担当を外すと、役割の外の worker がその Issue の builder の作業を止める。
           await identity.github.removeAssignees(args.repo, args.number, [builder]);
-          await commentOnce(identity.github, args.repo, args.number, `The builder's work on this issue did not move for ${STALE_HOURS} hours, so the PM took the builder off it. Split it or label it ready again.`, `stale:${key}:${seen.at}`, identity.login);
+          await commentOnce(identity.github, args.repo, args.number, `The builder's work on this issue did not move for ${Math.round(staleMs / 3_600_000)} hours, so the PM took the builder off it. Split it or label it ready again.`, `stale:${key}:${seen.at}`, identity.login);
           await api.commit(async (tx) => {
             const doc = await tx.doc(PmDoc);
             const watch = { ...(doc.watch ?? {}) };

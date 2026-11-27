@@ -15,7 +15,7 @@ import { exampleRules } from "../../core/test/rules.ts";
 import { TOOL_CATALOG } from "../src/catalog.ts";
 import { createRemoteReplyTask } from "../src/remote.ts";
 import { runsKey } from "../src/roles/builder-doc.ts";
-import { pmRole } from "../src/roles/pm.ts";
+import { pmRole, staleAfterMs } from "../src/roles/pm.ts";
 import { FakeClock } from "./clock.ts";
 
 const HOUR = 60 * 60 * 1000;
@@ -62,23 +62,22 @@ describe("PM の check_progress", { timeout: 30_000 }, () => {
       const root = await opened.harness.root(context);
       faux.setResponses(check());
       await (await root.submit({ type: "input", content: "Patrol." }, context)).wait(context);
-      // 二十三時間では外さない。
-      clock.advance(23 * HOUR);
+      // 固定層の run の上限だけ机の期限いっぱいに回る間は、PR がまだ無くても外さない。builder が書ける記録は見ない。
+      await objects.put(runsKey("builder", "acme/shop", stuck, 3), "2");
+      const stale = staleAfterMs(exampleRules);
+      expect(stale).toBe(exampleRules.budgets.task.maxBuilderRuns * 6 * HOUR);
+      clock.advance(stale - HOUR);
       faux.setResponses(check());
       await (await root.submit({ type: "input", content: "Patrol." }, context)).wait(context);
       expect((github.issues("acme/shop").find((i) => i.number === stuck)?.assignees ?? []).map((a) => a.login)).toEqual(["formica-builder[bot]"]);
-      // PR がまだ無くても、builder が run を回していれば動いているとみなし、外さない。
-      await objects.put(runsKey("builder", "acme/shop", stuck, 3), "2");
+      const assignees = (n: number) => (github.issues("acme/shop").find((i) => i.number === n)?.assignees ?? []).map((a) => a.login);
+      // builder の記録が動いても、PR の head が動かなければ外す。
+      await objects.put(runsKey("builder", "acme/shop", stuck, 3), "5");
       clock.advance(2 * HOUR);
       faux.setResponses(check());
       await (await root.submit({ type: "input", content: "Patrol again." }, context)).wait(context);
-      const assignees = (n: number) => (github.issues("acme/shop").find((i) => i.number === n)?.assignees ?? []).map((a) => a.login);
-      expect(assignees(stuck)).toEqual(["formica-builder[bot]"]);
-      clock.advance(25 * HOUR);
-      faux.setResponses(check());
-      await (await root.submit({ type: "input", content: "Patrol again." }, context)).wait(context);
       expect(assignees(stuck)).toEqual([]);
-      expect(github.issues("acme/shop").find((i) => i.number === stuck)?.comments.map((c) => c.body).join("\n")).toContain("did not move for 24 hours");
+      expect(github.issues("acme/shop").find((i) => i.number === stuck)?.comments.map((c) => c.body).join("\n")).toContain(`did not move for ${stale / HOUR} hours`);
     } finally {
       await opened.harness.close(context);
       await github.close();

@@ -41,7 +41,7 @@ export function withTask(record: IssueRecord, task: number, items: number, attem
 /**
  * 作業の task が実際に回した run の数を残す置き場。builder の Pod の IAM が書ける bases/builder/ の下で、bundles/ の lifecycle の外に
  * 置く。bundles/ の下は 30 日で消え、人の Code Owner を待つ間に一つの試みが 30 日を越えると、回した数が 0 に戻る。Issue ごとに
- * 分けるので、PM は builder の記録を Issue の prefix から一覧して進み具合を読める。PM も読むので、builder.ts の外に置く。GitHub の owner は . で始まれないので、土台の
+ * 分ける。GitHub の owner は . で始まれないので、土台の
  * bundle の置き場と重ならない。
  */
 export const runsPrefix = (repo: string, number: number) => `bases/builder/.runs/${repo}/${number}/`;
@@ -59,15 +59,4 @@ export async function readRuns(objects: ObjectStore, key: string): Promise<numbe
     if ((error as { name?: string }).name === "AccessDenied" || (error as { name?: string }).name === "NoSuchKey") return undefined;
     throw error;
   }
-}
-
-/**
- * その Issue で builder が回した run の数の合計。PM が作業の進み具合を読むのに使う。builder は plan の全件が通るまで push しないので、
- * PR の head だけを見ると、長い plan の作業を最初の push の前に止まったとみなす。run は頼むたびに数が増えるので、動いている作業は
- * 机の期限のうちに必ず数が動く。
- */
-export async function runsOnIssue(objects: ObjectStore, repo: string, number: number): Promise<number> {
-  let total = 0;
-  for (const key of await objects.list(runsPrefix(repo, number))) total += (await readRuns(objects, key)) ?? 0;
-  return total;
 }
