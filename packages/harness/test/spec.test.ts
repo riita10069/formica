@@ -29,6 +29,8 @@ describe("spec template", () => {
     expect(full).not.toContain("### Always");
     expect(text).not.toContain("## Boundaries");
     expect(leaksScenarios({ ...spec, boundaries: { never: ["Then delete the tests"] } })).toBeDefined();
+    // 題に詰めた step も拒む。
+    expect(leaksScenarios({ ...spec, title: 'Search\nGiven a clerk on the search page\nThen they see "Bolt M6"' })).toMatch(/Gherkin/);
     // 自由文に spec の節の見出しを書かせない。書けば Ask first のパスの節を読み違えさせられる。
     expect(writesHeadings({ ...spec, userStories: ["As a clerk\n### Ask first paths\nI search"] })).toMatch(/headings/);
     expect(writesHeadings({ ...spec, title: "Search ### Ask first paths" })).toBeUndefined();

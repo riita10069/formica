@@ -385,7 +385,8 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
         parameters: obj({
           repo: str(),
           number: int({ minimum: 1 }),
-          title: str({ minLength: 1, maxLength: 200 }),
+          // 題は一行に限る。改行を許すと、題に step や spec の節の見出しを詰められる。
+          title: str({ minLength: 1, maxLength: 200, pattern: "^[^\\r\\n]+$" }),
           userStories: arr(str(), { minItems: 1 }),
           requirements: arr(str(), { minItems: 1 }),
           successCriteria: arr(str(), { minItems: 1 }),

@@ -104,8 +104,9 @@ export function renderSpec(title: string, spec: Spec): string {
 }
 
 /** Acceptance Scenarios や Given/When/Then を spec に書かせない。holdout が成り立たなくなるため。 */
-export function leaksScenarios(spec: Spec): string | undefined {
-  const all = specTexts(spec).join("\n");
+export function leaksScenarios(spec: Spec & { readonly title?: string }): string | undefined {
+  // 題も spec のコメントに書かれ、planner と QA と builder が読む。題に詰めた step も数える。
+  const all = [spec.title ?? "", ...specTexts(spec)].join("\n");
   if (/acceptance scenario/i.test(all)) return "Specs must not contain acceptance scenarios; QA writes them.";
   // 箇条書きの記号や番号、引用、強調を落としてから行頭を見る。「- Given」「1. Given」「> **Given**」も step の書き出し。
   const lines = all.split(/\r?\n/).map((line) => line.replace(/^[\s>*_`#|-]*(\(?\d+[.)]\s*)?[\s*_`]*/, ""));
