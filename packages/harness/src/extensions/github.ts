@@ -297,5 +297,6 @@ export const INCIDENTS_MARK = "<!-- formica:incidents -->";
 export function incidentKeys(body: string | undefined): string[] {
   const at = body?.lastIndexOf(INCIDENTS_MARK) ?? -1;
   if (body === undefined || at < 0) return [];
-  return [...body.slice(at + INCIDENTS_MARK.length).matchAll(/^Incident: (\S+)$/gm)].map((m) => m[1]!);
+  // alarm の名前には空白が入りうるので、行の終わりまでを鍵として読む。
+  return [...body.slice(at + INCIDENTS_MARK.length).matchAll(/^Incident: (.+)$/gm)].map((m) => m[1]!.trim()).filter((key) => key !== "");
 }

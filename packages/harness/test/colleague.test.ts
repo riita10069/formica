@@ -195,6 +195,9 @@ describe("incident keys on an issue", () => {
     // 要約に書いた鍵の行は読まない。節が無ければ何も読まない。
     expect(incidentKeys("Incident: sentry:99\nsomething")).toEqual([]);
     expect(incidentKeys(`Incident: sentry:99\n\n${INCIDENTS_MARK}\nIncident: sentry:42`)).toEqual(["sentry:42"]);
+    // triage が書く本文を読み戻す。alarm の名前の空白も、security の alert の / と # も鍵に入る。
+    const keys = ["alarm:api 5xx", "github-dependabot:acme/shop#3"];
+    expect(incidentKeys(`Checkout fails.\n\n${INCIDENTS_MARK}\n${keys.map((k) => `Incident: ${k}`).join("\n")}\nEvents: e1`)).toEqual(keys);
   });
 
   it("are read by the judge only from an issue triage opened and nobody else edited", async () => {
