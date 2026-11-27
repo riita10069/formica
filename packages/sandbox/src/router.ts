@@ -147,8 +147,9 @@ export class SandboxRouter {
     } catch (error) {
       connection.close();
       // 準備の途中で sandbox が壊れたと分かったら、消し損ねた印を付ける。次の取り直しは先に消し、同じ壊れた claim を取り直し
-      // 続けない。壊れていなければ印は付けない。眠りから起こした sandbox には、最後の snapshot のあとの作業が残っている。
-      if (entry.broken) this.#unsettled.set(key, { op: "remove", reserve: false });
+      // 続けない。壊れていなければ、消さずに眠らせ損ねた印を付ける。眠りから起こした sandbox には、最後の snapshot のあとの作業が
+      // 残っている。印を付けないと、claim した sandbox は動いたまま、sweep も detach も数えも見ず、誰も眠らせない。
+      this.#unsettled.set(key, { op: entry.broken ? "remove" : "pause", reserve: false });
       throw error;
     }
     // 準備が済んでから登録する。それまでに来た呼び出しは、同じ claim を待つ。

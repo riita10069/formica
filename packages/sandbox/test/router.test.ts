@@ -32,6 +32,18 @@ const sh = async (env: Awaited<ReturnType<SandboxRouter["heavy"]>>["env"], scrip
 };
 
 describe("SandboxRouter", () => {
+  it("pauses a sandbox it claimed when preparing it failed, instead of leaving it running unwatched", async () => {
+    let now = 0;
+    const provider = new LocalDaemonProvider();
+    const router = newRouter(provider, () => now);
+    // rig の setup が通らない作業ツリーでは、準備が投げる。sandbox は壊れていない。
+    await expect(router.heavy("prep", {}, () => Promise.reject(new Error("rig setup failed: npm ci")))).rejects.toThrow("rig setup failed");
+    expect(router.load.sandboxes).toBe(1);
+    now = 100_000;
+    await router.sweep();
+    expect(provider.isPaused("prep")).toBe(true);
+  });
+
   it("keeps one light sandbox per conversation and never shares files between them", async () => {
     const router = newRouter(new LocalDaemonProvider());
     const a = router.light("conv-a");
