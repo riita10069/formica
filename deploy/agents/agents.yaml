@@ -44,9 +44,6 @@ spec:
     - web
     - context
     - prune
-  replicas:
-    min: 1
-    max: 2
   resources:
     requests:
       cpu: 250m

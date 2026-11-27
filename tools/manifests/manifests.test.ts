@@ -68,6 +68,14 @@ describe("the deploy manifests", () => {
     meta: ["formica-database", "formica-github-meta"],
   };
 
+  it("let every role but triage scale to zero when it has no work, as the operator's defaults do", () => {
+    // 仕事が無ければ 0 まで縮める。bus の SQS を読む triage のほかに、min を書いて Pod を残す役割は置かない。
+    for (const agent of all.filter((d) => d.kind === "Agent")) {
+      const spec = agent.spec as { role: string; replicas?: { min?: number } };
+      if (spec.role !== "triage") expect(spec.replicas?.min ?? 0, spec.role).toBe(0);
+    }
+  });
+
   it("let only the Outer improver own the configuration versions, and the builder write only its own sessions", () => {
     const agents = all.filter((d) => d.kind === "Agent");
     expect(agents).toHaveLength(8);
