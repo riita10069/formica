@@ -120,6 +120,11 @@ describe("the deploy manifests", () => {
     }
   });
 
+  it("bound the connections of the users whose code nobody reviews, so they cannot use up Aurora for production", () => {
+    const sql = readFileSync(join(deploy, "database/roles.sql"), "utf8");
+    expect(sql).toMatch(/CONNECTION LIMIT %s', name, CASE name WHEN 'formica_builder' THEN 200 WHEN 'formica_candidate' THEN 40 ELSE -1 END/);
+  });
+
   it("never print the database users' passwords in the setup Job's log", () => {
     const sql = readFileSync(join(deploy, "database/setup.sql"), "utf8");
     const lines = sql.split("\n");
