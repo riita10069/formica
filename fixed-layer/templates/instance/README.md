@@ -34,6 +34,11 @@ builder と judge は、コードを読むのではなく、本物の環境で�
 
 `benchmark/scenarios/` は holdout です。固定層の bucket の policy が、採点する Job のほかには読ませません。
 
+CI の二つの AWS の role は、GitHub の OIDC の信頼を次のとおりに絞って作ります。PR の run はその PR の head の workflow のファイルで動くので、書き込める協力者は fixed-layer.yml を書き換えた PR で、merge の前にどの手順でも流せます。workflow のファイルで守ることはできず、守るのは role の信頼の条件です。
+
+- `vars.FIXED_LAYER_CI_ROLE` は、`token.actions.githubusercontent.com:sub` を `repo:<owner>/<instance>:environment:fixed-layer` に、`aud` を `sts.amazonaws.com` に限ります。GitHub の environment `fixed-layer` は deployment branch を `main` だけにし、人の reviewer を求めます。この role にできるのは、固定層の apply role を引き受けることと、state の bucket を読み書きすることだけです。
+- `vars.PROMPT_EVAL_ROLE` は PR の run が使うので、Bedrock のモデルを呼ぶことのほかは許しません。S3 にも固定層の apply role にも届かないようにします。
+
 固定層を S3 に置くのは infra/fixed-layer の root で、formica の `terraform/fixed-layer` の module を版の ref で読みます。rules.cue、Rego の試験、promptfoo、inspect、rulesets は harness が読まないので置きません。.formica の PR が main に入ると、.github/workflows/fixed-layer.yml がその版の formica のイメージで確かめてから、apply role で置きます。
 
 このリポジトリは formica の harness のイメージの init で作ります。formica のリポジトリは clone も fork もしません。始め方は formica の docs/getting-started.md にあります。

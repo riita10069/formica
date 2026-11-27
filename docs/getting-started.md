@@ -108,7 +108,7 @@ scripts/deploy.sh outputs.json
 kubectl --context formica get agents -n formica
 ```
 
-七つ目に、固定層を反映します。.formica の PR が main に入ると、CI が固定層の apply role で S3 に置きます。役割は一分ごとに固定層を読み直すので、formica を起動し直す必要はありません。
+七つ目に、固定層を反映します。.formica の PR が main に入ると、CI が固定層の apply role で S3 に置きます。CI の role は、instance の雛形の README.md に書いたとおり、OIDC の信頼を main だけに deploy できる environment に絞って作ります。PR の run は PR の head の workflow のファイルで動くので、信頼を絞らないと、書き込める協力者が承認の前に固定層を書き換えられます。役割は一分ごとに固定層を読み直すので、formica を起動し直す必要はありません。
 
 八つ目に、製品のリポジトリに Issue を一つ立てます。triage が受け、PM が spec を書き、QA が受け入れの scenario を書き、planner が計画を立て、builder が sandbox で作って確かめて PR を出し、judge が自分の sandbox で確かめて approve します。人間は Issue と PR とレビューと Slack で関わり、エージェントに直接 prompt を書きません。
 
