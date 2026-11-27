@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { critiqueReason, finalCheckFailures, loadScenarios, scrub, stepValues, verdictRefusal } from "../src/roles/judge.ts";
+import { critiqueReason, finalCheckFailures, loadScenarios, runDefinedSteps, scrub, stepValues, verdictRefusal } from "../src/roles/judge.ts";
 import { MemoryObjectStore } from "@formica/core";
 
 const scenarios = [{ name: "Search finds products by part of their name", steps: ['Given the catalog has "running shoe"', 'Then searching for "shoe" shows "running shoe"'] }];
@@ -61,5 +61,17 @@ describe("the judge's critique", () => {
     await holdout.put(`${base}0123456789abcdef/new.feature`, "Feature: f\n  Scenario: new\n    Then it works\n");
     expect((await loadScenarios(holdout, base, true)).scenarios.map((s) => s.name)).toEqual(["old"]);
     expect((await loadScenarios(holdout, `${base}0123456789abcdef/`)).scenarios.map((s) => s.name)).toEqual(["new"]);
+  });
+
+  it("applies to a scenario only the step definitions kept in its own place, not another pull request's", async () => {
+    const holdout = new MemoryObjectStore();
+    const base = "holdout/regression/acme/shop/";
+    await holdout.put(`${base}1/steps.steps.json`, JSON.stringify({ steps: [{ pattern: "^it works$", probe: "missing" }] }));
+    await holdout.put(`${base}2/a.feature`, "Feature: f\n  Scenario: two\n    Then it works\n");
+    const loaded = await loadScenarios(holdout, base);
+    expect(loaded.scenarios.map((s) => s.place)).toEqual([`${base}2/`]);
+    // 1 の定義が当たれば probe が無いので failed になる。当てなければ定義の無い step として undecided になる。
+    const outcomes = await runDefinedSteps({} as never, { probes: [] } as never, loaded.scenarios, loaded.steps, {} as never);
+    expect(outcomes).toEqual([{ scenario: "two", result: "undecided", reason: "" }]);
   });
 });

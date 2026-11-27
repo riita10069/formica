@@ -31,7 +31,12 @@ import type { StepDefinition } from "./qa.ts";
 export interface ScenarioText {
   readonly name: string;
   readonly steps: readonly string[];
+  /** scenario を読んだ置き場の階層。step definition は同じ階層のものだけを当てる。 */
+  readonly place?: string;
 }
+
+/** 読んだ置き場の階層を持つ step definition。 */
+export type PlacedStep = StepDefinition & { readonly place?: string };
 
 export function scenariosOf(gherkin: string): ScenarioText[] {
   const document = new Parser(new AstBuilder(IdGenerator.uuid()), new GherkinClassicTokenMatcher()).parse(gherkin);
@@ -147,7 +152,7 @@ export async function runDefinedSteps(
   env: ExecutionEnv,
   rig: RigManifest,
   scenarios: readonly ScenarioText[],
-  steps: readonly StepDefinition[],
+  steps: readonly PlacedStep[],
   context: Context,
 ): Promise<StepOutcome[]> {
   const outcomes: StepOutcome[] = [];
@@ -155,7 +160,9 @@ export async function runDefinedSteps(
     let undecided = false;
     let failure: string | undefined;
     for (const text of scenario.steps) {
-      const definition = steps.find((s) => new RegExp(s.pattern).test(text));
+      // 同じ置き場の定義だけを当てる。回帰の置き場は PR ごとに階層を分け、QA は holdout を読めないので、前の PR と同じ pattern
+      // を別の args で書ける。置き場をまたいで最初に合った定義を使うと、辞書順で先の PR の定義で正しい製品が落ちる。
+      const definition = steps.find((s) => s.place === scenario.place && new RegExp(s.pattern).test(text));
       if (definition === undefined) {
         undecided = true;
         continue;
@@ -202,23 +209,24 @@ export function critiqueReason(reason: string): string {
 }
 
 /** holdout の置き場から scenario と step definition を読む。 */
-export async function loadScenarios(holdout: ObjectStore, prefix: string, directOnly = false): Promise<{ scenarios: ScenarioText[]; steps: StepDefinition[] }> {
+export async function loadScenarios(holdout: ObjectStore, prefix: string, directOnly = false): Promise<{ scenarios: ScenarioText[]; steps: PlacedStep[] }> {
   const scenarios: ScenarioText[] = [];
-  const steps: StepDefinition[] = [];
+  const steps: PlacedStep[] = [];
   const names = new Map<string, number>();
   for (const key of await holdout.list(prefix)) {
     // spec の digest で分ける前の置き場を読むときは、直下の file だけを読む。list は下の段まで返すので、digest ごとの置き場の
     // scenario が混ざる。
     if (directOnly && key.slice(prefix.length).includes("/")) continue;
     const text = textOf(await holdout.get(key)) ?? "";
+    const place = key.slice(0, key.lastIndexOf("/") + 1);
     // 判定は名前で引くので、同じ名前の scenario には番号を足し、どれも別々に判定する。QA は同じ名前を書かないが、読む側でも重ねない。
     if (key.endsWith(".feature"))
       for (const scenario of scenariosOf(text)) {
         const count = (names.get(scenario.name) ?? 0) + 1;
         names.set(scenario.name, count);
-        scenarios.push(count === 1 ? scenario : { ...scenario, name: `${scenario.name} (${count})` });
+        scenarios.push({ ...scenario, place, ...(count === 1 ? {} : { name: `${scenario.name} (${count})` }) });
       }
-    else if (key.endsWith(".steps.json")) steps.push(...(JSON.parse(text) as { steps: StepDefinition[] }).steps);
+    else if (key.endsWith(".steps.json")) steps.push(...(JSON.parse(text) as { steps: StepDefinition[] }).steps.map((step) => ({ ...step, place })));
   }
   return { scenarios, steps };
 }
