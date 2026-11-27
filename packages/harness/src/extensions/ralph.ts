@@ -244,12 +244,15 @@ export function createRalphExtension(options: RalphOptions) {
         const state = read.now !== undefined && counts.seen !== undefined && read.now === counts.seen.after ? { ...read, now: counts.seen.before } : read;
         const verified = await verifyRig(env, rig, context);
         const unexplored = await chartersLeft(runtime, rig, context, state.now);
+        // 同じ失敗の繰り返しや戻す回数の上限で onYield が止めても、review の直すべき所見を残したまま commit しない。
+        const unreviewed = await reviewPending(runtime, state, context);
         const failures = [
           ...verified.checks,
           // 動作確認の手順が通らない作業ツリーは、通ったものとして残さない。
           ...verified.playbook.map((reason) => ({ name: "playbook", result: { command: "playbook", exitCode: 1, output: reason } })),
           // 歩き回って確かめていない charter が残る作業ツリーも、通ったものとして残さない。
           ...unexplored.map((c) => ({ name: "explore", result: { command: `charter ${c.name}`, exitCode: 1, output: `the charter ${c.name} was not explored and recorded as passed after the last change` } })),
+          ...(unreviewed === undefined ? [] : [{ name: "review", result: { command: "review", exitCode: 1, output: unreviewed } }]),
         ];
         if (failures.length > 0) {
           // 最後に通った tag か、土台の commit に戻す。次の run は通るビルドから始まる。

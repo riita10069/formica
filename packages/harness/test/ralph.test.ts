@@ -120,6 +120,21 @@ describe("ralph extension", () => {
     }
   });
 
+  it("does not commit a tree whose last review left blocking findings, even when the builder keeps saying it is done", async () => {
+    const { h, base } = await builder(6);
+    try {
+      const finding = JSON.stringify([{ priority: "P1", confidence: 0.9, file: "app.txt", line: 1, problem: "says the wrong thing" }]);
+      h.faux.setResponses([write("right"), review, fauxAssistantMessage(finding), fauxAssistantMessage("done"), fauxAssistantMessage("done"), fauxAssistantMessage("done"), fauxAssistantMessage("done")]);
+      await (await h.root.submit({ type: "input", content: "make app.txt say right" }, context)).wait(context);
+      await h.root.waitForIdle(context);
+      const result = (await h.harness.snapshot(ResultDoc, h.root.id, context))?.value;
+      expect(result).toMatchObject({ status: "failed", resetTo: base.sha });
+      expect(String((result as { reason?: string }).reason)).toContain("review: The last review found 1 blocking finding(s)");
+    } finally {
+      await h.close();
+    }
+  });
+
   it("stops after the continue limit and resets the tree to the last passing commit", async () => {
     const { h, router, sessionId, base } = await builder(1);
     try {
