@@ -360,6 +360,12 @@ func TestKEDAScalesIdleRolesToZero(t *testing.T) {
 	if desiredReplicasQuery(outer) != "SELECT formica.desired_replicas('outer', 8, 20, false)" || gracePeriodOf(outer) != 120 {
 		t.Fatalf("outer query = %s grace = %d", desiredReplicasQuery(outer), gracePeriodOf(outer))
 	}
+	// builder は sandbox を書かなくても作業の session で重い sandbox を取るので、sandbox の上限と長い猶予をかける。
+	bare := agent("builder", "builder")
+	bare.Spec.Sandbox = nil
+	if desiredReplicasQuery(bare) != "SELECT formica.desired_replicas('builder', 8, 20, true)" || gracePeriodOf(bare) != 900 {
+		t.Fatalf("builder query = %s grace = %d", desiredReplicasQuery(bare), gracePeriodOf(bare))
+	}
 	env := map[string]string{}
 	for _, e := range deployment.Spec.Template.Spec.Containers[0].Env {
 		env[e.Name] = e.Value

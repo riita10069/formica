@@ -78,10 +78,16 @@ func capacityOf(agent *formicav1alpha1.Agent) int32 {
 	return defaultCapacity
 }
 
-// usesSandbox は、Agent が重い sandbox を使うか。sandbox の数の上限と、長い猶予は、これで決める。Kubernetes の API を使う
-// かどうかとは分ける。outer は Job を作るが sandbox は持たないので、sandbox の上限で Pod を止めない。
+// rolesUsingSandbox は、作業の session を初めから重い sandbox で開く役割。harness の builder、judge、meta の作業の session は、
+// Agent の YAML に sandbox を書かなくても重い sandbox を取る。
+var rolesUsingSandbox = []string{"builder", "judge", "meta"}
+
+// usesSandbox は、Agent が重い sandbox を使うか。sandbox の数の上限と、長い猶予は、これで決める。harness と同じく役割で決め、
+// ほかの役割は YAML に sandbox を書いたときだけ使うとみなす。YAML だけで決めると、sandbox を消した builder の Pod が sandbox の
+// 上限を越えて増え、縮めるときに sandbox を眠らせ終える前に殺される。Kubernetes の API を使うかどうかとは分ける。outer は Job を
+// 作るが sandbox は持たないので、sandbox の上限で Pod を止めない。
 func usesSandbox(agent *formicav1alpha1.Agent) bool {
-	return agent.Spec.Sandbox != nil
+	return agent.Spec.Sandbox != nil || slices.Contains(rolesUsingSandbox, agent.Spec.Role)
 }
 
 // desiredReplicasQuery は、KEDA が Aurora に聞く Pod の数の問い合わせ。sandbox を使う Agent だけに sandbox の上限をかける。
