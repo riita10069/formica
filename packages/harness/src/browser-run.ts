@@ -1,7 +1,7 @@
 import type { Context } from "@earendil-works/chord/context";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import type { BrowserStep, RigManifest } from "@formica/core";
-import { BROWSER_CLI_IMAGE, BROWSER_CLI_LOCAL, type BrowserReply } from "@formica/sandbox";
+import { BROWSER_CLI_IMAGE, BROWSER_CLI_LOCAL, browserDir, type BrowserReply } from "@formica/sandbox";
 import { sh, tail } from "./checks.ts";
 
 const quote = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`;
@@ -26,7 +26,9 @@ export function browserTarget(rig: Pick<RigManifest, "probes">, base?: string): 
  * このリポジトリの cli を使う。ブラウザが答えなければ、誤りの答えとして返す。
  */
 export async function browse(env: ExecutionEnv, step: BrowserStep, target: BrowserTarget, context: Context): Promise<BrowserReply> {
-  const vars = `FORMICA_BROWSER_BASE=${quote(target.base)} FORMICA_BROWSER_HOSTS=${quote(target.hosts.join(","))}`;
+  // 状態の置き場は harness が env.cwd から決めて渡す。cli が shell の cwd から決めると、symlink を辿った path になり、
+  // record_exploration が探すスクショの置き場と食い違う。
+  const vars = `FORMICA_BROWSER_DIR=${quote(browserDir(env.cwd))} FORMICA_BROWSER_BASE=${quote(target.base)} FORMICA_BROWSER_HOSTS=${quote(target.hosts.join(","))}`;
   const command = `c=${BROWSER_CLI_IMAGE}; [ -f "$c" ] || c=${quote(BROWSER_CLI_LOCAL)}; ${vars} node "$c" ${quote(JSON.stringify(step))}`;
   const result = await sh(env, command, context, undefined, 120);
   const line = result.output.trim().split("\n").at(-1) ?? "";
