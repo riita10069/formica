@@ -273,6 +273,8 @@ describe("the deploy manifests", () => {
     // 一つの namespace の要求の数を絞り、一つの役割が workflow を大量に始めてほかの役割を止めないようにする。
     const dynamic = (values.server as { dynamicConfig?: Record<string, { value: unknown }[]> }).dynamicConfig ?? {};
     expect(dynamic["frontend.namespaceRPS"]?.[0]?.value).toBe(100);
+    // 本番の Temporal でも、作業の session をリポジトリごとに公平に配る。
+    expect(dynamic["matching.enableFairness"]?.[0]?.value).toBe(true);
     for (const service of ["frontend", "internal-frontend", "history", "matching", "worker"]) {
       const settings = values.server[service] as { replicaCount?: number; podDisruptionBudget?: { maxUnavailable?: number } };
       expect(settings.replicaCount ?? values.server.replicaCount, service).toBeGreaterThanOrEqual(2);
