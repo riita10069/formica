@@ -76,4 +76,49 @@ describe("PM の check_progress", { timeout: 30_000 }, () => {
       await github.close();
     }
   });
+
+  it("は、QA が scenario を書いたあとは、低い確信度の plan のあとでも spec を書き直させない", async () => {
+    const files = await loadPolicyFiles();
+    const policy = TrustPolicy.load({ policies: files.examplePolicies, schema: files.schema, rules: exampleRules, tools: TOOL_CATALOG });
+    const github = new MockGitHub({ token: "ghs_app", adminToken: "admin", webhookSecret: "whsec", appLogin: "formica[bot]", apps: { ghs_pm: "formica-pm[bot]" } });
+    const seed = mkdtempSync(join(tmpdir(), "formica-seed-"));
+    writeFileSync(join(seed, "a.txt"), "a\n");
+    github.createRepo("acme/shop", seed);
+    const server = await github.listen(0);
+    const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+    const issue = await github.openIssue("acme/shop", { title: "Search", body: "Find products.", user: "alice" });
+    await github.label("acme/shop", issue, "formica:triaged", "formica-triage[bot]");
+    await github.label("acme/shop", issue, "formica:scenarios", "formica-qa[bot]");
+    await github.label("acme/shop", issue, "formica:low-confidence", "formica-planner[bot]");
+    const faux = fauxProvider({ provider: "faux-pm-frozen" });
+    faux.setResponses([
+      fauxAssistantMessage(fauxToolCall("write_spec", { repo: "acme/shop", number: issue, title: "Search", userStories: ["a"], requirements: ["b"], successCriteria: ["c"] }), { stopReason: "toolUse" }),
+      fauxAssistantMessage("Done."),
+    ]);
+    const models = createModels();
+    models.setProvider(faux.provider);
+    const services = { sessionId: "pm", directory: { create: () => Promise.resolve(), send: () => Promise.resolve() } as unknown as SessionDirectory };
+    const role = pmRole({
+      models,
+      model: { provider: "faux-pm-frozen", modelId: faux.getModel().id },
+      rules: () => exampleRules,
+      policy: () => policy,
+      objects: new MemoryObjectStore(),
+      router: new SandboxRouter({ provider: new LocalDaemonProvider(), pool: "node", idleMs: 60_000 }),
+      configs: { active: () => Promise.resolve(undefined), history: () => Promise.resolve([]) },
+      identity: { login: "formica-pm[bot]", github: new GitHubClient({ baseUrl: url, token: () => Promise.resolve("ghs_pm") }), git: { baseUrl: url, token: () => Promise.resolve("ghs_pm") } },
+      colleagues: { pm: "formica-pm[bot]", triage: "formica-triage[bot]", planner: "formica-planner[bot]", qa: "formica-qa[bot]" },
+    } as never);
+    const opened = await role.open({ sessionId: "pm", storage: new MemoryStorage() as never, services, replyTask: createRemoteReplyTask(services), onWake: () => undefined }, context);
+    try {
+      const root = await opened.harness.root(context);
+      await (await root.submit({ type: "input", content: "Clarify the spec." }, context)).wait(context);
+      const { items } = await root.entries({ order: "ascending" }, 500, undefined, context);
+      expect(JSON.stringify(items)).toContain("QA already wrote the holdout scenarios");
+      expect(github.issues("acme/shop").find((i) => i.number === issue)?.comments.some((c) => c.body.startsWith("<!-- formica:spec -->"))).toBe(false);
+    } finally {
+      await opened.harness.close(context);
+      await github.close();
+    }
+  });
 });

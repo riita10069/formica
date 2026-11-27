@@ -412,6 +412,12 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
           // いれば別の中身を渡しうる。それを通すと、plan と scenario を作った spec と、最新の spec が食い違う。最後に書いた digest は
           // PM の durable な doc に残し、書き換えられるコメントの印には頼らない。
           const issueKeyOf = `${args.repo}#${args.number}`;
+          // QA が scenario を書いたあとは、低い確信度の plan のあとでも spec を変えない。scenario は holdout に書いて書き換えられず、
+          // scenarios の合図があると QA は書き直さないので、spec だけを変えると、builder は新しい spec で作り、judge は古い spec の
+          // scenario で採点する。直すには人が scenario を見直して合図を外す。
+          if (clarifying && scenarios) {
+            return { output: text(`QA already wrote the holdout scenarios of #${args.number} from its current spec, so the spec cannot change. Ask a person on the issue, or label it ${LABELS.gaveUp} with github_label and say why.`), isError: true };
+          }
           if (!clarifying && (planned || scenarios)) {
             // plan が立ったあとに最後の spec を誰かが書き換えていれば、ほかの役割は spec が無いとして止まる。PM が最後に書いた本文を
             // doc から読み、そのまま書き戻す。モデルが渡した中身は使わない。書き換えられた spec はモデルからも読めず、会話から消えて
