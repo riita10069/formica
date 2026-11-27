@@ -249,13 +249,15 @@ describe("PM の check_progress", { timeout: 30_000 }, () => {
     const files = await loadPolicyFiles();
     const policy = TrustPolicy.load({ policies: files.examplePolicies, schema: files.schema, rules: exampleRules, tools: TOOL_CATALOG });
     let head = "a".repeat(40);
+    let marks = 0;
     const removed: string[] = [];
     const github = {
       getIssue: () => Promise.resolve({ number: 5, state: "open", assignees: [{ login: "formica-builder[bot]" }], labels: [] }),
       // builder の App が出した PR。head は動くが、push の印のコメントは無い。印が無ければ judge に採点を頼まない。
       listPullRequests: () => Promise.resolve([{ number: 11, head: { sha: head, ref: "formica/issue-5" }, user: { login: "formica-builder[bot]" } }]),
       listReviews: () => Promise.resolve([]),
-      issueComments: () => Promise.resolve([]),
+      // head と合わない push の印を、見回りのたびに書き足す。
+      issueComments: () => Promise.resolve([{ login: "formica-builder[bot]", body: `<!-- formica:pushed -->\nPushed ${"f".repeat(39)}${(marks++).toString(16)}.`, edited: false }]),
       createIssueComment: () => Promise.resolve(),
       removeAssignees: (_r: string, _n: number, who: string[]) => (removed.push(...who), Promise.resolve()),
     };

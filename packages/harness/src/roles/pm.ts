@@ -538,8 +538,9 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
           const pr = held ? (await identity.github.listPullRequests(args.repo, `${owner}:formica/issue-${args.number}`)).find((p) => p.user?.login === builder) : undefined;
           // 進みとして数えるのは、builder が push の印を残した head だけ。印は judge に採点を頼むので、印を付けた push は judge の
           // 講評の回数の上限で止まる。印の無い push を進みに数えると、builder のコードが採点を頼まずに push し続けて、担当を外されずに
-          // 予算を使い続けられる。印の無い push の間は、最後に印を付けた head のまま動かないと見る。
-          const head = !held ? "" : pr === undefined ? "none" : (await pushedByBuilder(identity.github, args.repo, pr.number, builder, pr.head.sha)) ? pr.head.sha : `unmarked:${(await latestMarked(identity.github, args.repo, pr.number, builder, MARKS.pushed)) ?? "none"}`;
+          // 予算を使い続けられる。印が head と合わない間は、決まった一つの値にする。印の本文や PR の番号を鍵に入れると、builder が
+          // head と合わない印を書き足すか PR を開き直すたびに、進んだと数えてしまう。
+          const head = !held ? "" : pr === undefined ? "none" : (await pushedByBuilder(identity.github, args.repo, pr.number, builder, pr.head.sha)) ? pr.head.sha : "unmarked";
           // judge が人に回した PR と、講評の回数の上限で止めた PR は、head が動かなくても builder の作業が止まったのではない。外すと
           // builder が取り直し、人が見ている head を作り直した commit で上書きするか、上限のまま予算を使い切るまで作り直す。
           const waiting = pr === undefined ? undefined : await judgeHolds(identity.github, args.repo, pr.number, pr.head.sha, deps.colleagues?.judge, (login) => exposureOfAuthor(deps.policy(), login, Object.values(deps.colleagues ?? {}).filter((l): l is string => typeof l === "string")) !== "hidden");
