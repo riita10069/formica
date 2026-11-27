@@ -63,3 +63,40 @@ describe("MCP proxy", () => {
     expect(seen.length).toBe(before);
   });
 });
+
+describe("TokenReviewVerifier", () => {
+  it("asks Kubernetes with the proxy's audience, and accepts only an authenticated token for that audience with a user", async () => {
+    const { KubeConfig } = await import("@kubernetes/client-node");
+    const { TokenReviewVerifier, MCP_PROXY_AUDIENCE } = await import("../src/mcp-proxy.ts");
+    // Kubernetes の API の代わりに、token ごとに決まった TokenReview の答えを返す。
+    const answers: Record<string, object> = {
+      good: { authenticated: true, audiences: [MCP_PROXY_AUDIENCE], user: { username: "system:serviceaccount:formica:formica-builder" } },
+      other: { authenticated: true, audiences: ["sts.amazonaws.com"], user: { username: "system:serviceaccount:formica:formica-builder" } },
+      denied: { authenticated: false, audiences: [MCP_PROXY_AUDIENCE] },
+      nobody: { authenticated: true, audiences: [MCP_PROXY_AUDIENCE] },
+    };
+    const asked: unknown[] = [];
+    const api = createServer((req, res) => {
+      let body = "";
+      req.on("data", (chunk: Buffer) => (body += chunk.toString()));
+      req.on("end", () => {
+        const review = JSON.parse(body) as { spec: { token: string; audiences: string[] } };
+        asked.push(review.spec.audiences);
+        res.setHeader("content-type", "application/json");
+        res.end(JSON.stringify({ apiVersion: "authentication.k8s.io/v1", kind: "TokenReview", status: answers[review.spec.token] ?? { authenticated: false } }));
+      });
+    });
+    await new Promise<void>((resolve) => api.listen(0, "127.0.0.1", resolve));
+    try {
+      const config = new KubeConfig();
+      const port = (api.address() as { port: number }).port;
+      config.loadFromOptions({ clusters: [{ name: "c", server: `http://127.0.0.1:${port}`, skipTLSVerify: true }], users: [{ name: "u", token: "t" }], contexts: [{ name: "x", cluster: "c", user: "u" }], currentContext: "x" });
+      const verifier = new TokenReviewVerifier(config);
+      expect(await verifier.verify("good")).toEqual({ username: "system:serviceaccount:formica:formica-builder" });
+      for (const token of ["other", "denied", "nobody"]) expect(await verifier.verify(token), token).toBeUndefined();
+      expect(asked.every((audiences) => JSON.stringify(audiences) === JSON.stringify([MCP_PROXY_AUDIENCE]))).toBe(true);
+    } finally {
+      await new Promise<void>((resolve) => api.close(() => resolve()));
+    }
+  });
+});
