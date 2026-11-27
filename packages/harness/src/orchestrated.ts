@@ -63,13 +63,13 @@ export function controlWriter(directory: Pick<PostgresSessionDirectory, "send" |
  * 好きな session を名指せる。dispatcher はすべての役割の mailbox に書けるので、名指しのまま書けば、Aurora の行の決まりで
  * 自分の session にしか書けない builder が、judge やほかの役割を騙れてしまう。書くのは、その task queue の役割の session だけにする。
  */
-export function controlActivities(directory: Pick<PostgresSessionDirectory, "send" | "get" | "park">, role: string): ControlActivities {
+export function controlActivities(directory: Pick<PostgresSessionDirectory, "send" | "get" | "park">, role: string, repos: () => readonly string[] = () => []): ControlActivities {
   const writer = controlWriter(directory, role);
   return {
     async notify(input) {
       // workflow が運ぶのは知らせの種類と値だけで、文はここで formica のコードが決める。Temporal の namespace の writer は誰でも
       // workflow を始められるので、任意の文を受けると、運用者の token から役割の会話に指示を書けてしまう。
-      const content = noticeText(input.notice);
+      const content = noticeText(input.notice, repos());
       if (content === undefined) throw ApplicationFailure.nonRetryable(`the ${role} control queue writes only the notices formica defines`, "UnknownNotice");
       return writer.write({ sessionId: input.sessionId, requestId: input.requestId, content });
     },

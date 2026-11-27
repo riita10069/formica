@@ -836,7 +836,7 @@ async function runDispatcher(options: { pool: ReturnType<typeof createPool>; sch
   const workflowWorkers = options.roles.map((role) =>
     keepRunning(
       role,
-      () => runRoleWorker({ address: options.address, namespace: namespaceOf(role, options.namespacePrefix), role, control: controlActivities(directory, role), signal: options.signal, ...(options.tokenFile === undefined ? {} : { token: () => token()! }) }),
+      () => runRoleWorker({ address: options.address, namespace: namespaceOf(role, options.namespacePrefix), role, control: controlActivities(directory, role, options.repos), signal: options.signal, ...(options.tokenFile === undefined ? {} : { token: () => token()! }) }),
       { signal: options.signal, log: options.log },
     ),
   );
