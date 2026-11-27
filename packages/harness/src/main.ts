@@ -793,7 +793,7 @@ async function main(): Promise<void> {
 async function runDispatcher(options: { pool: ReturnType<typeof createPool>; schema: string; roles: readonly string[]; scaling: () => unknown; repos: () => readonly string[]; address: string; namespacePrefix?: string; tokenFile?: string; signal: AbortSignal; log: typeof log }): Promise<void> {
   const { Client, Connection } = await import("@temporalio/client");
   const { Dispatcher, keepRunning, namespaceOf, runRoleWorker } = await import("@formica/orchestration");
-  const { controlActivities } = await import("./orchestrated.ts");
+  const { controlActivities, controlWriter } = await import("./orchestrated.ts");
   const { PostgresSessionDirectory, MAILBOX_CHANNEL } = await import("@formica/storage-postgres");
   const token = () => (options.tokenFile === undefined ? undefined : readFileSync(options.tokenFile, "utf8").trim());
   const first = token();
@@ -849,7 +849,7 @@ async function runDispatcher(options: { pool: ReturnType<typeof createPool>; sch
   const { reconcileSchedules } = await import("@formica/orchestration");
   const schedulesFile = process.env.FORMICA_SCHEDULES_FILE ?? "/etc/formica-schedules/schedules.json";
   const syncSchedules = async () => {
-    let desired: { role: string; name: string; cron: string; content: string }[];
+    let desired: { role: string; name: string; cron: string; task: string }[];
     try {
       desired = JSON.parse(readFileSync(schedulesFile, "utf8")) as typeof desired;
     } catch {
@@ -868,13 +868,13 @@ async function runDispatcher(options: { pool: ReturnType<typeof createPool>; sch
   // 多数の session を見張り、滞留と落ちを triage に障害として知らせる。同じ知らせは mailbox の ID で一度だけ届く。
   const { patrol, SessionOps } = await import("@formica/orchestration");
   // stuck と失敗の知らせは triage の session にだけ書く。
-  const control = controlActivities(directory, "triage");
+  const control = controlWriter(directory, "triage");
   // 見張りは一回に読む数を絞るので、役割ごとにどこまで読んだかを回をまたいで覚える。
   const cursor = new Map<string, number>();
   // 届けた知らせと、役割ごとに新しく知らせた時刻。一つの役割が triage を知らせで埋めないよう、一時間の数を数える。
   const memory = { told: new Set<string>(), sent: new Map<string, number[]>() };
   const watch = () =>
-    patrol((role) => new SessionOps(dispatcherClient(role)), options.roles, (input) => control.notify({ sessionId: "triage", ...input }), {
+    patrol((role) => new SessionOps(dispatcherClient(role)), options.roles, (input) => control.write({ sessionId: "triage", ...input }), {
       thresholdMs: Number(process.env.FORMICA_STUCK_SECONDS ?? "900") * 1000,
       sessions: (role) => directory.openSessions(role as Role),
       cursor,

@@ -1,3 +1,4 @@
+import type { Notice } from "./notices.ts";
 // formica が Temporal に置く名前。workflow のコードからも読むので、Node の module には頼らない。
 
 /** 役割ごとの Temporal の namespace。役割の worker は自分の namespace にだけ権限を持つ。 */
@@ -69,7 +70,7 @@ export interface DriveResult {
 /** 制御の activity。dispatcher の Pod が、役割の session の mailbox に知らせを書く。 */
 export interface ControlActivities {
   /** 新しく書けば sent、同じ知らせがもう届いていれば duplicate。 */
-  notify(input: { readonly sessionId: string; readonly requestId: string; readonly content: string }): Promise<"sent" | "duplicate">;
+  notify(input: { readonly sessionId: string; readonly requestId: string; readonly notice: Notice }): Promise<"sent" | "duplicate">;
   /**
    * session の workflow が、運用者に止められたか落ちて閉じる前に、Aurora の session に始め直さない印を付ける。印は Aurora に残るので、
    * Temporal の履歴の保持期間を過ぎて閉じた workflow の記録が消えても、dispatcher が新しい run で動かし直さない。止めている

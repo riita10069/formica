@@ -73,8 +73,7 @@ export function humanWaitTools(deps: RoleDeps, allowed: (repo: string) => string
       const refusal = allowed(args.repo);
       if (refusal !== undefined) return { output: text(refusal), isError: true };
       if (waits === undefined) return { output: text("Deadlines need Temporal, which this process is not connected to."), isError: true };
-      const content = `No trusted person has answered your question on ${args.repo}#${args.number} within ${args.hours} hours. Read the issue again. If someone answered, act on it. If not, ask again on Slack, or take the issue out of ready with unmark_ready so it does not keep holding a WIP slot.`;
-      const started = await waits.start(humanWaitKey(args.repo, args.number), args.hours * 3600, content);
+      const started = await waits.start(humanWaitKey(args.repo, args.number), args.hours * 3600, { kind: "unanswered", repo: args.repo, number: args.number, hours: args.hours });
       return { output: text(started === "started" ? `Waiting up to ${args.hours} hours for an answer on #${args.number}.` : `You are already waiting for an answer on #${args.number}.`) };
     },
   });

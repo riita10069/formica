@@ -22,6 +22,7 @@ import {
   workflowInfo,
 } from "@temporalio/workflow";
 import { controlQueueOf, dispatchOf, QUERIES, SEARCH_ATTRIBUTES, SIGNALS, taskQueueOf, workflowIdOf, type ControlActivities, type DriveInput, type DriveResult, type SessionState } from "./names.ts";
+import type { Notice } from "./notices.ts";
 
 /** 仕事の知らせ。dispatcher は、allowlist から決めた作業の session のリポジトリも添える。 */
 export const workSignal = defineSignal<[{ readonly repo?: string }?]>(SIGNALS.work);
@@ -298,7 +299,7 @@ export const settleSignal = defineSignal<[string?]>("settle");
  * 外の承認や webhook を期限付きで待つ。settle の signal が来れば終わり、来ないまま期限が来たら、決めた session の mailbox に
  * 知らせを書いて別の処理に分ける。tenets の PR の人間の承認、CI の結果、レビューの返事を待つのに使う。
  */
-export async function deadlineWorkflow(input: { readonly key: string; readonly timeoutSeconds: number; readonly onTimeout: { readonly sessionId: string; readonly content: string } }): Promise<"settled" | "expired"> {
+export async function deadlineWorkflow(input: { readonly key: string; readonly timeoutSeconds: number; readonly onTimeout: { readonly sessionId: string; readonly notice: Notice } }): Promise<"settled" | "expired"> {
   let settledBy: string | undefined;
   setHandler(settleSignal, (by) => {
     settledBy = by ?? "settled";
@@ -308,12 +309,12 @@ export async function deadlineWorkflow(input: { readonly key: string; readonly t
   const { notify } = proxyActivities<ControlActivities>({ startToCloseTimeout: "1 minute", retry: { maximumInterval: "1 minute" } });
   // 同じ key は、前の待ちが終わればまた待てる。知らせの ID は待ちの一回ごとに分け、二度目の期限の知らせを一度目の ID に
   // 重ねて落とさない。
-  await notify({ sessionId: input.onTimeout.sessionId, requestId: `deadline:${input.key}:${workflowInfo().runId}`, content: input.onTimeout.content });
+  await notify({ sessionId: input.onTimeout.sessionId, requestId: `deadline:${input.key}:${workflowInfo().runId}`, notice: input.onTimeout.notice });
   return "expired";
 }
 
 /** 定期実行の一回。Agent の schedules の cron で Temporal の Schedule が始め、役割の session の mailbox に依頼を書く。 */
-export async function scheduledWorkflow(input: { readonly schedule: string; readonly sessionId: string; readonly content: string }): Promise<void> {
+export async function scheduledWorkflow(input: { readonly schedule: string; readonly sessionId: string; readonly task: string }): Promise<void> {
   const { notify } = proxyActivities<ControlActivities>({ startToCloseTimeout: "1 minute", retry: { maximumInterval: "1 minute" } });
-  await notify({ sessionId: input.sessionId, requestId: `schedule:${input.schedule}:${workflowInfo().workflowId}`, content: input.content });
+  await notify({ sessionId: input.sessionId, requestId: `schedule:${input.schedule}:${workflowInfo().workflowId}`, notice: { kind: "scheduled", task: input.task } });
 }

@@ -172,7 +172,7 @@ type AgentSpec struct {
 	// +kubebuilder:validation:Minimum=1
 	// +kubebuilder:validation:Maximum=64
 	Capacity *int32 `json:"capacity,omitempty"`
-	// 定期実行。cron の時刻に、役割の会話の mailbox に content の依頼を書く。コントローラが formica-schedules の ConfigMap に集め、
+	// 定期実行。cron の時刻に、task の種類の依頼を役割の会話の mailbox に書く。依頼の文は formica のコードが決める。コントローラが formica-schedules の ConfigMap に集め、
 	// dispatcher が Temporal の Schedule にそろえる。
 	// +optional
 	// +listType=map

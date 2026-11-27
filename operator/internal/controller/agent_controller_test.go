@@ -513,7 +513,7 @@ func TestAgentSchedulesGatherIntoOneConfigMapForTheDispatcher(t *testing.T) {
 	eventually(t, "the schedules", func() bool {
 		return k8s.Get(ctx, key, &configMap) == nil && strings.Contains(configMap.Data["schedules.json"], "pm-morning-plan")
 	})
-	if configMap.Data["schedules.json"] != `[{"role":"pm","name":"pm-morning-plan","cron":"0 0 * * *","content":"Patrol now, as you do on your regular patrol: look over the work your role watches and act on what needs you."}]` {
+	if configMap.Data["schedules.json"] != `[{"role":"pm","name":"pm-morning-plan","cron":"0 0 * * *","task":"patrol"}]` {
 		t.Fatalf("schedules = %s", configMap.Data["schedules.json"])
 	}
 	if err := k8s.Delete(ctx, pm); err != nil {

@@ -1,5 +1,6 @@
 import { ScheduleAlreadyRunning, ScheduleNotFoundError, type Client } from "@temporalio/client";
 import { controlQueueOf } from "./names.ts";
+import { SCHEDULED_TASKS } from "./notices.ts";
 
 /** Agent カスタムリソースの schedules の一つ。コントローラが ConfigMap に集め、dispatcher が Temporal の Schedule にそろえる。 */
 export interface AgentSchedule {
@@ -7,8 +8,8 @@ export interface AgentSchedule {
   readonly name: string;
   /** cron の式。UTC で読む。 */
   readonly cron: string;
-  /** 役割の session の mailbox に書く依頼。 */
-  readonly content: string;
+  /** 回ごとに頼む仕事の種類。依頼の文は notices.ts の SCHEDULED_TASKS が決める。 */
+  readonly task: string;
   /** 依頼を書く session。省けば役割の会話。 */
   readonly sessionId?: string;
 }
@@ -21,7 +22,7 @@ function actionOf(schedule: AgentSchedule) {
     type: "startWorkflow" as const,
     workflowType: "scheduledWorkflow",
     taskQueue: controlQueueOf(schedule.role),
-    args: [{ schedule: schedule.name, sessionId: schedule.sessionId ?? schedule.role, content: schedule.content }],
+    args: [{ schedule: schedule.name, sessionId: schedule.sessionId ?? schedule.role, task: schedule.task }],
   };
 }
 
@@ -34,7 +35,8 @@ export async function reconcileSchedules(
   role: string,
   desired: readonly AgentSchedule[],
 ): Promise<{ created: string[]; updated: string[]; deleted: string[]; failed?: { readonly id: string; readonly error: string }[] }> {
-  const mine = desired.filter((s) => s.role === role);
+  // 種類の分からない定期実行は作らない。前の版の content だけの Agent が etcd に残っていても、空の依頼を書き続けない。
+  const mine = desired.filter((s) => s.role === role && Object.hasOwn(SCHEDULED_TASKS, s.task ?? ""));
   const existing = new Set<string>();
   for await (const s of client.schedule.list()) if (s.scheduleId.startsWith(PREFIX)) existing.add(s.scheduleId);
   const created: string[] = [];

@@ -6,3 +6,4 @@ export { startDevServer } from "./dev-server.ts";
 export { patrol, SessionOps, visibilityQuery, type SessionQuery, type SessionRow, type StuckKind, type StuckSession, type PatrolOptions } from "./ops.ts";
 export { reconcileSchedules, type AgentSchedule } from "./schedules.ts";
 export { settleWait, startWait, waitIdOf } from "./waits.ts";
+export { noticeText, SCHEDULED_TASKS, type Notice } from "./notices.ts";

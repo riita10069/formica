@@ -70,11 +70,6 @@ const connectionsPerPod = 20
 // 省いたときの、一つの Pod が同時に動かす session の数。
 const defaultCapacity = 8
 
-// scheduledTasks は、定期実行が役割の会話に書く依頼の文。Agent の YAML は仕事の種類だけを選び、文は formica のコードが決める。
-var scheduledTasks = map[string]string{
-	"patrol": "Patrol now, as you do on your regular patrol: look over the work your role watches and act on what needs you.",
-}
-
 // residentRoles は、Pod を 0 にしない役割。triage は bus の SQS を読んで外の知らせを役割の mailbox に配る。KEDA は Aurora の
 // session と mailbox しか数えないので、triage を 0 にすると SQS に溜まった知らせを見回りの間隔まで誰も読まない。ほかの役割に
 // 届く知らせは triage が mailbox に書き、KEDA がそれを数えて起こすので、仕事が無ければ 0 にする。
@@ -502,10 +497,10 @@ func (r *AgentReconciler) reconcileSchedules(ctx context.Context, namespace stri
 		return err
 	}
 	type entry struct {
-		Role    string `json:"role"`
-		Name    string `json:"name"`
-		Cron    string `json:"cron"`
-		Content string `json:"content"`
+		Role string `json:"role"`
+		Name string `json:"name"`
+		Cron string `json:"cron"`
+		Task string `json:"task"`
 	}
 	entries := []entry{}
 	for _, agent := range agents {
@@ -514,7 +509,11 @@ func (r *AgentReconciler) reconcileSchedules(ctx context.Context, namespace stri
 			continue
 		}
 		for _, schedule := range agent.Spec.Schedules {
-			entries = append(entries, entry{Role: agent.Spec.Role, Name: agent.Spec.Role + "-" + schedule.Name, Cron: schedule.Cron, Content: scheduledTasks[schedule.Task]})
+			// 前の版で content だけを書いた Agent は task を持たない。種類の無い定期実行は集めず、空の依頼を書かせない。
+			if schedule.Task == "" {
+				continue
+			}
+			entries = append(entries, entry{Role: agent.Spec.Role, Name: agent.Spec.Role + "-" + schedule.Name, Cron: schedule.Cron, Task: schedule.Task})
 		}
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Name < entries[j].Name })

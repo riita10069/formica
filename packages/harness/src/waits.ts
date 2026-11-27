@@ -1,11 +1,11 @@
 import { Client, Connection } from "@temporalio/client";
-import { namespaceOf, settleWait, startWait } from "@formica/orchestration";
+import { namespaceOf, settleWait, startWait, type Notice } from "@formica/orchestration";
 import type { Role } from "@formica/core";
 import type { OrchestrationOptions } from "./runtime.ts";
 
 /** 役割が期限付きで人の答えや外の知らせを待つ道具の裏側。期限が来れば、役割の session の mailbox に知らせが届く。 */
 export interface Waits {
-  start(key: string, timeoutSeconds: number, content: string): Promise<"started" | "already waiting">;
+  start(key: string, timeoutSeconds: number, notice: Notice): Promise<"started" | "already waiting">;
   settle(key: string, by: string): Promise<"settled" | "not waiting">;
 }
 
@@ -27,7 +27,7 @@ export function temporalWaits(orchestration: OrchestrationOptions, role: Role, s
     return new Client({ connection: ready, namespace: namespaceOf(role, orchestration.namespacePrefix) });
   };
   return {
-    start: async (key, timeoutSeconds, content) => startWait(await client(), role, { key, timeoutSeconds, sessionId, content }),
+    start: async (key, timeoutSeconds, notice) => startWait(await client(), role, { key, timeoutSeconds, sessionId, notice }),
     settle: async (key, by) => settleWait(await client(), key, by),
   };
 }
