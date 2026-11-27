@@ -107,8 +107,10 @@ export function renderSpec(title: string, spec: Spec): string {
 
 /** Acceptance Scenarios や Given/When/Then を spec に書かせない。holdout が成り立たなくなるため。 */
 export function leaksScenarios(spec: Spec & { readonly title?: string }): string | undefined {
-  // 題も spec のコメントに書かれ、planner と QA と builder が読む。題に詰めた step も数える。
-  const all = [spec.title ?? "", ...specTexts(spec)].join("\n");
+  // 題も spec のコメントに書かれ、planner と QA と builder が読む。題は一行なので、step の形の語のあとにコロンがあるときだけ
+  // 断る。"Feature flags for checkout" や "When offline, queue orders" のような題は通す。
+  if (spec.title !== undefined && /^\s*(given|when|then|and|but|scenario( outline)?|scenario template|examples|feature|background)\s*:/i.test(spec.title)) return "Specs must not contain Gherkin steps or scenarios; QA writes them.";
+  const all = specTexts(spec).join("\n");
   if (/acceptance scenario/i.test(all)) return "Specs must not contain acceptance scenarios; QA writes them.";
   // 箇条書きの記号や番号、引用、強調を落としてから行頭を見る。「- Given」「1. Given」「> **Given**」も step の書き出し。
   const lines = all.split(/\r?\n/).map((line) => line.replace(/^[\s>*_`#|-]*(\(?\d+[.)]\s*)?[\s*_`]*/, ""));
@@ -124,8 +126,12 @@ export function leaksScenarios(spec: Spec & { readonly title?: string }): string
  */
 export function writesHeadings(spec: Spec & { readonly title?: string }): string | undefined {
   const lines = [spec.title ?? "", ...specTexts(spec)].join("\n").split(/\r?\n/);
-  return lines.some((line) => /^\s{0,3}#{1,6}\s/.test(line)) ? "Specs may not contain Markdown headings in their texts; formica writes the sections." : undefined;
+  // 断るのは renderSpec が書く節の見出しと同じ行だけにする。"# of items shown is 20" のような文は通す。
+  return lines.some((line) => SECTION_HEADING.test(line)) ? "Specs may not contain the spec's section headings in their texts; formica writes the sections." : undefined;
 }
+
+/** renderSpec が書く節の見出し。 */
+const SECTION_HEADING = /^\s{0,3}#{1,6}\s+(feature specification:.*|intent|user stories|user story \d+|requirements|functional requirements|success criteria|non-goals|boundaries|always|ask first|ask first paths|never)\s*#*\s*$/i;
 
 /**
  * PM が見る Sentry と alarm と反応の集計。文章は入れず、送信元、種類、障害の鍵ごとの件数だけを返す。

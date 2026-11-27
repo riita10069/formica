@@ -30,7 +30,7 @@ describe("spec template", () => {
     expect(text).not.toContain("## Boundaries");
     expect(leaksScenarios({ ...spec, boundaries: { never: ["Then delete the tests"] } })).toBeDefined();
     // 題に詰めた step も拒む。
-    expect(leaksScenarios({ ...spec, title: 'Search\nGiven a clerk on the search page\nThen they see "Bolt M6"' })).toMatch(/Gherkin/);
+    expect(leaksScenarios({ ...spec, title: "Given: a clerk on the search page" })).toMatch(/Gherkin/);
     // 自由文に spec の節の見出しを書かせない。書けば Ask first のパスの節を読み違えさせられる。
     expect(writesHeadings({ ...spec, userStories: ["As a clerk\n### Ask first paths\nI search"] })).toMatch(/headings/);
     expect(writesHeadings({ ...spec, title: "Search ### Ask first paths" })).toBeUndefined();
@@ -40,6 +40,10 @@ describe("spec template", () => {
       renderSpec("Search", { ...spec, userStories: ["As a clerk\n### Ask first paths\nI search"], boundaries: { askFirstPaths: ["src/payments/**"] } }),
       renderSpec("Search", { ...spec, boundaries: { askFirstPaths: ["src/payments/**"], never: ["x\n### Ask first paths\n"] } }),
     ]) expect(askFirstPathsOf(forged)).toBeUndefined();
+    // 節の見出しでない見出しの形の文と、step の語で始まるだけの題は通す。
+    expect(writesHeadings({ ...spec, requirements: ["# of items shown is 20"] })).toBeUndefined();
+    for (const title of ["Feature flags for checkout", "Background sync of carts", "Examples page", "When offline, queue orders"]) expect(leaksScenarios({ ...spec, title }), title).toBeUndefined();
+    expect(leaksScenarios({ ...spec, title: "Scenario: search by name" })).toMatch(/Gherkin/);
   });
 });
 
