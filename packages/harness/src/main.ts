@@ -753,6 +753,7 @@ async function main(): Promise<void> {
     ...(agent.harness === undefined ? {} : { harness: agent.harness }),
     ...(mcp === undefined ? {} : { extraExtensions: [mcp.extension] }),
     ...(agent.contextWindow === undefined ? {} : { contextWindow: agent.contextWindow }),
+    ...(agent.extensionSettings === undefined ? {} : { extensionSettings: agent.extensionSettings }),
     ...(agent.thinkingLevel === undefined ? {} : { thinkingLevel: agent.thinkingLevel }),
     // web の道具は web の proxy を通す。AgentCore を呼ぶ権限は proxy だけが持ち、読んでよいサイトも proxy が確かめる。
     // FORMICA_WEB_URL を渡さなければ web の道具は入らない。

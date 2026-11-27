@@ -112,6 +112,7 @@ export interface FormicaOptions {
   readonly maxTurns?: number;
   readonly harness?: RoleDeps["harness"];
   readonly extraExtensions?: RoleDeps["extraExtensions"];
+  readonly extensionSettings?: RoleDeps["extensionSettings"];
   readonly contextWindow?: number;
   /** 考える深さ。省けば役割の既定。 */
   readonly thinkingLevel?: RoleDeps["thinkingLevel"];
@@ -260,6 +261,7 @@ export async function startFormica(options: FormicaOptions): Promise<Formica> {
     ...(options.maxTurns === undefined ? {} : { maxTurns: options.maxTurns }),
     ...(options.harness === undefined ? {} : { harness: options.harness }),
     ...(options.extraExtensions === undefined ? {} : { extraExtensions: options.extraExtensions }),
+    ...(options.extensionSettings === undefined ? {} : { extensionSettings: options.extensionSettings }),
     ...(options.contextWindow === undefined ? {} : { contextWindow: options.contextWindow }),
     ...(options.thinkingLevel === undefined ? {} : { thinkingLevel: options.thinkingLevel }),
     ...(options.web === undefined ? {} : { web: options.web }),

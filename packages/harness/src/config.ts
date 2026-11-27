@@ -27,6 +27,29 @@ export interface AgentConfig {
   readonly maxTurns?: number;
   /** Pi Durable の Harness の設定の上書き。 */
   readonly harness?: HarnessOverrides;
+  /** extension の中の設定。省いたものは extension の既定を使う。 */
+  readonly extensionSettings?: ExtensionSettings;
+}
+
+/** Agent の YAML で替えられる extension の中の設定。どれも正の整数で、省けば extension の既定。 */
+export interface ExtensionSettings {
+  readonly prune?: { readonly protectedChars?: number; readonly batchChars?: number };
+  readonly steady?: { readonly maxResultChars?: number; readonly repeatLimit?: number; readonly errorStreakLimit?: number };
+  readonly todo?: { readonly nudgeLimit?: number };
+  readonly ralph?: { readonly maxContinues?: number };
+}
+
+function checkExtensionSettings(settings: unknown): void {
+  if (settings === undefined) return;
+  const known: Record<string, readonly string[]> = { prune: ["protectedChars", "batchChars"], steady: ["maxResultChars", "repeatLimit", "errorStreakLimit"], todo: ["nudgeLimit"], ralph: ["maxContinues"] };
+  if (settings === null || typeof settings !== "object") throw new Error("agent config extensionSettings must be an object");
+  for (const [name, fields] of Object.entries(settings)) {
+    if (!(name in known)) throw new Error(`agent config extensionSettings has an unknown extension: ${name}`);
+    for (const [field, value] of Object.entries(fields as object)) {
+      if (!known[name]!.includes(field)) throw new Error(`agent config extensionSettings.${name} has an unknown field: ${field}`);
+      if (!(Number.isInteger(value) && (value as number) >= 1)) throw new Error(`agent config extensionSettings.${name}.${field} must be a positive integer`);
+    }
+  }
 }
 
 /** Pi の考える深さ。Agent の CRD の enum と同じ。 */
@@ -39,6 +62,7 @@ export function parseAgentConfig(text: string): AgentConfig {
   if (value.thinkingLevel !== undefined && !THINKING_LEVELS.includes(value.thinkingLevel)) throw new Error(`agent config has an unknown thinkingLevel: ${String(value.thinkingLevel)}`);
   if (value.skills !== undefined && !Array.isArray(value.skills)) throw new Error("agent config skills must be a list");
   if (value.maxTurns !== undefined && !(Number.isInteger(value.maxTurns) && value.maxTurns >= 1)) throw new Error("agent config maxTurns must be a positive integer");
+  checkExtensionSettings(value.extensionSettings);
   const h = value.harness;
   if (h?.cacheRetention !== undefined && !["none", "short", "long"].includes(h.cacheRetention)) throw new Error(`agent config has an unknown cacheRetention: ${String(h.cacheRetention)}`);
   if (h?.retries !== undefined && !(Number.isInteger(h.retries) && h.retries >= 0)) throw new Error("agent config harness.retries must be zero or more");

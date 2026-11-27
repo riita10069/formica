@@ -185,7 +185,7 @@ describe("roles", () => {
 
   it("list in ROLE_EXTENSIONS the selectable extensions each role's code builds", () => {
     const factories: Record<string, RegExp> = {
-      coding: /\bCodingExtension\b/, todo: /\bTodoExtension\b/, provision: /\bProvisionExtension\b/, browser: /createBrowserExtension\(/, lsp: /createLspExtension\(/,
+      coding: /\bCodingExtension\b/, todo: /\bTodoExtension\b|createTodoExtension\(/, provision: /\bProvisionExtension\b/, browser: /createBrowserExtension\(/, lsp: /createLspExtension\(/,
       review: /createReviewExtension\(/, subagent: /createSubagentExtension\(/, memory: /createMemoryExtension\(/, context: /createContextExtension\(/, ralph: /createRalphExtension\(/,
     };
     for (const role of Object.keys(ROLE_EXTENSIONS) as (keyof typeof ROLE_EXTENSIONS)[]) {

@@ -9,6 +9,15 @@ describe("process config", () => {
   writeFileSync(join(dir, "db"), "postgresql://formica@aurora/formica?sslmode=verify-full&sslrootcert=/etc/formica-ca/rds-ca.pem\n");
   const base = { DATABASE_URL_FILE: join(dir, "db"), FORMICA_OBJECTS: "s3://formica-objects/prod", FORMICA_FIXED: "s3://formica-fixed" };
 
+  it("reads the extension settings the Agent declares and refuses unknown or non-positive ones", () => {
+    const model = { provider: "amazon-bedrock", modelId: "m" };
+    const read = (extensionSettings: unknown) => parseAgentConfig(JSON.stringify({ role: "builder", model, extensionSettings }));
+    expect(read({ ralph: { maxContinues: 9 }, prune: { protectedChars: 80_000 } }).extensionSettings).toEqual({ ralph: { maxContinues: 9 }, prune: { protectedChars: 80_000 } });
+    expect(() => read({ lint: { level: 1 } })).toThrow(/unknown extension: lint/);
+    expect(() => read({ todo: { limit: 2 } })).toThrow(/unknown field: limit/);
+    expect(() => read({ steady: { repeatLimit: 0 } })).toThrow(/must be a positive integer/);
+  });
+
   it("reads secrets from files and binds to loopback unless told otherwise", () => {
     const config = parseProcessConfig(["worker"], base);
     expect(config.databaseUrl).toBe("postgresql://formica@aurora/formica?sslmode=verify-full&sslrootcert=/etc/formica-ca/rds-ca.pem");

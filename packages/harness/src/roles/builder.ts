@@ -10,7 +10,7 @@ import { ciConclusion } from "../ci.ts";
 import { createPatrol } from "../colleague.ts";
 import { createDeskTask, working } from "../desk.ts";
 import { CodingExtension } from "../extensions/coding.ts";
-import { TodoExtension } from "../extensions/todo.ts";
+import { createTodoExtension } from "../extensions/todo.ts";
 import { createContextExtension } from "../extensions/context.ts";
 import { carriesMark, claimIssue, commentOnce, exposureOfAuthor, pushedByBuilder, LABELS, latestMarked, MARKS, quoteFor, signaledBy } from "../extensions/github.ts";
 import { createLspExtension, type LspServerConfig } from "../extensions/lsp.ts";
@@ -252,7 +252,7 @@ export function builderRole(deps: RoleDeps & { readonly lsp?: readonly LspServer
           defaultMode: "heavy",
           extensions: [
             CodingExtension,
-            TodoExtension,
+            createTodoExtension(deps.extensionSettings?.todo),
             ProvisionExtension,
             createBrowserExtension(),
             createLspExtension({ servers: deps.lsp ?? [] }),
@@ -263,7 +263,8 @@ export function builderRole(deps: RoleDeps & { readonly lsp?: readonly LspServer
             createRalphExtension({
               objects: deps.objects,
               sessionId: session.sessionId,
-              maxContinues: (await deps.configs.active("builder"))?.data.tools.maxContinues ?? 6,
+              // Agent の YAML に書けばそれを使い、無ければ Outer が足した設定の版、それも無ければ既定の 6。
+              maxContinues: deps.extensionSettings?.ralph?.maxContinues ?? (await deps.configs.active("builder"))?.data.tools.maxContinues ?? 6,
             }),
           ],
           maxTurns: 120,

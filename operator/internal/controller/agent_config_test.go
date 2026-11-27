@@ -2,6 +2,7 @@ package controller
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -52,6 +53,17 @@ func TestAgentDeclaresSkillsAndHarnessSettings(t *testing.T) {
 	if parsed.MaxTurns != 80 || parsed.Harness["retries"] != float64(5) || parsed.Harness["cacheRetention"] != "short" {
 		t.Fatalf("agent.json = %s", text)
 	}
+
+	// extension の中の設定も、Agent に書いたものだけを agent.json に渡す。
+	agent.Spec.ExtensionSettings = &formicav1alpha1.ExtensionSettings{Ralph: &formicav1alpha1.RalphSettings{MaxContinues: ptr.To[int32](9)}, Prune: &formicav1alpha1.PruneSettings{ProtectedChars: ptr.To[int32](80000)}}
+	tuned, err := agentConfig(agent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(tuned, `"extensionSettings":{"prune":{"protectedChars":80000},"ralph":{"maxContinues":9}}`) {
+		t.Fatalf("extension settings = %s", tuned)
+	}
+	agent.Spec.ExtensionSettings = nil
 
 	// 空の list は、skill を入れないという宣言として agent.json に残す。
 	agent.Spec.Skills = []formicav1alpha1.AgentSkill{}

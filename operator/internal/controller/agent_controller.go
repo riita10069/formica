@@ -555,6 +555,9 @@ func agentConfig(agent *formicav1alpha1.Agent) (string, error) {
 	if agent.Spec.ContextWindow != nil {
 		config["contextWindow"] = *agent.Spec.ContextWindow
 	}
+	if agent.Spec.ExtensionSettings != nil {
+		config["extensionSettings"] = agent.Spec.ExtensionSettings
+	}
 	if agent.Spec.ThinkingLevel != "" {
 		config["thinkingLevel"] = agent.Spec.ThinkingLevel
 	}

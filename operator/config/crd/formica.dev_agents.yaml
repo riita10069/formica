@@ -221,6 +221,58 @@ spec:
                   - name
                   type: object
                 type: array
+              extensionSettings:
+                description: extension の中の設定。省いたものは extension の既定を使う。
+                properties:
+                  prune:
+                    description: PruneSettings は、要らない道具の結果を外すときに守る新しい文字数と、まとめて外す幅。既定は
+                      160000 と 20000。
+                    properties:
+                      batchChars:
+                        format: int32
+                        minimum: 1
+                        type: integer
+                      protectedChars:
+                        format: int32
+                        minimum: 1
+                        type: integer
+                    type: object
+                  ralph:
+                    description: RalphSettings は、一件の run を確かめが通るまで戻す回数。書かなければ Outer
+                      の設定の版、それも無ければ 6。
+                    properties:
+                      maxContinues:
+                        format: int32
+                        maximum: 20
+                        minimum: 1
+                        type: integer
+                    type: object
+                  steady:
+                    description: SteadySettings は、一つの結果の文字数の上限と、同じ呼び出しと誤りが続いたときに割り込む回数。既定は
+                      40000、3、4。
+                    properties:
+                      errorStreakLimit:
+                        format: int32
+                        minimum: 1
+                        type: integer
+                      maxResultChars:
+                        format: int32
+                        minimum: 1
+                        type: integer
+                      repeatLimit:
+                        format: int32
+                        minimum: 1
+                        type: integer
+                    type: object
+                  todo:
+                    description: TodoSettings は、todo が残ったまま終わろうとした run を戻す回数。既定は 3。
+                    properties:
+                      nudgeLimit:
+                        format: int32
+                        minimum: 1
+                        type: integer
+                    type: object
+                type: object
               extensions:
                 description: |-
                   harness.md の表の extension のうち、この役割で使うもの。guard は選ばなくても必ず入る。

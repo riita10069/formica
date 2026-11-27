@@ -32,14 +32,14 @@ import type { TrustPolicy } from "@formica/policy";
 import type { SandboxRouter } from "@formica/sandbox";
 import { createGitHubExtension, type GitHubExtensionOptions } from "../extensions/github.ts";
 import { createGuardExtension } from "../extensions/guard.ts";
-import { SteadyExtension } from "../extensions/steady.ts";
+import { createSteadyExtension } from "../extensions/steady.ts";
 import { createRateExtension, type CallWindow } from "../extensions/rate.ts";
 import { createTenetsExtension, productTenetsKey } from "../extensions/tenets.ts";
-import { PruneExtension } from "../extensions/prune.ts";
+import { createPruneExtension } from "../extensions/prune.ts";
 import { createRulesExtension, loadRules, type Rule } from "../extensions/rules.ts";
 import { createWebExtension } from "../extensions/web.ts";
 import { CodingExtension } from "../extensions/coding.ts";
-import { TodoExtension } from "../extensions/todo.ts";
+import { createTodoExtension } from "../extensions/todo.ts";
 import { createBrowserExtension } from "../extensions/browser.ts";
 import { createContextExtension } from "../extensions/context.ts";
 import type { LspServerConfig } from "../extensions/lsp.ts";
@@ -51,6 +51,7 @@ import type { OpenedSession, SessionContext } from "../worker.ts";
 import { DEFAULT_CONFIGS } from "./prompts.ts";
 import { loadSkills, type Skill } from "../skills.ts";
 import type { Waits } from "../waits.ts";
+import type { ExtensionSettings } from "../config.ts";
 
 /** 役割の実装が使う部品。役割ごとの Pod には、その役割に要るものだけを渡す。 */
 /**
@@ -140,6 +141,8 @@ export interface RoleDeps {
   readonly maxTurns?: number;
   /** Agent の YAML で上書きした Pi Durable の Harness の設定。省いたものは HARNESS_SETTINGS の値。 */
   readonly harness?: HarnessOverrides;
+  /** Agent の YAML で替えた extension の中の設定。省いたものは extension の既定。 */
+  readonly extensionSettings?: ExtensionSettings;
   readonly contextWindow?: number;
   readonly now?: () => number;
   /** Harness の timer。テストで時計を進めるために差し替える。 */
@@ -238,7 +241,7 @@ export function addedExtensions(deps: RoleDeps, role: Role): Extension[] {
   const smallModel = deps.smallModel === undefined ? {} : { model: deps.smallModel };
   const make: Record<(typeof ADDABLE_EXTENSIONS)[number], () => Extension> = {
     coding: () => CodingExtension,
-    todo: () => TodoExtension,
+    todo: () => createTodoExtension(deps.extensionSettings?.todo),
     provision: () => ProvisionExtension,
     browser: () => createBrowserExtension(),
     review: () => createReviewExtension(smallModel),
@@ -361,11 +364,11 @@ export async function openRole(session: SessionContext, deps: RoleDeps, spec: Ro
   if (deps.fixed !== undefined) registry.install(createTenetsExtension({ fixed: deps.fixed, rules: deps.rules, ...(deps.formicaRepo === undefined ? {} : { formicaRepo: deps.formicaRepo }) }));
   // 自律して動く決まりは役割の指示より前に置き、予告したまま止まった答えの onYield は、ralph の確かめより先に見る。最初に答えを
   // 決めた hook が勝つので、後ろに置くと ralph がいつも先に決め、steady の戻しが働かない。
-  registry.install(SteadyExtension);
+  registry.install(createSteadyExtension(deps.extensionSettings?.steady));
   // 読み直したファイルの古い結果と、何も見つからなかった検索の結果を request から外し、context を空ける。モデルは呼ばない。
   // Agent の YAML で extensions を書いたときは、prune を選んだときだけ入れる。
   const chosen = (name: string) => deps.selectedExtensions === undefined || deps.selectedExtensions.includes(name);
-  if (chosen("prune")) registry.install(PruneExtension);
+  if (chosen("prune")) registry.install(createPruneExtension(deps.extensionSettings?.prune));
   // LLM の呼び出しを、固定層のモデルごとの TPM と同時の数に収める。どの役割のコードが何をしても、この extension は役割の外で入る。
   if (deps.callWindow !== undefined) {
     registry.install(createRateExtension({ window: deps.callWindow, role: spec.role, holder: deps.holder ?? spec.role, limits: () => deps.rules().scaling?.models, ...(deps.log === undefined ? {} : { log: deps.log }) }));

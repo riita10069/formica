@@ -100,6 +100,56 @@ type SkillConfigMap struct {
 	Key string `json:"key,omitempty"`
 }
 
+// ExtensionSettings は extension の中の設定。省いたものは extension の既定を使う。モデルが替われば、YAML を書き換えて合わせる。
+type ExtensionSettings struct {
+	// +optional
+	Prune *PruneSettings `json:"prune,omitempty"`
+	// +optional
+	Steady *SteadySettings `json:"steady,omitempty"`
+	// +optional
+	Todo *TodoSettings `json:"todo,omitempty"`
+	// +optional
+	Ralph *RalphSettings `json:"ralph,omitempty"`
+}
+
+// PruneSettings は、要らない道具の結果を外すときに守る新しい文字数と、まとめて外す幅。既定は 160000 と 20000。
+type PruneSettings struct {
+	// +optional
+	// +kubebuilder:validation:Minimum=1
+	ProtectedChars *int32 `json:"protectedChars,omitempty"`
+	// +optional
+	// +kubebuilder:validation:Minimum=1
+	BatchChars *int32 `json:"batchChars,omitempty"`
+}
+
+// SteadySettings は、一つの結果の文字数の上限と、同じ呼び出しと誤りが続いたときに割り込む回数。既定は 40000、3、4。
+type SteadySettings struct {
+	// +optional
+	// +kubebuilder:validation:Minimum=1
+	MaxResultChars *int32 `json:"maxResultChars,omitempty"`
+	// +optional
+	// +kubebuilder:validation:Minimum=1
+	RepeatLimit *int32 `json:"repeatLimit,omitempty"`
+	// +optional
+	// +kubebuilder:validation:Minimum=1
+	ErrorStreakLimit *int32 `json:"errorStreakLimit,omitempty"`
+}
+
+// TodoSettings は、todo が残ったまま終わろうとした run を戻す回数。既定は 3。
+type TodoSettings struct {
+	// +optional
+	// +kubebuilder:validation:Minimum=1
+	NudgeLimit *int32 `json:"nudgeLimit,omitempty"`
+}
+
+// RalphSettings は、一件の run を確かめが通るまで戻す回数。書かなければ Outer の設定の版、それも無ければ 6。
+type RalphSettings struct {
+	// +optional
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=20
+	MaxContinues *int32 `json:"maxContinues,omitempty"`
+}
+
 // HarnessSettings は Pi Durable の Harness の設定の上書き。省いたものは formica が役割ごとに決めた既定を使う。
 type HarnessSettings struct {
 	// 落ちたモデルの呼び出しを試し直す回数。既定は 3。
@@ -153,6 +203,9 @@ type AgentSpec struct {
 	MaxTurns *int32 `json:"maxTurns,omitempty"`
 	// +optional
 	Harness *HarnessSettings `json:"harness,omitempty"`
+	// extension の中の設定。省いたものは extension の既定を使う。
+	// +optional
+	ExtensionSettings *ExtensionSettings `json:"extensionSettings,omitempty"`
 	// +optional
 	LSP []LSPServer `json:"lsp,omitempty"`
 	// +optional
