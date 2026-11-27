@@ -458,6 +458,21 @@ export const MIGRATIONS: readonly { readonly version: number; readonly statement
     version: 17,
     statements: [DESIRED_REPLICAS_V17],
   },
+  {
+    // 縛られた利用者から表の単位の UPDATE と DELETE を外すための用意。PostgreSQL の LOCK TABLE は行の決まりを見ず、表の単位の
+    // UPDATE か DELETE があれば、すべての役割の行を含む表に ACCESS EXCLUSIVE を掛けられる。縛られた利用者が消す要る行は、表の
+    // 持ち主の名で動き、その利用者の役割の session の行だけを消す関数で消させる。
+    version: 18,
+    statements: [
+      `CREATE TABLE confined_users (usename text PRIMARY KEY, role text NOT NULL)`,
+      `CREATE FUNCTION delete_document_revisions(p_session text, p_ids bigint[]) RETURNS void
+         LANGUAGE sql SECURITY DEFINER SET search_path FROM CURRENT AS $fn$
+         DELETE FROM document_revisions WHERE session_id = p_session AND document_id = ANY(p_ids)
+           AND (NOT EXISTS (SELECT 1 FROM confined_users c WHERE c.usename = session_user)
+             OR EXISTS (SELECT 1 FROM sessions s JOIN confined_users c ON c.role = s.role AND c.usename = session_user WHERE s.session_id = p_session))
+       $fn$`,
+    ],
+  },
 ];
 
 /**
@@ -466,6 +481,9 @@ export const MIGRATIONS: readonly { readonly version: number; readonly statement
  * 利用者しか取れない。表がまだ無い初めての起動だけ、advisory lock で並べる。
  */
 async function lockFor(client: PoolClient, kind: "migrations" | "configs", schema: string): Promise<void> {
+  // 表の形を変える文は、その表を読んでいる transaction が終わるまで待つ。縛られた利用者が transaction を開いたままにしても、
+  // 新しい Pod が待ち続けずに落ちて試し直すよう、lock を待つのは一分までにする。
+  await client.query("SET LOCAL lock_timeout = '60s'");
   const table = kind === "migrations" ? "schema_migrations" : "config_versions";
   const found = await client.query("SELECT 1 FROM information_schema.tables WHERE table_schema = $1 AND table_name = $2", [schema, table]);
   if ((found.rowCount ?? 0) > 0) await client.query(`LOCK TABLE ${quoteIdent(schema)}.${table} IN SHARE ROW EXCLUSIVE MODE`);
@@ -495,6 +513,11 @@ export async function migrate(client: PoolClient, schema: string): Promise<void>
     await client.query("ROLLBACK");
     throw error;
   }
+}
+
+/** 列の名前を識別子として引用する。information_schema から読んだ名前だけを渡す。 */
+function quoteColumn(name: string): string {
+  return `"${name.replace(/"/g, '""')}"`;
 }
 
 /** schema の名前は設定から来るので、SQL に埋め込む前に識別子として引用する。 */
@@ -668,8 +691,18 @@ async function confineInTransaction(client: PoolClient, schema: string, confined
   };
   // correlations は外の出来事を待つ task と CI が通った記録の対応で、縛る役割は使わない。行の session を自分のものにすれば
   // 書けてしまうので、許しを与えない。
+  // 表の単位の UPDATE と DELETE は与えない。LOCK TABLE は行の決まりを見ず、どちらかがあれば、すべての役割の行を含む表に
+  // ACCESS EXCLUSIVE を掛けて、ほかの役割と KEDA と migration を止められる。UPDATE は列の単位で与え、消すのは
+  // delete_document_revisions を通す。
+  const columnUpdate = async (table: string) => {
+    const columns = await client.query<{ column_name: string }>("SELECT column_name FROM information_schema.columns WHERE table_schema = $1 AND table_name = $2 ORDER BY ordinal_position", [schema, table]);
+    await client.query(`REVOKE UPDATE, DELETE, TRUNCATE ON ${name}.${table} FROM ${who}`);
+    await client.query(`GRANT SELECT, INSERT, UPDATE (${columns.rows.map((c) => quoteColumn(c.column_name)).join(", ")}) ON ${name}.${table} TO ${who}`);
+  };
+  await client.query(`INSERT INTO ${name}.confined_users (usename, role) VALUES ($1, $2) ON CONFLICT (usename) DO UPDATE SET role = EXCLUDED.role`, [confined.user, confined.role]);
+  await client.query(`REVOKE ALL ON ${name}.confined_users FROM ${who}`);
   for (const table of SESSION_TABLES.filter((t) => t !== "correlations")) {
-    await client.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON ${name}.${table} TO ${who}`);
+    await columnUpdate(table);
     await opened(table);
     await policy(table, "own", `TO ${who} USING (${mine(`${table}.session_id`)}) WITH CHECK (${mine(`${table}.session_id`)})`);
   }
@@ -710,7 +743,7 @@ async function confineInTransaction(client: PoolClient, schema: string, confined
   // スケールの指標は、自分の役割の行だけを書ける。ほかの役割の負荷や LLM の呼び出しを装って、その役割を縮めたり待たせたりは
   // できない。固定層の上限は読むだけで、書けるのは formica_app で動く dispatcher だけ。
   for (const table of ["worker_status", "role_models", "llm_calls"]) {
-    await client.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON ${name}.${table} TO ${who}`);
+    await columnUpdate(table);
     await opened(table);
     await policy(table, "see", `FOR SELECT TO ${who} USING (true)`);
     await policy(table, "write", `FOR INSERT TO ${who} WITH CHECK (role = '${role}')`);

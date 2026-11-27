@@ -137,6 +137,13 @@ describe("the database roles", () => {
       await expect(builder.query(`UPDATE ${production}.sessions SET session_id = 'judge-acme-shop-7-1' WHERE session_id = 'builder-acme-shop-1-5'`)).rejects.toThrow(/permission denied/);
       await expect(builder.query(`UPDATE ${production}.sessions SET owner = '{}'::jsonb WHERE session_id = 'builder-acme-shop-1-5'`)).rejects.toThrow(/permission denied/);
       expect((await builder.query(`UPDATE ${production}.sessions SET active = false WHERE session_id = 'builder-acme-shop-1-5'`)).rowCount).toBe(1);
+      // 表の単位の UPDATE と DELETE を持たないので、すべての役割の行を含む表に強い lock を掛けて、ほかの役割を止められない。
+      for (const table of ["leases", "entries", "documents", "worker_status", "llm_calls"]) {
+        await expect(builder.query(`BEGIN; LOCK TABLE ${production}.${table} IN ACCESS EXCLUSIVE MODE`), table).rejects.toThrow(/permission denied/);
+        await builder.query("ROLLBACK");
+      }
+      // 列の単位の UPDATE で、自分の行は今までどおり書き換えられる。
+      expect((await builder.query(`UPDATE ${production}.leases SET expires_at = now() WHERE session_id = 'builder-acme-shop-1-5'`)).rowCount).toBe(1);
       // スケールの指標は自分の役割の行だけを書ける。ほかの役割の負荷を装って縮めたり、LLM の呼び出しを装って待たせたりはできない。
       await builder.query(`INSERT INTO ${production}.worker_status (holder, role, capacity, running, sandboxes, tools) VALUES ('pod-b', 'builder', 2, 1, 1, 0)`);
       await builder.query(`INSERT INTO ${production}.llm_calls (model, role, holder, reserved) VALUES ('m', 'builder', 'pod-b', 10)`);
