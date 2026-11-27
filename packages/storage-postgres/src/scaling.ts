@@ -49,9 +49,12 @@ export class ScalingStore {
     }
   }
 
-  /** 止まる worker は自分の行を消し、Pod の数から外れる。 */
+  /**
+   * 止まる worker は自分の行を古くし、Pod の数から外れる。縛られた利用者は表の DELETE を持たないので消さず、一時間より古い行を
+   * dispatcher が消す。
+   */
   async leave(holder: string): Promise<void> {
-    await this.#pool.query(`DELETE FROM ${this.#schema}.worker_status WHERE holder = $1`, [holder]);
+    await this.#pool.query(`UPDATE ${this.#schema}.worker_status SET updated_at = now() - interval '2 hours' WHERE holder = $1`, [holder]);
   }
 
   /** 固定層の scaling の決まりを置く。どの worker も起動したときに書き、最後に書いたものが効く。 */
