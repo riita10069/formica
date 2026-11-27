@@ -106,6 +106,20 @@ describe("ralph extension", () => {
     }
   });
 
+  it("does not count what the rig's own checks write into the worktree as the builder's change after its review", async () => {
+    // 確かめが毎回変わるファイルを作業ツリーに書く。harness が流した確かめの書き込みで、builder を review に戻さない。
+    const { h } = await builder(5, { ...rig, checks: [{ name: "test", command: "date +%s%N > stamp.txt && grep -qx right app.txt" }] });
+    try {
+      h.faux.setResponses([write("right"), review, fauxAssistantMessage("[]"), fauxAssistantMessage("done")]);
+      await (await h.root.submit({ type: "input", content: "make app.txt say right" }, context)).wait(context);
+      await h.root.waitForIdle(context);
+      expect((await h.harness.snapshot(ResultDoc, h.root.id, context))?.value).toMatchObject({ status: "done", tag: "ralph-1" });
+      expect(h.faux.getPendingResponseCount()).toBe(0);
+    } finally {
+      await h.close();
+    }
+  });
+
   it("stops after the continue limit and resets the tree to the last passing commit", async () => {
     const { h, router, sessionId, base } = await builder(1);
     try {

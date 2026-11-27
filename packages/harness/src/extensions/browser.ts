@@ -7,7 +7,6 @@ import { browse, browserTarget, describeReply, readScreenshot } from "../browser
 import { RequestDoc } from "../docs.ts";
 import { startProduct } from "../rig-run.ts";
 import { treeFingerprint } from "./review.ts";
-import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 
 /** 一つの答えに付ける画像の上限。スクショは大きいので、一枚ずつ見せる。 */
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
@@ -69,9 +68,8 @@ export async function exploredSinceEdit(api: EntryReader, context: Context, now?
 }
 
 /** まだ通ったと記録されていない charter。 */
-export async function chartersLeft(api: EntryReader, rig: Pick<RigManifest, "explore">, context: Context, env?: ExecutionEnv): Promise<Charter[]> {
+export async function chartersLeft(api: EntryReader, rig: Pick<RigManifest, "explore">, context: Context, now?: string): Promise<Charter[]> {
   if ((rig.explore ?? []).length === 0) return [];
-  const now = env === undefined ? undefined : await treeFingerprint(env, context).catch(() => undefined);
   const explored = await exploredSinceEdit(api, context, now);
   return (rig.explore ?? []).filter((c) => explored.get(c.name)?.verdict !== "passed");
 }
