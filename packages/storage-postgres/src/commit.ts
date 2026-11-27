@@ -447,10 +447,8 @@ export class PendingWrites {
       "ON CONFLICT (session_id, id) DO UPDATE SET retired_at = excluded.retired_at, record = excluded.record",
     );
     if (this.#cleared.size > 0) {
-      await client.query(
-        `DELETE FROM ${tables.documentRevisions} WHERE session_id = $1 AND document_id = ANY($2::bigint[])`,
-        [sessionId, [...this.#cleared]],
-      );
+      // 縛られた利用者は表の DELETE を持たないので、表の持ち主の名で動き、その役割の session の行だけを消す関数で消す。
+      await client.query(`SELECT ${tables.deleteDocumentRevisions}($1, $2::bigint[])`, [sessionId, [...this.#cleared]]);
     }
     await insertRows(
       client,
