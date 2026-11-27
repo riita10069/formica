@@ -5,6 +5,7 @@
 # PR と版を上げる PR を Code Owner でない人が merge すると、固定層の apply role がその人の選んだ中身を固定層の bucket に書く。
 /infra/ @<owner>/formica-maintainers
 /.formica-version @<owner>/formica-maintainers
-# tenets は最も重い決まりなので、固定層の管理者に加えて、製品の持ち主の承認も求める。
+# 製品の tenets は、固定層の管理者か製品の持ち主のどちらかが承認する。一つの行に並べた owner は、誰か一人の承認で足りる。
+# 両方の承認を求めるには、GitHub の CODEOWNERS の外で、二つの team の承認を数える check が要る。formica の tenets は管理者だけが承認する。
 /.formica/tenets.md @<owner>/formica-maintainers
 /.formica/tenets/ @<owner>/formica-maintainers @<owner>/product-owners
