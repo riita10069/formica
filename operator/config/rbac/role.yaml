@@ -86,12 +86,6 @@ metadata:
 rules:
 - apiGroups:
   - ""
-  resources:
-  - configmaps
-  verbs:
-  - create
-- apiGroups:
-  - ""
   resourceNames:
   - formica-temporal-permissions
   resources:
