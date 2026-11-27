@@ -19,6 +19,7 @@ interface Issue {
   comments: { id: number; body: string; user: User; edited?: boolean }[];
   /** ラベルを付けた記録。本物の Issue の events と同じく、誰がどのラベルを付けたかを返す。 */
   labelEvents?: { label: string; actor: string }[];
+  reopenEvents?: string[];
   /** 本文を最後に書き換えた人。GraphQL の editor で返す。 */
   editedBy?: string;
   /** 本文を書き換えた人を、書き換えた順にすべて。GraphQL の userContentEdits と同じく、最後の人のほかも返す。 */
@@ -365,6 +366,7 @@ export class MockGitHub {
   /** 人が閉じた Issue を開き直す。 */
   async reopenIssueAs(repo: string, number: number, by: string): Promise<void> {
     const issue = this.#issue(repo, number);
+    issue.reopenEvents = [...(issue.reopenEvents ?? []), by];
     issue.state = "open";
     this.#persist();
     await this.#webhook("issues", { action: "reopened", issue: this.#issuePayload(repo, issue), sender: { login: by }, repository: this.#repoPayload(repo) });
@@ -609,6 +611,7 @@ export class MockGitHub {
         const { state } = request.json<{ state?: string }>();
         if (state === "open" && issue.state !== "open" && issue.pull_request === undefined) {
           issue.state = "open";
+          issue.reopenEvents = [...(issue.reopenEvents ?? []), app.login];
           this.#record("issue.reopen", repo, { number: issue.number, by: app.login });
           await this.#webhook("issues", { action: "reopened", issue: this.#issuePayload(repo, issue), sender: app, repository: this.#repoPayload(repo) });
         }
@@ -620,7 +623,10 @@ export class MockGitHub {
       }))
       .on("GET", "/repos/:owner/:repo/issues/:number/events", write((request, p) => {
         const issue = this.#issue(`${p.owner}/${p.repo}`, Number(p.number));
-        const events = (issue.labelEvents ?? []).map((e, i) => ({ id: i + 1, event: "labeled", label: { name: e.label }, actor: { login: e.actor } }));
+        const events = [
+          ...(issue.labelEvents ?? []).map((e, i) => ({ id: i + 1, event: "labeled", label: { name: e.label }, actor: { login: e.actor } })),
+          ...(issue.reopenEvents ?? []).map((login, i) => ({ id: 100_000 + i, event: "reopened", actor: { login } })),
+        ];
         return { status: 200, body: request.query.get("page") === "1" ? events : [] };
       }))
       .on("POST", "/repos/:owner/:repo/issues/:number/labels", write(async (request, p, app) => {

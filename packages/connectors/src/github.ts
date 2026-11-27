@@ -329,6 +329,20 @@ export class GitHubClient {
     throw new Error(`${repo}#${issue} has too many events to check`);
   }
 
+  /**
+   * 最後に Issue を開き直した人の login。開き直したことが無ければ undefined。builder は、閉じた Issue を信頼しない人が開き直したときに
+   * 作業を始め直さないために使う。Issue に書き込める人なら誰でも開き直せるから。
+   */
+  async reopenedBy(repo: string, issue: number): Promise<string | undefined> {
+    let last: string | undefined;
+    for (let page = 1; page <= 30; page++) {
+      const events = await this.#request<{ event?: string; actor?: { login?: string } | null }[]>("GET", `/repos/${repo}/issues/${issue}/events?per_page=100&page=${page}`);
+      for (const e of events) if (e.event === "reopened") last = e.actor?.login ?? "";
+      if (events.length < 100) return last;
+    }
+    throw new Error(`${repo}#${issue} has too many events to check`);
+  }
+
   /** Issue を開き直す。revert された PR の Issue は merge で閉じているので、作り直す前に開く。 */
   reopenIssue(repo: string, number: number) {
     return this.#request<unknown>("PATCH", `/repos/${repo}/issues/${number}`, { state: "open" });
