@@ -3,7 +3,7 @@ import type { Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import { defineExtension, defineTool, type ToolExecutionApi } from "@earendil-works/pi-durable";
 import { int, obj, str } from "@earendil-works/pi-schema";
-import { type FixedLayerRules, isStopped, type PlaybookStep, type RigManifest, textOf } from "@formica/core";
+import { type FixedLayerRules, isStopped, type ObjectStore, type PlaybookStep, type RigManifest, textOf } from "@formica/core";
 import type { GitHubClient } from "@formica/connectors";
 import { quote } from "@formica/policy";
 import { ciConclusion } from "../ci.ts";
@@ -121,17 +121,34 @@ export function overBudget(rules: FixedLayerRules, spent: { readonly cost: numbe
   return undefined;
 }
 
-/**
- * 作業の task が実際に回した run の数を残す置き場。builder の Pod の IAM が読み書きできる bundles/builder-* の下に置く。ほかの
- * 置き場に置くと、本番では書けずに作業が止まる。
- */
 /** 残りの run の数より多い件の作業は始めない。始めると、上限で途中で止まり、通した作業を push せずに捨てる。足りなければ理由を返す。 */
 export function runsShort(rules: FixedLayerRules, builds: number, items: number): string | undefined {
   const left = Math.max(0, rules.budgets.task.maxBuilderRuns - builds);
   return items > left ? `has ${left} builder run(s) left and the work has ${items} item(s); split it into fewer items or give it up.` : undefined;
 }
 
-export const runsKey = (session: string, task: number) => `bundles/builder-runs/${session}/${task}.json`;
+/**
+ * 作業の task が実際に回した run の数を残す置き場。builder の Pod の IAM が書ける bases/builder/ の下で、bundles/ の lifecycle の外に
+ * 置く。bundles/ の下は 30 日で消え、人の Code Owner を待つ間に一つの試みが 30 日を越えると、回した数が 0 に戻る。Issue ごとに
+ * 分けるので、PM は builder の記録を Issue の prefix から一覧して進み具合を読める。GitHub の owner は . で始まれないので、土台の
+ * bundle の置き場と重ならない。
+ */
+export const runsPrefix = (repo: string, number: number) => `bases/builder/.runs/${repo}/${number}/`;
+export const runsKey = (session: string, repo: string, number: number, task: number) => `${runsPrefix(repo, number)}${session}-${task}.json`;
+
+/**
+ * 回した run の数を読む。無ければ undefined を返す。builder は ListBucket を持たないので、S3 は無い object を AccessDenied で返す。
+ * それ以外の誤りは投げ、読めない数を 0 として数えて上限を越えて始めることはしない。
+ */
+export async function readRuns(objects: ObjectStore, key: string): Promise<number | undefined> {
+  try {
+    const body = textOf(await objects.get(key));
+    return body === undefined ? undefined : Number(body);
+  } catch (error) {
+    if ((error as { name?: string }).name === "AccessDenied" || (error as { name?: string }).name === "NoSuchKey") return undefined;
+    throw error;
+  }
+}
 
 /**
  * plan の作業の次の一手。件が残っていれば、予算を確かめてから次の run を頼む (run)。残っていなければ push する (push)。予算は次の
@@ -282,7 +299,7 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
     next: async (input, memo, reply, taskId) => {
       let progress = memo as unknown as WorkMemo;
       // 実際に回した run の数を残す。次に始めるときの予算の数えに使う。
-      const ran = (builds: number) => deps.objects.put(runsKey(session.sessionId, taskId), String(builds));
+      const ran = (builds: number) => deps.objects.put(runsKey(session.sessionId, input.repo, input.number, taskId), String(builds));
       const rig = await rigFor(deps, input.repo);
       if (reply === undefined) {
         const base = await fetchBranch(identity.git, deps.objects, input.repo, input.from, "builder");
@@ -392,8 +409,8 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
     let ran = 0;
     for (const task of budgetedTasks(record)) {
       spent += await ownedCost(session.services, task);
-      // まだ残っていない数は 0 として、見込みの件数で数える。S3 は読む権限だけでは、無い object を AccessDenied で返すことがある。
-      ran += Number(textOf(await deps.objects.get(runsKey(session.sessionId, task)).catch(() => undefined)) ?? 0);
+      // まだ残っていない数は 0 として、見込みの件数で数える。
+      ran += (await readRuns(deps.objects, runsKey(session.sessionId, repo, number, task))) ?? 0;
     }
     // 回数は、始めるときに見込んで足した件数と、作業が実際に回した run の数の大きいほうで数える。落ちた件をやり直した run は
     // 見込みに入らないので、見込みだけで数えると上限を越えて回る。

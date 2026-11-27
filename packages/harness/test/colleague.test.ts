@@ -3,7 +3,7 @@ import { renderSpec } from "../src/roles/spec.ts";
 import { commentOnce, latestMarked, MARKS, signal } from "../src/extensions/github.ts";
 import { describe, expect, it } from "vitest";
 import { noticeText } from "../src/notices.ts";
-import { dependenciesOf, itemHandoff, movedSinceChecked, nextWorkStep, runsKey, runsShort, openDependency, renderVerified, renderWorkpad, startPoint, startRefusal } from "../src/roles/builder.ts";
+import { dependenciesOf, itemHandoff, movedSinceChecked, nextWorkStep, readRuns, runsKey, runsShort, openDependency, renderVerified, renderWorkpad, startPoint, startRefusal } from "../src/roles/builder.ts";
 import { issueOfBranch } from "../src/roles/judge.ts";
 import { deskSession, parsePlan, renderPlan, waitsForBetterSpec } from "../src/roles/planner.ts";
 import { attemptRecord, budgetedTasks, withTask } from "../src/roles/builder-doc.ts";
@@ -674,8 +674,21 @@ describe("builder が回した run の数の置き場", () => {
     const { readFileSync } = await import("node:fs");
     const iam = readFileSync(new URL("../../../terraform/iam.tf", import.meta.url), "utf8");
     const patterns = (name: string) => [...(new RegExp(`${name} = \\{[\\s\\S]*?Resource = ([^\\n]+)`).exec(iam)?.[1] ?? "").matchAll(/objects"\]\}\/([^"]+)"/g)].map((m) => new RegExp(`^${m[1]!.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*")}$`));
-    const key = runsKey("builder", 12);
+    const key = runsKey("builder", "acme/shop", 5, 12);
     expect(patterns("builder_bundles").some((p) => p.test(key)), "PutObject").toBe(true);
     expect(patterns("builder_read").some((p) => p.test(key)), "GetObject").toBe(true);
+    // lifecycle で消える置き場には置かない。消えると回した数が 0 に戻る。
+    const storage = readFileSync(new URL("../../../terraform/storage.tf", import.meta.url), "utf8");
+    const expiring = [...storage.matchAll(/prefix = "([^"]*)"/g)].map((m) => m[1]!);
+    expect(expiring.length).toBeGreaterThan(0);
+    expect(expiring.filter((prefix) => key.startsWith(prefix))).toEqual([]);
+  });
+
+  it("は、無い数と読めない数を分け、読めない数を 0 として数えない", async () => {
+    const failing = (name: string) => ({ get: () => Promise.reject(Object.assign(new Error(name), { name })) }) as never;
+    expect(await readRuns(failing("AccessDenied"), "k")).toBeUndefined();
+    expect(await readRuns(failing("NoSuchKey"), "k")).toBeUndefined();
+    await expect(readRuns(failing("SlowDown"), "k")).rejects.toThrow("SlowDown");
+    expect(await readRuns({ get: () => Promise.resolve(new TextEncoder().encode("3")) } as never, "k")).toBe(3);
   });
 });
