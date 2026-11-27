@@ -74,6 +74,14 @@ describe("desired replicas", () => {
     expect(await scaling.desiredReplicas("builder", 1, 20, true)).toBe(2);
   });
 
+  it("keeps every pod that runs a session even when one pod could hold them all", async () => {
+    await scaling.publish(limits());
+    const ids = await work("builder", 4);
+    // 同時数が 8 の役割で、四つの Pod が一つずつ session を動かしている。
+    for (const [i, id] of ids.entries()) await leases.acquire(id, `pod-${i}`);
+    expect(await scaling.desiredReplicas("builder", 8, 20, true)).toBe(4);
+  });
+
   it("does not grow past the Bedrock TPM quota the role's pods would use", async () => {
     // 一つの Pod は一分に 30,000 token を使う。builder の分は quota の 200,000 の半分の 100,000 で、増やせるのは三つまで。
     await scaling.publish(limits({ models: { [MODEL]: { tpm: 200_000, concurrency: 4 } }, tpmPerSession: 30_000 }));

@@ -172,6 +172,21 @@ const DESIRED_REPLICAS_V20 = [
 }, DESIRED_REPLICAS_V17);
 
 /**
+ * session を動かしている Pod の数を、仕事の数の下限に入れる desired_replicas。仕事の数を Pod の同時数で割るだけでは、同時数が 8 の
+ * 役割の四つの Pod が一つずつ session を動かしているとき 1 になり、三つの Pod の作業を縮めて打ち切った。orchestration.md の、
+ * 動いている session を持つ Pod は減らさないという決まりに合わせ、生きた lease を持つ holder の数より少なくしない。
+ */
+const DESIRED_REPLICAS_V21 = [
+  [
+    ")::numeric / greatest(p_capacity, 1))::integer INTO v_demand;",
+    ")::numeric / greatest(p_capacity, 1))::integer INTO v_demand;\n         SELECT greatest(v_demand, (SELECT count(DISTINCT l.holder)::integer FROM sessions s JOIN leases l ON l.session_id = s.session_id\n           WHERE s.role = p_role AND s.status = 'open' AND l.expires_at > now())) INTO v_demand;",
+  ],
+].reduce((sql, [from, to]) => {
+  if (!sql.includes(from!)) throw new Error(`DESIRED_REPLICAS_V21 could not find ${from}`);
+  return sql.replace(from!, to!);
+}, DESIRED_REPLICAS_V20);
+
+/**
  * formica の schema の履歴。一度入れた版は書き換えず、変えるときは版を足す。
  * どの表も session_id を先頭の列に持ち、一つの database に多くの session を置く。
  * session ごとに schema を分けないのは、task ごとに session ができるので schema が際限なく増えるため。
@@ -506,6 +521,11 @@ export const MIGRATIONS: readonly { readonly version: number; readonly statement
     // 生きている Pod の数を前に許した数までに抑え、builder の偽の worker_status の行で上限を下から押し上げさせない。
     version: 20,
     statements: [DESIRED_REPLICAS_V20],
+  },
+  {
+    // session を動かしている Pod の数より少なくしない。同時数が 2 以上の役割で、動いている Pod の作業を縮めて打ち切らない。
+    version: 21,
+    statements: [DESIRED_REPLICAS_V21],
   },
 ];
 

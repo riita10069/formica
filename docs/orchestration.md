@@ -49,7 +49,7 @@ session を動かす activity は、Pi Durable の session を開いて仕事が
 | キューの滞留の時間 | 利用者の待ち時間を見る | Temporal の schedule-to-start の遅れ。決めた時間を越えたら alarm にする |
 | Aurora の接続の数 | DB の限界を見る | pg_stat_activity の数と max_connections |
 
-Pod の数は、未処理の session と動いている session を Agent の capacity で割った数です。これを三つの上限で抑えます。Bedrock の TPM の quota のうち、本番の分を builderShare で分けたその役割の側の分から、同じ側のほかの役割が直近の一分に使った分を引き、一つの Pod が使う TPM で割った数。Aurora の max_connections のうち formica に回す割合から今の接続を引き、一つの Pod の接続の数で割った数。sandbox を使う役割では、固定層の sandbox の数を builderShare で分けたその役割の側の分から、同じ側のほかの役割に許したか使っている数を引き、capacity で割った数。一つの Pod が使う TPM は、その役割の直近の十分の記録から取り、まだ記録が無ければ固定層の見積もりを使います。上限は増やすときだけに効き、動いている session を持つ Pod を上限のために減らすことはしません。
+Pod の数は、未処理の session と動いている session を Agent の capacity で割った数で、session を動かしている Pod の数より少なくはしません。これを三つの上限で抑えます。Bedrock の TPM の quota のうち、本番の分を builderShare で分けたその役割の側の分から、同じ側のほかの役割が直近の一分に使った分を引き、一つの Pod が使う TPM で割った数。Aurora の max_connections のうち formica に回す割合から今の接続を引き、一つの Pod の接続の数で割った数。sandbox を使う役割では、固定層の sandbox の数を builderShare で分けたその役割の側の分から、同じ側のほかの役割に許したか使っている数を引き、capacity で割った数。一つの Pod が使う TPM は、その役割の直近の十分の記録から取り、まだ記録が無ければ固定層の見積もりを使います。上限は増やすときだけに効き、動いている session を持つ Pod を上限のために減らすことはしません。
 
 道具が呼ぶ外の API の rate limit は、その API が示す待ち時間に従って守ります。GitHub が 429 か、残りが 0 の 403 で断ったら、GitHub の client は retry-after か x-ratelimit-reset の時間だけ、一度に一分まで待って三度まで送り直し、それでも断られれば誤りにして、役割の task の試し直しに任せます。
 
