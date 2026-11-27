@@ -224,8 +224,8 @@ export function progressOf(held: boolean, seen: { readonly at: number; readonly 
 }
 
 /**
- * builder の PR の今の head で、judge が採点を終えて待っているか。人の Code Owner に回したなら human、講評の回数の上限で止めたなら
- * limit を返す。どれも judge が書いたまま誰も書き換えていない COMMENTED のレビューだけを数える。
+ * builder の PR の今の head で、judge が採点を終えて待っているか。人の Code Owner に回したなら human、講評の回数の上限で止めたなら、
+ * その PR のどの head でも limit を返す。どれも judge が書いたまま誰も書き換えていない COMMENTED のレビューだけを数える。
  */
 export async function judgeHolds(
   github: Pick<GitHubClient, "listReviews">,
@@ -245,7 +245,9 @@ export async function judgeHolds(
   // レビューだけ。信頼しない人の変更の依頼で人を待っていないとみなすと、builder は何も直さないまま外されて取り直しを繰り返す。
   const changed = all.slice(asked + 1).some((r) => r.commit_id === head && r.state === "CHANGES_REQUESTED" && r.edited !== true && counts(r.user?.login ?? undefined));
   if (asked !== -1 && !changed) return "human";
-  if (mine.some((r) => (r.body ?? "").startsWith(LIMIT_MARK))) return "limit";
+  // 講評の回数の上限は PR ごとに一度だけ書かれ、上限のあとに push された head には judge はもう何も書かない。今の head のレビューだけを
+  // 見ると、上限のあとに印を付けて push し続ける builder を、進んでいると数えて外せなくなる。上限の印は PR のどの head のものでも数える。
+  if (all.some((r) => r.user?.login === judge && r.state === "COMMENTED" && r.edited !== true && (r.body ?? "").startsWith(LIMIT_MARK))) return "limit";
   return undefined;
 }
 
