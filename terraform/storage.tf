@@ -142,12 +142,14 @@ resource "aws_s3_bucket_policy" "objects" {
         Condition = { ArnNotEquals = { "aws:PrincipalArn" = [for r in ["evaluation_runner", "evaluation_scorer", "outer", "meta"] : aws_iam_role.pod[r].arn] } }
       },
       {
-        # 評価の id と印は、評価を始める Outer と Meta だけが書く。印の時刻は、採点する Job が候補の費用を数える区間の始まりになる。
+        # 評価の id と印と設定の写しは、評価を始める Outer と Meta だけが書く。印の時刻は、採点する Job が候補の費用を数える区間の
+        # 始まりになる。設定の写しは、Meta の候補の再生が比べる今の版と同じ設定で流れるよう読むもので、本番の役割が書き換えると
+        # 候補を別の設定で流させられる。
         Sid       = "OnlyStartersWriteMarks"
         Effect    = "Deny"
         Principal = "*"
         Action    = ["s3:PutObject", "s3:DeleteObject"]
-        Resource  = ["${aws_s3_bucket.this["objects"].arn}/evaluations/ids/*", "${aws_s3_bucket.this["objects"].arn}/evaluations/locks/*"]
+        Resource  = ["${aws_s3_bucket.this["objects"].arn}/evaluations/ids/*", "${aws_s3_bucket.this["objects"].arn}/evaluations/locks/*", "${aws_s3_bucket.this["objects"].arn}/evaluations/configs/*"]
         Condition = { ArnNotEquals = { "aws:PrincipalArn" = [for r in ["outer", "meta"] : aws_iam_role.pod[r].arn] } }
       },
       {

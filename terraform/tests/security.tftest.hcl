@@ -269,6 +269,13 @@ run "only_the_connector_writes_event_bodies" {
     ])
     error_message = "only Outer and Meta may write the evaluation ids and marks the scorer counts spending from"
   }
+  assert {
+    condition = anytrue([
+      for st in jsondecode(aws_s3_bucket_policy.objects.policy).Statement :
+      try(st.Sid, "") == "OnlyStartersWriteMarks" && contains(st.Resource, "${aws_s3_bucket.this["objects"].arn}/evaluations/configs/*") && length(st.Condition.ArnNotEquals["aws:PrincipalArn"]) == 2
+    ])
+    error_message = "only Outer and Meta may write the config copies a Meta candidate's replay runs with"
+  }
 }
 
 run "vpc_endpoints_and_dns_reach_only_what_formica_uses" {
