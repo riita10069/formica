@@ -899,7 +899,9 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
             content: await reviewRequest(deps, identity, input.repo, input.number),
             // QA は書いた spec の digest の下に scenario を置く。plan の元の spec の digest の下だけを読み、spec が変わる前の scenario
             // で採点しない。digest の無い前の版の plan では、digest で分けない置き場を読む。
-            data: { rig: rig as unknown as JsonValue, base: head as unknown as JsonValue, scenarioPrefix: taskPrefix(input.repo, issueKey(input.repo, input.issue), await planSpecDigest(identity.github, input.repo, input.issue, deps.colleagues?.planner)), incidents },
+            // repo を渡すと、作業の session の system prompt には採点する製品の tenets だけが入る。渡さないと allowlist のすべての製品の
+            // tenets が並び、ほかの製品の tenets に反するという理由で採点を落とせてしまう。
+            data: { repo: input.repo, rig: rig as unknown as JsonValue, base: head as unknown as JsonValue, scenarioPrefix: taskPrefix(input.repo, issueKey(input.repo, input.issue), await planSpecDigest(identity.github, input.repo, input.issue, deps.colleagues?.planner)), incidents },
           },
           memo: head.sha,
         };

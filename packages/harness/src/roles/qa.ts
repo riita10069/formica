@@ -335,7 +335,8 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
           ask: {
             sessionId: deskSession("qa", input.repo, input.number, taskId),
             content: `${input.content}\n\n${probeList(rig)}`,
-            data: { scenarioPrefix: input.prefix, rig: rig as unknown as JsonValue },
+            // repo を渡し、作業の session には scenario を書く製品の tenets だけを入れる。
+            data: { repo: input.repo, scenarioPrefix: input.prefix, rig: rig as unknown as JsonValue },
           },
           memo: null,
         };

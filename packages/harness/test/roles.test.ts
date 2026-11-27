@@ -195,6 +195,17 @@ describe("roles", () => {
     }
   });
 
+  it("name the product in every request to a work session, so its system prompt carries only that product's tenets", () => {
+    // tenets の extension は、依頼の data に repo があればその製品の tenets だけを入れ、無ければ allowlist のすべての製品の tenets を
+    // 並べる。作業の session に頼む役割は、どれも repo を渡す。
+    for (const role of ["planner", "builder", "judge", "qa"]) {
+      const source = readFileSync(new URL(`../src/roles/${role}.ts`, import.meta.url), "utf8");
+      const asks = [...source.matchAll(/sessionId: deskSession\([^)]*\),[\s\S]*?data: \{([^\n]*)/g)].map((m) => m[1]!);
+      expect(asks.length, role).toBeGreaterThan(0);
+      for (const data of asks) expect(data, role).toMatch(/\brepo\b/);
+    }
+  });
+
   it("keep guard and role tools when the Agent YAML selects only some extensions", () => {
     const extensions = [defineExtension({ name: "formica.coding" }), defineExtension({ name: "formica.lsp" }), defineExtension({ name: "formica.planner" })];
     expect(selectExtensions(extensions, ["coding"]).map((e) => e.name)).toEqual(["formica.coding", "formica.planner"]);
