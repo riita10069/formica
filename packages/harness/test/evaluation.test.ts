@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { MemoryObjectStore } from "@formica/core";
 import { describe, expect, it, vi } from "vitest";
-import { budgetArg, EvaluationBusy, JobEvaluations, plantedIn } from "../src/loops/evaluation.ts";
+import { budgetArg, configsKey, EvaluationBusy, JobEvaluations, plantedIn } from "../src/loops/evaluation.ts";
+import { clearRun } from "../src/loops/run-marks.ts";
 import { PrefixedObjectStore } from "@formica/core";
 import { jobManifest, type JobSpec, type JobState } from "../src/loops/jobs.ts";
 
@@ -221,11 +222,26 @@ describe("the job the operator test feeds to the admission policy", () => {
     await evaluations.startReplay("meta-7-old", { ref: "current", from: "f", to: "t", budget: 30 });
     for (const name of started.keys()) states.set(name, "succeeded");
     await evaluations.replayResult("meta-7-old");
-    const old = new TextDecoder().decode(await objects.get(`evaluations/runs/${await runOf("meta-7-old")}/configs.json`));
-    // 新旧の間に今の版の設定が変わっても、候補は今の版の再生と同じ設定で流す。
-    await objects.put(`evaluations/runs/${await runOf("meta-7-old")}/configs.json`, old.replace("one", "pinned"));
-    await evaluations.startReplay("meta-7-new", { candidate: { sha: "a".repeat(40), bundleKey: "bundles/meta/a.bundle", base: "b".repeat(40), against: "meta-7-old" }, from: "f", to: "t", budget: 30 });
+    const oldRun = await runOf("meta-7-old");
+    const old = new TextDecoder().decode(await objects.get(configsKey(oldRun)));
+    // 新旧の間に今の版の設定が変わっても、候補は今の版の再生と同じ設定で流す。採点が済んで流す Job の置き場が消えていても読む。
+    await objects.put(configsKey(oldRun), old.replace("one", "pinned"));
+    await clearRun(new PrefixedObjectStore(objects, `evaluations/runs/${oldRun}/`));
+    expect(await objects.list(`evaluations/runs/${oldRun}/`)).toEqual([]);
+    const candidate = { sha: "a".repeat(40), bundleKey: "bundles/meta/a.bundle", base: "b".repeat(40), against: "meta-7-old" };
+    await evaluations.startReplay("meta-7-new", { candidate, from: "f", to: "t", budget: 30 });
     expect(new TextDecoder().decode(await objects.get(`evaluations/runs/${await runOf("meta-7-new")}/configs.json`))).toContain("pinned");
+  });
+
+  it("refuses to replay a candidate when the replay it is compared against left no copy of its configurations", async () => {
+    const { started, states, objects, evaluations, runOf } = setup();
+    await evaluations.startReplay("meta-8-old", { ref: "current", from: "f", to: "t", budget: 30 });
+    for (const name of started.keys()) states.set(name, "succeeded");
+    await evaluations.replayResult("meta-8-old");
+    // 比べる再生は始まったのに、設定の写しが無い。
+    await objects.remove(configsKey(await runOf("meta-8-old")));
+    const candidate = { sha: "a".repeat(40), bundleKey: "bundles/meta/a.bundle", base: "b".repeat(40), against: "meta-8-old" };
+    await expect(evaluations.startReplay("meta-8-new", { candidate, from: "f", to: "t", budget: 30 })).rejects.toThrow(/left no copy of its configs/);
   });
 });
 

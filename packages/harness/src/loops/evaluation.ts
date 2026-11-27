@@ -8,6 +8,9 @@ import type { RunnerReport, Score } from "./scorer.ts";
  * 評価の Job に渡す予算の引数。admission policy は九桁までの整数と六桁までの小数だけを受けるので、String() が指数表記や長い小数に
  * する値でも、その形に書き直す。合わない値をそのまま渡すと Job の作成が拒まれ、その週の評価が流れず、評価の印が Outer も待たせる。
  */
+/** 評価の一回が流した設定の写しの置き場。流す Job の置き場の外に置き、採点が済んで消されたあとも、比べる候補の再生が読む。 */
+export const configsKey = (run: string): string => `evaluations/configs/${run}.json`;
+
 export function budgetArg(budget: number): string {
   // 範囲は六桁に丸めたあとで確かめる。丸める前に確かめると、1e9 のすぐ下の値が十桁に繰り上がって policy に合わない。
   const arg = Number.isFinite(budget) ? budget.toFixed(6).replace(/\.?0+$/, "") : "";
@@ -215,9 +218,12 @@ export class JobEvaluations implements Evaluations {
   async startReplay(id: string, variant: ReplayTarget & { from: string; to: string; budget: number }): Promise<void> {
     const run = await this.#run(id);
     // 候補の再生は、比べる今の版の再生が写した設定をそのまま使う。新旧の間に Outer が planner や builder の新しい版を有効に
-    // すると、候補の点の伸びに Outer の変更が混ざり、code の変更を採るか断るかを取り違える。今の版の再生がまだ写していなければ、
-    // 今の設定を写す。Meta は今の版を流し終えてから候補を流すので、普段は写しがある。
-    const against = "candidate" in variant ? textOf(await this.#options.objects.get(`evaluations/runs/${await this.#run(variant.candidate.against)}/configs.json`)) : undefined;
+    // すると、候補の点の伸びに Outer の変更が混ざり、code の変更を採るか断るかを取り違える。比べる再生を始めたのに写しが無ければ
+    // 候補を流さない。今の設定で流すと、その取り違えが起きる。比べる再生がまだ一度も始まっていなければ、今の設定を写す。
+    const againstRun = "candidate" in variant ? await this.#run(variant.candidate.against) : undefined;
+    const begun = againstRun !== undefined && (await Promise.all(["trusted", "candidate"].map((kind) => this.#options.objects.get(`evaluations/locks/${kind}/${againstRun}.json`)))).some((mark) => mark !== undefined);
+    const against = againstRun === undefined || !begun ? undefined : textOf(await this.#options.objects.get(configsKey(againstRun)));
+    if (begun && against === undefined && "candidate" in variant) throw new Error(`The replay ${variant.candidate.against} left no copy of its configs; replay the current version again before the candidate`);
     const snapshot = against === undefined ? await snapshotConfigs(this.#options.configs) : (JSON.parse(against) as ConfigSnapshot);
     const replay = ["replay", "--run", run, "--from", variant.from, "--to", variant.to, "--budget", budgetArg(variant.budget)];
     // 提案した commit は、今のイメージの依存を借りて、ソースだけを commit のものに替えて流す。
@@ -279,6 +285,8 @@ export class JobEvaluations implements Evaluations {
 
   async #writeConfigs(run: string, snapshot: ConfigSnapshot): Promise<void> {
     await this.#options.objects.put(`evaluations/runs/${run}/configs.json`, JSON.stringify(snapshot));
+    // 採点する Job は採点が済むと流す Job の置き場を消すので、比べる相手の写しは置き場の外にも残す。流す Job はここに書けない。
+    await this.#options.objects.put(configsKey(run), JSON.stringify(snapshot));
   }
 
   async #start(id: string, snapshot: ConfigSnapshot, runner: readonly string[], scorer: readonly string[]): Promise<void> {
