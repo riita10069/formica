@@ -20,7 +20,7 @@ session を動かす activity は、Pi Durable の session を開いて仕事が
 | 落ちた worker の session を別の worker に移す | activity の heartbeat が途切れたら Temporal が別の worker に配り直し、その worker が storage から resume する |
 | 同じ session の実行の所有者を一つに保つ | workflow の ID を session の ID にし、activity は一度に一つ。storage の lease の token が古い書き込みを拒む |
 | 大量の実行の要求を永続のキューで受ける | Temporal の task queue。Temporal の永続化は Aurora PostgreSQL に置く。session の workflow は dispatcher の Pod が進め、役割の Pod は activity だけを受ける |
-| worker の処理能力に応じて配る | worker が同時に受ける activity の数を、Agent の capacity と Pod の CPU とメモリから決める。空きの無い worker は poll しない |
+| worker の処理能力に応じて配る | worker が同時に受ける activity の数を Agent の capacity で決める。Pod の CPU とメモリは Agent の resources で、その数の session を動かせる大きさにとる。空きの無い worker は poll しない |
 | リアルタイムとバッチの優先度を分ける | 人間の Slack の呼びかけ、レビューと CI の知らせを受ける役割の会話は priorityKey 1、Issue の実装と PR の直しを進める作業の session は 3、評価の再生と Outer と Meta の改善は 5 |
 | 人や製品ごとに公平に配る | fairnessKey を、dispatcher が allowlist と照らして決めた Issue のリポジトリにし、リポジトリの分からない session は役割ごとにまとめる。人は Issue と Slack を通して役割に頼むので、依頼した人では分けない。Temporal の matching.enableFairness は tools/install/temporal-values.yaml の dynamic config で、すべての queue に効かせる |
 | LLM と道具ごとの実行数と呼び出しの速さを絞る | LLM の呼び出しは Aurora の上の呼び出しの窓で、モデルごとの TPM と同時の数を固定層の上限に収める。重い sandbox の数は、固定層の sandbox の数で Pod の数を抑えて絞る |
