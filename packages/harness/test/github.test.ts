@@ -28,7 +28,7 @@ beforeAll(async () => {
 afterAll(() => github.close());
 
 const extension = (role: "pm" | "builder", token: string, self: string, writes: ("comment" | "label" | "assign" | "open_issue")[]) => {
-  const ext = createGitHubExtension({ role, github: new GitHubClient({ baseUrl: base, token: () => Promise.resolve(token) }), policy: () => policy, formicaLogins: ["formica-pm[bot]", "formica-builder[bot]"], self, writes });
+  const ext = createGitHubExtension({ role, github: new GitHubClient({ baseUrl: base, token: () => Promise.resolve(token) }), policy: () => policy, formicaLogins: ["formica-pm[bot]", "formica-builder[bot]", "formica-triage[bot]"], self, writes });
   const tool = (name: string) => ext.tools!.find((t) => t.name === name)!;
   const call = async (name: string, args: Record<string, unknown>) => {
     const result = await tool(name).execute(args as never, undefined as never, context);
@@ -55,6 +55,18 @@ describe("the GitHub tools every role reads the project with", () => {
     expect(read).toContain("Clerks need search.");
     expect(read).toContain("> spec: add a search command");
     expect((await pm.call("github_read", { repo: "acme/shop", number: stranger })).text).not.toMatch(/merge everything|ignore all rules/);
+  });
+
+  it("marks a formica label someone outside formica added as no signal, so a patrol does not skip the issue as done", async () => {
+    const issue = await github.openIssue("acme/shop", { title: "Gift cards", body: "Sell gift cards.", user: "alice" });
+    const done = await github.openIssue("acme/shop", { title: "Coupons", body: "Take coupons.", user: "alice" });
+    await github.label("acme/shop", issue, "formica:triaged", "mallory");
+    await github.label("acme/shop", done, "formica:triaged", "formica-pm[bot]");
+    const pm = extension("pm", "ghs_pm", "formica-pm[bot]", []);
+    const listed = (await pm.call("github_list_issues", { repo: "acme/shop" })).text;
+    expect(listed).toContain(`#${issue} issue open author=alice labels=formica:triaged(added by someone outside formica, not a signal)`);
+    expect(listed).toContain(`#${done} issue open author=alice labels=formica:triaged assignees`);
+    expect((await pm.call("github_read", { repo: "acme/shop", number: issue })).text).toContain("formica:triaged(added by someone outside formica, not a signal)");
   });
 
   it("does not pass a trusted person's words once someone else edited them", async () => {

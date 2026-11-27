@@ -140,11 +140,20 @@ function shown(exposure: Exposure, value: string | null | undefined, edited = fa
 /** 書いた人に合わせて、文章を本文か引用にして返す。信頼しない人の文章は返さない。 */
 export const quoteFor = (exposure: Exposure, body: string): string => shown(exposure, body);
 
-function issueLine(issue: GitHubIssue, title: { readonly exposure: Exposure; readonly renamedByOther: boolean } | undefined): string {
-  const kind = issue.pull_request === undefined ? "issue" : "pr";
-  // ラベルの名前は書き込める人なら誰でも作れるので、formica の合図のラベルだけを名前で出し、ほかは数だけにする。
+/** formica の合図のラベルのうち、formica の App でない誰かが付けたもの。役割はそれを合図として数えないので、モデルにもそう見せる。 */
+async function foreignSignals(github: Pick<GitHubClient, "labelers">, repo: string, issue: GitHubIssue, formicaLogins: readonly string[]): Promise<ReadonlySet<string>> {
   const known = new Set<string>(Object.values(LABELS));
-  const signals = issue.labels.map((l) => l.name).filter((n) => known.has(n));
+  if (!issue.labels.some((l) => known.has(l.name))) return new Set();
+  const by = await github.labelers(repo, issue.number);
+  return new Set(issue.labels.map((l) => l.name).filter((n) => known.has(n) && !formicaLogins.includes(by[n] ?? "")));
+}
+
+function issueLine(issue: GitHubIssue, title: { readonly exposure: Exposure; readonly renamedByOther: boolean } | undefined, foreign: ReadonlySet<string> = new Set()): string {
+  const kind = issue.pull_request === undefined ? "issue" : "pr";
+  // ラベルの名前は書き込める人なら誰でも作れるので、formica の合図のラベルだけを名前で出し、ほかは数だけにする。合図のラベルでも
+  // formica の App でない誰かが付けたものは、合図ではないと書き添える。見回りがそれを済んだ印と読んで飛ばすと、仕事が黙って止まる。
+  const known = new Set<string>(Object.values(LABELS));
+  const signals = issue.labels.map((l) => l.name).filter((n) => known.has(n)).map((n) => (foreign.has(n) ? `${n}(added by someone outside formica, not a signal)` : n));
   const others = issue.labels.length - signals.length;
   const labels = [...signals, ...(others > 0 ? [`${others} other label(s)`] : [])].join(",") || "-";
   const assignees = (issue.assignees ?? []).map((a) => a.login).join(",") || "-";
@@ -187,7 +196,8 @@ export function createGitHubExtension(options: GitHubExtensionOptions) {
     replay: "safe",
     execute: async (args) => {
       const issues = await options.github.listIssues(args.repo, { ...(args.state === undefined ? {} : { state: args.state }), ...(args.labels === undefined ? {} : { labels: args.labels }) });
-      return { output: text(issues.map((i) => issueLine(i, undefined)).join("\n") || "No issues.") };
+      const lines = await Promise.all(issues.map(async (i) => issueLine(i, undefined, await foreignSignals(options.github, args.repo, i, options.formicaLogins))));
+      return { output: text(lines.join("\n") || "No issues.") };
     },
   });
 
@@ -202,7 +212,7 @@ export function createGitHubExtension(options: GitHubExtensionOptions) {
       const edits = author === "hidden" ? { bodyEdited: false } : await options.github.contentEdits(args.repo, args.number);
       const own = issue.user?.login;
       const lines = [
-        issueLine(issue, { exposure: author, renamedByOther: edits.titleRenamedBy !== undefined && edits.titleRenamedBy !== own }),
+        issueLine(issue, { exposure: author, renamedByOther: edits.titleRenamedBy !== undefined && edits.titleRenamedBy !== own }, await foreignSignals(options.github, args.repo, issue, options.formicaLogins)),
         shown(author, issue.body, edits.bodyEdited && edits.bodyEditor !== own),
       ];
       for (const comment of await options.github.issueComments(args.repo, args.number)) {
