@@ -281,6 +281,8 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
     initialMemo: () => ({ index: 0, builds: 0, failures: 0, cost: 0 }),
     next: async (input, memo, reply, taskId) => {
       let progress = memo as unknown as WorkMemo;
+      // 実際に回した run の数を残す。次に始めるときの予算の数えに使う。
+      const ran = (builds: number) => deps.objects.put(runsKey(session.sessionId, taskId), String(builds));
       const rig = await rigFor(deps, input.repo);
       if (reply === undefined) {
         const base = await fetchBranch(identity.git, deps.objects, input.repo, input.from, "builder");
@@ -290,8 +292,7 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
         if (moved !== undefined) return { done: moved };
         progress = { ...progress, base };
       } else {
-        // 実際に回した run の数を残す。次に始めるときの予算の数えに使う。時間切れでも、落ちて止めるときでも、回した run は数える。
-        const ran = (builds: number) => deps.objects.put(runsKey(session.sessionId, taskId), String(builds));
+        // 時間切れでも、落ちて止めるときでも、回した run は数える。
         if (reply.timedOut) {
           await ran(progress.builds + 1);
           return { done: `The builder run on ${input.repo}#${input.number} did not finish in time; release the issue or try again.` };
@@ -321,6 +322,9 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       if (next.step === "stop") return { done: `Stopped working on ${input.repo}#${input.number}: ${next.reason}. Release the issue.` };
       if (next.step === "run") {
         const item = input.items[progress.index]!;
+        // 頼む前に、この run を回したものとして先に残す。返事の前に担当を外されて机が止まるか、task が止められると、返事を受けた
+        // あとの記録には届かず、回した run が数えられないまま次の試みが上限を越えて回る。返事を受けたら実際の数で書き直す。
+        await ran(progress.builds + 1);
         return {
           ask: {
             sessionId: deskSession("builder", input.repo, input.number, taskId),
