@@ -877,6 +877,7 @@ async function runDispatcher(options: { pool: ReturnType<typeof createPool>; sch
     patrol((role) => new SessionOps(dispatcherClient(role)), options.roles, (input) => control.write({ sessionId: "triage", ...input }), {
       thresholdMs: Number(process.env.FORMICA_STUCK_SECONDS ?? "900") * 1000,
       sessions: (role) => directory.openSessions(role as Role),
+      repos: options.repos,
       cursor,
       memory,
       log: options.log,

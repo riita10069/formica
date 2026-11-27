@@ -570,7 +570,8 @@ describe("sessions on Temporal", () => {
   it("finds a session that waits for a worker too long and a session that failed, and tells triage once each", async () => {
     const directory = new Worker({ pool, schema, role: qaRole, holder: "directory" }).directory;
     // qa の Pod は一つも動いていないので、知らせた session は配られずに待つ。
-    const waiting = `qa-patrol-${randomUUID()}`;
+    // 見張りが知らせるのは、formica が付ける形で allowlist のリポジトリの名前を持つ session だけ。
+    const waiting = `qa-acme-shop-${Date.now() % 1_000_000}-1`;
     await directory.create({ sessionId: waiting, role: "qa" });
     await directory.setWake(waiting, { active: true });
     await new Dispatcher({ client, roles: ["qa"], claimable: (role) => directory.claimable(role as never, 100, [], "all"), quietMs: 60_000, timeouts: { heartbeatSeconds: 5, retrySeconds: 1 } }).tick();
@@ -584,13 +585,13 @@ describe("sessions on Temporal", () => {
     const told = new Map<string, string>();
     const notify = (input: { requestId: string; content: string }) => (told.set(input.requestId, input.content), Promise.resolve());
     const sessions = (role: string) => new PostgresSessionDirectory(pool, schema).openSessions(role as never);
-    await patrol((role) => new SessionOps(client(role)), ["qa"], notify, { thresholdMs: 1_000, sessions });
+    await patrol((role) => new SessionOps(client(role)), ["qa"], notify, { thresholdMs: 1_000, sessions, repos: () => ["acme/shop"] });
     const stuck = [...told.entries()].find(([id]) => id.startsWith(`patrol:stuck:${waiting}`));
     expect(stuck?.[1]).toContain("has waited for a worker");
     expect([...told.keys()].some((id) => id.includes(forged))).toBe(false);
     // 二度目の見張りも同じ知らせの ID を使うので、mailbox には一度しか届かない。
     const before = told.size;
-    await patrol((role) => new SessionOps(client(role)), ["qa"], notify, { thresholdMs: 1_000, sessions });
+    await patrol((role) => new SessionOps(client(role)), ["qa"], notify, { thresholdMs: 1_000, sessions, repos: () => ["acme/shop"] });
     expect(told.size).toBe(before);
     // 本物の mailbox に、時間を進めて二度見張っても、知らせは断られずに一度だけ届く。
     const triage = `triage-${randomUUID()}`;
@@ -599,9 +600,10 @@ describe("sessions on Temporal", () => {
     const logged: string[] = [];
     const real = (input: { requestId: string; content: string }) => control.write({ sessionId: triage, ...input });
     for (const later of [0, 60_000]) {
-      await patrol((role) => new SessionOps(client(role)), ["qa"], real, { thresholdMs: 1_000, sessions, now: Date.now() + later, log: (m) => void logged.push(m) });
+      await patrol((role) => new SessionOps(client(role)), ["qa"], real, { thresholdMs: 1_000, sessions, repos: () => ["acme/shop"], now: Date.now() + later, log: (m) => void logged.push(m) });
     }
-    expect(logged).toEqual([]);
+    // ほかの試験が同じ schema に残した、formica の形でない名前の qa の session は知らせずに書き残すだけ。それ以外は誤りが無い。
+    expect(logged.filter((m) => m !== "a session name is not one formica makes; not telling triage")).toEqual([]);
     const rows = await pool.query<{ id: string }>(`SELECT id FROM ${schema}.mailbox WHERE session_id = $1`, [triage]);
     const ids = rows.rows.map((r) => r.id);
     // ほかの試験の qa の session も見張りに入るので、この session の知らせが一つだけあることを見る。

@@ -4,7 +4,7 @@ import type { temporal } from "@temporalio/proto";
 // @temporalio/proto は CommonJS なので、Node の ESM からは default で読む。
 import protos from "@temporalio/proto";
 import Long from "long";
-import { SEARCH_ATTRIBUTES, SIGNALS, workflowIdOf, type SessionState } from "./names.ts";
+import { repoOfDesk, SEARCH_ATTRIBUTES, SIGNALS, workflowIdOf, type SessionState } from "./names.ts";
 
 /** 横断で探した一つの session。 */
 export interface SessionRow {
@@ -57,8 +57,16 @@ const EPISODE_PART = /^[A-Za-z0-9._-]{1,64}$/;
 const HANDOFF_FAILURES = new Set(["SessionBusyError", "SessionHaltedError"]);
 const part = (value: unknown) => (typeof value === "string" && EPISODE_PART.test(value) ? value : "?");
 
-/** formica が付ける session の名前の形。役割、リポジトリ、番号を - と : でつなぐ。 */
-const SESSION_NAME = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+/**
+ * formica が付けた session の名前か。役割の会話は役割の名前そのもの、作業の session は <役割>-<リポジトリ>-<Issue>-<task> で、
+ * リポジトリは固定層の allowlist にあるもの。形だけを確かめると、単語を _ や . でつないだ名前で、役割のコードが triage の会話に
+ * 指示を書ける。
+ */
+function formicaSessionName(sessionId: string, role: string, repos: readonly string[]): boolean {
+  if (sessionId === role) return true;
+  if (!sessionId.startsWith(`${role}-`)) return false;
+  return repoOfDesk(sessionId, repos) !== undefined;
+}
 
 const STUCK_TEXT: Record<StuckKind, string> = {
   waiting: "has waited for a worker longer than the threshold",
@@ -237,6 +245,8 @@ export interface PatrolOptions {
   /** 役割ごとに一時間に新しく知らせる数の上限。既定は十。越えた分は、役割ごとに一時間に一つのまとめの知らせにする。 */
   readonly perHour?: number;
   readonly log?: (message: string, fields?: Record<string, unknown>) => void;
+  /** 固定層の allowlist のリポジトリ。作業の session の名前がこのどれかのものでなければ、triage に知らせない。 */
+  readonly repos?: () => readonly string[];
 }
 
 /**
@@ -302,7 +312,7 @@ async function patrolRole(ops: SessionOps, role: string, notify: (input: { reado
   };
   // session の名前も役割が付けられる。空白や記号で文を書いた名前は知らせず、知らせる名前も名前として括って渡す。
   const names = (await options.sessions(role)).filter((sessionId) => {
-    if (SESSION_NAME.test(sessionId)) return true;
+    if (formicaSessionName(sessionId, role, options.repos?.() ?? [])) return true;
     options.log?.("a session name is not one formica makes; not telling triage", { role, length: sessionId.length });
     return false;
   });
