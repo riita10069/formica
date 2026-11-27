@@ -28,10 +28,11 @@ import { conversationCost } from "../usage.ts";
  * 失敗の形で、repeats はそれが続いた回数。
  */
 /**
- * seen は、onYield が rig の確かめを流す前と後の作業ツリーの id。afterRun は、そのあと作業ツリーが動いていなければ、確かめを流す前の
- * id を builder の残した作業ツリーとして読む。確かめが作業ツリーに書いたファイルを、builder の変更と取り違えない。
+ * seen は、最後の onYield が rig の確かめを流す前に読んだ、builder の残した作業ツリーの id。onYield が builder を戻さなければ run は
+ * そのまま終わるので、afterRun はこの id を builder の最後の作業ツリーとして読む。onYield の確かめと、そこで起動した製品があとから
+ * 作業ツリーに書いても、builder の変更と取り違えない。
  */
-export const RalphDoc = defineDoc<{ continues: number; tags: number; signature?: string; repeats?: number; seen?: { before: string; after: string } }>({
+export const RalphDoc = defineDoc<{ continues: number; tags: number; signature?: string; repeats?: number; seen?: string }>({
   kind: "formica.ralph",
   version: 1,
   scope: "conversation",
@@ -161,20 +162,18 @@ export function createRalphExtension(options: RalphOptions) {
       check: async (_task, runtime, context) => {
         const counts = (await runtime.snapshot(RalphDoc, runtime.conversationId, context)) ?? { continues: 0, tags: 0 };
         const reasons: string[] = [];
-        let seen: { before: string; after: string } | undefined;
         // 失敗の形は、モデルに見せる末尾ではなく、確かめの出力の全体から作る。
         const shapes: string[] = [];
         const env = await runtime.env(context).catch(() => undefined);
         // 命令を流せない sandbox に builder を戻しても直せない。run を終え、afterRun が基盤の故障として残す。
         const down = env === undefined ? undefined : await sandboxFault(env, context);
+        // builder が残した作業ツリーは、rig の確かめを流す前に読む。確かめや製品が作業ツリーに書くファイルを、builder の変更と取り違えない。
+        const state = down === undefined ? await treeState(env, context, await startOf(runtime, context)) : {};
+        const seen = state.now;
         if (down === undefined && counts.continues < options.maxContinues) {
           const rig = await rigOf(runtime, context);
-          // builder が残した作業ツリーは、rig の確かめを流す前に読む。確かめや製品が作業ツリーに書くファイルを、builder の変更と取り違えない。
-          const state = await treeState(env, context, await startOf(runtime, context));
           if (env !== undefined && rig !== undefined) {
             const verified = await verifyRig(env, rig, context);
-            const after = state.now === undefined ? undefined : await treeFingerprint(env, context).catch(() => undefined);
-            if (state.now !== undefined && after !== undefined) seen = { before: state.now, after };
             for (const failure of verified.checks) {
               reasons.push(`The ${failure.name} check failed (${failure.result.command}):\n${tail(failure.result.output, 3000)}`);
               shapes.push(`The ${failure.name} check failed (${failure.result.command}) with exit ${failure.result.exitCode}\n${failure.result.output}`);
@@ -220,12 +219,25 @@ export function createRalphExtension(options: RalphOptions) {
     abort: (_task, runtime, context) => runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), context),
   });
 
-  const Commit = defineTask<null, { phase: "commit" }, null>({
+  type CommitState = { phase: "commit" } | { phase: "verify"; now?: string; unreviewed?: string };
+  const Commit = defineTask<null, CommitState, null>({
     name: "formica.ralph-commit",
     version: 1,
     initial: () => ({ phase: "commit" }),
     phases: {
-      commit: async (_task, runtime, context) => {
+      commit: (task, runtime, context) => commitRun(task.state.checkpoint, runtime, context),
+      verify: (task, runtime, context) => commitRun(task.state.checkpoint, runtime, context),
+    },
+    abort: (_task, runtime, context) => runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), context),
+  });
+
+  /**
+   * afterRun の commit。builder の残した作業ツリーを読んで review の残りを決め、checkpoint に残してから確かめを流す。phase が頭から
+   * 流れ直しても、確かめが作業ツリーに書いたファイルで判断を変えず、commit するのも review が見た作業ツリーにする。
+   */
+  const commitRun = async (checkpoint: CommitState, runtime: AnyRuntime, context: Context): Promise<void> => {
+    {
+      {
         // sandbox を取り直す途中で投げるのも、命令を流せない sandbox と同じく基盤の故障として残す。
         let lost: string | undefined;
         const env = await runtime.env(context).catch((error: unknown) => {
@@ -248,13 +260,18 @@ export function createRalphExtension(options: RalphOptions) {
         // sandbox が命令を流せないなら、確かめも作業ツリーの巻き戻しもできない。コードの落ちと取り違えず、基盤の故障として返す。
         const before = await sandboxFault(env, context);
         if (before !== undefined) return failInfra(runtime, before, cost, context);
-        const read = await treeState(env, context, await startOf(runtime, context));
-        // onYield の確かめのあと作業ツリーが動いていなければ、確かめを流す前の作業ツリーを builder の残したものとして読む。
-        const state = read.now !== undefined && counts.seen !== undefined && read.now === counts.seen.after ? { ...read, now: counts.seen.before } : read;
+        if (checkpoint.phase === "commit") {
+          const read = await treeState(env, context, await startOf(runtime, context));
+          // 最後の onYield が確かめの前に読んだ作業ツリーを、builder の残したものとして読む。
+          const state = counts.seen !== undefined && read.now !== undefined ? { ...read, now: counts.seen } : read;
+          // 同じ失敗の繰り返しや戻す回数の上限で onYield が止めても、review の直すべき所見を残したまま commit しない。
+          const unreviewed = await reviewPending(runtime, env, state, context);
+          await runtime.commit(() => ({ status: "running", checkpoint: { phase: "verify", ...(state.now === undefined ? {} : { now: state.now }), ...(unreviewed === undefined ? {} : { unreviewed }) } }), context);
+          return;
+        }
+        const { now, unreviewed } = checkpoint;
         const verified = await verifyRig(env, rig, context);
-        const unexplored = await chartersLeft(runtime, rig, context, state.now);
-        // 同じ失敗の繰り返しや戻す回数の上限で onYield が止めても、review の直すべき所見を残したまま commit しない。
-        const unreviewed = await reviewPending(runtime, env, state, context);
+        const unexplored = await chartersLeft(runtime, rig, context, now);
         const failures = [
           ...verified.checks,
           // 動作確認の手順が通らない作業ツリーは、通ったものとして残さない。
@@ -286,13 +303,17 @@ export function createRalphExtension(options: RalphOptions) {
             ralph.continues = 0;
             ralph.signature = "";
             ralph.repeats = 0;
+            delete ralph.seen;
             return { status: "terminal", outcome: { status: "completed", result: null } };
           }, context);
           return;
         }
         const title = String((request.item as { title?: string } | undefined)?.title ?? "work item").replace(/'/g, "");
         // commit と tag が失敗したまま bundle を作ると、古い HEAD を通ったものとして渡してしまう。どちらも確かめる。
-        const committed = await sh(env, `git add -A && (git diff --cached --quiet || ${GIT} commit -qm 'ralph: ${title}')`, context);
+        // commit するのは review が見た作業ツリー。確かめと製品があとから作業ツリーに書いたファイルは入れない。作業ツリーを読めなかった
+        // ときだけ、今の作業ツリーをそのまま積む。
+        const stage = now === undefined ? "git add -A" : `git read-tree ${now}`;
+        const committed = await sh(env, `${stage} && (git diff --cached --quiet HEAD || ${GIT} commit -qm 'ralph: ${title}')`, context);
         if (committed.exitCode !== 0) throw new Error(`could not commit the passing work: ${tail(committed.output, 500)}`);
         const tag = `ralph-${counts.tags + 1}`;
         const tagged = await sh(env, `git tag -f ${tag}`, context);
@@ -310,12 +331,12 @@ export function createRalphExtension(options: RalphOptions) {
           ralph.continues = 0;
           ralph.signature = "";
           ralph.repeats = 0;
+          delete ralph.seen;
           return { status: "terminal", outcome: { status: "completed", result: null } };
         }, context);
-      },
-    },
-    abort: (_task, runtime, context) => runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), context),
-  });
+      }
+    }
+  };
 
   // 終わる前を待たずに、いつでも確かめと動作確認を流せる道具。単体テストで瞬時に、起動した製品で端から端まで、どちらの答えも
   // 作業の途中で受け取らせる。onYield と afterRun が流すものと同じなので、ここで通れば終わるときにも通る。

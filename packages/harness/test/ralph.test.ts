@@ -108,12 +108,15 @@ describe("ralph extension", () => {
 
   it("does not count what the rig's own checks write into the worktree as the builder's change after its review", async () => {
     // 確かめが毎回変わるファイルを作業ツリーに書く。harness が流した確かめの書き込みで、builder を review に戻さない。
-    const { h } = await builder(5, { ...rig, checks: [{ name: "test", command: "date +%s%N > stamp.txt && grep -qx right app.txt" }] });
+    const { h, router, sessionId } = await builder(5, { ...rig, checks: [{ name: "test", command: "date +%s%N > stamp.txt && grep -qx right app.txt" }] });
     try {
       h.faux.setResponses([write("right"), review, fauxAssistantMessage("[]"), fauxAssistantMessage("done")]);
       await (await h.root.submit({ type: "input", content: "make app.txt say right" }, context)).wait(context);
       await h.root.waitForIdle(context);
       expect((await h.harness.snapshot(ResultDoc, h.root.id, context))?.value).toMatchObject({ status: "done", tag: "ralph-1" });
+      // commit するのは review が見た作業ツリーで、確かめが書いたファイルは入らない。
+      const { env } = await router.heavy(sessionId);
+      expect((await sh(env, "git show --name-only --format= ralph-1", context)).output.trim()).toBe("app.txt");
       expect(h.faux.getPendingResponseCount()).toBe(0);
     } finally {
       await h.close();
@@ -138,6 +141,24 @@ describe("ralph extension", () => {
       expect(text).toContain("You changed files after the last review. These files changed: app.txt, stub.txt.");
       expect((await h.harness.snapshot(ResultDoc, h.root.id, context))?.value).toMatchObject({ status: "done", tag: "ralph-1" });
     } finally {
+      await h.close();
+    }
+  });
+
+  it("lets a builder finish when the product the checks launched keeps writing into the worktree, and leaves those files out of the commit", async () => {
+    const product = { ...rig, launch: { command: "while true; do date +%s%N > run.log; sleep 0.05; done", ready: "test -f run.log", timeoutSeconds: 10 }, probes: [{ name: "show", kind: "exec", command: "cat app.txt" }], playbook: [{ name: "says-right", probe: "show", expect: { exitCode: 0, contains: "right" } }] };
+    const { h, router, sessionId } = await builder(6, product);
+    try {
+      h.faux.setResponses([write("right"), review, fauxAssistantMessage("[]"), fauxAssistantMessage("done")]);
+      await (await h.root.submit({ type: "input", content: "make app.txt say right" }, context)).wait(context);
+      await h.root.waitForIdle(context);
+      expect((await h.harness.snapshot(ResultDoc, h.root.id, context))?.value).toMatchObject({ status: "done", tag: "ralph-1" });
+      expect(h.faux.getPendingResponseCount()).toBe(0);
+      const { env } = await router.heavy(sessionId);
+      expect((await sh(env, "git show --name-only --format= ralph-1", context)).output.trim()).toBe("app.txt");
+    } finally {
+      const { env } = await router.heavy(sessionId);
+      await sh(env, `kill -TERM -- -$(cat ${runDir(env)}/product.pid) 2>/dev/null; true`, context);
       await h.close();
     }
   });
