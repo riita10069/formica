@@ -70,9 +70,10 @@ const connectionsPerPod = 20
 // 省いたときの、一つの Pod が同時に動かす session の数。
 const defaultCapacity = 8
 
-// residentRoles は、Pod を 0 にしない役割。triage は bus の inbox を読んで外の知らせを役割に配り、PM は人の呼びかけに答える。
-// KEDA は Aurora の session と mailbox しか数えないので、0 にすると SQS に溜まった知らせを見回りの間隔まで誰も読まない。
-var residentRoles = []string{"triage", "pm"}
+// residentRoles は、Pod を 0 にしない役割。triage は bus の SQS を読んで外の知らせを役割の mailbox に配る。KEDA は Aurora の
+// session と mailbox しか数えないので、triage を 0 にすると SQS に溜まった知らせを見回りの間隔まで誰も読まない。ほかの役割に
+// 届く知らせは triage が mailbox に書き、KEDA がそれを数えて起こすので、仕事が無ければ 0 にする。
+var residentRoles = []string{"triage"}
 
 // replicasOf は、役割の Pod の数の幅。Agent が書かなければ役割の既定を使う。
 func replicasOf(agent *formicav1alpha1.Agent) formicav1alpha1.ReplicaSpec {

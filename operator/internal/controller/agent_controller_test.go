@@ -199,8 +199,8 @@ func TestAnAgentThatLeavesImageAndReplicasOutRunsWithTheRoleDefaults(t *testing.
 			t.Fatalf("create %s: %v", role, err)
 		}
 	}
-	// 書かなかった Pod の数の幅は役割の既定。外の知らせを受ける PM は 0 にせず、judge は仕事が無ければ 0 にする。
-	for role, min := range map[string]int32{"pm": 1, "judge": 0} {
+	// 書かなかった Pod の数の幅は役割の既定。PM と judge は、仕事が無ければ 0 にする。PM への知らせは mailbox で届き、KEDA が数える。
+	for role, min := range map[string]int32{"pm": 0, "judge": 0} {
 		got := replicasOf(&formicav1alpha1.Agent{Spec: formicav1alpha1.AgentSpec{Role: role}})
 		if got.Min != min || got.Max != 10 {
 			t.Fatalf("%s replicas = %+v", role, got)
