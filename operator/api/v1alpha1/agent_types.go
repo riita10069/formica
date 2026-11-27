@@ -163,10 +163,9 @@ type AgentSpec struct {
 	// +optional
 	// +kubebuilder:validation:Enum=off;minimal;low;medium;high;xhigh;max
 	ThinkingLevel string `json:"thinkingLevel,omitempty"`
-	// 省けば、KEDA が仕事の量で 0 から 10 までの数を決める。
+	// 省けば役割の既定。常駐して外の知らせを受ける triage と PM は 1 から 10、ほかの役割は 0 から 10 で、KEDA が仕事の量で決める。
 	// +optional
-	// +kubebuilder:default={min:0,max:10}
-	Replicas ReplicaSpec `json:"replicas"`
+	Replicas *ReplicaSpec `json:"replicas,omitempty"`
 	// 一つの Pod が同時に動かす session の数。KEDA はこの数で仕事のある session を割って Pod の数を決める。省けば 8。
 	// +optional
 	// +kubebuilder:validation:Minimum=1

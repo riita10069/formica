@@ -356,10 +356,8 @@ spec:
                 - provider
                 type: object
               replicas:
-                default:
-                  max: 10
-                  min: 0
-                description: 省けば、KEDA が仕事の量で 0 から 10 までの数を決める。
+                description: 省けば役割の既定。常駐して外の知らせを受ける triage と PM は 1 から 10、ほかの役割は 0
+                  から 10 で、KEDA が仕事の量で決める。
                 properties:
                   max:
                     default: 10

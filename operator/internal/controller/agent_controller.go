@@ -70,6 +70,21 @@ const connectionsPerPod = 20
 // 省いたときの、一つの Pod が同時に動かす session の数。
 const defaultCapacity = 8
 
+// residentRoles は、Pod を 0 にしない役割。triage は bus の inbox を読んで外の知らせを役割に配り、PM は人の呼びかけに答える。
+// KEDA は Aurora の session と mailbox しか数えないので、0 にすると SQS に溜まった知らせを見回りの間隔まで誰も読まない。
+var residentRoles = []string{"triage", "pm"}
+
+// replicasOf は、役割の Pod の数の幅。Agent が書かなければ役割の既定を使う。
+func replicasOf(agent *formicav1alpha1.Agent) formicav1alpha1.ReplicaSpec {
+	if agent.Spec.Replicas != nil {
+		return *agent.Spec.Replicas
+	}
+	if slices.Contains(residentRoles, agent.Spec.Role) {
+		return formicav1alpha1.ReplicaSpec{Min: 1, Max: 10}
+	}
+	return formicav1alpha1.ReplicaSpec{Min: 0, Max: 10}
+}
+
 // capacityOf は、一つの Pod が同時に動かす session の数。
 func capacityOf(agent *formicav1alpha1.Agent) int32 {
 	if agent.Spec.Capacity != nil {
@@ -88,6 +103,12 @@ var rolesUsingSandbox = []string{"builder", "judge", "meta"}
 // 作るが sandbox は持たないので、sandbox の上限で Pod を止めない。
 func usesSandbox(agent *formicav1alpha1.Agent) bool {
 	return agent.Spec.Sandbox != nil || slices.Contains(rolesUsingSandbox, agent.Spec.Role)
+}
+
+// usesKubernetes は、Pod に ServiceAccount のトークンをつなぐか。重い sandbox は SandboxClaim を Kubernetes の API で取るので、
+// YAML に sandbox を書いた役割にもつなぐ。sandbox の namespace で claim を作れるかは、instance が置く RoleBinding が決める。
+func usesKubernetes(agent *formicav1alpha1.Agent) bool {
+	return slices.Contains(rolesUsingKubernetes, agent.Spec.Role) || usesSandbox(agent)
 }
 
 // desiredReplicasQuery は、KEDA が Aurora に聞く Pod の数の問い合わせ。sandbox を使う Agent だけに sandbox の上限をかける。
@@ -244,7 +265,7 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, serviceAccount, func() error {
 		serviceAccount.Labels = labels(&agent)
 		// Pod Identity の関連付けは ACK の PodIdentityAssociation で作る。トークンは Kubernetes の API を使う役割にだけつなぐ。
-		serviceAccount.AutomountServiceAccountToken = ptr.To(slices.Contains(rolesUsingKubernetes, agent.Spec.Role))
+		serviceAccount.AutomountServiceAccountToken = ptr.To(usesKubernetes(&agent))
 		return controllerutil.SetControllerReference(&agent, serviceAccount, r.Scheme)
 	}); err != nil {
 		return ctrl.Result{}, fmt.Errorf("service account: %w", err)
@@ -293,7 +314,7 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 
 	ready := deployment.Status.ReadyReplicas
 	condition := metav1.Condition{Type: "Ready", Status: metav1.ConditionTrue, Reason: "Reconciled", Message: "the harness Deployment is up to date", ObservedGeneration: agent.Generation}
-	if ready == 0 && agent.Spec.Replicas.Min > 0 {
+	if ready == 0 && replicasOf(&agent).Min > 0 {
 		condition.Status = metav1.ConditionFalse
 		condition.Reason = "Starting"
 		condition.Message = "waiting for the harness Pods"
@@ -375,8 +396,8 @@ func (r *AgentReconciler) reconcileScaledObject(ctx context.Context, agent *form
 		scaled.SetLabels(labels(agent))
 		spec := map[string]any{
 			"scaleTargetRef":  map[string]any{"name": deployment},
-			"minReplicaCount": int64(agent.Spec.Replicas.Min),
-			"maxReplicaCount": int64(agent.Spec.Replicas.Max),
+			"minReplicaCount": int64(replicasOf(agent).Min),
+			"maxReplicaCount": int64(replicasOf(agent).Max),
 			"pollingInterval": int64(15),
 			"cooldownPeriod":  int64(300),
 			"advanced": map[string]any{
@@ -635,7 +656,7 @@ func mutateDeployment(deployment *appsv1.Deployment, agent *formicav1alpha1.Agen
 	deployment.Labels = labels(agent)
 	if !keda || deployment.Spec.Replicas == nil {
 		// KEDA が入っていれば Pod の数は KEDA が決める。無ければ min と 1 の大きい方で動かす。
-		deployment.Spec.Replicas = ptr.To(max(agent.Spec.Replicas.Min, 1))
+		deployment.Spec.Replicas = ptr.To(max(replicasOf(agent).Min, 1))
 	}
 	deployment.Spec.Selector = &metav1.LabelSelector{MatchLabels: selector(agent)}
 	deployment.Spec.Strategy = appsv1.DeploymentStrategy{
@@ -726,7 +747,7 @@ func mutateDeployment(deployment *appsv1.Deployment, agent *formicav1alpha1.Agen
 	template := &deployment.Spec.Template
 	template.Labels = labels(agent)
 	template.Spec.ServiceAccountName = serviceAccountName(agent)
-	template.Spec.AutomountServiceAccountToken = ptr.To(slices.Contains(rolesUsingKubernetes, agent.Spec.Role))
+	template.Spec.AutomountServiceAccountToken = ptr.To(usesKubernetes(agent))
 	// 止まる Pod は session を閉じて lease を手放すので、別の Pod が期限を待たずに続きを拾える。
 	template.Spec.TerminationGracePeriodSeconds = ptr.To(grace)
 	template.Spec.SecurityContext = &corev1.PodSecurityContext{

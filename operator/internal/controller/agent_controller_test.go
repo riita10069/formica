@@ -99,7 +99,7 @@ func agent(name, role string) *formicav1alpha1.Agent {
 			Image:         "formica:1",
 			Extensions:    []string{"coding", "review", "browser", "ralph"},
 			ThinkingLevel: "high",
-			Replicas:      formicav1alpha1.ReplicaSpec{Min: 0, Max: 4},
+			Replicas:      &formicav1alpha1.ReplicaSpec{Min: 0, Max: 4},
 			SecretNames:   []string{"formica-database"},
 			Env:           []corev1.EnvVar{{Name: "FORMICA_OBJECTS", Value: "s3://objects"}},
 			Sandbox:       &formicav1alpha1.SandboxSpec{Pool: "node"},
@@ -198,11 +198,16 @@ func TestAnAgentThatLeavesImageAndReplicasOutRunsWithTheRoleDefaults(t *testing.
 		if err := k8s.Create(ctx, bare); err != nil {
 			t.Fatalf("create %s: %v", role, err)
 		}
-		// 書かなかった Pod の数の幅は、API server が 0 から 10 に決める。
-		var stored formicav1alpha1.Agent
-		if err := k8s.Get(ctx, types.NamespacedName{Namespace: "default", Name: role}, &stored); err != nil || stored.Spec.Replicas.Min != 0 || stored.Spec.Replicas.Max != 10 {
-			t.Fatalf("%s replicas = %+v, %v", role, stored.Spec.Replicas, err)
+	}
+	// 書かなかった Pod の数の幅は役割の既定。外の知らせを受ける PM は 0 にせず、judge は仕事が無ければ 0 にする。
+	for role, min := range map[string]int32{"pm": 1, "judge": 0} {
+		got := replicasOf(&formicav1alpha1.Agent{Spec: formicav1alpha1.AgentSpec{Role: role}})
+		if got.Min != min || got.Max != 10 {
+			t.Fatalf("%s replicas = %+v", role, got)
 		}
+	}
+	if got := replicasOf(&formicav1alpha1.Agent{Spec: formicav1alpha1.AgentSpec{Role: "triage"}}); got.Min != 1 {
+		t.Fatalf("triage must stay resident to read the inbox: %+v", got)
 	}
 	// image を書かなければ、holdout を読む judge は evaluator のイメージで、ほかの役割は harness のイメージで動く。
 	for role, image := range map[string]string{"pm": "formica-harness:default", "judge": "formica-evaluator:default"} {
@@ -279,7 +284,10 @@ func TestRolesWithoutKubernetesGetNoToken(t *testing.T) {
 	k8s, stop := startEnv(t, false)
 	defer stop()
 	ctx := context.Background()
-	if err := k8s.Create(ctx, agent("pm", "pm")); err != nil {
+	// sandbox を書かない PM は Kubernetes の API を使わない。
+	pm := agent("pm", "pm")
+	pm.Spec.Sandbox = nil
+	if err := k8s.Create(ctx, pm); err != nil {
 		t.Fatal(err)
 	}
 	var account corev1.ServiceAccount
@@ -300,7 +308,7 @@ func TestTheAPIServerRejectsInvalidAgents(t *testing.T) {
 		t.Fatal("an unknown role was accepted")
 	}
 	inverted := agent("inverted", "planner")
-	inverted.Spec.Replicas = formicav1alpha1.ReplicaSpec{Min: 5, Max: 1}
+	inverted.Spec.Replicas = &formicav1alpha1.ReplicaSpec{Min: 5, Max: 1}
 	if err := k8s.Create(ctx, inverted); err == nil {
 		t.Fatal("min above max was accepted")
 	}
@@ -359,6 +367,15 @@ func TestKEDAScalesIdleRolesToZero(t *testing.T) {
 	outer.Spec.Sandbox = nil
 	if desiredReplicasQuery(outer) != "SELECT formica.desired_replicas('outer', 8, 20, false)" || gracePeriodOf(outer) != 120 {
 		t.Fatalf("outer query = %s grace = %d", desiredReplicasQuery(outer), gracePeriodOf(outer))
+	}
+	// YAML に sandbox を書いた planner には、SandboxClaim を作るための token をつなぐ。書かなければつながない。
+	planner := agent("planner", "planner")
+	if !usesKubernetes(planner) || !usesSandbox(planner) {
+		t.Fatalf("a planner that declares a sandbox must get a token and the sandbox limits")
+	}
+	planner.Spec.Sandbox = nil
+	if usesKubernetes(planner) {
+		t.Fatalf("a planner without a sandbox must not get a token")
 	}
 	// builder は sandbox を書かなくても作業の session で重い sandbox を取るので、sandbox の上限と長い猶予をかける。
 	bare := agent("builder", "builder")

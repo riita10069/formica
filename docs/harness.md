@@ -34,7 +34,7 @@ Oh My Pi は Pi のコーディングエージェントを fork した MIT ラ�
 | contextWindow | context の大きさ | 200000 token |
 | lsp、mcp | sandbox の LSP サーバーと MCP サーバー。MCP は mcp の extension を、LSP は builder の lsp の extension を選んだときだけ使うので、使われない宣言を書いた YAML では起動しない | 入れない |
 | sandbox | 重い sandbox の雛形と、眠らせるまでの時間 | builder、judge、Meta の作業の session は node の雛形で重い sandbox を取り、ほかの役割は取らない |
-| capacity、replicas | 一つの Pod の同時の session と Pod の数の幅 | 同時に 8、KEDA が仕事の量で 0 から 10 までで決める |
+| capacity、replicas | 一つの Pod の同時の session と Pod の数の幅 | 同時に 8、KEDA が仕事の量で決める。外の知らせを受ける triage と PM は 1 から 10、ほかの役割は 0 から 10 |
 | image | 役割の Pod のイメージ | operator が受けた今の版のイメージ。holdout を読む qa と judge は固定層から作る evaluator のイメージ、ほかの役割は harness のイメージ |
 | env、secretNames | 役割の Pod の環境変数と、つなぐ Secret | 環境変数は instance が役割ごとに置く formica-role-<役割> の ConfigMap から読み、env は同じ名前の値を上書きする。Secret は役割のデータベースの利用者、役割の GitHub App、triage と PM には Slack |
 | schedules | 定期実行の cron と依頼 | 入れない |
