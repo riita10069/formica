@@ -217,7 +217,11 @@ export async function startRefusal(
   colleagues: RoleDeps["colleagues"],
 ): Promise<string | undefined> {
   if (!labels.includes(LABELS.planned) || !labels.includes(LABELS.scenarios)) return `#${number} needs both ${LABELS.planned} and ${LABELS.scenarios}.`;
-  if (labels.includes(LABELS.blocked) || labels.includes(LABELS.gaveUp)) return `#${number} is blocked or given up.`;
+  // 止める合図も PM の App が付けたものだけを数える。PM の WIP の数えも同じ決まりなので、ほかの人が付けた gave-up で builder が
+  // 断ると、WIP の枠を一つ埋めたまま誰も進めない Issue になる。
+  for (const stop of [LABELS.blocked, LABELS.gaveUp]) {
+    if (labels.includes(stop) && (await signaledBy(github, repo, number, stop, colleagues?.pm))) return `#${number} is blocked or given up.`;
+  }
   if (!labels.includes(LABELS.ready) || !(await signaledBy(github, repo, number, LABELS.ready, colleagues?.pm))) return `#${number} is not ${LABELS.ready} by the PM; it waits until the PM marks it ready again.`;
   const planned = await signaledBy(github, repo, number, LABELS.planned, colleagues?.planner);
   const scenarios = await signaledBy(github, repo, number, LABELS.scenarios, colleagues?.qa);
