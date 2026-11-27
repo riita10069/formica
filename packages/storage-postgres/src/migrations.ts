@@ -115,6 +115,16 @@ const DESIRED_REPLICAS_V14 = `CREATE OR REPLACE FUNCTION desired_replicas(p_role
        $fn$`;
 
 /**
+ * 順に答える lock を、advisory lock から scaling_grants の表の lock に替えた desired_replicas。advisory lock の鍵はコードに書いた値で、
+ * database のどの利用者でも取って持ち続けられ、KEDA の問い合わせを止められた。scaling_grants には builder と評価の候補の利用者は
+ * 触れないので、この lock を持てるのは formica_app と、表を分け合う Outer の改善役だけになる。
+ */
+const DESIRED_REPLICAS_V15 = DESIRED_REPLICAS_V14.replace(
+  "PERFORM pg_advisory_xact_lock(hashtextextended('formica-scaling', 0));",
+  "LOCK TABLE scaling_grants IN SHARE ROW EXCLUSIVE MODE;",
+);
+
+/**
  * formica の schema の履歴。一度入れた版は書き換えず、変えるときは版を足す。
  * どの表も session_id を先頭の列に持ち、一つの database に多くの session を置く。
  * session ごとに schema を分けないのは、task ごとに session ができるので schema が際限なく増えるため。
@@ -401,6 +411,11 @@ export const MIGRATIONS: readonly { readonly version: number; readonly statement
       `DROP FUNCTION desired_replicas(text, integer, integer, boolean)`,
       DESIRED_REPLICAS_V14.replace("CREATE OR REPLACE FUNCTION", "CREATE FUNCTION"),
     ],
+  },
+  {
+    // 順に答える lock を、誰でも取れる advisory lock から、builder と評価の候補が触れない scaling_grants の表の lock に替える。
+    version: 15,
+    statements: [DESIRED_REPLICAS_V15],
   },
 ];
 

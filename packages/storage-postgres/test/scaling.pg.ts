@@ -118,6 +118,20 @@ describe("desired replicas", () => {
     expect(await scaling.desiredReplicas("planner", 1, 20, false)).toBe(0);
   });
 
+  it("answers KEDA even while another user of the database holds the old scaling lock", async () => {
+    await scaling.publish(limits());
+    await work("pm", 2);
+    const holder = await pool.connect();
+    try {
+      await holder.query("SELECT pg_advisory_lock(hashtextextended('formica-scaling', 0))");
+      const answered = await Promise.race([scaling.desiredReplicas("pm", 1, 20, false), new Promise((resolve) => setTimeout(() => resolve("blocked"), 5_000))]);
+      expect(answered).toBe(2);
+    } finally {
+      await holder.query("SELECT pg_advisory_unlock_all()");
+      holder.release();
+    }
+  });
+
   it("does not grow past the Aurora connections the fixed layer leaves for formica", async () => {
     const max = Number((await pool.query<{ setting: string }>("SELECT setting FROM pg_settings WHERE name = 'max_connections'")).rows[0]!.setting);
     const now = Number((await pool.query<{ n: string }>("SELECT count(*) AS n FROM pg_stat_activity")).rows[0]!.n);
