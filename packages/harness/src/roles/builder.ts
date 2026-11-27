@@ -388,6 +388,9 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
     const ready = await preflight(api, ctx, input.repo, input.number);
     if (ready.kind !== "ready") return ready.reason;
     const { key, attempt, record, spent } = ready;
+    // 残りの run の数より多い件の作業は始めない。始めると、上限で途中で止まり、通した作業を push せずに捨てる。
+    const left = deps.rules().budgets.task.maxBuilderRuns - record.builds;
+    if (input.items.length > left) return `${key} has ${left} builder run(s) left and the work has ${input.items.length} item(s); split it or give it up.`;
     await api.commit(async (tx) => {
       const current = await tx.doc(BuilderDoc);
       const task = await tx.createTask(Work, { ...input, spentBefore: spent, buildsBefore: record.builds }, { ownership: { kind: "conversation" }, conversationId: api.conversationId, background: true });
