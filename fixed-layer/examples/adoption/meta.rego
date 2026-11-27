@@ -42,7 +42,8 @@ deny contains "the replay covered no events" if {
 	input.new.events == 0
 }
 
-# 自動で merge してよいのは、ここに挙げた path だけ。ほかの path に触る変更は、Code Owner の人間のレビューを待つ。
+# 自動で merge してよいのは、ここに挙げた path だけ。ほかの path に触る変更は採らず、formica/scorer は failure になる。
+# そうした PR は docs/fixed-layer.md のとおり、Code Owner のレビューのあとで人間の admin が ruleset の bypass で merge する。
 # 守る範囲を一覧にすると、新しいファイルや、固定層の境界を持つ process が読み込むモジュールが一覧から漏れたときに、
 # Meta が自分の採用条件や merge の関門を外せてしまう。だから逆に、自動で直してよい範囲を一覧にする。どれも builder の
 # process でだけ読み込まれ、ほかの役割の GitHub App のトークンを持つ process や、採点と採否の境界を持つ process では動かない。

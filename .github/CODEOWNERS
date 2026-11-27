@@ -1,5 +1,7 @@
 # formica のリポジトリは、自動で merge してよいとした path のほかを、すべて人間の Code Owner が書き換える。
 # 下に owner の無い path が、Meta の改善役が自動で merge できる範囲。fixed-layer/examples/adoption/meta.rego の automatic と同じにする。
+# ほかの path に触る Meta の PR は採点する Job が採らないので、Code Owner が approve しても formica/scorer が通らず、人間の admin が
+# ruleset の bypass で merge する。
 # formica の GitHub App は owner に入れない。
 * @riita10069
 /packages/harness/src/roles/builder.ts
