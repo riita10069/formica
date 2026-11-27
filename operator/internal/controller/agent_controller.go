@@ -70,6 +70,19 @@ const connectionsPerPod = 20
 // 省いたときの、一つの Pod が同時に動かす session の数。
 const defaultCapacity = 8
 
+// defaultModel は、Agent が model を書かなかったときのモデル。formica はどの役割も、Bedrock で使える最も強いモデルで確かめて
+// いる。tenets は何も書かない Agent が一番強く動くことを求めるので、軽いモデルを既定にしない。smallModel を書かなければ、要約と
+// 下調べもこのモデルで動く。
+var defaultModel = formicav1alpha1.ModelRef{Provider: "amazon-bedrock", ModelID: "global.anthropic.claude-opus-5-5"}
+
+// modelOf は、役割の会話のモデル。Agent が書かなければ既定を使う。
+func modelOf(agent *formicav1alpha1.Agent) formicav1alpha1.ModelRef {
+	if agent.Spec.Model != nil {
+		return *agent.Spec.Model
+	}
+	return defaultModel
+}
+
 // residentRoles は、Pod を 0 にしない役割。triage は bus の SQS を読んで外の知らせを役割の mailbox に配る。KEDA は Aurora の
 // session と mailbox しか数えないので、triage を 0 にすると SQS に溜まった知らせを見回りの間隔まで誰も読まない。ほかの役割に
 // 届く知らせは triage が mailbox に書き、KEDA がそれを数えて起こすので、仕事が無ければ 0 にする。
@@ -535,7 +548,7 @@ func (r *AgentReconciler) reconcileSchedules(ctx context.Context, namespace stri
 
 // agentConfig は harness が /etc/formica/agent.json として読む設定。秘密は入れない。
 func agentConfig(agent *formicav1alpha1.Agent) (string, error) {
-	config := map[string]any{"role": agent.Spec.Role, "model": agent.Spec.Model}
+	config := map[string]any{"role": agent.Spec.Role, "model": modelOf(agent)}
 	if agent.Spec.SmallModel != nil {
 		config["smallModel"] = agent.Spec.SmallModel
 	}

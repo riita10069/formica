@@ -95,7 +95,7 @@ func agent(name, role string) *formicav1alpha1.Agent {
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default"},
 		Spec: formicav1alpha1.AgentSpec{
 			Role:          role,
-			Model:         formicav1alpha1.ModelRef{Provider: "amazon-bedrock", ModelID: "anthropic.claude"},
+			Model:         &formicav1alpha1.ModelRef{Provider: "amazon-bedrock", ModelID: "anthropic.claude"},
 			Image:         "formica:1",
 			Extensions:    []string{"coding", "review", "browser", "ralph"},
 			ThinkingLevel: "high",
@@ -193,7 +193,8 @@ func TestAnAgentThatLeavesImageAndReplicasOutRunsWithTheRoleDefaults(t *testing.
 	for _, role := range []string{"pm", "judge"} {
 		bare := &formicav1alpha1.Agent{
 			ObjectMeta: metav1.ObjectMeta{Name: role, Namespace: "default"},
-			Spec:       formicav1alpha1.AgentSpec{Role: role, Model: formicav1alpha1.ModelRef{Provider: "amazon-bedrock", ModelID: "anthropic.claude"}},
+			// role のほかは何も書かない。model も役割の既定になる。
+			Spec: formicav1alpha1.AgentSpec{Role: role},
 		}
 		if err := k8s.Create(ctx, bare); err != nil {
 			t.Fatalf("create %s: %v", role, err)
@@ -205,6 +206,10 @@ func TestAnAgentThatLeavesImageAndReplicasOutRunsWithTheRoleDefaults(t *testing.
 		if got.Min != min || got.Max != 10 {
 			t.Fatalf("%s replicas = %+v", role, got)
 		}
+	}
+	// model を書かない Agent の会話は、formica が選んだ既定のモデルで動く。
+	if got := modelOf(&formicav1alpha1.Agent{Spec: formicav1alpha1.AgentSpec{Role: "pm"}}); got.ModelID != "global.anthropic.claude-opus-5-5" || got.Provider != "amazon-bedrock" {
+		t.Fatalf("default model = %+v", got)
 	}
 	if got := replicasOf(&formicav1alpha1.Agent{Spec: formicav1alpha1.AgentSpec{Role: "triage"}}); got.Min != 1 {
 		t.Fatalf("triage must stay resident to read the inbox: %+v", got)

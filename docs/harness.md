@@ -25,7 +25,7 @@ Oh My Pi は Pi のコーディングエージェントを fork した MIT ラ�
 
 | Agent の欄 | 決めること | 書かなかったとき |
 |---|---|---|
-| model、smallModel | 役割の会話のモデルと、要約や下調べに使う軽いモデル | 書かなければ起動しない |
+| model、smallModel | 役割の会話のモデルと、要約や下調べに使う軽いモデル | model は Bedrock の global.anthropic.claude-opus-5-5。smallModel を書かなければ、要約や下調べも model で動く |
 | thinkingLevel | 考える深さ | コードを書き、計画を立て、採点し、改善を選ぶ役割は深く、受け付けと scenario 書きは浅く |
 | extensions | 上の表の extension のうち、入れるもの。役割のコードに無い coding、todo、provision、browser、review、subagent、context も、書けばその役割のどの会話にも足す。ralph と memory は builder の run と覚え書きの置き場に、web は proxy と token の配り方に結び付き、lsp と memory は Meta が自動で merge できる builder だけのコードなので、入れられない役割に書くと harness は起動しない。provision と browser は重い sandbox が要るので、FORMICA_SANDBOX の無い役割に書いても起動しない。どの道具をどの役割が呼べるかは固定層の信頼ポリシーが決め、YAML は広げられない。足した extension の道具をどれも許さない役割では、会話を開かない | 役割の既定のすべて。guard、tenets、steady、返事の task は選ばなくても入る |
 | skills | system prompt に入れる skill。名前だけならイメージの skills/ の skill、configMap なら Agent と同じ namespace の ConfigMap の SKILL.md | builder と meta に karpathy-guidelines。空の list を書けば skill を入れない |

@@ -343,7 +343,7 @@ spec:
                       : has(self.url) && !has(self.command)'
                 type: array
               model:
-                description: ModelRef は pi-ai の provider とモデルの ID。
+                description: 役割の会話のモデル。省けば formica が役割ごとに選んだ既定のモデルを使う。
                 properties:
                   modelId:
                     minLength: 1
@@ -563,7 +563,6 @@ spec:
                 - max
                 type: string
             required:
-            - model
             - role
             type: object
           status:
