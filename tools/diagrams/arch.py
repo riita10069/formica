@@ -135,7 +135,7 @@ inner = [
      ["start_issue", "revise_pull_request", "release_issue", "verify (rig と playbook)"],
      ["coding (hashline)、lsp", "review、ralph、todo", "browser、provision", "subagent、memory", "web、rules、context"]),
     ("judge", "#DC2626", ["新しい sandbox で", "採点して判定する"],
-     ["review_pull_request", "run_scenarios、probe", "run_final_checks", "record_verdict"], ["github、browser", "coding、context"]),
+     ["review_pull_request", "run_scenarios、probe", "run_final_checks", "record_verdict", "read、grep、find"], ["github、browser"]),
 ]
 xs = []
 x = 360
@@ -200,7 +200,7 @@ s.lines(1472, 696, ["Agent Sandbox。runtimeClassName は isolated-sandbox", "Ni
                     "sandboxd (pi-env)。harness が Kubernetes の exec で操作",
                     "中で動くもの", "  bash、read、edit、write、grep、find、git",
                     "  rig の setup、check、製品の launch と probe", "  LSP、Chromium (browserd)、MCP の server",
-                    "認証情報を持たない。egress は registry の proxy だけ", "Cedar の policy を guest の中でも強制する"], 11, 16, "#4C0519")
+                    "ServiceAccount のトークンも認証情報も持たない", "egress は NetworkPolicy で registry の proxy だけ"], 11, 16, "#4C0519")
 s.rect(1458, 888, 176, 116, "#FFFFFF", "#FDA4AF", rx=12, shadow=True)
 s.text(1470, 912, "軽い sandbox", 13, 800, "#9F1239")
 s.lines(1470, 934, ["just-bash。harness の中の", "メモリ上のファイルで", "spec や diff を読む。", "provision で重い方へ"], 10.8, 15.5, "#4C0519")
