@@ -123,6 +123,8 @@ describe("roles", () => {
     const crd = readFileSync(new URL("../../../operator/config/crd/formica.dev_agents.yaml", import.meta.url), "utf8");
     const listed = /extensions:[\s\S]*?enum:\n((?:\s+- \w+\n)+)/.exec(crd)![1]!.trim().split("\n").map((line) => line.replace(/^\s*- /, ""));
     expect([...listed].sort()).toEqual([...SELECTABLE_EXTENSIONS].sort());
+    // 一覧の長さの上限は、選べる extension をすべて選べる長さにする。
+    expect(Number(/extensions:[\s\S]*?maxItems: (\d+)/.exec(crd)?.[1])).toBe(SELECTABLE_EXTENSIONS.length);
     expect(SELECTABLE_EXTENSIONS).toContain("prune");
     expect(SELECTABLE_EXTENSIONS).toContain("rules");
   });

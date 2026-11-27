@@ -240,7 +240,7 @@ spec:
                   - todo
                   - browser
                   type: string
-                maxItems: 13
+                maxItems: 14
                 type: array
                 x-kubernetes-validations:
                 - message: ralph needs the review and browser extensions

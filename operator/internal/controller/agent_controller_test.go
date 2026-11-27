@@ -594,6 +594,12 @@ func TestAgentWithRalphNeedsReviewAndBrowser(t *testing.T) {
 	if err := k8s.Create(ctx, missing); err == nil || !strings.Contains(err.Error(), "ralph needs the review and browser extensions") {
 		t.Fatalf("an Agent with ralph but without review and browser must be refused: %v", err)
 	}
+	// 選べる extension をすべて選んだ Agent も受ける。
+	all := agent("judge", "judge")
+	all.Spec.Extensions = []string{"coding", "lsp", "mcp", "subagent", "memory", "context", "review", "ralph", "provision", "web", "prune", "rules", "todo", "browser"}
+	if err := k8s.Create(ctx, all); err != nil {
+		t.Fatalf("an Agent with every selectable extension must be accepted: %v", err)
+	}
 	// ralph を選ばなければ、review と browser を外してよい。
 	plain := agent("planner", "planner")
 	plain.Spec.Extensions = []string{"coding"}

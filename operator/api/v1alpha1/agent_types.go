@@ -126,7 +126,7 @@ type AgentSpec struct {
 	// +optional
 	// +kubebuilder:validation:items:Enum=coding;lsp;mcp;subagent;memory;context;review;ralph;provision;web;prune;rules;todo;browser
 	// ralph は、review の所見と browser で歩いた charter の記録が揃うまで run を終わらせないので、二つの道具が無いと run が通らない。
-	// +kubebuilder:validation:MaxItems=13
+	// +kubebuilder:validation:MaxItems=14
 	// +kubebuilder:validation:XValidation:rule="!('ralph' in self) || ('review' in self && 'browser' in self)",message="ralph needs the review and browser extensions"
 	Extensions []string `json:"extensions,omitempty"`
 	// 役割の skill。省けば役割の既定の skill (builder と meta に karpathy-guidelines) を使い、空の list を書けば skill を入れない。
