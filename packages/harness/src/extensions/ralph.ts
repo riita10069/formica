@@ -309,7 +309,7 @@ export function createRalphExtension(options: RalphOptions) {
     abort: (_task, runtime, context) => runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), context),
   });
 
-  type CommitState = { phase: "commit" } | { phase: "verify"; now?: string; unreviewed?: string };
+  type CommitState = { phase: "commit" } | { phase: "verify"; now?: string; unreviewed?: string } | { phase: "reset"; reason: string };
   const Commit = defineTask<null, CommitState, null>({
     name: "formica.ralph-commit",
     version: 1,
@@ -317,6 +317,7 @@ export function createRalphExtension(options: RalphOptions) {
     phases: {
       commit: (task, runtime, context) => commitRun(task.state.checkpoint, runtime, context),
       verify: (task, runtime, context) => commitRun(task.state.checkpoint, runtime, context),
+      reset: (task, runtime, context) => commitRun(task.state.checkpoint, runtime, context),
     },
     abort: (_task, runtime, context) => runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), context),
   });
@@ -349,6 +350,27 @@ export function createRalphExtension(options: RalphOptions) {
         // sandbox が命令を流せないなら、確かめも作業ツリーの巻き戻しもできない。コードの落ちと取り違えず、基盤の故障として返す。
         const before = await sandboxFault(env, context);
         if (before !== undefined) return failInfra(runtime, before, cost, context);
+        if (checkpoint.phase === "reset") {
+          // harness が記録した、最後に通った commit か土台の commit に戻す。次の run は通るビルドから始まる。tag の名前で戻すと、
+          // builder が sandbox で git tag -f で動かした先に戻ってしまう。戻すのは何度流しても同じ。
+          const target = await startOf(runtime, context);
+          if (target !== undefined) {
+            const reset = await sh(env, `git reset -q --hard ${target} && git clean -qfd`, context);
+            if (reset.exitCode !== 0) throw new Error(`could not reset the worktree to ${target}: ${tail(reset.output, 500)}`);
+          }
+          await runtime.commit(async (tx) => {
+            (await tx.doc(ResultDoc, runtime.conversationId)).value = { status: "failed", reason: checkpoint.reason, resetTo: target ?? "", cost };
+            // 次の run は失敗の数えを初めからにする。前の run の形が残ると、次の run の最初の失敗で戻さなくなる。
+            const ralph = await tx.doc(RalphDoc, runtime.conversationId);
+            ralph.continues = 0;
+            ralph.signature = "";
+            ralph.repeats = 0;
+            delete ralph.seen;
+            ralph.open = false;
+            return { status: "terminal", outcome: { status: "completed", result: null } };
+          }, context);
+          return;
+        }
         if (checkpoint.phase === "commit") {
           const read = await treeState(env, context, await startOf(runtime, context));
           // 最後の onYield が確かめの前に読んだ作業ツリーを、builder の残したものとして読む。
@@ -370,32 +392,13 @@ export function createRalphExtension(options: RalphOptions) {
           ...(unreviewed === undefined ? [] : [{ name: "review", result: { command: "review", exitCode: 1, output: unreviewed } }]),
         ];
         if (failures.length > 0) {
-          // harness が記録した、最後に通った commit か土台の commit に戻す。次の run は通るビルドから始まる。tag の名前で戻すと、
-          // builder が sandbox で git tag -f で動かした先に戻ってしまう。
-          const target = await startOf(runtime, context);
-          if (target !== undefined) {
-            const reset = await sh(env, `git reset -q --hard ${target} && git clean -qfd`, context);
-            if (reset.exitCode !== 0) throw new Error(`could not reset the worktree to ${target}: ${tail(reset.output, 500)}`);
-          }
           // 確かめの途中で sandbox が止まったなら、落ちたのはコードではなく基盤。plan を割っても直らない。
           const during = await sandboxFault(env, context);
           if (during !== undefined) return failInfra(runtime, during, cost, context);
-          await runtime.commit(async (tx) => {
-            (await tx.doc(ResultDoc, runtime.conversationId)).value = {
-              status: "failed",
-              reason: failures.map((f) => `${f.name}: ${tail(f.result.output, 1500)}`).join("\n"),
-              resetTo: target ?? "",
-              cost,
-            };
-            // 次の run は失敗の数えを初めからにする。前の run の形が残ると、次の run の最初の失敗で戻さなくなる。
-            const ralph = await tx.doc(RalphDoc, runtime.conversationId);
-            ralph.continues = 0;
-            ralph.signature = "";
-            ralph.repeats = 0;
-            delete ralph.seen;
-            ralph.open = false;
-            return { status: "terminal", outcome: { status: "completed", result: null } };
-          }, context);
+          // 落ちたと決めたことを先に残してから戻す。戻したあとで phase が頭から流れ直すと、戻した作業ツリーで確かめが通り、
+          // 落ちた作業ツリーを通ったものとして commit してしまう。
+          const reason = failures.map((f) => `${f.name}: ${tail(f.result.output, 1500)}`).join("\n");
+          await runtime.commit(() => ({ status: "running", checkpoint: { phase: "reset", reason } }), context);
           return;
         }
         const title = String((request.item as { title?: string } | undefined)?.title ?? "work item").replace(/'/g, "");
