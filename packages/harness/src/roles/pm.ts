@@ -6,7 +6,7 @@ import { arr, int, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import { isStopped, textOf } from "@formica/core";
 import { createPatrol } from "../colleague.ts";
 import { createContextExtension } from "../extensions/context.ts";
-import { carriesMark, commentOnce, LABELS, latestMarked, MARKS, signal, signaledBy } from "../extensions/github.ts";
+import { carriesMark, commentOnce, exposureOfAuthor, LABELS, latestMarked, MARKS, signal, signaledBy } from "../extensions/github.ts";
 import { withRetries } from "../phases.ts";
 import type { RoleRuntime } from "../worker.ts";
 import { waitsForBetterSpec } from "./planner.ts";
@@ -212,14 +212,24 @@ export function progressOf(held: boolean, seen: { readonly at: number; readonly 
  * builder の PR の今の head で、judge が採点を終えて待っているか。人の Code Owner に回したなら human、講評の回数の上限で止めたなら
  * limit を返す。どれも judge が書いたまま誰も書き換えていない COMMENTED のレビューだけを数える。
  */
-export async function judgeHolds(github: Pick<GitHubClient, "listReviews">, repo: string, number: number, head: string, judge: string | undefined): Promise<"human" | "limit" | undefined> {
+export async function judgeHolds(
+  github: Pick<GitHubClient, "listReviews">,
+  repo: string,
+  number: number,
+  head: string,
+  judge: string | undefined,
+  counts: (login: string | undefined) => boolean = () => true,
+): Promise<"human" | "limit" | undefined> {
   if (judge === undefined) return undefined;
   const all = await github.listReviews(repo, number);
   const mine = all.filter((r) => r.user?.login === judge && r.state === "COMMENTED" && r.edited !== true && r.commit_id === head);
   // 人に回したあとで、同じ head に変更を求めるレビューが付いていれば、もう人を待っていない。builder が直す番で、止まっていれば
   // 外す。数えないと、直せずに止まった builder が Issue を持ったまま WIP の枠を使い続ける。
   const asked = all.findIndex((r) => mine.includes(r) && ((r.body ?? "").startsWith(NEEDS_HUMAN_MARK) || (r.body ?? "").startsWith(NEEDS_CODEOWNERS_MARK)));
-  if (asked !== -1 && !all.slice(asked + 1).some((r) => r.commit_id === head && r.state === "CHANGES_REQUESTED")) return "human";
+  // 数えるのは、builder が直しの依頼として受けるのと同じく、信頼する人か formica の役割が書いたまま誰も書き換えていない
+  // レビューだけ。信頼しない人の変更の依頼で人を待っていないとみなすと、builder は何も直さないまま外されて取り直しを繰り返す。
+  const changed = all.slice(asked + 1).some((r) => r.commit_id === head && r.state === "CHANGES_REQUESTED" && r.edited !== true && counts(r.user?.login ?? undefined));
+  if (asked !== -1 && !changed) return "human";
   if (mine.some((r) => (r.body ?? "").startsWith(LIMIT_MARK))) return "limit";
   return undefined;
 }
@@ -506,7 +516,7 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
           const head = held ? (pr?.head.sha ?? "none") : "";
           // judge が人に回した PR と、講評の回数の上限で止めた PR は、head が動かなくても builder の作業が止まったのではない。外すと
           // builder が取り直し、人が見ている head を作り直した commit で上書きするか、上限のまま予算を使い切るまで作り直す。
-          const waiting = pr === undefined ? undefined : await judgeHolds(identity.github, args.repo, pr.number, pr.head.sha, deps.colleagues?.judge);
+          const waiting = pr === undefined ? undefined : await judgeHolds(identity.github, args.repo, pr.number, pr.head.sha, deps.colleagues?.judge, (login) => exposureOfAuthor(deps.policy(), login, Object.values(deps.colleagues ?? {}).filter((l): l is string => typeof l === "string")) !== "hidden");
           if (waiting === "human") return { output: text(`${key} waits for a human Code Owner on its pull request; leave the builder on it.`) };
           if (waiting === "limit") return { output: text(`${key} reached the judge's review limit; label it ${LABELS.gaveUp} with github_label and say why, or split it.`) };
           const seen = (await api.snapshot(PmDoc, ctx))?.watch?.[key];

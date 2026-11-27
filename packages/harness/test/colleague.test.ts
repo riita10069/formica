@@ -624,6 +624,8 @@ describe("PM の見回りの check_progress", () => {
     // 人に回したあとで人が変更を求めたら、もう人を待っていない。
     const answered = { listReviews: () => Promise.resolve([{ user: { login: judge }, state: "COMMENTED", commit_id: head, body: "<!-- formica:needs-human -->\nx" }, { user: { login: "alice" }, state: "CHANGES_REQUESTED", commit_id: head, body: "rename the column" }]) };
     expect(await judgeHolds(answered as never, "acme/shop", 2, head, judge)).toBeUndefined();
+    // 信頼しない人の変更の依頼では、まだ人を待っている。builder はその依頼を直す番として受けないので、外すと取り直しを繰り返す。
+    expect(await judgeHolds(answered as never, "acme/shop", 2, head, judge, (login) => login !== "alice")).toBe("human");
   });
 });
 
