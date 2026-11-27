@@ -2,7 +2,7 @@ import type { Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import { defineExtension, defineTool, type ToolExecutionApi } from "@earendil-works/pi-durable";
 import { int, obj, str } from "@earendil-works/pi-schema";
-import { isStopped, type FixedLayerRules, type PlaybookStep, type RigManifest } from "@formica/core";
+import { type FixedLayerRules, isStopped, type PlaybookStep, type RigManifest, textOf } from "@formica/core";
 import type { GitHubClient } from "@formica/connectors";
 import { quote } from "@formica/policy";
 import { ciConclusion } from "../ci.ts";
@@ -119,6 +119,9 @@ export function overBudget(rules: FixedLayerRules, spent: { readonly cost: numbe
   if (isStopped(rules, "inner")) return "the Inner Loop was stopped by the fixed layer";
   return undefined;
 }
+
+/** 作業の task が実際に回した run の数を残す置き場。 */
+const runsKey = (session: string, task: number) => `builder-runs/${session}/${task}.json`;
 
 /**
  * plan の作業の次の一手。件が残っていれば、予算を確かめてから次の run を頼む (run)。残っていなければ push する (push)。予算は次の
@@ -295,6 +298,8 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
           return { done: `Stopped working on ${input.repo}#${input.number}: ${step.replan}. The last run failed with: ${(failure ?? "").slice(0, 600)}. Release the issue so the PM can split it, and quote that failure.` };
         }
         progress = step.progress;
+        // 実際に回した run の数を残す。次に始めるときの予算の数えに使う。
+        await deps.objects.put(runsKey(session.sessionId, taskId), String(progress.builds));
         await pad(progress.index < input.items.length ? `working on item ${progress.index + 1} of ${input.items.length}` : "all items pass the rig's checks and playbook; opening the pull request", progress);
       }
       const cost = input.spentBefore + (await ownedCost(session.services, taskId));
@@ -366,10 +371,17 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
     const attempt = attemptOf(await identity.github.issueComments(repo, number), deps.colleagues?.pm);
     const record = attemptRecord(doc.issues[key], attempt);
     let spent = 0;
-    for (const task of budgetedTasks(record)) spent += await ownedCost(session.services, task);
-    const refusal = overBudget(deps.rules(), { cost: spent, builds: record.builds });
+    let ran = 0;
+    for (const task of budgetedTasks(record)) {
+      spent += await ownedCost(session.services, task);
+      ran += Number(textOf(await deps.objects.get(runsKey(session.sessionId, task))) ?? 0);
+    }
+    // 回数は、始めるときに見込んで足した件数と、作業が実際に回した run の数の大きいほうで数える。落ちた件をやり直した run は
+    // 見込みに入らないので、見込みだけで数えると上限を越えて回る。
+    const builds = Math.max(record.builds, ran);
+    const refusal = overBudget(deps.rules(), { cost: spent, builds });
     if (refusal !== undefined) return { kind: "over", reason: `${key} is over its budget: ${refusal}.`, key, attempt } as const;
-    return { kind: "ready", key, attempt, record, spent } as const;
+    return { kind: "ready", key, attempt, record: { ...record, builds }, spent } as const;
   };
 
   const begin = async (api: ToolExecutionApi, ctx: Context, input: Omit<WorkInput, "spentBefore" | "buildsBefore">) => {
