@@ -283,9 +283,15 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
         if (moved !== undefined) return { done: moved };
         progress = { ...progress, base };
       } else {
-        if (reply.timedOut) return { done: `The builder run on ${input.repo}#${input.number} did not finish in time; release the issue or try again.` };
+        // 実際に回した run の数を残す。次に始めるときの予算の数えに使う。時間切れでも、落ちて止めるときでも、回した run は数える。
+        const ran = (builds: number) => deps.objects.put(runsKey(session.sessionId, taskId), String(builds));
+        if (reply.timedOut) {
+          await ran(progress.builds + 1);
+          return { done: `The builder run on ${input.repo}#${input.number} did not finish in time; release the issue or try again.` };
+        }
         const result = reply.reply?.result ?? {};
         const step = afterBuild(progress, result);
+        await ran(step.progress.builds);
         const failure = result.status === "done" ? undefined : typeof result.reason === "string" ? result.reason : "the run did not finish the item";
         // workpad も Issue へのコメントなので、ほかの書き込みと同じく停止スイッチと信頼ポリシーの出力の決まりを通す。
         const pad = async (state: string, p: WorkMemo) => {
@@ -301,8 +307,6 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
           return { done: `Stopped working on ${input.repo}#${input.number}: ${step.replan}. The last run failed with: ${(failure ?? "").slice(0, 600)}. Release the issue so the PM can split it, and quote that failure.` };
         }
         progress = step.progress;
-        // 実際に回した run の数を残す。次に始めるときの予算の数えに使う。
-        await deps.objects.put(runsKey(session.sessionId, taskId), String(progress.builds));
         await pad(progress.index < input.items.length ? `working on item ${progress.index + 1} of ${input.items.length}` : "all items pass the rig's checks and playbook; opening the pull request", progress);
       }
       const cost = input.spentBefore + (await ownedCost(session.services, taskId));
