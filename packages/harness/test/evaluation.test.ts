@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { MemoryObjectStore } from "@formica/core";
 import { describe, expect, it, vi } from "vitest";
-import { EvaluationBusy, JobEvaluations, plantedIn } from "../src/loops/evaluation.ts";
+import { budgetArg, EvaluationBusy, JobEvaluations, plantedIn } from "../src/loops/evaluation.ts";
 import { PrefixedObjectStore } from "@formica/core";
 import { jobManifest, type JobSpec, type JobState } from "../src/loops/jobs.ts";
 
@@ -255,5 +255,22 @@ describe("the scorer's arguments", () => {
     }
     const fixture = JSON.parse(readFileSync(new URL("../../../operator/test/fixtures/scorer-args.json", import.meta.url), "utf8")) as string[][];
     expect(shapes).toEqual(fixture);
+  });
+});
+
+describe("budgetArg", () => {
+  it("writes the budget in the shape the evaluation Job's admission policy accepts", async () => {
+    const { readFileSync } = await import("node:fs");
+    const policy = readFileSync(new URL("../../../deploy/jobs/evaluation.yaml", import.meta.url), "utf8");
+    const shapes = [...policy.matchAll(/'--budget' && variables\.pod\.containers\[0\]\.args\[\d+\]\.matches\('([^']+)'\)/g)].map((m) => new RegExp(m[1]!.replace(/\\\\/g, "\\")));
+    expect(shapes.length).toBeGreaterThan(0);
+    for (const budget of [30, 0.5, 12.3456789, 0.000001, 5e-6, 999_999_999.5]) {
+      const arg = budgetArg(budget);
+      for (const shape of shapes) expect(shape.test(arg), `${budget} -> ${arg}`).toBe(true);
+    }
+    expect(budgetArg(30)).toBe("30");
+    expect(budgetArg(12.3456789)).toBe("12.345679");
+    expect(() => budgetArg(5e-7)).toThrow(/budget/);
+    expect(() => budgetArg(1e9)).toThrow(/budget/);
   });
 });

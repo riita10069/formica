@@ -12,7 +12,8 @@ package formica
 } & ({github: string, ...} | {slack: string, ...})
 
 #Budget: {
-	maxCostUsd: number & >0
+	// 評価の Job の admission policy が受ける予算の大きさに合わせる。
+	maxCostUsd: number & >=0.000001 & <1000000000
 	...
 }
 

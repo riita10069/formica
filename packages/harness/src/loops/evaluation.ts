@@ -4,6 +4,15 @@ import { OUTER_WRITABLE, textOf } from "@formica/core";
 import type { JobRunner, JobState } from "./jobs.ts";
 import type { RunnerReport, Score } from "./scorer.ts";
 
+/**
+ * 評価の Job に渡す予算の引数。admission policy は九桁までの整数と六桁までの小数だけを受けるので、String() が指数表記や長い小数に
+ * する値でも、その形に書き直す。合わない値をそのまま渡すと Job の作成が拒まれ、その週の評価が流れず、評価の印が Outer も待たせる。
+ */
+export function budgetArg(budget: number): string {
+  if (!Number.isFinite(budget) || budget < 0.000001 || budget >= 1e9) throw new Error(`The evaluation budget ${budget} must be from 0.000001 to below 1e9 USD`);
+  return budget.toFixed(6).replace(/\.?0+$/, "");
+}
+
 export interface BenchmarkResult {
   readonly satisfaction: number;
   readonly cost: number;
@@ -208,12 +217,12 @@ export class JobEvaluations implements Evaluations {
     // 今の設定を写す。Meta は今の版を流し終えてから候補を流すので、普段は写しがある。
     const against = "candidate" in variant ? textOf(await this.#options.objects.get(`evaluations/runs/${await this.#run(variant.candidate.against)}/configs.json`)) : undefined;
     const snapshot = against === undefined ? await snapshotConfigs(this.#options.configs) : (JSON.parse(against) as ConfigSnapshot);
-    const replay = ["replay", "--run", run, "--from", variant.from, "--to", variant.to, "--budget", String(variant.budget)];
+    const replay = ["replay", "--run", run, "--from", variant.from, "--to", variant.to, "--budget", budgetArg(variant.budget)];
     // 提案した commit は、今のイメージの依存を借りて、ソースだけを commit のものに替えて流す。
     const swapped = "candidate" in variant ? variant.candidate : variant.source;
     const runner = swapped === undefined ? replay : ["candidate", "--bundle", swapped.bundleKey, "--sha", swapped.sha, "--", ...replay];
     // 予算と範囲は、今の版でも候補でも採点する Job の引数で渡し、点と一緒に記録させる。採否はこの記録で新旧を照らす。
-    const scorer = ["score", "--run", run, "--kind", "replay", "--from", variant.from, "--to", variant.to, "--budget", String(variant.budget)];
+    const scorer = ["score", "--run", run, "--kind", "replay", "--from", variant.from, "--to", variant.to, "--budget", budgetArg(variant.budget)];
     if ("candidate" in variant) {
       const c = variant.candidate;
       scorer.push("--adopt", "meta", "--against", await this.#run(c.against), "--bundle", c.bundleKey, "--sha", c.sha, "--base", c.base);
