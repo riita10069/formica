@@ -532,7 +532,8 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
           const issue = await identity.github.getIssue(args.repo, args.number);
           const held = builder !== undefined && issue.state === "open" && (issue.assignees ?? []).some((a) => a.login === builder);
           const owner = args.repo.split("/")[0]!;
-          const pr = held ? (await identity.github.listPullRequests(args.repo, `${owner}:formica/issue-${args.number}`))[0] : undefined;
+          // builder の App が出した PR だけを見る。同じ branch から協力者が開いた PR の head は builder の進みではない。
+          const pr = held ? (await identity.github.listPullRequests(args.repo, `${owner}:formica/issue-${args.number}`)).find((p) => p.user?.login === builder) : undefined;
           const head = held ? (pr?.head.sha ?? "none") : "";
           // judge が人に回した PR と、講評の回数の上限で止めた PR は、head が動かなくても builder の作業が止まったのではない。外すと
           // builder が取り直し、人が見ている head を作り直した commit で上書きするか、上限のまま予算を使い切るまで作り直す。

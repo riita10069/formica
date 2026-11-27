@@ -193,4 +193,55 @@ describe("PM の check_progress", { timeout: 30_000 }, () => {
       await github.close();
     }
   });
+
+  it("は、同じ branch から協力者が開いた PR の head が動いても、builder が進んだとは数えない", async () => {
+    const files = await loadPolicyFiles();
+    const policy = TrustPolicy.load({ policies: files.examplePolicies, schema: files.schema, rules: exampleRules, tools: TOOL_CATALOG });
+    let head = "a".repeat(40);
+    const removed: string[] = [];
+    const github = {
+      getIssue: () => Promise.resolve({ number: 5, state: "open", assignees: [{ login: "formica-builder[bot]" }], labels: [] }),
+      // builder の PR は閉じられ、書き込める協力者が同じ branch から開いた PR だけが残っている。
+      listPullRequests: () => Promise.resolve([{ number: 11, head: { sha: head, ref: "formica/issue-5" }, user: { login: "mallory" } }]),
+      listReviews: () => Promise.resolve([]),
+      issueComments: () => Promise.resolve([]),
+      createIssueComment: () => Promise.resolve(),
+      removeAssignees: (_r: string, _n: number, who: string[]) => (removed.push(...who), Promise.resolve()),
+    };
+    const clock = new FakeClock(Date.UTC(2026, 10, 26, 12));
+    const faux = fauxProvider({ provider: "faux-pm-foreign" });
+    const check = () => [fauxAssistantMessage(fauxToolCall("check_progress", { repo: "acme/shop", number: 5 }), { stopReason: "toolUse" }), fauxAssistantMessage("Checked.")];
+    const models = createModels();
+    models.setProvider(faux.provider);
+    const services = { sessionId: "pm", directory: { create: () => Promise.resolve(), send: () => Promise.resolve() } as unknown as SessionDirectory };
+    const role = pmRole({
+      models,
+      model: { provider: "faux-pm-foreign", modelId: faux.getModel().id },
+      rules: () => exampleRules,
+      policy: () => policy,
+      objects: new MemoryObjectStore(),
+      router: new SandboxRouter({ provider: new LocalDaemonProvider(), pool: "node", idleMs: 60_000 }),
+      configs: { active: () => Promise.resolve(undefined), history: () => Promise.resolve([]) },
+      identity: { login: "formica-pm[bot]", github, git: { baseUrl: "http://127.0.0.1:1", token: () => Promise.resolve("ghs_pm") } },
+      colleagues: { pm: "formica-pm[bot]", builder: "formica-builder[bot]", judge: "formica-judge[bot]" },
+      now: clock.now,
+      setTimer: clock.setTimer,
+    } as never);
+    const opened = await role.open({ sessionId: "pm", storage: new MemoryStorage() as never, services, replyTask: createRemoteReplyTask(services), onWake: () => undefined }, context);
+    try {
+      const root = await opened.harness.root(context);
+      const patrol = async () => {
+        faux.setResponses(check());
+        await (await root.submit({ type: "input", content: "Patrol." }, context)).wait(context);
+      };
+      await patrol();
+      // 協力者が自分の PR に commit を積む。builder の PR は無いままなので、builder は止まっている。
+      clock.advance(staleAfterMs(exampleRules) + HOUR);
+      head = "b".repeat(40);
+      await patrol();
+      expect(removed).toEqual(["formica-builder[bot]"]);
+    } finally {
+      await opened.harness.close(context);
+    }
+  });
 });
