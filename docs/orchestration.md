@@ -8,7 +8,7 @@ formica はエージェントの実行を二つの層に分けます。Temporal 
 
 session は一つの Temporal workflow で表し、workflow の ID を session の ID にします。workflow は session を動かす activity を役割の task queue に出し、session に仕事が無くなれば activity を終えて、次の指示か期限を待ちます。待っている間は worker を一つも占めないので、仕事の無い役割の Pod は 0 まで縮められます。眠りの期限は Aurora の session の行の wake_at で持ち、dispatcher が期限の来た session を拾って、その workflow に知らせます。
 
-Temporal の namespace は役割ごとに分けます。builder の worker が持つ権限は builder の namespace の writer だけで、judge の workflow に signal を送ることも、止めることもできません。役割どうしの依頼と返事は、今までどおり Aurora の mailbox に書きます。mailbox には役割ごとの行の決まりがあり、誰がどの session に書けるかを Aurora が守ります。期限と定期実行の workflow は役割の namespace で動き、期限が来ると dispatcher がその役割の session の mailbox に書きます。dispatcher はすべての役割の mailbox に書けるので、名指された session がその namespace の役割のものでなければ書きません。役割は自分の namespace に workflow を始められるため、これが無いと dispatcher を通してほかの役割を騙れてしまいます。mailbox の id も宛先の session ごとに数えます。id が表全体で一つだと、役割は期限や定期実行の知らせの id を名前と時刻から読み、自分の session で先に取って、ほかの役割に届くはずの知らせを止められるからです。mailbox に指示が届くと、dispatcher がその session の workflow に signal を送り、workflow が無ければ始めます。役割の worker は signal を送りません。評価の Job は Temporal を使いません。流す Job と採点する Job は評価の schema の session を自分の process の中で動かし、一つの session を Aurora の lease で一つの process にだけ持たせるので、評価で動く候補の formica には Temporal の接続先もトークンも渡しません。
+Temporal の namespace は役割ごとに分けます。builder の worker が持つ権限は builder の namespace の writer だけで、judge の workflow に signal を送ることも、止めることもできません。役割の会話と、同じ役割の作業の session の間の依頼と返事は、今までどおり Aurora の mailbox に書きます。外の出来事と期限の知らせも mailbox で届けます。役割どうしは mailbox でやりとりせず、GitHub と Slack の上の合図で仕事を渡します。mailbox には役割ごとの行の決まりがあり、誰がどの session に書けるかを Aurora が守ります。期限と定期実行の workflow は役割の namespace で動き、期限が来ると dispatcher がその役割の session の mailbox に書きます。dispatcher はすべての役割の mailbox に書けるので、名指された session がその namespace の役割のものでなければ書きません。役割は自分の namespace に workflow を始められるため、これが無いと dispatcher を通してほかの役割を騙れてしまいます。mailbox の id も宛先の session ごとに数えます。id が表全体で一つだと、役割は期限や定期実行の知らせの id を名前と時刻から読み、自分の session で先に取って、ほかの役割に届くはずの知らせを止められるからです。mailbox に指示が届くと、dispatcher がその session の workflow に signal を送り、workflow が無ければ始めます。役割の worker は signal を送りません。評価の Job は Temporal を使いません。流す Job と採点する Job は評価の schema の session を自分の process の中で動かし、一つの session を Aurora の lease で一つの process にだけ持たせるので、評価で動く候補の formica には Temporal の接続先もトークンも渡しません。
 
 Temporal への接続は、Pod の projected ServiceAccount token で認めます。formica の Temporal の server は、公式の server に ClaimMapper を足して作ります。ClaimMapper は Kubernetes の TokenReview で token を確かめ、ServiceAccount から namespace ごとの権限を決めます。権限の対応は、コントローラが Agent カスタムリソースから作る ConfigMap に置きます。新しい役割を足せば、その役割の namespace と権限も Agent の YAML から決まります。認証の仕組みを自分で発明せず、Kubernetes の身元をそのまま使います。
 
@@ -63,7 +63,7 @@ Temporal の本体は Helm の chart で cluster の中に置き、永続化と�
 
 | 層の境目 | 決めたこと |
 |---|---|
-| 役割どうしのやりとり | Aurora の mailbox に残す。Temporal の signal は、同じ役割の namespace の中で mailbox から workflow に渡すときだけ使う |
+| 会話と作業の session の間の依頼と返事、知らせ | Aurora の mailbox に残す。役割どうしは GitHub と Slack の合図で渡し、専用の経路を作らない。Temporal の signal は、同じ役割の namespace の中で mailbox から workflow に渡すときだけ使う |
 | Temporal の権限 | 役割ごとの namespace と、ServiceAccount の token を TokenReview で確かめる ClaimMapper |
 | session の storage | Pi Durable の storage を Aurora に置いたまま使う。Temporal は session の中身を持たない |
 | 定期実行 | Agent の schedules を、コントローラが Temporal の Schedule にする。CronJob は使わない |
