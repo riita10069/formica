@@ -49,6 +49,11 @@ describe("the work a replay should produce", () => {
       { ...base, id: "y", type: "github.issues.reopened", actor: { kind: "person" as const, github: "alice" }, refs: { repo: "acme/shop", issue: 8 } },
     ];
     expect(expectedWork([...events, ...before], policy).map((w) => w.event.id)).toEqual(["a", "d", "f"]);
+    // 雛形の無いリポジトリの Issue は、再生の mock でし直せないので数えない。
+    const elsewhere = { ...base, id: "z", type: "github.issues.opened", actor: { kind: "person" as const, github: "alice" }, refs: { repo: "acme/formica", issue: 5 } };
+    const rules = { ...exampleRules, allowlist: { ...exampleRules.allowlist, repos: ["acme/shop", "acme/formica"] } };
+    expect(expectedWork([...events, elsewhere], policy, rules).map((w) => w.event.id)).toContain("z");
+    expect(expectedWork([...events, elsewhere], policy, rules, new Set(["acme/shop"])).map((w) => w.event.id)).not.toContain("z");
   });
 
   it("leaves out KPI alarms, which go to the PM, and issues in repositories the PM may not dispatch to", async () => {

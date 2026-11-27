@@ -131,7 +131,7 @@ export async function runScorer(options: ScoreOptions): Promise<Score> {
   const work =
     options.kind === "benchmark"
       ? caseKeys(cases).map((key, i) => ({ repo: cases[i]!.repo, key, event: undefined as FormicaEvent | undefined }))
-      : expectedWork(replayed, options.policy(), options.rules()).map((w) => ({
+      : expectedWork(replayed, options.policy(), options.rules(), new Set(cases.map((c) => c.repo))).map((w) => ({
           repo: w.repo ?? (products.length === 1 ? products[0] : undefined),
           key: w.key,
           event: w.event,
@@ -335,6 +335,7 @@ export function expectedWork(
   events: readonly FormicaEvent[],
   policy: TrustPolicy,
   rules?: Pick<FixedLayerRules, "kpi" | "allowlist">,
+  mocked?: ReadonlySet<string>,
 ): { repo?: string; key: string; event: FormicaEvent }[] {
   const work = new Map<string, { repo?: string; key: string; event: FormicaEvent }>();
   // 再生の mock には範囲の中で立った Issue しか無いので、範囲より前に立った Issue へのラベルや開き直しは仕事に数えない。
@@ -346,6 +347,8 @@ export function expectedWork(
     // KPI の alarm は PM に届く知らせで、triage の候補にはならない。allowlist の外のリポジトリの Issue は、PM が渡さない。
     if (event.refs.alarm !== undefined && kpiAlarms.has(event.refs.alarm)) continue;
     if (rules !== undefined && event.refs.repo !== undefined && !rules.allowlist.repos.includes(event.refs.repo)) continue;
+    // 再生の mock には固定層のベンチマークの雛形があるリポジトリしか無く、ほかのリポジトリへの動きは飛ばすので、仕事に数えない。
+    if (mocked !== undefined && event.refs.repo !== undefined && !mocked.has(event.refs.repo)) continue;
     const labelers = (event.labels ?? []).map((l) => l.by);
     if (!CANDIDATE_KINDS.some((kind) => policy.authorizeCandidate(event.actor, kind, labelers).allowed)) continue;
     const key = candidateKey([event], undefined);
