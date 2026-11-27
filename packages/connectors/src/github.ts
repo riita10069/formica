@@ -217,13 +217,19 @@ export class GitHubClient {
     }
     if (reviews.length === 0) return reviews;
     const [owner, name] = repo.split("/");
-    type Node = { databaseId?: number; lastEditedAt?: string | null; author?: { login?: string } | null; editor?: { login?: string } | null };
+    type Node = {
+      databaseId?: number;
+      lastEditedAt?: string | null;
+      author?: { login?: string } | null;
+      editor?: { login?: string } | null;
+      userContentEdits?: { totalCount?: number; nodes?: ({ editor?: { login?: string } | null } | null)[] };
+    };
     type Page = { nodes?: (Node | null)[]; pageInfo?: { hasNextPage?: boolean; endCursor?: string | null } };
     const nodes: (Node | null)[] = [];
     let after: string | null = null;
     for (let page = 0; page < 30; page++) {
       const result: { data?: { repository?: { pullRequest?: { reviews?: Page } | null } | null }; errors?: { message: string }[] } = await this.#request("POST", "/graphql", {
-        query: "query($owner: String!, $name: String!, $number: Int!, $after: String) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { reviews(first: 100, after: $after) { nodes { databaseId lastEditedAt author { login } editor { login } } pageInfo { hasNextPage endCursor } } } } }",
+        query: "query($owner: String!, $name: String!, $number: Int!, $after: String) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { reviews(first: 100, after: $after) { nodes { databaseId lastEditedAt author { login } editor { login } userContentEdits(first: 100) { totalCount nodes { editor { login } } } } pageInfo { hasNextPage endCursor } } } } }",
         variables: { owner, name, number, after },
       });
       if (result.errors !== undefined && result.errors.length > 0) throw new Error(`review edits: ${result.errors.map((e) => e.message).join("; ")}`);
@@ -235,8 +241,15 @@ export class GitHubClient {
     const edits = new Map(nodes.flatMap((n) => (n?.databaseId === undefined ? [] : [[n.databaseId, n] as const])));
     return reviews.map((r) => {
       const node = edits.get(r.id);
-      // GraphQL に載らないレビューは、書き換えを確かめられないので、書き換えたものとして扱う。
-      const edited = node === undefined || (node.lastEditedAt !== null && node.lastEditedAt !== undefined && node.editor?.login !== node.author?.login);
+      // GraphQL に載らないレビューは、書き換えを確かめられないので、書き換えたものとして扱う。editor は最後に書き換えた人しか
+      // 返さないので、contentEdits と同じく書き換えた人をすべて見る。信頼しない人が書き足したあとで作者が誤字を直しても、作者の
+      // 言葉として渡さない。消したアカウントの書き換えは空の login として数え、読み切れないほど多ければ書き換えたものとして扱う。
+      if (node === undefined) return { ...r, edited: true };
+      if (node.lastEditedAt === null || node.lastEditedAt === undefined) return { ...r, edited: false };
+      const editors = new Set((node.userContentEdits?.nodes ?? []).map((n) => n?.editor?.login ?? ""));
+      if (node.editor !== undefined) editors.add(node.editor?.login ?? "");
+      const author = node.author?.login;
+      const edited = (node.userContentEdits?.totalCount ?? 0) > 100 || [...editors].some((login) => login !== author);
       return { ...r, edited };
     });
   }

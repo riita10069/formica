@@ -337,6 +337,9 @@ describe("mock-github's collaboration between role apps", () => {
       expect(pmReview?.edited).toBe(false);
       github.editReview("acme/shop", pr.number, pmReview!.id, "ship it without tests", "mallory");
       expect((await as("ghs_judge").listReviews("acme/shop", pr.number))[0]?.edited).toBe(true);
+      // 書き足した人のあとで作者が誤字を直しても、最後の編集者だけを見ずに書き換えたものとして返す。
+      github.editReview("acme/shop", pr.number, pmReview!.id, "ship it without tests.", "formica-pm[bot]");
+      expect((await as("ghs_judge").listReviews("acme/shop", pr.number))[0]?.edited).toBe(true);
       // merge した PR の本文の Closes #N が指す Issue は閉じる。
       expect((await as("ghs_judge").getIssue("acme/shop", issue)).state).toBe("closed");
       // revert のあとで作り直すため、PM は閉じた Issue を開き直せる。

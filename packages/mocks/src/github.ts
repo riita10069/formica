@@ -33,7 +33,7 @@ interface Issue {
     base: string;
     merged: boolean;
     head_sha: string;
-    reviews?: { id: number; user: User; state: "APPROVED" | "CHANGES_REQUESTED" | "COMMENTED" | "DISMISSED"; body: string; commit_id: string; editedBy?: string }[];
+    reviews?: { id: number; user: User; state: "APPROVED" | "CHANGES_REQUESTED" | "COMMENTED" | "DISMISSED"; body: string; commit_id: string; editedBy?: string; editors?: string[] }[];
     requested?: string[];
     autoMerge?: boolean;
     ciPassed?: string;
@@ -332,6 +332,7 @@ export class MockGitHub {
     if (review === undefined) throw new Error(`no review ${id}`);
     review.body = body;
     review.editedBy = by;
+    review.editors = [...(review.editors ?? []), by];
     this.#persist();
   }
 
@@ -716,7 +717,7 @@ export class MockGitHub {
         const { query, variables } = request.json<{ query: string; variables?: { id?: string; owner?: string; name?: string; number?: number } }>();
         if (query.includes("reviews(first")) {
           const found = this.#issues.get(`${variables?.owner}/${variables?.name}`)?.find((i) => i.number === variables?.number);
-          const nodes = (found?.pull_request?.reviews ?? []).map((r) => ({ databaseId: r.id, lastEditedAt: r.editedBy === undefined ? null : "2026-01-02T00:00:00Z", author: { login: r.user.login }, editor: r.editedBy === undefined ? null : { login: r.editedBy } }));
+          const nodes = (found?.pull_request?.reviews ?? []).map((r) => ({ databaseId: r.id, lastEditedAt: r.editedBy === undefined ? null : "2026-01-02T00:00:00Z", author: { login: r.user.login }, editor: r.editedBy === undefined ? null : { login: r.editedBy }, userContentEdits: { nodes: [...(r.editors ?? [])].reverse().map((login) => ({ editor: { login } })) } }));
           return { status: 200, body: { data: { repository: { pullRequest: found?.pull_request === undefined ? null : { reviews: { nodes } } } } } };
         }
         if (query.includes("issueOrPullRequest")) {
