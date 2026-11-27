@@ -34,8 +34,8 @@ describe("starting formica on another project", () => {
     // CI は formica を checkout せず、その版のイメージで確かめる。
     const ci = readFileSync(join(out, ".github/workflows/fixed-layer.yml"), "utf8");
     // OIDC の token は workflow 全体ではなく、使う job にだけ渡す。apply の job は main だけに deploy できる environment で動く。
-    expect(ci).not.toMatch(/^permissions:\n(?:  .*\n)*  id-token: write/m);
-    expect(ci).toMatch(/environment: fixed-layer\n    permissions:\n      contents: read\n      id-token: write/);
+    expect(ci).not.toMatch(/^permissions:\n(?: {2}.*\n)* {2}id-token: write/m);
+    expect(ci).toMatch(/environment: fixed-layer\n {4}permissions:\n {6}contents: read\n {6}id-token: write/);
     expect(ci).not.toMatch(/repository: \$\{\{ vars\.FORMICA_REPO/);
     expect(ci).toContain("validate-fixed-layer /work --formica-repo \"acme/formica\"");
     expect(readFileSync(join(out, "scripts/cluster.sh"), "utf8")).toContain('cd "$(dirname "$0")/.."');
