@@ -796,12 +796,15 @@ export async function judgeRounds(identity: NonNullable<RoleDeps["identity"]>, c
  * 評価の Job で採点用の scenario も確かめる障害の鍵。triage の App が立てた Issue の本文からだけ読み、本文を triage のほかの
  * 人が書き換えていれば読まない。書き込める人なら Issue の本文を書き換えられ、別の障害の scenario を混ぜられる。
  */
-export async function incidentsOfIssue(github: Pick<GitHubClient, "getIssue" | "contentEdits">, repo: string, number: number, triage: string | undefined): Promise<string[]> {
+export async function incidentsOfIssue(github: Pick<GitHubClient, "getIssue" | "contentEdits" | "issueComments">, repo: string, number: number, triage: string | undefined): Promise<string[]> {
   if (triage === undefined) return [];
   const issue = await github.getIssue(repo, number);
   if (issue.user?.login !== triage) return [];
   const edits = await github.contentEdits(repo, number);
-  return !edits.bodyEdited || edits.bodyEditor === triage ? incidentKeys(issue.body ?? "") : [];
+  if (edits.bodyEdited && edits.bodyEditor !== triage) return [];
+  // あとから同じ Issue にまとめた障害の鍵は、triage が自分のコメントに同じ節の形で書く。書き換えられたコメントは読まない。
+  const later = (await github.issueComments(repo, number)).filter((c) => c.login === triage && !c.edited).flatMap((c) => incidentKeys(c.body));
+  return [...new Set([...incidentKeys(issue.body ?? ""), ...later])];
 }
 
 /**

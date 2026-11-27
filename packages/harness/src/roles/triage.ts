@@ -221,7 +221,9 @@ export function triageRole(deps: RoleDeps): RoleRuntime {
             const [repo, number] = [known.slice(0, known.lastIndexOf("#")), Number(known.slice(known.lastIndexOf("#") + 1))];
             if (productAllowed(repo) !== undefined) continue;
             if ((await identity.github.getIssue(repo, number)).state !== "open") continue;
-            await commentOnce(identity.github, repo, number, `The incident ${candidate.key} was seen again in ${args.eventIds.length} event(s).`, `seen:${digest}`, identity.login);
+            // まとめた障害の鍵を、本文と同じ節の形でコメントにも書く。judge は評価で Issue の本文の節から鍵を読むので、あとから
+            // 結び付けた鍵を書かないと、その障害の採点用の scenario を確かめず、仕事がいつも 0 点になる。
+            await commentOnce(identity.github, repo, number, `The incident ${candidate.key} was seen again in ${args.eventIds.length} event(s).\n\n${INCIDENTS_MARK}\n${incidents.map((i) => `Incident: ${i}`).join("\n")}`, `seen:${digest}`, identity.login);
             await bind(known);
             return { output: text(`Noted on ${known}.`) };
           }

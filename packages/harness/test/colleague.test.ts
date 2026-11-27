@@ -204,7 +204,7 @@ describe("incident keys on an issue", () => {
     const { INCIDENTS_MARK } = await import("../src/extensions/github.ts");
     const { incidentsOfIssue } = await import("../src/roles/judge.ts");
     const body = `Checkout fails.\n\n${INCIDENTS_MARK}\nIncident: sentry:42`;
-    const github = (author: string, edits: { bodyEdited: boolean; bodyEditor?: string }) => ({ getIssue: () => Promise.resolve({ user: { login: author }, body }), contentEdits: () => Promise.resolve(edits) });
+    const github = (author: string, edits: { bodyEdited: boolean; bodyEditor?: string }, comments: { login: string; body: string; edited: boolean }[] = []) => ({ getIssue: () => Promise.resolve({ user: { login: author }, body }), contentEdits: () => Promise.resolve(edits), issueComments: () => Promise.resolve(comments) });
     const triage = "formica-triage[bot]";
     expect(await incidentsOfIssue(github(triage, { bodyEdited: false }) as never, "acme/shop", 1, triage)).toEqual(["sentry:42"]);
     expect(await incidentsOfIssue(github(triage, { bodyEdited: true, bodyEditor: triage }) as never, "acme/shop", 1, triage)).toEqual(["sentry:42"]);
@@ -212,6 +212,10 @@ describe("incident keys on an issue", () => {
     expect(await incidentsOfIssue(github(triage, { bodyEdited: true, bodyEditor: "mallory" }) as never, "acme/shop", 1, triage)).toEqual([]);
     expect(await incidentsOfIssue(github("mallory", { bodyEdited: false }) as never, "acme/shop", 1, triage)).toEqual([]);
     expect(await incidentsOfIssue(github(triage, { bodyEdited: false }) as never, "acme/shop", 1, undefined)).toEqual([]);
+    // あとからまとめた障害の鍵は、triage が書き換えていないコメントからも読む。ほかの人のコメントと書き換えたコメントは読まない。
+    const later = (login: string, edited = false) => ({ login, body: `seen again\n\n${INCIDENTS_MARK}\nIncident: sentry:42\nIncident: alarm:api 5xx`, edited });
+    expect(await incidentsOfIssue(github(triage, { bodyEdited: false }, [later(triage)]) as never, "acme/shop", 1, triage)).toEqual(["sentry:42", "alarm:api 5xx"]);
+    expect(await incidentsOfIssue(github(triage, { bodyEdited: false }, [later("mallory"), later(triage, true)]) as never, "acme/shop", 1, triage)).toEqual(["sentry:42"]);
   });
 });
 
