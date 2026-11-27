@@ -294,12 +294,15 @@ export class Worker {
         }
         hooks.heartbeat({ sessionId, holder: this.#options.holder, runningForMs: this.#now() - started, active: entry.wake.active });
         if (this.#open.get(sessionId) !== entry) break;
+        // 待ち終えたら abort の聞き手を外す。外さないと、長く動く session の activity の signal に毎秒一つずつたまる。
         await new Promise<void>((resolve) => {
-          const timer = setTimeout(resolve, this.#options.pollMs ?? 1_000);
-          hooks.signal.addEventListener("abort", () => {
+          const done = () => {
             clearTimeout(timer);
+            hooks.signal.removeEventListener("abort", done);
             resolve();
-          }, { once: true });
+          };
+          const timer = setTimeout(done, this.#options.pollMs ?? 1_000);
+          hooks.signal.addEventListener("abort", done, { once: true });
         });
       }
     } finally {
