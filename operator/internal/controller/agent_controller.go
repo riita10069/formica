@@ -285,11 +285,25 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 		return ctrl.Result{}, fmt.Errorf("service account: %w", err)
 	}
 
+	// Pod Identity の env は Pod を作るときの admission でしか入らない。ACK が AWS の側に関連付けを作り終える前に Deployment の
+	// Pod ができると、その Pod は node の role で AWS を呼び続け、KEDA が入れ替えない Pod は人が消すまで直らない。初めて
+	// Deployment を作るのは、関連付けができたあとにする。
+	associated, err := r.reconcilePodIdentity(ctx, &agent, serviceAccount.Name)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
 	keda, err := r.kedaInstalled()
 	if err != nil {
 		return ctrl.Result{}, err
 	}
 	deployment := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "formica-" + agent.Name, Namespace: agent.Namespace}}
+	if !associated {
+		if err := r.Get(ctx, client.ObjectKeyFromObject(deployment), deployment); apierrors.IsNotFound(err) {
+			return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
+		} else if err != nil {
+			return ctrl.Result{}, err
+		}
+	}
 	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, deployment, func() error {
 		mutateDeployment(deployment, &agent, configMap.Name, keda, r.Temporal)
 		return controllerutil.SetControllerReference(&agent, deployment, r.Scheme)
@@ -322,10 +336,6 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 		}
 	}
 
-	if err := r.reconcilePodIdentity(ctx, &agent, serviceAccount.Name); err != nil {
-		return ctrl.Result{}, err
-	}
-
 	ready := deployment.Status.ReadyReplicas
 	condition := metav1.Condition{Type: "Ready", Status: metav1.ConditionTrue, Reason: "Reconciled", Message: "the harness Deployment is up to date", ObservedGeneration: agent.Generation}
 	if ready == 0 && replicasOf(&agent).Min > 0 {
@@ -352,19 +362,20 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 // reconcilePodIdentity は、Agent の ServiceAccount と役割の IAM role の関連付けを、ACK の PodIdentityAssociation として作る。
 // 関連付けるのは Agent の役割の role だけで、Agent の YAML から別の role は選べない。ACK の role も、Terraform が formica の役割の
 // role の PassRole だけを許している。
-func (r *AgentReconciler) reconcilePodIdentity(ctx context.Context, agent *formicav1alpha1.Agent, serviceAccount string) error {
+// reconcilePodIdentity は関連付けをそろえ、ACK が AWS の側に作り終えたかを返す。Pod Identity を使わない cluster では、いつも作り終えている。
+func (r *AgentReconciler) reconcilePodIdentity(ctx context.Context, agent *formicav1alpha1.Agent, serviceAccount string) (bool, error) {
 	if r.PodIdentity == nil {
-		return nil
+		return true, nil
 	}
 	role, ok := r.PodIdentity.RoleARNs[agent.Spec.Role]
 	if !ok {
-		return fmt.Errorf("no IAM role for the %s role", agent.Spec.Role)
+		return false, fmt.Errorf("no IAM role for the %s role", agent.Spec.Role)
 	}
 	if _, err := r.RESTMapper().RESTMapping(podIdentityGVK.GroupKind(), podIdentityGVK.Version); err != nil {
 		if meta.IsNoMatchError(err) {
-			return fmt.Errorf("the ACK PodIdentityAssociation CRD is missing; enable the EKS ACK capability: %w", err)
+			return false, fmt.Errorf("the ACK PodIdentityAssociation CRD is missing; enable the EKS ACK capability: %w", err)
 		}
-		return err
+		return false, err
 	}
 	association := &unstructured.Unstructured{}
 	association.SetGroupVersionKind(podIdentityGVK)
@@ -384,9 +395,10 @@ func (r *AgentReconciler) reconcilePodIdentity(ctx context.Context, agent *formi
 		return controllerutil.SetControllerReference(agent, association, r.Scheme)
 	})
 	if err != nil {
-		return fmt.Errorf("pod identity association: %w", err)
+		return false, fmt.Errorf("pod identity association: %w", err)
 	}
-	return nil
+	id, _, _ := unstructured.NestedString(association.Object, "status", "associationID")
+	return id != "", nil
 }
 
 func (r *AgentReconciler) kedaInstalled() (bool, error) {

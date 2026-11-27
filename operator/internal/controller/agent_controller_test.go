@@ -491,6 +491,21 @@ func TestAgentGetsItsRoleThroughACK(t *testing.T) {
 	if owners := association.GetOwnerReferences(); len(owners) != 1 || owners[0].Kind != "Agent" {
 		t.Fatalf("the association must belong to its Agent: %+v", owners)
 	}
+	// ACK が AWS の側に関連付けを作り終えるまでは Deployment を作らない。先にできた Pod には Pod Identity の env が入らない。
+	time.Sleep(2 * time.Second)
+	var deployment appsv1.Deployment
+	if err := k8s.Get(ctx, types.NamespacedName{Namespace: "default", Name: "formica-builder"}, &deployment); err == nil {
+		t.Fatalf("the Deployment was made before ACK made the association")
+	}
+	if err := unstructured.SetNestedField(association.Object, "a-0123456789abcdef", "status", "associationID"); err != nil {
+		t.Fatal(err)
+	}
+	if err := k8s.Status().Update(ctx, association); err != nil {
+		t.Fatalf("status: %v", err)
+	}
+	eventually(t, "the Deployment after the association", func() bool {
+		return k8s.Get(ctx, types.NamespacedName{Namespace: "default", Name: "formica-builder"}, &deployment) == nil
+	})
 	// role の無い役割の Agent には、関連付けを作らない。
 	if err := k8s.Create(ctx, agent("judge", "judge")); err != nil {
 		t.Fatalf("create: %v", err)
