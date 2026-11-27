@@ -91,8 +91,11 @@ export class AgentSandboxProvider implements SandboxProvider {
 
   async pause(key: string): Promise<void> {
     const claim = await this.#options.api.get(CLAIM_GROUP, "sandboxclaims", claimName(key));
-    const sandbox = claim?.status?.sandbox?.name;
-    if (sandbox === undefined) return;
+    if (claim === undefined) return;
+    const sandbox = claim.status?.sandbox?.name;
+    // claim はあるが sandbox がまだ割り当てられていなければ、眠らせたことにしない。投げれば router は印を残して次の sweep で
+    // また試す。黙って返すと印が消え、あとで割り当てられた sandbox は誰にも眠らされずに動き続ける。
+    if (sandbox === undefined) throw new Error(`the claim for ${key} has no sandbox yet`);
     await this.#options.api.mergePatch(SANDBOX_GROUP, "sandboxes", sandbox, { spec: { operatingMode: "Suspended" } });
   }
 

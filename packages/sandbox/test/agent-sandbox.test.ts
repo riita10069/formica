@@ -101,6 +101,15 @@ describe("AgentSandboxProvider", () => {
     expect((await handle.daemonCommand())[3]).toBe("woken-pod");
   });
 
+  it("does not count a claim whose sandbox is not assigned yet as paused, so the router tries again", async () => {
+    const api = new FakeKube();
+    // controller が sandbox をまだ割り当てていない claim。
+    api.objects.set(`sandboxclaims/${claimName("late:1")}`, { metadata: { name: claimName("late:1") }, spec: {}, status: {} });
+    await expect(provider(api).pause("late:1")).rejects.toThrow("no sandbox yet");
+    // claim が無ければ、眠らせるものは無い。
+    await expect(provider(api).pause("gone:1")).resolves.toBeUndefined();
+  });
+
   it("derives DNS-safe, stable names from any key", () => {
     expect(claimName("a:b/c d")).toMatch(/^formica-[0-9a-f]{24}$/);
     expect(claimName("same")).toBe(claimName("same"));
