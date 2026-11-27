@@ -13,6 +13,7 @@ import { TOOL_CATALOG } from "../src/catalog.ts";
 import { parseTaskPrefix, taskPrefix } from "../src/holdout.ts";
 import { checkRegressions, expectedWork, reportScorerStatus, runScorer } from "../src/loops/scorer.ts";
 import { loadRig } from "../src/roles/common.ts";
+import { INCIDENT_KEY } from "../src/roles/judge.ts";
 import { MemoryObjectStore } from "@formica/core";
 
 const base = { source: "github" as const, occurredAt: "2026-11-24T00:00:00Z" };
@@ -43,6 +44,9 @@ describe("the work a replay should produce", () => {
     expect(expectedWork([...events, closing("github.issues.closed", "2026-11-24T05:00:00Z")], policy).map((w) => w.key)).toEqual(["sentry:42", "github-dependabot:acme/shop#3"]);
     expect(expectedWork([...events, closing("github.issues.closed", "2026-11-24T05:00:00Z"), closing("github.issues.reopened", "2026-11-24T06:00:00Z")], policy).map((w) => w.key)).toEqual(["acme/shop#1", "sentry:42", "github-dependabot:acme/shop#3"]);
     expect(expectedWork(events, policy).map((w) => w.event.id)).toEqual(["a", "d", "f"]);
+    // 採点が数える障害の仕事の鍵は、judge が一緒に確かめる障害の鍵の形に入る。入らないと、その仕事はいつも 0 点になる。
+    for (const work of expectedWork(events, policy)) expect(INCIDENT_KEY.test(work.key), work.key).toBe(true);
+    expect(INCIDENT_KEY.test("alarm:api 5xx")).toBe(true);
     // 範囲より前に立った Issue へのラベルと開き直しは、再生の mock でし直せないので数えない。
     const before = [
       { ...base, id: "x", type: "github.issues.labeled", actor: { kind: "person" as const, github: "alice" }, refs: { repo: "acme/shop", issue: 9 }, labels: [{ name: "bug", by: "alice" }] },

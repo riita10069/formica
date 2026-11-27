@@ -170,6 +170,12 @@ export class MockFactory {
       if (event.bodyRef !== undefined && body !== undefined) await this.objects.put(event.bodyRef, body);
       return this.bus.publish(event);
     }
+    // GitHub の security の alert は人の動きではなく、本番では connector がバスに入れて triage が受ける。再生でも同じくバスに
+    // 流す。流さないと、採点はその alert を仕事に数えるのに、再生の formica は一度も受け取れず、どの候補も 0 点になる。
+    if (event.type.startsWith("github.security_alert.")) {
+      if (event.bodyRef !== undefined && body !== undefined) await this.objects.put(event.bodyRef, body);
+      return this.bus.publish(event);
+    }
     const { repo, issue } = event.refs;
     const login = event.actor.kind === "person" ? event.actor.github : undefined;
     if (repo === undefined || issue === undefined || login === undefined || Object.values(MOCK_LOGINS).includes(login)) return;

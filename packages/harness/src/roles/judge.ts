@@ -115,6 +115,9 @@ export const VerdictDoc = defineDoc<{ verdicts: Record<string, Verdict>; undecid
  * 採点した commit から PR の head が動いていれば、レビューを出さない理由を返す。人に回すファイルは PR の今の head の一覧から決める
  * ので、head が動いたあとの一覧で採点した commit の承認と status を決めると、別の commit のファイルで人を通さない承認が残る。
  */
+/** 採点で一緒に確かめる、triage がまとめた障害の鍵の形。triage の candidateKey が作る障害の鍵が入るようにする。 */
+export const INCIDENT_KEY = /^[\w.:/#@ -]{1,200}$/;
+
 export async function headMoved(github: Pick<GitHubClient, "getPullRequest">, repo: string, number: number, sha: string): Promise<string | undefined> {
   const current = await github.getPullRequest(repo, number);
   return current.head.sha === sha ? undefined : `The head of #${number} moved from ${sha.slice(0, 12)} while it was scored; score the new head on the next patrol.`;
@@ -320,7 +323,8 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
         // 採点用の scenario なので、まとめていない障害を名乗っても、直していなければ通らない。
         if (task === undefined) return;
         for (const incident of incidents) {
-          if (incident === task.key || !/^[\w.:-]{1,200}$/.test(incident)) continue;
+          // 障害の鍵は triage の candidateKey が作る形で、security の alert の鍵は repo の / と alert の番号の # を含む。
+          if (incident === task.key || !INCIDENT_KEY.test(incident)) continue;
           await deps.verdicts.put(`${session.sessionId}.${createHash("sha256").update(incident).digest("hex").slice(0, 16)}.json`, JSON.stringify({ prefix: taskPrefix(task.repo, incident), scoring: await score(incident), at: Date.now() }));
         }
       };
