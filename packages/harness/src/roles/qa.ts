@@ -453,7 +453,7 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
     role: "qa",
     loop: "inner",
     rules: deps.rules,
-    prompt: "Patrol: list the formica:ready issues of the allowlisted repositories and write scenarios for those that carry formica:planned but no formica:scenarios label.",
+    prompt: "Patrol: list the formica:ready issues of the allowlisted repositories and write scenarios for those that carry formica:planned but no formica:scenarios label. A formica label marked 'not a signal' was added by someone outside formica; treat it as missing.",
     ...(deps.log === undefined ? {} : { log: deps.log }),
   });
   const opened = await openRole(
