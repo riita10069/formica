@@ -27,12 +27,12 @@ Oh My Pi は Pi のコーディングエージェントを fork した MIT ラ�
 |---|---|---|
 | model、smallModel | 役割の会話のモデルと、要約や下調べに使う軽いモデル | 書かなければ起動しない |
 | thinkingLevel | 考える深さ | コードを書き、計画を立て、採点し、改善を選ぶ役割は深く、受け付けと scenario 書きは浅く |
-| extensions | 上の表の extension のうち、入れるもの。役割のコードに無い coding、todo、provision、browser、review、subagent、context も、書けばその役割のどの会話にも足す。ralph と memory は builder の run と覚え書きの置き場に、web は proxy と token の配り方に結び付き、lsp と memory は Meta が自動で merge できる builder だけのコードなので、入れられない役割に書くと harness は起動しない。provision と browser は重い sandbox が要るので、FORMICA_SANDBOX の無い役割に書いても起動しない | 役割の既定のすべて。guard、tenets、steady、返事の task は選ばなくても入る |
+| extensions | 上の表の extension のうち、入れるもの。役割のコードに無い coding、todo、provision、browser、review、subagent、context も、書けばその役割のどの会話にも足す。ralph と memory は builder の run と覚え書きの置き場に、web は proxy と token の配り方に結び付き、lsp と memory は Meta が自動で merge できる builder だけのコードなので、入れられない役割に書くと harness は起動しない。provision と browser は重い sandbox が要るので、FORMICA_SANDBOX の無い役割に書いても起動しない。どの道具をどの役割が呼べるかは固定層の信頼ポリシーが決め、YAML は広げられない。足した extension の道具をどれも許さない役割では、会話を開かない | 役割の既定のすべて。guard、tenets、steady、返事の task は選ばなくても入る |
 | skills | system prompt に入れる skill。名前だけならイメージの skills/ の skill、configMap なら Agent と同じ namespace の ConfigMap の SKILL.md | builder と meta に karpathy-guidelines。空の list を書けば skill を入れない |
 | maxTurns | 会話ごとの turn の上限 | 会話ごとの既定。builder の一件の run は 120、meta の作業は 200 |
 | harness | Pi Durable の Harness の設定。retries、compactionReserveTokens、cacheRetention | 試し直しは 3 回、要約で残す token は 8192、prompt cache は long |
 | contextWindow | context の大きさ | 200000 token |
-| lsp、mcp | sandbox の LSP サーバーと MCP サーバー | 入れない |
+| lsp、mcp | sandbox の LSP サーバーと MCP サーバー。MCP は mcp の extension を、LSP は builder の lsp の extension を選んだときだけ使うので、使われない宣言を書いた YAML では起動しない | 入れない |
 | sandbox | 重い sandbox の雛形と、眠らせるまでの時間 | builder、judge、Meta の作業の session は node の雛形で重い sandbox を取り、ほかの役割は取らない |
 | capacity、replicas | 一つの Pod の同時の session と Pod の数の幅 | 同時に 8、KEDA が仕事の量で 0 から 10 までで決める |
 | image | 役割の Pod のイメージ | operator が受けた今の版のイメージ。holdout を読む qa と judge は固定層から作る evaluator のイメージ、ほかの役割は harness のイメージ |

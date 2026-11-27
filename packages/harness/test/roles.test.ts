@@ -14,7 +14,7 @@ import { exampleRules } from "../../core/test/rules.ts";
 import { TOOL_CATALOG } from "../src/catalog.ts";
 import { createRemoteReplyTask } from "../src/remote.ts";
 import { builderRole } from "../src/roles/builder.ts";
-import { addedExtensions, DEFAULT_THINKING, ROLE_EXTENSIONS, SELECTABLE_EXTENSIONS, selectExtensions, unsupportedExtensions, WEB_ROLES, type RoleDeps } from "../src/roles/common.ts";
+import { addedExtensions, DEFAULT_THINKING, droppedDeclarations, policyRefusedExtensions, ROLE_EXTENSIONS, SELECTABLE_EXTENSIONS, selectExtensions, unsupportedExtensions, WEB_ROLES, type RoleDeps } from "../src/roles/common.ts";
 import { judgeRole } from "../src/roles/judge.ts";
 import { metaRole } from "../src/roles/meta.ts";
 import { outerRole } from "../src/roles/outer.ts";
@@ -160,6 +160,27 @@ describe("roles", () => {
     // 重い sandbox を取れない役割には、それが要る provision と browser を足せない。
     expect(unsupportedExtensions("planner", ["coding", "provision", "browser"], false)).toEqual(["provision", "browser"]);
     expect(unsupportedExtensions("planner", ["coding", "provision", "browser"], true)).toEqual([]);
+  });
+
+  it("refuse an added extension whose every tool the trust policy refuses for the role", async () => {
+    const files = await loadPolicyFiles();
+    const { exampleRules } = await import("../../core/test/rules.ts");
+    const policy = TrustPolicy.load({ policies: files.examplePolicies, schema: files.schema, rules: exampleRules, tools: TOOL_CATALOG });
+    const added = (role: Role, names: string[]) => addedExtensions({ selectedExtensions: names } as never, role);
+    // 例の信頼ポリシーは、ブラウザを builder と judge にだけ、coding の束を builder と meta にだけ許す。
+    expect(policyRefusedExtensions(added("meta", ["browser"]), policy, "meta", "meta")).toEqual(["browser"]);
+    expect(policyRefusedExtensions(added("triage", ["coding", "todo"]), policy, "triage", "inner")).toEqual(["coding", "todo"]);
+    // 道具の一部でも許されれば足す。planner は coding の束のうち read、grep、find を呼べる。
+    expect(policyRefusedExtensions(added("planner", ["coding"]), policy, "planner", "inner")).toEqual([]);
+  });
+
+  it("refuse an Agent whose MCP or LSP servers would be ignored", () => {
+    const server = [{ name: "x" }];
+    expect(droppedDeclarations({ role: "planner", extensions: ["context"], mcp: server })).toEqual(["mcp servers without the mcp extension"]);
+    expect(droppedDeclarations({ role: "planner", mcp: server })).toEqual([]);
+    expect(droppedDeclarations({ role: "planner", lsp: server })).toEqual(["lsp servers on the planner role, which has no lsp extension"]);
+    expect(droppedDeclarations({ role: "builder", extensions: ["coding"], lsp: server })).toEqual(["lsp servers without the lsp extension"]);
+    expect(droppedDeclarations({ role: "builder", extensions: ["coding", "lsp"], lsp: server })).toEqual([]);
   });
 
   it("list in ROLE_EXTENSIONS the selectable extensions each role's code builds", () => {

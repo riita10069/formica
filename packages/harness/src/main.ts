@@ -30,7 +30,7 @@ import { prepareCandidate } from "./loops/candidate.ts";
 import { decideMeta, decideOuter, regressionsRunBy, reportScorerStatus, runScorer, type RunnerReport } from "./loops/scorer.ts";
 import { startFormica } from "./runtime.ts";
 import { createMcpExtension } from "./extensions/mcp.ts";
-import { unsupportedExtensions } from "./roles/common.ts";
+import { droppedDeclarations, unsupportedExtensions } from "./roles/common.ts";
 import { proxyFetch, startMcpProxy, TokenReviewVerifier, type ProxiedServer } from "./mcp-proxy.ts";
 import { startWebProxy, WEB_PROXY_AUDIENCE, WebProxyClient } from "./web-proxy.ts";
 import { MockGitHub, MockOutlook, MockSentry, MockSlack } from "@formica/mocks";
@@ -380,6 +380,8 @@ async function main(): Promise<void> {
   // 入れられない extension を選んだ YAML では起動しない。黙って無視すると、選んだはずの道具の無い役割が動く。
   const unsupported = unsupportedExtensions(agent.role, agent.extensions, config.sandbox.kind !== "none");
   if (unsupported.length > 0) throw new Error(`the ${agent.role} role cannot take the extensions ${unsupported.join(", ")}`);
+  const dropped = droppedDeclarations(agent);
+  if (dropped.length > 0) throw new Error(`the Agent declares ${dropped.join(" and ")}, which would be ignored`);
   const models = createModels();
   // モデルは Pod Identity の認証情報で Amazon Bedrock を呼ぶ。API キーは持たない。
   models.setProvider(amazonBedrockProvider());

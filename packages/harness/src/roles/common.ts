@@ -208,6 +208,31 @@ export function unsupportedExtensions(role: Role, selected: readonly string[] | 
   return (selected ?? []).filter((name) => !allowed.has(name) || (!heavySandbox && HEAVY_EXTENSIONS.includes(name) && !ROLE_EXTENSIONS[role].includes(name)));
 }
 
+/**
+ * Agent の YAML の宣言のうち、黙って捨てられるもの。MCP のサーバーは mcp の extension を、LSP のサーバーは builder の lsp の
+ * extension を選んだときだけ使う。harness はこれがあれば起動しない。
+ */
+export function droppedDeclarations(agent: { readonly role: Role; readonly extensions?: readonly string[]; readonly mcp?: readonly unknown[]; readonly lsp?: readonly unknown[] }): string[] {
+  const chosen = (name: string) => agent.extensions === undefined || agent.extensions.includes(name);
+  const dropped: string[] = [];
+  if ((agent.mcp ?? []).length > 0 && !chosen("mcp")) dropped.push("mcp servers without the mcp extension");
+  if ((agent.lsp ?? []).length > 0 && (agent.role !== "builder" || !chosen("lsp"))) dropped.push(agent.role === "builder" ? "lsp servers without the lsp extension" : `lsp servers on the ${agent.role} role, which has no lsp extension`);
+  return dropped;
+}
+
+/**
+ * 足した extension のうち、固定層の信頼ポリシーがこの役割にどの道具も許さないもの。足しても呼ぶたびに guard が断るので、
+ * openRole はこれがあれば会話を開かない。どの道具をどの役割に許すかは人間が固定層で決め、Agent の YAML は広げられない。
+ */
+export function policyRefusedExtensions(extensions: readonly Extension[], policy: Pick<TrustPolicy, "authorizeTool">, role: Role, loop: Loop): string[] {
+  return extensions
+    .filter((extension) => {
+      const tools = (extension.tools ?? []).map((tool) => tool.name);
+      return tools.length > 0 && tools.every((tool) => !policy.authorizeTool({ role, tool, loop, stopped: false }).allowed);
+    })
+    .map((extension) => extension.name.replace(/^formica\./, ""));
+}
+
 /** 役割のコードに無く、Agent の YAML が足した extension を作る。 */
 export function addedExtensions(deps: RoleDeps, role: Role): Extension[] {
   const smallModel = deps.smallModel === undefined ? {} : { model: deps.smallModel };
@@ -346,7 +371,10 @@ export async function openRole(session: SessionContext, deps: RoleDeps, spec: Ro
     registry.install(createRateExtension({ window: deps.callWindow, role: spec.role, holder: deps.holder ?? spec.role, limits: () => deps.rules().scaling?.models, ...(deps.log === undefined ? {} : { log: deps.log }) }));
   }
   const web = deps.web !== undefined && WEB_ROLES.includes(spec.role) ? [createWebExtension({ ...deps.web, rules: deps.rules })] : [];
-  for (const extension of selectExtensions([...spec.extensions, ...web, ...addedExtensions(deps, spec.role), ...(deps.extraExtensions ?? [])], deps.selectedExtensions)) registry.install(extension);
+  const added = addedExtensions(deps, spec.role);
+  const refused = policyRefusedExtensions(added, deps.policy(), spec.role, spec.loop);
+  if (refused.length > 0) throw new Error(`the trust policy lets the ${spec.role} role call none of the tools of ${refused.join(", ")}; remove them from the Agent or change the fixed layer`);
+  for (const extension of selectExtensions([...spec.extensions, ...web, ...added, ...(deps.extraExtensions ?? [])], deps.selectedExtensions)) registry.install(extension);
   const fixedPrompt = spec.instructions === undefined ? await fixedInstructions(deps, spec.role) : ((await fixedInstructions(deps, spec.role, true)) ?? spec.instructions);
   let current = fixedPrompt === undefined ? ((await deps.configs.active(spec.role)) ?? undefined) : undefined;
   let config = fixedPrompt === undefined ? (current?.data ?? DEFAULT_CONFIGS[spec.role]) : { ...DEFAULT_CONFIGS[spec.role], instructions: fixedPrompt, skills: [] };
