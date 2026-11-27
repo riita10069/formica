@@ -196,6 +196,28 @@ describe("ralph extension", () => {
     }
   });
 
+  it("resets a failed run to the commit the harness recorded, even when the builder moved the tag", async () => {
+    const { h, router, sessionId } = await builder(1);
+    try {
+      h.faux.setResponses([write("right"), review, fauxAssistantMessage("[]"), fauxAssistantMessage("done")]);
+      await (await h.root.submit({ type: "input", content: "make app.txt say right" }, context)).wait(context);
+      await h.root.waitForIdle(context);
+      const passed = (await h.harness.snapshot(ResultDoc, h.root.id, context))?.value as { sha?: string };
+      expect(passed).toMatchObject({ status: "done", tag: "ralph-1" });
+      // 次の run で、builder が review を経ない commit を積み、tag をそこへ動かしてから、落ちる状態で終える。
+      const bash = (command: string) => fauxAssistantMessage(fauxToolCall("bash", { command }), { stopReason: "toolUse" });
+      h.faux.setResponses([bash("echo hidden > hidden.txt && git add -A && git -c user.name=x -c user.email=x@x commit -qm sneaky && git tag -f ralph-1"), write("wrong"), fauxAssistantMessage("done"), fauxAssistantMessage("done")]);
+      await (await h.root.submit({ type: "input", content: "now break it" }, context)).wait(context);
+      await h.root.waitForIdle(context);
+      expect((await h.harness.snapshot(ResultDoc, h.root.id, context))?.value).toMatchObject({ status: "failed", resetTo: passed.sha });
+      const { env } = await router.heavy(sessionId);
+      expect((await sh(env, "git rev-parse HEAD", context)).output.trim()).toBe(passed.sha);
+      expect(getOrThrow(await env.exists("hidden.txt", context))).toBe(false);
+    } finally {
+      await h.close();
+    }
+  });
+
   it("stops after the continue limit and resets the tree to the last passing commit", async () => {
     const { h, router, sessionId, base } = await builder(1);
     try {

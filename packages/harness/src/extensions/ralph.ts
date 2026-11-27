@@ -246,7 +246,6 @@ export function createRalphExtension(options: RalphOptions) {
         });
         const rig = await rigOf(runtime, context);
         const request = (await runtime.snapshot(RequestDoc, runtime.conversationId, context))?.data ?? {};
-        const worktree = await runtime.snapshot(WorktreeDoc, runtime.conversationId, context);
         const counts = (await runtime.snapshot(RalphDoc, runtime.conversationId, context)) ?? { continues: 0, tags: 0 };
         const cost = await conversationCost(runtime, runtime.conversationId, context);
         if (lost !== undefined) return failInfra(runtime, tail(lost, 600), cost, context);
@@ -281,9 +280,9 @@ export function createRalphExtension(options: RalphOptions) {
           ...(unreviewed === undefined ? [] : [{ name: "review", result: { command: "review", exitCode: 1, output: unreviewed } }]),
         ];
         if (failures.length > 0) {
-          // 最後に通った tag か、土台の commit に戻す。次の run は通るビルドから始まる。
-          const base = (request.base as { sha?: string } | undefined)?.sha;
-          const target = worktree?.tag !== undefined && worktree.tag !== "" ? worktree.tag : base;
+          // harness が記録した、最後に通った commit か土台の commit に戻す。次の run は通るビルドから始まる。tag の名前で戻すと、
+          // builder が sandbox で git tag -f で動かした先に戻ってしまう。
+          const target = await startOf(runtime, context);
           if (target !== undefined) {
             const reset = await sh(env, `git reset -q --hard ${target} && git clean -qfd`, context);
             if (reset.exitCode !== 0) throw new Error(`could not reset the worktree to ${target}: ${tail(reset.output, 500)}`);
