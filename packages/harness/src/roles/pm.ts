@@ -7,7 +7,7 @@ import { type FixedLayerRules, isStopped, textOf } from "@formica/core";
 import { DESK_TIMEOUT_MS } from "../desk.ts";
 import { createPatrol } from "../colleague.ts";
 import { createContextExtension } from "../extensions/context.ts";
-import { carriesMark, commentOnce, exposureOfAuthor, LABELS, latestMarked, MARKS, signal, signaledBy } from "../extensions/github.ts";
+import { carriesMark, commentOnce, exposureOfAuthor, LABELS, latestMarked, MARKS, pushedByBuilder, signal, signaledBy } from "../extensions/github.ts";
 import { withRetries } from "../phases.ts";
 import type { RoleRuntime } from "../worker.ts";
 import { waitsForBetterSpec } from "./planner.ts";
@@ -536,7 +536,10 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
           const owner = args.repo.split("/")[0]!;
           // builder の App が出した PR だけを見る。同じ branch から協力者が開いた PR の head は builder の進みではない。
           const pr = held ? (await identity.github.listPullRequests(args.repo, `${owner}:formica/issue-${args.number}`)).find((p) => p.user?.login === builder) : undefined;
-          const head = held ? (pr?.head.sha ?? "none") : "";
+          // 進みとして数えるのは、builder が push の印を残した head だけ。印は judge に採点を頼むので、印を付けた push は judge の
+          // 講評の回数の上限で止まる。印の無い push を進みに数えると、builder のコードが採点を頼まずに push し続けて、担当を外されずに
+          // 予算を使い続けられる。印の無い push の間は、最後に印を付けた head のまま動かないと見る。
+          const head = !held ? "" : pr === undefined ? "none" : (await pushedByBuilder(identity.github, args.repo, pr.number, builder, pr.head.sha)) ? pr.head.sha : `unmarked:${(await latestMarked(identity.github, args.repo, pr.number, builder, MARKS.pushed)) ?? "none"}`;
           // judge が人に回した PR と、講評の回数の上限で止めた PR は、head が動かなくても builder の作業が止まったのではない。外すと
           // builder が取り直し、人が見ている head を作り直した commit で上書きするか、上限のまま予算を使い切るまで作り直す。
           const waiting = pr === undefined ? undefined : await judgeHolds(identity.github, args.repo, pr.number, pr.head.sha, deps.colleagues?.judge, (login) => exposureOfAuthor(deps.policy(), login, Object.values(deps.colleagues ?? {}).filter((l): l is string => typeof l === "string")) !== "hidden");
