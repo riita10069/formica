@@ -264,31 +264,34 @@ export class GitHubClient {
     type Node = {
       lastEditedAt?: string | null;
       editor?: { login?: string } | null;
-      userContentEdits?: { nodes?: ({ editor?: { login?: string } | null } | null)[] };
-      timelineItems?: { nodes?: ({ actor?: { login?: string } | null } | null)[] };
+      userContentEdits?: { totalCount?: number; nodes?: ({ editor?: { login?: string } | null } | null)[] };
+      timelineItems?: { totalCount?: number; nodes?: ({ actor?: { login?: string } | null } | null)[] };
     };
     const result = await this.#request<{ data?: { repository?: { issueOrPullRequest?: Node | null } | null }; errors?: { message: string }[] }>("POST", "/graphql", {
       query:
         "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { issueOrPullRequest(number: $number) { " +
-        "... on Issue { lastEditedAt editor { login } userContentEdits(first: 100) { nodes { editor { login } } } timelineItems(itemTypes: [RENAMED_TITLE_EVENT], last: 1) { nodes { ... on RenamedTitleEvent { actor { login } } } } } " +
-        "... on PullRequest { lastEditedAt editor { login } userContentEdits(first: 100) { nodes { editor { login } } } timelineItems(itemTypes: [RENAMED_TITLE_EVENT], last: 1) { nodes { ... on RenamedTitleEvent { actor { login } } } } } } } }",
+        "... on Issue { lastEditedAt editor { login } userContentEdits(first: 100) { totalCount nodes { editor { login } } } timelineItems(itemTypes: [RENAMED_TITLE_EVENT], first: 100) { totalCount nodes { ... on RenamedTitleEvent { actor { login } } } } } " +
+        "... on PullRequest { lastEditedAt editor { login } userContentEdits(first: 100) { totalCount nodes { editor { login } } } timelineItems(itemTypes: [RENAMED_TITLE_EVENT], first: 100) { totalCount nodes { ... on RenamedTitleEvent { actor { login } } } } } } } }",
       variables: { owner, name, number },
     });
     if (result.errors !== undefined && result.errors.length > 0) throw new Error(`content edits: ${result.errors.map((e) => e.message).join("; ")}`);
     const node = result.data?.repository?.issueOrPullRequest;
     if (node === undefined || node === null) throw new Error(`${repo}#${number} was not found`);
     const edited = node.lastEditedAt !== null && node.lastEditedAt !== undefined;
-    const renamed = node.timelineItems?.nodes?.at(-1);
+    // 題も本文と同じく、変えた人をすべて見る。二人以上なら変えた人を空にし、作者と一致しない側に倒す。読み切れないほど多ければ
+    // 読み落とした人がいるかもしれないので、同じく空にする。
+    const renamers = new Set((node.timelineItems?.nodes ?? []).map((n) => n?.actor?.login ?? ""));
+    const renamed = (node.timelineItems?.nodes ?? []).length === 0 ? undefined : renamers.size > 1 || (node.timelineItems?.totalCount ?? 0) > 100 ? "" : [...renamers][0]!;
     // editor は最後に書き換えた人しか返さない。信頼しない人が文を足したあとで作者が誤字を直すと、作者が書き換えたように見える。
     // 書き換えた人をすべて見て、二人以上なら書き換えた人を空にし、作者と一致しない側に倒す。
     const editors = new Set((node.userContentEdits?.nodes ?? []).flatMap((n) => (n?.editor?.login === undefined ? [] : [n.editor.login])));
     if (node.editor?.login !== undefined) editors.add(node.editor.login);
-    const bodyEditor = editors.size > 1 ? "" : node.editor?.login;
+    const bodyEditor = editors.size > 1 || (node.userContentEdits?.totalCount ?? 0) > 100 ? "" : node.editor?.login;
     return {
       bodyEdited: edited,
       ...(edited && bodyEditor !== undefined ? { bodyEditor } : {}),
       // 題を変えた人が分からないときも、変えられたことは残す。空の login は作者と一致しないので、題を渡さない側に倒れる。
-      ...(renamed === undefined || renamed === null ? {} : { titleRenamedBy: renamed.actor?.login ?? "" }),
+      ...(renamed === undefined ? {} : { titleRenamedBy: renamed }),
     };
   }
 

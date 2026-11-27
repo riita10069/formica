@@ -23,6 +23,8 @@ interface Issue {
   editedBy?: string;
   /** 本文を書き換えた人を、書き換えた順にすべて。GraphQL の userContentEdits と同じく、最後の人のほかも返す。 */
   editors?: string[];
+  /** 題を変えた人を、変えた順にすべて。 */
+  renamers?: string[];
   /** 題を最後に変えた人。GraphQL の RenamedTitleEvent で返す。 */
   renamedBy?: string;
   assignees?: User[];
@@ -310,6 +312,7 @@ export class MockGitHub {
     const issue = this.#issue(repo, number);
     issue.title = title;
     issue.renamedBy = by;
+    issue.renamers = [...(issue.renamers ?? []), by];
     this.#persist();
   }
 
@@ -715,7 +718,7 @@ export class MockGitHub {
                   lastEditedAt: found.editedBy === undefined ? null : "2026-01-02T00:00:00Z",
                   editor: found.editedBy === undefined ? null : { login: found.editedBy },
                   userContentEdits: { nodes: [...(found.editors ?? [])].reverse().map((login) => ({ editor: { login } })) },
-                  timelineItems: { nodes: found.renamedBy === undefined ? [] : [{ actor: { login: found.renamedBy } }] },
+                  timelineItems: { nodes: (found.renamers ?? (found.renamedBy === undefined ? [] : [found.renamedBy])).map((login) => ({ actor: { login } })) },
                 };
           return { status: 200, body: { data: { repository: { issueOrPullRequest: node } } } };
         }
