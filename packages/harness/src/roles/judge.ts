@@ -581,6 +581,9 @@ export async function planSpecDigest(github: Pick<GitHubClient, "issueComments">
   return plan === undefined || plan.edited ? undefined : SPEC_DIGEST_LINE.exec(plan.body)?.[1];
 }
 
+/** どのファイルにも当たる CODEOWNERS のパス。 */
+const EVERY_FILE: readonly string[] = ["*"];
+
 export async function askFirstOf(
   github: Pick<GitHubClient, "issueComments">,
   repo: string,
@@ -595,9 +598,12 @@ export async function askFirstOf(
   if (plan?.edited === true) return undefined;
   const digest = plan === undefined ? undefined : SPEC_DIGEST_LINE.exec(plan.body)?.[1];
   const latest = specs.at(-1);
-  if (digest !== undefined) return latest === undefined || latest.edited || specDigest(latest.body) !== digest ? undefined : askFirstPathsOf(latest.body);
+  // Ask first のパスの節を一つに決められない spec は、どのファイルも人の Code Owner に回す。前の版が書いた spec はそうなりうるが、
+  // plan が立ったあとの spec は PM が書き直せないので、待っても先へ進まない。
+  const paths = (body: string) => askFirstPathsOf(body) ?? [...EVERY_FILE];
+  if (digest !== undefined) return latest === undefined || latest.edited || specDigest(latest.body) !== digest ? undefined : paths(latest.body);
   if (latest === undefined) return [];
-  return latest.edited ? undefined : askFirstPathsOf(latest.body);
+  return latest.edited ? undefined : paths(latest.body);
 }
 
 /**

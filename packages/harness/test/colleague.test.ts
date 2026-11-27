@@ -8,7 +8,7 @@ import { dependenciesOf, itemHandoff, movedSinceChecked, nextWorkStep, runsShort
 import { headMoved, issueOfBranch } from "../src/roles/judge.ts";
 import { deskSession, parsePlan, renderPlan, waitsForBetterSpec } from "../src/roles/planner.ts";
 import { attemptRecord, budgetedTasks, withTask } from "../src/roles/builder-doc.ts";
-import { askFirstOf, compareCritiques, countsAsReview, judgeRounds, LIMIT_MARK, stopAtReviewLimit, explorationEvidence, NEEDS_CODEOWNERS_MARK, ownedByCodeOwners, finalVerdict, NEEDS_HUMAN_MARK, reviewDecision } from "../src/roles/judge.ts";
+import { askFirstOf, compareCritiques, humanFiles, countsAsReview, judgeRounds, LIMIT_MARK, stopAtReviewLimit, explorationEvidence, NEEDS_CODEOWNERS_MARK, ownedByCodeOwners, finalVerdict, NEEDS_HUMAN_MARK, reviewDecision } from "../src/roles/judge.ts";
 import { exampleRules } from "../../core/test/rules.ts";
 import { triageDecision } from "../src/roles/triage.ts";
 import { attemptOf, HARNESS_IMPROVED_MARK, improvedSinceWaiting, judgeHolds, overWip, progressOf, takeOutOfReady, WAITING_MARK } from "../src/roles/pm.ts";
@@ -475,6 +475,10 @@ describe("spec の Ask first のパス", () => {
     expect(await read([{ login: "formica-pm[bot]", body: spec(["products.json"]), edited: false }, { login: "formica-pm[bot]", body: spec([]), edited: true }])).toBeUndefined();
     // 見出しの下でも、バッククォートで囲んだパスの形の行だけを読む。
     expect(await read([{ login: "formica-pm[bot]", body: `${MARKS.spec}\n### Ask first paths\n\n- \`a b\`\n- products.json\n- \`src/**\`\n## Next\n- \`x\``, edited: false }])).toEqual(["src/**"]);
+    // 前の版が自由文に同じ見出しを書き、節を一つに決められない spec は、どのファイルも人の Code Owner に回す。
+    const twice = `${MARKS.spec}\n### Ask first paths\n\n### Ask first paths\n\n- \`src/payments/**\``;
+    const every = await read([{ login: "formica-pm[bot]", body: twice, edited: false }]);
+    expect(humanFiles(exampleRules, "acme/shop", ["src/a.ts", "README.md"], every)).toEqual(["src/a.ts", "README.md"]);
   });
 });
 
