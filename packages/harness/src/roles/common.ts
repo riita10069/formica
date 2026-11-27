@@ -390,7 +390,9 @@ export async function openRole(session: SessionContext, deps: RoleDeps, spec: Ro
     registry.install(createRateExtension({ window: deps.callWindow, role: spec.role, holder: deps.holder ?? spec.role, limits: () => {
           const scaling = deps.rules().scaling;
           // 評価の記録は評価の schema に残り本番の窓から見えないので、本番と評価で固定層の上限を分けて使う。
-          return scaling === undefined ? undefined : modelLimitsFor(scaling, deps.budget ?? "production");
+          // builder とほかの役割でも上限を分ける。builder の利用者は builder の名の行を自由に書けるので、分けずに数えると、偽の
+          // 呼び出しの行でほかの役割の呼び出しを止められる。
+          return scaling === undefined ? undefined : modelLimitsFor(scaling, deps.budget ?? "production", spec.role);
         }, ...(deps.log === undefined ? {} : { log: deps.log }) }));
   }
   const web = deps.web !== undefined && WEB_ROLES.includes(spec.role) ? [createWebExtension({ ...deps.web, rules: deps.rules })] : [];

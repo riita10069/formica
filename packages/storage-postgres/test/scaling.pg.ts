@@ -75,15 +75,22 @@ describe("desired replicas", () => {
   });
 
   it("does not grow past the Bedrock TPM quota the role's pods would use", async () => {
-    // 一つの Pod は一分に 30,000 token を使う。quota の 100,000 では、増やせるのは三つまで。
-    await scaling.publish(limits({ tpmPerSession: 30_000 }));
+    // 一つの Pod は一分に 30,000 token を使う。builder の分は quota の 200,000 の半分の 100,000 で、増やせるのは三つまで。
+    await scaling.publish(limits({ models: { [MODEL]: { tpm: 200_000, concurrency: 4 } }, tpmPerSession: 30_000 }));
     await scaling.report({ holder: "pod-0", role: "builder", model: MODEL, capacity: 1, running: 0, sandboxes: 0, tools: 0 });
     await scaling.leave("pod-0");
     await work("builder", 10);
     expect(await scaling.desiredReplicas("builder", 1, 20, true)).toBe(3);
-    // ほかの役割が同じモデルの quota を使っていれば、その分だけ少なくする。
+    // 同じ側のほかの役割が同じモデルの quota を使っていれば、その分だけ少なくする。planner と pm はどちらも builder でない側。
+    await scaling.report({ holder: "pod-1", role: "planner", model: MODEL, capacity: 1, running: 0, sandboxes: 0, tools: 0 });
+    await scaling.leave("pod-1");
+    await work("planner", 10);
+    expect(await scaling.desiredReplicas("planner", 1, 20, false)).toBe(3);
     await pool.query(`INSERT INTO ${schema}.llm_calls (model, role, holder, reserved, used) VALUES ($1, 'pm', 'pm-pod', 40000, 40000)`, [MODEL]);
-    expect(await scaling.desiredReplicas("builder", 1, 20, true)).toBe(2);
+    expect(await scaling.desiredReplicas("planner", 1, 20, false)).toBe(2);
+    // builder の側の呼び出しは、builder でない側の上限を減らさない。builder の利用者が偽の行を足しても、ほかの役割は縮まない。
+    await pool.query(`INSERT INTO ${schema}.llm_calls (model, role, holder, reserved, used) VALUES ($1, 'builder', 'forged', 1000000, 1000000)`, [MODEL]);
+    expect(await scaling.desiredReplicas("planner", 1, 20, false)).toBe(2);
   });
 
   it("does not grow past the sandboxes the fixed layer allows, but keeps the pods already running", async () => {
@@ -99,14 +106,19 @@ describe("desired replicas", () => {
   });
 
   it("counts the sandboxes and connections another role was already given, so roles asked one by one stay within the shared limits together", async () => {
-    await scaling.publish(limits({ sandboxes: 8 }));
-    await work("builder", 10);
+    // sandbox の 16 のうち、builder でない側の分は 8。
+    await scaling.publish(limits({ sandboxes: 16 }));
     await work("judge", 10);
-    // KEDA は役割ごとに別々に聞く。先に聞いた builder が八つの sandbox を Pod 四つ分として取り、judge には残らない。
-    expect(await scaling.desiredReplicas("builder", 2, 20, true)).toBe(4);
-    expect(await scaling.desiredReplicas("judge", 2, 20, true)).toBe(0);
-    // builder の Pod がまだ立ち上がっていなくても、許された分は取り置いたまま。もう一度聞いても同じ数を返す。
-    expect(await scaling.desiredReplicas("builder", 2, 20, true)).toBe(4);
+    await work("meta", 10);
+    // KEDA は役割ごとに別々に聞く。先に聞いた judge が八つの sandbox を Pod 四つ分として取り、meta には残らない。
+    expect(await scaling.desiredReplicas("judge", 2, 20, true)).toBe(4);
+    expect(await scaling.desiredReplicas("meta", 2, 20, true)).toBe(0);
+    // judge の Pod がまだ立ち上がっていなくても、許された分は取り置いたまま。もう一度聞いても同じ数を返す。
+    expect(await scaling.desiredReplicas("judge", 2, 20, true)).toBe(4);
+    // builder は自分の側の 8 を使い、builder の偽の sandbox の行はほかの側を減らさない。
+    await work("builder", 10);
+    await pool.query(`INSERT INTO ${schema}.worker_status (holder, role, capacity, running, sandboxes, tools) VALUES ('forged', 'builder', 1, 0, 1000, 0)`);
+    expect(await scaling.desiredReplicas("judge", 2, 20, true)).toBe(4);
     const max = Number((await pool.query<{ setting: string }>("SELECT setting FROM pg_settings WHERE name = 'max_connections'")).rows[0]!.setting);
     const now = Number((await pool.query<{ n: string }>("SELECT count(*) AS n FROM pg_stat_activity")).rows[0]!.n);
     // 接続の残りは Pod 三つ分。sandbox を使わない pm が三つ取れば、planner には残らない。
@@ -190,6 +202,14 @@ describe("LLM call window", () => {
       await holder.query("SELECT pg_advisory_unlock_all()");
       holder.release();
     }
+  });
+
+  it("does not let the builder's calls fill the window of the other roles", async () => {
+    // builder の利用者が終わらない呼び出しの行を同時の数だけ足しても、builder でない側の窓は空いたまま。
+    for (let i = 0; i < 5; i++) await pool.query(`INSERT INTO ${schema}.llm_calls (model, role, holder, reserved) VALUES ($1, 'builder', 'forged', 1)`, [MODEL]);
+    const limit = { tpm: 1_000_000, concurrency: 5 };
+    expect(await scaling.tryReserve({ model: MODEL, role: "builder", holder: "pod-b", estimate: 10 }, limit)).toBeUndefined();
+    expect(await scaling.tryReserve({ model: MODEL, role: "judge", holder: "pod-j", estimate: 10 }, limit)).toBeDefined();
   });
 
   it("lets many pods ask at once without going past the limit", async () => {

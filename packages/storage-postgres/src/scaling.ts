@@ -92,8 +92,8 @@ export class ScalingStore {
       const window = await client.query<{ used: string; inflight: string }>(
         `SELECT coalesce(sum(coalesce(used, reserved)) FILTER (WHERE started_at > now() - interval '60 seconds'), 0) AS used,
                 count(*) FILTER (WHERE finished_at IS NULL AND started_at > now() - interval '10 minutes') AS inflight
-         FROM ${this.#schema}.llm_calls WHERE model = $1 AND started_at > now() - interval '10 minutes'`,
-        [call.model],
+         FROM ${this.#schema}.llm_calls WHERE model = $1 AND (role = 'builder') = ($2 = 'builder') AND started_at > now() - interval '10 minutes'`,
+        [call.model, call.role],
       );
       const used = Number(window.rows[0]?.used ?? 0);
       const inflight = Number(window.rows[0]?.inflight ?? 0);

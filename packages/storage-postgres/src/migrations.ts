@@ -125,6 +125,23 @@ const DESIRED_REPLICAS_V15 = DESIRED_REPLICAS_V14.replace(
 );
 
 /**
+ * builder と、ほかの役割で、TPM と sandbox の上限を分けて数える desired_replicas。builder の利用者は builder の名の行なら自由に
+ * 書けるので、偽の呼び出しや sandbox の行を足すと、役割をまたいで数える上限からほかの役割の分を奪えた。固定層の builderShare で
+ * 上限を分け、それぞれ同じ側の役割の行だけを数える。builder が何を書いても、ほかの役割の分は減らない。
+ */
+const SHARE_OF = "(CASE WHEN p_role = 'builder' THEN coalesce((l.rules ->> 'builderShare')::numeric, 0.5) ELSE 1 - coalesce((l.rules ->> 'builderShare')::numeric, 0.5) END)";
+const DESIRED_REPLICAS_V16 = [
+  ["(SELECT (l.rules -> 'models' -> m.model ->> 'tpm')::numeric * (l.rules ->> 'headroom')::numeric FROM limits l, model m) AS quota,", `(SELECT (l.rules -> 'models' -> m.model ->> 'tpm')::numeric * (l.rules ->> 'headroom')::numeric * ${SHARE_OF} FROM limits l, model m) AS quota,`],
+  ["WHERE c.model = m.model AND c.role <> p_role AND c.started_at > now() - interval '60 seconds') AS others,", "WHERE c.model = m.model AND c.role <> p_role AND (c.role = 'builder') = (p_role = 'builder') AND c.started_at > now() - interval '60 seconds') AS others,"],
+  ["FROM scaling_grants g WHERE g.role <> p_role AND g.at > now() - interval '90 seconds'", "FROM scaling_grants g WHERE g.role <> p_role AND (g.role = 'builder') = (p_role = 'builder') AND g.at > now() - interval '90 seconds'"],
+  ["WHERE w.role <> p_role AND w.updated_at > now() - interval '60 seconds' GROUP BY w.role", "WHERE w.role <> p_role AND (w.role = 'builder') = (p_role = 'builder') AND w.updated_at > now() - interval '60 seconds' GROUP BY w.role"],
+  ["(SELECT floor(((l.rules ->> 'sandboxes')::numeric\n", `(SELECT floor(((l.rules ->> 'sandboxes')::numeric * ${SHARE_OF}\n`],
+].reduce((sql, [from, to]) => {
+  if (!sql.includes(from!)) throw new Error(`DESIRED_REPLICAS_V16 could not find ${from}`);
+  return sql.replace(from!, to!);
+}, DESIRED_REPLICAS_V15);
+
+/**
  * formica の schema の履歴。一度入れた版は書き換えず、変えるときは版を足す。
  * どの表も session_id を先頭の列に持ち、一つの database に多くの session を置く。
  * session ごとに schema を分けないのは、task ごとに session ができるので schema が際限なく増えるため。
@@ -416,6 +433,11 @@ export const MIGRATIONS: readonly { readonly version: number; readonly statement
     // 順に答える lock を、誰でも取れる advisory lock から、builder と評価の候補が触れない scaling_grants の表の lock に替える。
     version: 15,
     statements: [DESIRED_REPLICAS_V15],
+  },
+  {
+    // builder とほかの役割で、TPM と sandbox の上限を分けて数える。builder の偽の行が、ほかの役割の上限を減らさない。
+    version: 16,
+    statements: [DESIRED_REPLICAS_V16],
   },
 ];
 
