@@ -447,8 +447,17 @@ export class PendingWrites {
       "ON CONFLICT (session_id, id) DO UPDATE SET retired_at = excluded.retired_at, record = excluded.record",
     );
     if (this.#cleared.size > 0) {
-      // 縛られた利用者は表の DELETE を持たないので、表の持ち主の名で動き、その役割の session の行だけを消す関数で消す。
-      await client.query(`SELECT ${tables.deleteDocumentRevisions}($1, $2::bigint[])`, [sessionId, [...this.#cleared]]);
+      // 表から直接消し、行の決まりに従わせる。縛られた利用者は表の DELETE を持たないので、断られたら、表の持ち主の名で動き、
+      // その利用者の役割の session の行だけを消す関数で消す。関数は縛られていない利用者には何もしない。
+      await client.query("SAVEPOINT delete_revisions");
+      try {
+        await client.query(`DELETE FROM ${tables.documentRevisions} WHERE session_id = $1 AND document_id = ANY($2::bigint[])`, [sessionId, [...this.#cleared]]);
+        await client.query("RELEASE SAVEPOINT delete_revisions");
+      } catch (error) {
+        if ((error as { code?: string }).code !== "42501") throw error;
+        await client.query("ROLLBACK TO SAVEPOINT delete_revisions");
+        await client.query(`SELECT ${tables.deleteDocumentRevisions}($1, $2::bigint[])`, [sessionId, [...this.#cleared]]);
+      }
     }
     await insertRows(
       client,

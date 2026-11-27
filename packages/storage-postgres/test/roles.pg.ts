@@ -234,6 +234,22 @@ describe("the Meta candidate's database user", () => {
       await candidate.query(`INSERT INTO ${ours}.sessions (session_id, role, status) VALUES ('builder-2', 'builder', 'open')`);
       await candidate.query(`INSERT INTO ${ours}.leases (session_id, holder, token, expires_at) VALUES ('builder-2', 'x', 1, now())`);
       await expect(candidate.query(`UPDATE ${ours}.sessions SET role = 'judge' WHERE session_id = 'builder-2'`)).rejects.toThrow(/permission denied/);
+      // judge の document の版を、表の持ち主の名で動く関数を通しても消せない。関数は縛られた利用者の役割の session だけを消す。
+      const owner = as("formica_evaluation", "e");
+      await owner.connect();
+      try {
+        await owner.query(`INSERT INTO ${ours}.document_revisions (session_id, document_id, seq, kind, version, content) VALUES ('judge-1', 1, 1, 'base', 1, '{}')`);
+      } finally {
+        await owner.end();
+      }
+      await candidate.query(`SELECT ${ours}.delete_document_revisions('judge-1', ARRAY[1]::bigint[])`);
+      const kept = as("formica_evaluation", "e");
+      await kept.connect();
+      try {
+        expect((await kept.query(`SELECT count(*)::int AS n FROM ${ours}.document_revisions WHERE session_id = 'judge-1'`)).rows[0]).toEqual({ n: 1 });
+      } finally {
+        await kept.end();
+      }
       await expect(candidate.query(`SELECT * FROM ${others}.mailbox`)).rejects.toThrow(/permission denied/);
       await expect(candidate.query(`CREATE SCHEMA formica_eval_planted`)).rejects.toThrow(/permission denied/);
       // PR を見つけて採点を頼む judge の役割の会話は、評価される側が動かすので、候補が lease を取って書ける。

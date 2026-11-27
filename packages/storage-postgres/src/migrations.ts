@@ -473,6 +473,19 @@ export const MIGRATIONS: readonly { readonly version: number; readonly statement
        $fn$`,
     ],
   },
+  {
+    // delete_document_revisions は、confined_users にある縛られた利用者の役割の session だけを消す。前の形は confined_users に無い
+    // 利用者を素通りにしたので、評価の schema では Meta の候補の利用者が、持ち主の名で judge と QA の作業の session の版を消せた。
+    // 縛られていない利用者は表から直接消し、行の決まりに従う。
+    version: 19,
+    statements: [
+      `CREATE OR REPLACE FUNCTION delete_document_revisions(p_session text, p_ids bigint[]) RETURNS void
+         LANGUAGE sql SECURITY DEFINER SET search_path FROM CURRENT AS $fn$
+         DELETE FROM document_revisions WHERE session_id = p_session AND document_id = ANY(p_ids)
+           AND EXISTS (SELECT 1 FROM sessions s JOIN confined_users c ON c.role = s.role AND c.usename = session_user WHERE s.session_id = p_session)
+       $fn$`,
+    ],
+  },
 ];
 
 /**
