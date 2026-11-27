@@ -6,13 +6,13 @@ formica はエージェントの実行を二つの層に分けます。Temporal 
 | Temporal | session ごとの workflow、worker への配送と再配置、実行の所有者、永続のキュー、優先度と公平性、session をまたぐ依存と親子のキャンセル、承認と webhook の待ちと期限、定期実行、検索と履歴と再実行、運用者の操作 | session の中のモデル呼び出しとツール呼び出しの手順 |
 | Pi Durable | 一つの session の会話、モデル呼び出し、ツール呼び出し、hook、document、checkpoint。Aurora の上の storage に追記する | どの worker が動かすか、session をまたぐ流れ |
 
-session は一つの Temporal workflow で表し、workflow の ID を session の ID にします。workflow は session を動かす activity を役割の task queue に出し、session に仕事が無くなれば activity を終えて、次の指示か期限を待ちます。待っている間は worker を一つも占めないので、仕事の無い役割の Pod は 0 まで縮められます。眠りの期限は workflow の timer で持ちます。
+session は一つの Temporal workflow で表し、workflow の ID を session の ID にします。workflow は session を動かす activity を役割の task queue に出し、session に仕事が無くなれば activity を終えて、次の指示か期限を待ちます。待っている間は worker を一つも占めないので、仕事の無い役割の Pod は 0 まで縮められます。眠りの期限は Aurora の session の行の wake_at で持ち、dispatcher が期限の来た session を拾って、その workflow に知らせます。
 
-Temporal の namespace は役割ごとに分けます。builder の worker が持つ権限は builder の namespace の writer だけで、judge の workflow に signal を送ることも、止めることもできません。役割どうしの依頼と返事は、今までどおり Aurora の mailbox に書きます。mailbox には役割ごとの行の決まりがあり、誰がどの session に書けるかを Aurora が守ります。期限と定期実行の workflow は役割の namespace で動き、期限が来ると dispatcher がその役割の session の mailbox に書きます。dispatcher はすべての役割の mailbox に書けるので、名指された session がその namespace の役割のものでなければ書きません。役割は自分の namespace に workflow を始められるため、これが無いと dispatcher を通してほかの役割を騙れてしまいます。mailbox の id も宛先の session ごとに数えます。id が表全体で一つだと、役割は期限や定期実行の知らせの id を名前と時刻から読み、自分の session で先に取って、ほかの役割に届くはずの知らせを止められるからです。mailbox に指示が届くと、受け取る役割の worker が自分の namespace の workflow に signal として渡します。評価で動く候補の formica には、本番の namespace に触れない評価の namespace だけを渡します。
+Temporal の namespace は役割ごとに分けます。builder の worker が持つ権限は builder の namespace の writer だけで、judge の workflow に signal を送ることも、止めることもできません。役割どうしの依頼と返事は、今までどおり Aurora の mailbox に書きます。mailbox には役割ごとの行の決まりがあり、誰がどの session に書けるかを Aurora が守ります。期限と定期実行の workflow は役割の namespace で動き、期限が来ると dispatcher がその役割の session の mailbox に書きます。dispatcher はすべての役割の mailbox に書けるので、名指された session がその namespace の役割のものでなければ書きません。役割は自分の namespace に workflow を始められるため、これが無いと dispatcher を通してほかの役割を騙れてしまいます。mailbox の id も宛先の session ごとに数えます。id が表全体で一つだと、役割は期限や定期実行の知らせの id を名前と時刻から読み、自分の session で先に取って、ほかの役割に届くはずの知らせを止められるからです。mailbox に指示が届くと、dispatcher がその session の workflow に signal を送り、workflow が無ければ始めます。役割の worker は signal を送りません。評価で動く候補の formica には、本番の namespace に触れない評価の namespace だけを渡します。
 
 Temporal への接続は、Pod の projected ServiceAccount token で認めます。formica の Temporal の server は、公式の server に ClaimMapper を足して作ります。ClaimMapper は Kubernetes の TokenReview で token を確かめ、ServiceAccount から namespace ごとの権限を決めます。権限の対応は、コントローラが Agent カスタムリソースから作る ConfigMap に置きます。新しい役割を足せば、その役割の namespace と権限も Agent の YAML から決まります。認証の仕組みを自分で発明せず、Kubernetes の身元をそのまま使います。
 
-session を動かす activity は、Pi Durable の session を開いて仕事がなくなるまで進めます。進めている間は heartbeat を送り、今のツール呼び出しと経った時間を進み具合として載せます。worker が落ちて heartbeat が途切れると、Temporal は activity を別の worker に配り直し、その worker が Aurora の storage から session を resume します。Pi Durable の storage は一度に一つのプロセスしか書けないので、activity は session の lease を取ってから開きます。Temporal が同じ workflow の activity を同時に一つしか動かさないことに加えて、lease の token が古い書き込みを拒むので、所有者が二人になる隙はありません。
+session を動かす activity は、Pi Durable の session を開いて仕事がなくなるまで進めます。進めている間は heartbeat を送り、session の ID、動かしている Pod、activity が動いている時間、run が動いているかを載せます。worker が落ちて heartbeat が途切れると、Temporal は activity を別の worker に配り直し、その worker が Aurora の storage から session を resume します。Pi Durable の storage は一度に一つのプロセスしか書けないので、activity は session の lease を取ってから開きます。Temporal が同じ workflow の activity を同時に一つしか動かさないことに加えて、lease の token が古い書き込みを拒むので、所有者が二人になる隙はありません。
 
 | 要件 | 作り方 |
 |---|---|
@@ -30,8 +30,8 @@ session を動かす activity は、Pi Durable の session を開いて仕事が
 | 親のキャンセルを子に伝える | 子の workflow は親が閉じたら止める設定で始め、activity はキャンセルを受けたら Pi Durable の session を止めて sandbox を手放す |
 | 外の承認と webhook を待ち、期限が来たら別の処理に分ける | 期限付きの待ちの workflow が settle の signal を待ち、来ないまま期限が来たら、決めた session の mailbox に知らせを書く。PM は Issue で人に判断を求めたら wait_for_human で待ちを始め、答えが来たら stop_waiting で止める。答えを待つ Issue が ready のまま WIP を使い続けない |
 | 定期実行と時刻指定で agent を起こす | Agent の schedules に書いた cron を、コントローラが ConfigMap に集め、dispatcher が Temporal の Schedule にそろえる |
-| 長く動く道具の worker の生存と進み具合を見る | activity の heartbeat に、動いているツールと経った時間を載せる。heartbeat が途切れれば別の worker に移す |
-| 動いている、落ちた、待っている task を横断で探す | workflow に検索の属性を付ける。役割、リポジトリ、Issue、依頼した人、今の状態 |
+| 長く動く道具の worker の生存と進み具合を見る | activity の heartbeat に、動かしている Pod、動いている時間、run が動いているかを載せる。heartbeat が途切れれば別の worker に移す |
+| 動いている、落ちた、待っている task を横断で探す | workflow に検索の属性を付ける。役割、session、リポジトリ、今の状態 |
 | 履歴からどこで落ちたかを追う | Temporal の event の履歴と、Pi Durable の session の記録を、同じ session の ID で引く |
 | 落ちた workflow を指定した履歴の地点からやり直す | Temporal の reset を、formica の運用の CLI から呼ぶ。session の中は Pi Durable の checkpoint から続ける |
 | 運用者が task を止め、キャンセルし、続ける | workflow への pause と resume の signal と、キャンセル。固定層の停止スイッチは今までどおり役割の外で効く。dispatcher は閉じた workflow を始め直さないので、止めた session は仕事が残っていても動かず、落ちた session は ops reset で戻す。始め直さない session には Aurora で印を付け、KEDA の仕事にも数えないので、Pod を起こしたままにしない。reset で workflow が動き直せば、dispatcher が印を外す |
