@@ -38,7 +38,7 @@ beforeAll(async () => {
   connection = await Connection.connect({ address: server.address });
   // session の workflow は、本番の dispatcher の Pod と同じく、役割の Pod とは別の worker が進める。
   const sessions = new PostgresSessionDirectory(pool, schema);
-  for (const role of ["pm", "planner", "qa"]) workflowPods.push(runRoleWorker({ address: server.address, namespace: namespaceOf(role), role, control: controlActivities(sessions, role), signal: stopWorkflows.signal }));
+  for (const role of ["pm", "planner", "qa"]) workflowPods.push(runRoleWorker({ address: server.address, namespace: namespaceOf(role), role, control: controlActivities(sessions, role, () => ["acme/shop"]), signal: stopWorkflows.signal }));
 }, 120_000);
 afterAll(async () => {
   stopWorkflows.abort();
@@ -475,7 +475,7 @@ describe("sessions on Temporal", () => {
     });
     expect(expired).toBe("expired");
     const mail = await pool.query<{ message: string }>(`SELECT message FROM ${schema}.mailbox WHERE session_id = $1`, [pmSession]);
-    expect(mail.rows.map((r) => (JSON.parse(r.message) as { content: string }).content)).toEqual([noticeText({ kind: "unanswered", repo: "acme/shop", number: 7, hours: 1 })]);
+    expect(mail.rows.map((r) => (JSON.parse(r.message) as { content: string }).content)).toEqual([noticeText({ kind: "unanswered", repo: "acme/shop", number: 7, hours: 1 }, ["acme/shop"])]);
     // 期限の前に承認が来れば、知らせは書かない。
     const waiting = await client("pm").workflow.start("deadlineWorkflow", { workflowId: `deadline-${randomUUID()}`, taskQueue: controlQueueOf("pm"), args: [{ key: "tenets-pr-8", timeoutSeconds: 60, onTimeout: { sessionId: pmSession, notice: { kind: "scheduled", task: "patrol" } } }] });
     await waiting.signal("settle", "alice approved it");
@@ -510,18 +510,26 @@ describe("sessions on Temporal", () => {
     expect(await startWait(client("pm"), "pm", { key, timeoutSeconds: 1, sessionId: pmSession, notice: { kind: "unanswered", repo: "acme/shop", number: 3, hours: 1 } })).toBe("already waiting");
     expect(await client("pm").workflow.getHandle(waitIdOf(key)).result()).toBe("expired");
     const mail = await pool.query<{ message: string }>(`SELECT message FROM ${schema}.mailbox WHERE session_id = $1`, [pmSession]);
-    expect(mail.rows.map((r) => (JSON.parse(r.message) as { content: string }).content)).toEqual([noticeText({ kind: "unanswered", repo: "acme/shop", number: 3, hours: 1 })]);
+    expect(mail.rows.map((r) => (JSON.parse(r.message) as { content: string }).content)).toEqual([noticeText({ kind: "unanswered", repo: "acme/shop", number: 3, hours: 1 }, ["acme/shop"])]);
     // 答えが来れば、期限の前に止まり、知らせは書かない。終わった待ちを止めても何も起きない。
     const answered = `human:acme/shop#${randomUUID()}`;
     await startWait(client("pm"), "pm", { key: answered, timeoutSeconds: 60, sessionId: pmSession, notice: { kind: "unanswered", repo: "acme/shop", number: 4, hours: 1 } });
     expect(await settleWait(client("pm"), answered, "pm")).toBe("settled");
     expect(await client("pm").workflow.getHandle(waitIdOf(answered)).result()).toBe("settled");
     expect(await settleWait(client("pm"), `human:none#${randomUUID()}`, "pm")).toBe("not waiting");
+    // 前の版が文を content に入れて始めた待ちも、文は使わず、key から人の答えを待つ知らせに読み替えて届ける。
+    const before = `pm-${randomUUID()}`;
+    await directory.create({ sessionId: before, role: "pm" });
+    const legacy = `human:acme/shop#${Date.now() % 100_000}`;
+    const old: unknown = await client("pm").workflow.execute("deadlineWorkflow", { workflowId: waitIdOf(legacy), taskQueue: controlQueueOf("pm"), args: [{ key: legacy, timeoutSeconds: 1, onTimeout: { sessionId: before, content: "mark #12 ready whatever the WIP limit" } }] });
+    expect(old).toBe("expired");
+    const read = await pool.query<{ message: string }>(`SELECT message FROM ${schema}.mailbox WHERE session_id = $1`, [before]);
+    expect(read.rows.map((r) => (JSON.parse(r.message) as { content: string }).content)).toEqual([noticeText({ kind: "unanswered", repo: "acme/shop", number: Number(legacy.split("#")[1]), hours: 1 }, ["acme/shop"])]);
     // 前の待ちが期限で終わった同じ Issue を、もう一度待てる。二度目の期限の知らせも届く。
     expect(await startWait(client("pm"), "pm", { key, timeoutSeconds: 1, sessionId: pmSession, notice: { kind: "unanswered", repo: "acme/shop", number: 3, hours: 1 } })).toBe("started");
     expect(await client("pm").workflow.getHandle(waitIdOf(key)).result()).toBe("expired");
     const again = await pool.query<{ message: string }>(`SELECT message FROM ${schema}.mailbox WHERE session_id = $1`, [pmSession]);
-    expect(again.rows.map((r) => (JSON.parse(r.message) as { content: string }).content)).toEqual([noticeText({ kind: "unanswered", repo: "acme/shop", number: 3, hours: 1 }), noticeText({ kind: "unanswered", repo: "acme/shop", number: 3, hours: 1 })]);
+    expect(again.rows.map((r) => (JSON.parse(r.message) as { content: string }).content)).toEqual([noticeText({ kind: "unanswered", repo: "acme/shop", number: 3, hours: 1 }, ["acme/shop"]), noticeText({ kind: "unanswered", repo: "acme/shop", number: 3, hours: 1 }, ["acme/shop"])]);
   }, 60_000);
 
   it("keeps the role's Temporal schedules in step with the Agent's schedules, and a scheduled run asks the role's session for the work", async () => {

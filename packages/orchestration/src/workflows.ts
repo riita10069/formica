@@ -296,10 +296,21 @@ export async function taskGraphWorkflow(input: { readonly steps: readonly GraphS
 export const settleSignal = defineSignal<[string?]>("settle");
 
 /**
+ * 前の版の wait_for_human は、知らせの文を content に入れて待ちを始めていた。その待ちは版を上げたあとも動いているので、文は
+ * 使わず、key の human:<repo>#<番号> と待った長さから unanswered の知らせに読み替える。読み替えられない待ちは知らせを持たず、
+ * dispatcher が断る。
+ */
+function legacyNotice(key: string, timeoutSeconds: number): Notice | undefined {
+  const match = /^human:(.+)#(\d+)$/.exec(key);
+  if (match === null) return undefined;
+  return { kind: "unanswered", repo: match[1]!, number: Number(match[2]), hours: Math.max(1, Math.round(timeoutSeconds / 3600)) };
+}
+
+/**
  * 外の承認や webhook を期限付きで待つ。settle の signal が来れば終わり、来ないまま期限が来たら、決めた session の mailbox に
  * 知らせを書いて別の処理に分ける。tenets の PR の人間の承認、CI の結果、レビューの返事を待つのに使う。
  */
-export async function deadlineWorkflow(input: { readonly key: string; readonly timeoutSeconds: number; readonly onTimeout: { readonly sessionId: string; readonly notice: Notice } }): Promise<"settled" | "expired"> {
+export async function deadlineWorkflow(input: { readonly key: string; readonly timeoutSeconds: number; readonly onTimeout: { readonly sessionId: string; readonly notice?: Notice } }): Promise<"settled" | "expired"> {
   let settledBy: string | undefined;
   setHandler(settleSignal, (by) => {
     settledBy = by ?? "settled";
@@ -309,7 +320,7 @@ export async function deadlineWorkflow(input: { readonly key: string; readonly t
   const { notify } = proxyActivities<ControlActivities>({ startToCloseTimeout: "1 minute", retry: { maximumInterval: "1 minute" } });
   // 同じ key は、前の待ちが終わればまた待てる。知らせの ID は待ちの一回ごとに分け、二度目の期限の知らせを一度目の ID に
   // 重ねて落とさない。
-  await notify({ sessionId: input.onTimeout.sessionId, requestId: `deadline:${input.key}:${workflowInfo().runId}`, notice: input.onTimeout.notice });
+  await notify({ sessionId: input.onTimeout.sessionId, requestId: `deadline:${input.key}:${workflowInfo().runId}`, notice: input.onTimeout.notice ?? legacyNotice(input.key, input.timeoutSeconds) });
   return "expired";
 }
 
