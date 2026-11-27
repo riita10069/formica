@@ -153,7 +153,7 @@ export interface RoleSpec {
 }
 
 /** Agent の YAML で選べる extension。harness.md の表の道具に当たる。 */
-export const SELECTABLE_EXTENSIONS = ["coding", "lsp", "mcp", "subagent", "memory", "context", "review", "ralph", "provision", "web", "prune", "rules"] as const;
+export const SELECTABLE_EXTENSIONS = ["coding", "lsp", "mcp", "subagent", "memory", "context", "review", "ralph", "provision", "web", "prune", "rules", "todo", "browser"] as const;
 
 /**
  * web で調べる役割。計画を立て、コードを書き、改善を選ぶ役割は、今の文書や版を確かめる。triage は外の文章に最初に触れる役割なので

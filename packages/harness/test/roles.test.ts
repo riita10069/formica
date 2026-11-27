@@ -139,6 +139,10 @@ describe("roles", () => {
       expect(extensions, role).toContain("prune");
       if (extensions.includes("coding")) expect(extensions, role).toContain("rules");
     }
+    // 一覧を書いた Agent は、書いた extension だけを入れる。builder は手順の一覧とブラウザを、meta は手順の一覧を使う。
+    const of = (role: string) => lists.find(([r]) => r === role)?.[1] ?? [];
+    expect(of("builder")).toEqual(expect.arrayContaining(["todo", "browser"]));
+    expect(of("meta")).toContain("todo");
   });
 
   it("keep guard and role tools when the Agent YAML selects only some extensions", () => {

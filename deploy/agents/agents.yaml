@@ -256,6 +256,8 @@ spec:
     - provision
     - prune
     - rules
+    - todo
+    - browser
   sandbox:
     pool: node
     idleSeconds: 600
@@ -456,6 +458,7 @@ spec:
     - provision
     - prune
     - rules
+    - todo
   sandbox:
     pool: node
     idleSeconds: 600

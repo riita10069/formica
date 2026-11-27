@@ -124,7 +124,7 @@ type AgentSpec struct {
 	Image string `json:"image"`
 	// harness.md の表の extension のうち、この役割で使うもの。guard は選ばなくても必ず入る。
 	// +optional
-	// +kubebuilder:validation:items:Enum=coding;lsp;mcp;subagent;memory;context;review;ralph;provision;web;prune;rules
+	// +kubebuilder:validation:items:Enum=coding;lsp;mcp;subagent;memory;context;review;ralph;provision;web;prune;rules;todo;browser
 	Extensions []string `json:"extensions,omitempty"`
 	// 役割の skill。省けば役割の既定の skill (builder と meta に karpathy-guidelines) を使い、空の list を書けば skill を入れない。
 	// +optional
