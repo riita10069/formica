@@ -240,7 +240,11 @@ spec:
                   - todo
                   - browser
                   type: string
+                maxItems: 13
                 type: array
+                x-kubernetes-validations:
+                - message: ralph needs the review and browser extensions
+                  rule: '!(''ralph'' in self) || (''review'' in self && ''browser'' in self)'
               harness:
                 description: HarnessSettings は Pi Durable の Harness の設定の上書き。省いたものは
                   formica が役割ごとに決めた既定を使う。

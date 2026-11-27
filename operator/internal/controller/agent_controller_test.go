@@ -96,7 +96,7 @@ func agent(name, role string) *formicav1alpha1.Agent {
 			Role:          role,
 			Model:         formicav1alpha1.ModelRef{Provider: "amazon-bedrock", ModelID: "anthropic.claude"},
 			Image:         "formica:1",
-			Extensions:    []string{"coding", "ralph"},
+			Extensions:    []string{"coding", "review", "browser", "ralph"},
 			ThinkingLevel: "high",
 			Replicas:      formicav1alpha1.ReplicaSpec{Min: 0, Max: 4},
 			SecretNames:   []string{"formica-database"},
@@ -581,5 +581,23 @@ func TestAScheduleTakesACronExpressionOrAShortcut(t *testing.T) {
 			t.Errorf("the cron %q was taken", cron)
 			_ = k8s.Delete(ctx, a)
 		}
+	}
+}
+
+func TestAgentWithRalphNeedsReviewAndBrowser(t *testing.T) {
+	k8s, stop := startEnv(t, false)
+	defer stop()
+	ctx := context.Background()
+	// ralph は review と browser の記録を待って run を終えるので、二つを外した Agent は API server が受けない。
+	missing := agent("builder", "builder")
+	missing.Spec.Extensions = []string{"coding", "ralph"}
+	if err := k8s.Create(ctx, missing); err == nil || !strings.Contains(err.Error(), "ralph needs the review and browser extensions") {
+		t.Fatalf("an Agent with ralph but without review and browser must be refused: %v", err)
+	}
+	// ralph を選ばなければ、review と browser を外してよい。
+	plain := agent("planner", "planner")
+	plain.Spec.Extensions = []string{"coding"}
+	if err := k8s.Create(ctx, plain); err != nil {
+		t.Fatalf("an Agent without ralph must be accepted: %v", err)
 	}
 }
