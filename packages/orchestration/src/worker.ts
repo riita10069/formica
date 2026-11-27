@@ -65,9 +65,11 @@ export async function runRoleWorker(options: RoleWorkerOptions): Promise<void> {
     });
     const stop = () => {
       void (async () => {
-        await options.beforeShutdown?.();
-        // 落ちたあとの worker は shutdown で投げる。止める知らせが遅れて届いても、process ごと落とさない。
+        // 先に新しい activity の poll をやめる。shutdown は動いている activity を期限まで待つので、そのあいだに session を引き継ぐ。
+        // 引き継ぎを先にすると、その間も poll を続けて新しい session を受け取る。落ちたあとの worker は shutdown で投げる。止める
+        // 知らせが遅れて届いても、process ごと落とさない。
         if (worker.getState() === "RUNNING") worker.shutdown();
+        await options.beforeShutdown?.();
       })().catch(() => undefined);
     };
     if (options.signal.aborted) stop();
