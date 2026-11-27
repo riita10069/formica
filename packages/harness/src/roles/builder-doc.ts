@@ -46,6 +46,8 @@ export function withTask(record: IssueRecord, task: number, items: number, attem
  */
 export const runsPrefix = (repo: string, number: number) => `bases/builder/.runs/${repo}/${number}/`;
 export const runsKey = (session: string, repo: string, number: number, task: number) => `${runsPrefix(repo, number)}${session}-${task}.json`;
+/** 80c5eb0 より前の置き場。移す前に始めた試みの回した数を数え漏らさないよう、新しい置き場に無いときだけ読む。 */
+export const legacyRunsKey = (session: string, task: number) => `bundles/builder-runs/${session}/${task}.json`;
 
 /**
  * 回した run の数を読む。無ければ undefined を返す。builder は ListBucket を持たないので、S3 は無い object を AccessDenied で返す。

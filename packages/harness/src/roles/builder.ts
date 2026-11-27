@@ -23,7 +23,7 @@ import { ownedCost } from "../remote.ts";
 import { ProvisionExtension } from "../sandbox-env.ts";
 import { createBrowserExtension } from "../extensions/browser.ts";
 import type { RoleRuntime } from "../worker.ts";
-import { attemptRecord, budgetedTasks, BuilderDoc, readRuns, runsKey, withTask } from "./builder-doc.ts";
+import { attemptRecord, budgetedTasks, BuilderDoc, legacyRunsKey, readRuns, runsKey, withTask } from "./builder-doc.ts";
 import { attemptOf } from "./pm.ts";
 import { asSession, assertOutput, githubExtension, issueKey, openRole, outputRefusal, rigFor, type RoleDeps } from "./common.ts";
 import { issueOfBranch } from "./judge.ts";
@@ -392,7 +392,7 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
     for (const task of budgetedTasks(record)) {
       spent += await ownedCost(session.services, task);
       // まだ残っていない数は 0 として、見込みの件数で数える。
-      ran += (await readRuns(deps.objects, runsKey(session.sessionId, repo, number, task))) ?? 0;
+      ran += (await readRuns(deps.objects, runsKey(session.sessionId, repo, number, task))) ?? (await readRuns(deps.objects, legacyRunsKey(session.sessionId, task))) ?? 0;
     }
     // 回数は、始めるときに見込んで足した件数と、作業が実際に回した run の数の大きいほうで数える。落ちた件をやり直した run は
     // 見込みに入らないので、見込みだけで数えると上限を越えて回る。
