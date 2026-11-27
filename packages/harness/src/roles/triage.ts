@@ -208,26 +208,42 @@ export function triageRole(deps: RoleDeps): RoleRuntime {
           if (candidate.incident === undefined) return { output: text("These events name no incident; use mark_triaged for issues and open_issue_from_thread for Slack."), isError: true };
           // イベントがリポジトリを名指すなら、その Issue はそのリポジトリに立てる。別の製品に立てると、直す作業が別の製品に入り、
           // 採点も alert のリポジトリの仕事として探すので見つからない。
-          if (candidate.repo !== undefined && candidate.repo !== args.repo) return { output: text(`These events are about ${candidate.repo}; open the issue there, not in ${args.repo}.`), isError: true };
+          // 候補を作れたイベントのすべてを見る。最初の一つだけを見ると、別のリポジトリの alert を混ぜて args.repo の Issue に入れられる。
+          const elsewhere = [...new Set(found.flatMap((e) => (e.refs.repo === undefined || e.refs.repo === args.repo ? [] : [e.refs.repo])))];
+          if (elsewhere.length > 0) return { output: text(`Some of these events are about ${elsewhere.join(", ")}; open one issue per repository, each in the repository its events name, not in ${args.repo}.`), isError: true };
           // まとめた障害のどれかが開いている Issue を持っていれば、その Issue に書き、まとめた障害のすべてをその Issue に結び付ける。
           // 一つの鍵にしか結び付けないと、まとめた障害の別の一つだけがまた届いたときに、同じ障害の Issue をもう一つ立ててしまう。
           // 閉じた Issue と allowlist の外の Issue は飛ばす。
           const incidents = candidate.incidents ?? [candidate.key];
           const doc = await api.snapshot(TriageDoc, ctx);
           const digest = createHash("sha256").update([...args.eventIds].sort().join("\n")).digest("hex").slice(0, 16);
-          const bind = (issue: string) =>
+          const bind = (issue: string, keys: readonly string[] = incidents) =>
             api.commit(async (tx) => {
               const doc = await tx.doc(TriageDoc);
-              for (const incident of incidents) doc.incidents[incident] = issue;
+              for (const incident of keys) doc.incidents[incident] = issue;
             }, ctx);
           for (const known of new Set(incidents.flatMap((i) => (doc?.incidents[i] === undefined ? [] : [doc.incidents[i]])))) {
             const [repo, number] = [known.slice(0, known.lastIndexOf("#")), Number(known.slice(known.lastIndexOf("#") + 1))];
-            if (productAllowed(repo) !== undefined) continue;
+            if (repo !== args.repo || productAllowed(repo) !== undefined) continue;
             if ((await identity.github.getIssue(repo, number)).state !== "open") continue;
             // まとめた障害の鍵を、本文と同じ節の形でコメントにも書く。judge は評価で Issue の本文の節から鍵を読むので、あとから
             // 結び付けた鍵を書かないと、その障害の採点用の scenario を確かめず、仕事がいつも 0 点になる。
-            await commentOnce(identity.github, repo, number, `The incident ${candidate.key} was seen again in ${args.eventIds.length} event(s).\n\n${INCIDENTS_MARK}\n${incidents.map((i) => `Incident: ${i}`).join("\n")}`, `seen:${digest}`, identity.login);
-            await bind(known);
+            // ほかの開いた Issue がもう受け持つ障害の鍵は書かない。書くと、その障害を直していない PR の採点が、直した Issue の
+            // 採点を上書きする。
+            const mine: string[] = [];
+            for (const incident of incidents) {
+              const owner = doc?.incidents[incident];
+              if (owner === undefined || owner === known) mine.push(incident);
+              else {
+                // 結び付いた Issue が閉じているか allowlist の外なら、この Issue が受け持ち直す。
+                const at = owner.lastIndexOf("#");
+                const ownerRepo = owner.slice(0, at);
+                const open = productAllowed(ownerRepo) === undefined && (await identity.github.getIssue(ownerRepo, Number(owner.slice(at + 1)))).state === "open";
+                if (!open) mine.push(incident);
+              }
+            }
+            await commentOnce(identity.github, repo, number, `The incident ${candidate.key} was seen again in ${args.eventIds.length} event(s).\n\n${INCIDENTS_MARK}\n${mine.map((i) => `Incident: ${i}`).join("\n")}`, `seen:${digest}`, identity.login);
+            await bind(known, mine);
             return { output: text(`Noted on ${known}.`) };
           }
           // 直したあとに再発したら、新しいイベントの組から新しい Issue を立てる。

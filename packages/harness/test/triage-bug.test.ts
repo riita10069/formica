@@ -131,6 +131,7 @@ describe("triage and incidents", () => {
       ["sentry-c", { id: "sentry-c", source: "sentry", type: "sentry.issue.created", occurredAt: at, actor: { kind: "system", name: "sentry" }, refs: { repo: "acme/shop", incident: "sentry:c" } }],
       ["sentry-d", { id: "sentry-d", source: "sentry", type: "sentry.issue.created", occurredAt: at, actor: { kind: "system", name: "sentry" }, refs: { repo: "acme/shop", incident: "sentry:d" } }],
       ["sentry-d-2", { id: "sentry-d-2", source: "sentry", type: "sentry.issue.created", occurredAt: at, actor: { kind: "system", name: "sentry" }, refs: { repo: "acme/shop", incident: "sentry:d" } }],
+      ["sentry-w", { id: "sentry-w", source: "sentry", type: "sentry.issue.created", occurredAt: at, actor: { kind: "system", name: "sentry" }, refs: { repo: "acme/web", incident: "sentry:w" } }],
     ]);
     const store = { put: () => Promise.resolve(), get: (id: string) => Promise.resolve(known.get(id)), record: () => Promise.resolve(), since: () => Promise.resolve([]), expect: () => Promise.resolve(), find: () => Promise.resolve(undefined) };
     const deps: RoleDeps = {
@@ -180,7 +181,18 @@ describe("triage and incidents", () => {
       faux.setResponses([fauxAssistantMessage(fauxToolCall("open_incident_issue", { ...incident, repo: "acme/web", title: "Elsewhere", eventIds: ["sentry-c"] }), { stopReason: "toolUse" }), fauxAssistantMessage("Tried.")]);
       await (await root.submit({ type: "input", content: "File it in the web store." }, context)).wait(context);
       expect(github.issues("acme/web").some((i) => i.title === "Elsewhere")).toBe(false);
-      expect(JSON.stringify((await root.entries({ order: "ascending" }, 2000, undefined, context)).items)).toContain("These events are about acme/shop");
+      expect(JSON.stringify((await root.entries({ order: "ascending" }, 2000, undefined, context)).items)).toContain("Some of these events are about acme/shop");
+      // 別のリポジトリのイベントを混ぜても、その Issue には入れない。
+      faux.setResponses([fauxAssistantMessage(fauxToolCall("open_incident_issue", { ...incident, eventIds: ["sentry-c", "sentry-w"] }), { stopReason: "toolUse" }), fauxAssistantMessage("Tried.")]);
+      await (await root.submit({ type: "input", content: "Both stores fail." }, context)).wait(context);
+      expect(JSON.stringify((await root.entries({ order: "ascending" }, 2000, undefined, context)).items)).toContain("Some of these events are about acme/web");
+      // ほかの開いた Issue が受け持つ D の鍵は、C の Issue のコメントに書かない。
+      const reopenFirst = issues[0]!;
+      reopenFirst.state = "open";
+      faux.setResponses([fauxAssistantMessage(fauxToolCall("open_incident_issue", { ...incident, eventIds: ["sentry-c", "sentry-d-2"] }), { stopReason: "toolUse" }), fauxAssistantMessage("Noted.")]);
+      await (await root.submit({ type: "input", content: "C and D again." }, context)).wait(context);
+      const written = issues[0]!.comments.filter((c) => c.body.includes("seen again")).at(-1)!;
+      expect(incidentKeys(written.body)).toEqual(["sentry:c"]);
     } finally {
       await opened.harness.close(context);
       await router.close(context);
