@@ -129,6 +129,16 @@ describe("the deploy manifests", () => {
     expect(limit).toBeGreaterThanOrEqual(20 * ((builder.replicas?.max ?? 10) + 1));
   });
 
+  it("bound from outside the process the sandboxes that code nobody reviews can claim", () => {
+    const sandboxes = (JSON.parse(readFileSync(fileURLToPath(new URL("../../fixed-layer/examples/rules.json", import.meta.url)), "utf8")) as { scaling: { sandboxes: number; builderShare?: number } }).scaling;
+    for (const namespace of ["formica-sandbox", "formica-evaluation-sandbox"]) {
+      const hard = (find("ResourceQuota", "formica-sandbox-limits", namespace) as { spec: { hard: Record<string, string> } } | undefined)?.spec.hard;
+      expect(Number(hard?.pods)).toBe(Math.floor(sandboxes.sandboxes * (sandboxes.builderShare ?? 0.5)));
+      expect(Number(hard?.["count/sandboxclaims.extensions.agents.x-k8s.io"])).toBeGreaterThan(0);
+      expect(Number(hard?.persistentvolumeclaims)).toBeGreaterThan(0);
+    }
+  });
+
   it("never print the database users' passwords in the setup Job's log", () => {
     const sql = readFileSync(join(deploy, "database/setup.sql"), "utf8");
     const lines = sql.split("\n");

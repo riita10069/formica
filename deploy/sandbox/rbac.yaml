@@ -30,3 +30,18 @@ roleRef:
   name: formica-sandbox-user
 subjects:
   - { kind: ServiceAccount, name: formica-builder, namespace: formica }
+---
+# builder の process は claim を作れ、builder のコードは Meta が自動で merge できるので、process の中の確かめは迂回できる。
+# 動く sandbox の数は、この namespace の Pod の数で process の外から抑える。値は固定層の scaling.sandboxes に builderShare を
+# 掛けた builder の側の分で、例の 48 と 0.5 から 24 にする。眠らせた sandbox は Pod を手放して claim と作業領域だけを残すので、
+# claim と PVC は眠った session の分も見込んだ数で抑え、作業領域の EBS を限りなく作らせない。
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: formica-sandbox-limits
+  namespace: formica-sandbox
+spec:
+  hard:
+    pods: "24"
+    persistentvolumeclaims: "200"
+    count/sandboxclaims.extensions.agents.x-k8s.io: "200"

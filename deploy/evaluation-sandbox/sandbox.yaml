@@ -203,3 +203,16 @@ spec:
   podSelector: {}
   policyTypes: [Egress]
   egress: []
+---
+# 流す Job には評価される候補のコードが入り、claim を作れる。process の外から、動く sandbox と、眠った sandbox が残す claim と
+# 作業領域の数を抑える。値は本番の builder の側と同じにする。
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: formica-sandbox-limits
+  namespace: formica-evaluation-sandbox
+spec:
+  hard:
+    pods: "24"
+    persistentvolumeclaims: "200"
+    count/sandboxclaims.extensions.agents.x-k8s.io: "200"
