@@ -284,7 +284,9 @@ export class GitHubClient {
     const renamed = (node.timelineItems?.nodes ?? []).length === 0 ? undefined : renamers.size > 1 || (node.timelineItems?.totalCount ?? 0) > 100 ? "" : [...renamers][0]!;
     // editor は最後に書き換えた人しか返さない。信頼しない人が文を足したあとで作者が誤字を直すと、作者が書き換えたように見える。
     // 書き換えた人をすべて見て、二人以上なら書き換えた人を空にし、作者と一致しない側に倒す。
-    const editors = new Set((node.userContentEdits?.nodes ?? []).flatMap((n) => (n?.editor?.login === undefined ? [] : [n.editor.login])));
+    // 消したアカウントの書き換えは editor が null になる。読み飛ばすと、ほかの人の書き足しのあとで作者が直したときに作者だけが
+    // 残るので、題と同じく空の login として数え、作者と一致しない側に倒す。
+    const editors = new Set((node.userContentEdits?.nodes ?? []).map((n) => n?.editor?.login ?? ""));
     if (node.editor?.login !== undefined) editors.add(node.editor.login);
     const bodyEditor = editors.size > 1 || (node.userContentEdits?.totalCount ?? 0) > 100 ? "" : node.editor?.login;
     return {
