@@ -473,16 +473,30 @@ export async function decideMeta(options: {
       : // 予算と範囲とイベントの数は、それぞれの採点する Job が記録した値を使う。流す側の報告から取るのはお金だけ。
         { satisfaction: score.satisfaction, cost: report.cost, budget: score.budget ?? 0, events: score.events ?? 0, from: score.from ?? "", to: score.to ?? "" };
   };
-  const paths = await changedPaths(options.objects, options.change, options.workDir);
   const candidate = await side(options.run);
+  const old = await side(options.change.against);
+  // 採点する Job が Bedrock の記録から費用を数えられなかった回は、report.json の cost が null になる。null は Rego の比べ算で
+  // どの条件にも当たらず、予算超えの拒みが消えるので、ここで採らないと決める。
+  const uncounted = unmetered({ [options.change.against]: old.cost, ...(options.candidateCost === undefined ? { [options.run]: candidate.cost } : {}) });
+  if (uncounted !== undefined) {
+    await options.objects.put(`evaluations/scores/${options.run}/decision.json`, JSON.stringify({ sha: options.change.sha, paths: [], ...uncounted }));
+    return uncounted;
+  }
+  const paths = await changedPaths(options.objects, options.change, options.workDir);
   const decision = await options.adoption.decide("meta", {
-    old: await side(options.change.against),
+    old,
     new: options.candidateCost === undefined ? candidate : { ...candidate, cost: Number.isFinite(options.candidateCost) ? options.candidateCost : Number.MAX_SAFE_INTEGER },
     change: { sha: options.change.sha, paths },
   });
   // 数えた path も決定に残す。status は候補の commit に付くので、branch に別の commit が積まれれば、その head には付かない。
   await options.objects.put(`evaluations/scores/${options.run}/decision.json`, JSON.stringify({ sha: options.change.sha, paths, ...decision }));
   return decision;
+}
+
+/** 費用を数えられなかった回があれば、採らない決定を返す。数えられなかった費用は report.json で null か数でない値になる。 */
+function unmetered(costs: Record<string, unknown>): AdoptionDecision | undefined {
+  const missing = Object.entries(costs).filter(([, cost]) => typeof cost !== "number" || !Number.isFinite(cost)).map(([id]) => id);
+  return missing.length === 0 ? undefined : { allow: false, reasons: missing.map((id) => `the cost of the evaluation ${id} could not be counted from the Bedrock records`) };
 }
 
 /** Meta の候補の採否を残す commit status の context。formica のリポジトリの ruleset は、この status の success を merge の条件にする。 */
@@ -528,6 +542,14 @@ export async function decideOuter(options: {
   }
   const candidate = await read<Score>(`evaluations/scores/${options.run}/score.json`);
   const cost = async (id: string) => (await read<RunnerReport>(`evaluations/scores/${id}/report.json`))?.cost ?? Number.MAX_SAFE_INTEGER;
+  const uncounted = unmetered({
+    ...(baseline === undefined ? {} : { [options.change.against]: (await read<RunnerReport>(`evaluations/scores/${options.change.against}/report.json`))?.cost }),
+    ...(candidate === undefined ? {} : { [options.run]: (await read<RunnerReport>(`evaluations/scores/${options.run}/report.json`))?.cost }),
+  });
+  if (uncounted !== undefined) {
+    await options.objects.put(`evaluations/scores/${options.run}/decision.json`, JSON.stringify({ role: options.change.role, version: options.change.version, ...uncounted }));
+    return uncounted;
+  }
   const decision = await options.adoption.decide("outer", {
     role: options.change.role,
     version: options.change.version,

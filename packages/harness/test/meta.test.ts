@@ -212,3 +212,18 @@ describe("Harness Improvement Loop", { timeout: 30_000 }, () => {
     expect(written).toEqual(["pull_request.create", "pull_request.auto_merge", expect.stringMatching(/^comment: /)]);
   });
 });
+
+describe("decideMeta", () => {
+  it("does not adopt a candidate when the scorer could not count the current formica's cost from the Bedrock records", async () => {
+    const objects = new MemoryObjectStore();
+    // 数えられなかった費用は Infinity で、JSON にすると null になる。
+    for (const [id, cost] of [["old", Number.POSITIVE_INFINITY], ["new", 20]] as const) {
+      await objects.put(`evaluations/scores/${id}/report.json`, JSON.stringify({ cost, budget: 30, events: 40, mains: [] }));
+      await objects.put(`evaluations/scores/${id}/score.json`, JSON.stringify({ satisfaction: id === "old" ? 0.6 : 0.9, tasks: 1, events: 40, budget: 30, from: "f", to: "t", regression: { passed: 0, total: 0 } }));
+    }
+    const adoption = new OpaAdoption({ policies, log: objects });
+    const decision = await decideMeta({ objects, adoption, run: "new", change: { sha: "abc", bundleKey: "none", base: "def", against: "old" }, workDir: tmpdir() });
+    expect(decision.allow).toBe(false);
+    expect(decision.reasons.join(" ")).toContain("the cost of the evaluation old could not be counted");
+  });
+});
