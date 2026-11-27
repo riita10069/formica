@@ -120,6 +120,17 @@ export function overBudget(rules: FixedLayerRules, spent: { readonly cost: numbe
   return undefined;
 }
 
+/**
+ * plan の作業の次の一手。件が残っていれば、予算を確かめてから次の run を頼む (run)。残っていなければ push する (push)。予算は次の
+ * run を頼む前だけに確かめる。全件を通したあとに確かめると、最後の run で上限に届いただけで、通した作業を push せずに捨てる。
+ * 予算を越えるなら、その理由を返す。
+ */
+export function nextWorkStep(rules: FixedLayerRules, index: number, items: number, spent: { readonly cost: number; readonly builds: number }): { step: "run" | "push" } | { step: "stop"; reason: string } {
+  if (index >= items) return { step: "push" };
+  const reason = overBudget(rules, spent);
+  return reason === undefined ? { step: "run" } : { step: "stop", reason };
+}
+
 type WorkInput = { repo: string; number: number; title: string; branch: string; from: string; items: PlanItem[]; spentBefore: number; buildsBefore: number; fromSha?: string };
 type WorkMemo = { index: number; builds: number; failures: number; cost: number; base?: Snapshot; last?: Snapshot };
 
@@ -287,9 +298,9 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
         await pad(progress.index < input.items.length ? `working on item ${progress.index + 1} of ${input.items.length}` : "all items pass the rig's checks and playbook; opening the pull request", progress);
       }
       const cost = input.spentBefore + (await ownedCost(session.services, taskId));
-      const refusal = overBudget(deps.rules(), { cost, builds: input.buildsBefore + progress.builds });
-      if (refusal !== undefined) return { done: `Stopped working on ${input.repo}#${input.number}: ${refusal}. Release the issue.` };
-      if (progress.index < input.items.length) {
+      const next = nextWorkStep(deps.rules(), progress.index, input.items.length, { cost, builds: input.buildsBefore + progress.builds });
+      if (next.step === "stop") return { done: `Stopped working on ${input.repo}#${input.number}: ${next.reason}. Release the issue.` };
+      if (next.step === "run") {
         const item = input.items[progress.index]!;
         return {
           ask: {

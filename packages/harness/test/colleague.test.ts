@@ -3,7 +3,7 @@ import { renderSpec } from "../src/roles/spec.ts";
 import { commentOnce, latestMarked, MARKS, signal } from "../src/extensions/github.ts";
 import { describe, expect, it } from "vitest";
 import { noticeText } from "../src/notices.ts";
-import { dependenciesOf, itemHandoff, movedSinceChecked, openDependency, renderVerified, renderWorkpad, startPoint, startRefusal } from "../src/roles/builder.ts";
+import { dependenciesOf, itemHandoff, movedSinceChecked, nextWorkStep, openDependency, renderVerified, renderWorkpad, startPoint, startRefusal } from "../src/roles/builder.ts";
 import { issueOfBranch } from "../src/roles/judge.ts";
 import { deskSession, parsePlan, renderPlan, waitsForBetterSpec } from "../src/roles/planner.ts";
 import { attemptRecord, budgetedTasks, withTask } from "../src/roles/builder-doc.ts";
@@ -645,5 +645,16 @@ describe("builder が取り直した Issue の作業", () => {
     expect(movedSinceChecked({ from: "formica/issue-5", repo: "acme/shop", number: 5, fromSha: head }, head)).toBeUndefined();
     expect(movedSinceChecked({ from: "formica/issue-5", repo: "acme/shop", number: 5, fromSha: head }, "c".repeat(40))).toMatch(/moved after it was checked/);
     expect(movedSinceChecked({ from: "main", repo: "acme/shop", number: 5 }, "c".repeat(40))).toBeUndefined();
+  });
+});
+
+describe("builder の作業の次の一手", () => {
+  it("は、plan の全件を通したら、run の上限に届いていても push し、件が残るときだけ予算で止める", async () => {
+    const { exampleRules } = await import("../../core/test/rules.ts");
+    const limit = exampleRules.budgets.task.maxBuilderRuns;
+    expect(nextWorkStep(exampleRules, limit, limit, { cost: 0, builds: limit })).toEqual({ step: "push" });
+    const stopped = nextWorkStep(exampleRules, limit - 1, limit, { cost: 0, builds: limit });
+    expect(stopped.step === "stop" && stopped.reason).toMatch(/the limit is/);
+    expect(nextWorkStep(exampleRules, 0, 2, { cost: 0, builds: 0 })).toEqual({ step: "run" });
   });
 });
