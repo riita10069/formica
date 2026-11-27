@@ -3,7 +3,7 @@ import { renderSpec } from "../src/roles/spec.ts";
 import { commentOnce, latestMarked, MARKS, signal } from "../src/extensions/github.ts";
 import { describe, expect, it } from "vitest";
 import { noticeText } from "../src/notices.ts";
-import { dependenciesOf, itemHandoff, openDependency, renderVerified, renderWorkpad, startPoint, startRefusal } from "../src/roles/builder.ts";
+import { dependenciesOf, itemHandoff, movedSinceChecked, openDependency, renderVerified, renderWorkpad, startPoint, startRefusal } from "../src/roles/builder.ts";
 import { issueOfBranch } from "../src/roles/judge.ts";
 import { deskSession, parsePlan, renderPlan, waitsForBetterSpec } from "../src/roles/planner.ts";
 import { attemptRecord, budgetedTasks, withTask } from "../src/roles/builder-doc.ts";
@@ -641,5 +641,9 @@ describe("builder が取り直した Issue の作業", () => {
     // 担当を外されたあとや plan を作り直したあとも、開いた PR の head から続けるので、人が見ている head を消さない。
     expect(await startPoint(github([{ number: 7, user: { login: me }, head: { sha: head } }], head) as never, "acme/shop", 5, me)).toEqual({ ref: "formica/issue-5", sha: head });
     expect((await startPoint(github([{ number: 7, user: { login: me }, head: { sha: head } }], "b".repeat(40)) as never, "acme/shop", 5, me)).refusal).toMatch(/not pushed by you/);
+    // 確かめてから取るまでに branch が動いていれば作らない。main から始めるときは確かめない。
+    expect(movedSinceChecked({ from: "formica/issue-5", repo: "acme/shop", number: 5, fromSha: head }, head)).toBeUndefined();
+    expect(movedSinceChecked({ from: "formica/issue-5", repo: "acme/shop", number: 5, fromSha: head }, "c".repeat(40))).toMatch(/moved after it was checked/);
+    expect(movedSinceChecked({ from: "main", repo: "acme/shop", number: 5 }, "c".repeat(40))).toBeUndefined();
   });
 });

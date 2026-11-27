@@ -149,6 +149,12 @@ export async function openDependency(github: { getIssue(repo: string, number: nu
   return undefined;
 }
 
+/** 確かめた head から取った head が動いていれば、作らずに終える理由を返す。main から始めるときは確かめる head が無い。 */
+export function movedSinceChecked(input: { readonly from: string; readonly repo: string; readonly number: number; readonly fromSha?: string }, fetched: string): string | undefined {
+  if (input.fromSha === undefined || fetched === input.fromSha) return undefined;
+  return `${input.from} of ${input.repo} moved after it was checked; someone else pushed to it. Ask a person to look at #${input.number}.`;
+}
+
 /**
  * builder が Issue の作業をどこから始めるか。その Issue の branch に自分の開いた PR があれば、その head から続け、無ければ main
  * から始める。開いた PR から続けるのは、builder が push したと印を残した head のときだけ。書き込める協力者が積んだ commit の上で
@@ -256,7 +262,8 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
         const base = await fetchBranch(identity.git, deps.objects, input.repo, input.from, "builder");
         // 確かめた head から始める。確かめてから取るまでに、書き込める協力者が branch に commit を積んでいれば、その上には作らない。
         // 作ると、その人のコードが builder の印の commit に入り、judge の approve で merge される。
-        if (input.fromSha !== undefined && base.sha !== input.fromSha) return { done: `${input.from} of ${input.repo} moved after it was checked; someone else pushed to it. Ask a person to look at #${input.number}.` };
+        const moved = movedSinceChecked(input, base.sha);
+        if (moved !== undefined) return { done: moved };
         progress = { ...progress, base };
       } else {
         if (reply.timedOut) return { done: `The builder run on ${input.repo}#${input.number} did not finish in time; release the issue or try again.` };
