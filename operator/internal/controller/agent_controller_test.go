@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -212,6 +213,40 @@ func TestAnAgentThatLeavesImageAndReplicasOutRunsWithTheRoleDefaults(t *testing.
 		if got := deployment.Spec.Template.Spec.Containers[0].Image; got != image {
 			t.Fatalf("%s image = %s, want %s", role, got, image)
 		}
+		// env を書かなければ、instance が役割ごとに置く既定の ConfigMap から読む。
+		if from := deployment.Spec.Template.Spec.Containers[0].EnvFrom; len(from) != 1 || from[0].ConfigMapRef == nil || from[0].ConfigMapRef.Name != "formica-role-"+role {
+			t.Fatalf("%s envFrom = %+v", role, from)
+		}
+		// secretNames を書かなければ、役割の既定の Secret をつなぐ。
+		want := map[string][]string{"pm": {"formica-database", "formica-slack", "formica-github-pm"}, "judge": {"formica-database", "formica-github-judge"}}[role]
+		var got []string
+		for _, volume := range deployment.Spec.Template.Spec.Volumes {
+			if volume.Name == "secrets" {
+				for _, source := range volume.Projected.Sources {
+					got = append(got, source.Secret.Name)
+				}
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("%s secrets = %v, want %v", role, got, want)
+		}
+	}
+}
+
+func TestTheDefaultSecretsKeepTheBuilderAndOuterOnTheirOwnDatabaseUsers(t *testing.T) {
+	for role, want := range map[string][]string{
+		"builder": {"formica-database-builder", "formica-github-builder"},
+		"outer":   {"formica-database-outer", "formica-github-outer"},
+		"triage":  {"formica-database", "formica-slack", "formica-github-triage"},
+		"meta":    {"formica-database", "formica-github-meta"},
+	} {
+		if got := secretNamesOf(&formicav1alpha1.Agent{Spec: formicav1alpha1.AgentSpec{Role: role}}); !slices.Equal(got, want) {
+			t.Fatalf("%s secrets = %v, want %v", role, got, want)
+		}
+	}
+	written := &formicav1alpha1.Agent{Spec: formicav1alpha1.AgentSpec{Role: "builder", SecretNames: []string{"mine"}}}
+	if got := secretNamesOf(written); !slices.Equal(got, []string{"mine"}) {
+		t.Fatalf("an Agent's own secretNames must win: %v", got)
 	}
 }
 

@@ -107,6 +107,33 @@ type TemporalConfig struct {
 }
 
 // AgentReconciler は Agent を読み、役割ごとの harness を動かす。
+// RoleDefaultsConfigMap は、役割の既定の環境変数を置く ConfigMap の名前。置き場、バケット、mock の URL のような instance で
+// 決まる値を、Agent の YAML に書かなくても役割が動くように、instance が役割ごとに置く。
+func RoleDefaultsConfigMap(role string) string {
+	return "formica-role-" + role
+}
+
+// secretNamesOf は、Pod につなぐ Secret の名前を返す。Agent が書かなければ役割の既定を使う。データベースの利用者は役割の
+// 権限で分ける。builder は自分の session の行だけを書ける利用者、Outer は設定の版の schema を持つ利用者でつなぐ。GitHub は
+// 役割の App の Secret、Slack を使う triage と PM には Slack の Secret も渡す。
+func secretNamesOf(agent *formicav1alpha1.Agent) []string {
+	if len(agent.Spec.SecretNames) > 0 {
+		return agent.Spec.SecretNames
+	}
+	database := "formica-database"
+	switch agent.Spec.Role {
+	case "builder":
+		database = "formica-database-builder"
+	case "outer":
+		database = "formica-database-outer"
+	}
+	names := []string{database}
+	if agent.Spec.Role == "triage" || agent.Spec.Role == "pm" {
+		names = append(names, "formica-slack")
+	}
+	return append(names, "formica-github-"+agent.Spec.Role)
+}
+
 // DefaultImages は、Agent が image を書かなかったときのイメージ。holdout を読む qa と judge は、固定層から作る evaluator の
 // イメージで動かす。Meta が自動で merge できる builder のコードが入った harness のイメージで、holdout を読ませないため。
 type DefaultImages struct {
@@ -641,9 +668,9 @@ func mutateDeployment(deployment *appsv1.Deployment, agent *formicav1alpha1.Agen
 		{Name: "config", MountPath: configMountPath, ReadOnly: true},
 		{Name: "tmp", MountPath: "/tmp"},
 	}
-	if len(agent.Spec.SecretNames) > 0 {
-		sources := make([]corev1.VolumeProjection, 0, len(agent.Spec.SecretNames))
-		for _, name := range agent.Spec.SecretNames {
+	if secrets := secretNamesOf(agent); len(secrets) > 0 {
+		sources := make([]corev1.VolumeProjection, 0, len(secrets))
+		for _, name := range secrets {
 			sources = append(sources, corev1.VolumeProjection{Secret: &corev1.SecretProjection{LocalObjectReference: corev1.LocalObjectReference{Name: name}}})
 		}
 		volumes = append(volumes, corev1.Volume{Name: "secrets", VolumeSource: corev1.VolumeSource{Projected: &corev1.ProjectedVolumeSource{Sources: sources, DefaultMode: ptr.To[int32](0o400)}}})
@@ -704,9 +731,11 @@ func mutateDeployment(deployment *appsv1.Deployment, agent *formicav1alpha1.Agen
 	}
 	template.Spec.Volumes = volumes
 	template.Spec.Containers = []corev1.Container{{
-		Name:         "harness",
-		Image:        agent.Spec.Image,
-		Args:         []string{"worker"},
+		Name:  "harness",
+		Image: agent.Spec.Image,
+		Args:  []string{"worker"},
+		// 役割の既定の設定は、instance が役割ごとに置く ConfigMap から読む。Agent の env は後ろに並び、同じ名前なら Agent の値が勝つ。
+		EnvFrom:      []corev1.EnvFromSource{{ConfigMapRef: &corev1.ConfigMapEnvSource{LocalObjectReference: corev1.LocalObjectReference{Name: RoleDefaultsConfigMap(agent.Spec.Role)}, Optional: ptr.To(true)}}},
 		Env:          env,
 		Resources:    agent.Spec.Resources,
 		VolumeMounts: mounts,
