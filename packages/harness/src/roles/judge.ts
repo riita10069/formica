@@ -683,7 +683,7 @@ export function ownedByCodeOwners(codeowners: string | undefined, file: string, 
 const OWNER = /^(?:@[A-Za-z0-9_-]+(?:\/[A-Za-z0-9._-]+)?|[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+)$/;
 
 /**
- * 既定の branch の CODEOWNERS を、GitHub が探す順に読み、GitHub が誤りと見た行の番号を添える。持ち主の書き方を誤った行や、
+ * main の CODEOWNERS を、GitHub が探す順に読み、GitHub が誤りと見た行の番号を添える。持ち主の書き方を誤った行や、
  * 書き込めない人を持ち主にした行は、GitHub が飛ばすので、judge も持ち主に数えない。
  */
 export async function readCodeOwners(github: Pick<GitHubClient, "fileContent" | "codeownersErrors">, repo: string, ref = "main"): Promise<{ readonly text: string; readonly invalidLines: ReadonlySet<number> } | undefined> {
