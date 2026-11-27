@@ -265,6 +265,20 @@ func TestEvaluationJobsKeepTheirFixedShape(t *testing.T) {
 		t.Errorf("a candidate without the candidate label must be refused: %v", err)
 	}
 	candidate.Labels["formica.dev/candidate"] = "true"
+	// 今の版を候補の土台のソースで流す Job は、Meta が取った formica の main の土台の bundle を渡す。
+	current := candidate.DeepCopy()
+	current.Name = "current-from-base"
+	current.Spec.Template.Spec.Containers[0].Args[2] = "bases/meta/riita10069/formica/" + strings.Repeat("b", 40) + ".bundle"
+	if err := c.Create(ctx, current); err != nil {
+		t.Errorf("the current version run from Meta's base bundle must be allowed: %v", err)
+	}
+	// 本番の builder の土台は読ませない。
+	builder := candidate.DeepCopy()
+	builder.Name = "builder-base"
+	builder.Spec.Template.Spec.Containers[0].Args[2] = "bases/builder/acme/shop/" + strings.Repeat("b", 40) + ".bundle"
+	if err := c.Create(ctx, builder); err == nil {
+		t.Errorf("a run from the builder's base bundle must be refused")
+	}
 	if err := c.Create(ctx, candidate); err != nil {
 		t.Errorf("a candidate on the candidate database user must be allowed: %v", err)
 	}

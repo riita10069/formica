@@ -58,9 +58,19 @@ describe("JobEvaluations", () => {
 
   it("puts the mark of the current version replayed from the base source where the candidate's goes, without adding scorer arguments", async () => {
     const { started, objects, evaluations, runOf } = setup();
-    await evaluations.startReplay("meta-2-old", { ref: "current", source: { sha: "b".repeat(40), bundleKey: "bases/meta/b.bundle" }, from: "f", to: "t", budget: 30 });
+    // 土台の bundle の key は、fetchBranch が Meta の App で取った formica の main を置く形にする。
+    const bundleKey = `bases/meta/riita10069/formica/${"b".repeat(40)}.bundle`;
+    await evaluations.startReplay("meta-2-old", { ref: "current", source: { sha: "b".repeat(40), bundleKey }, from: "f", to: "t", budget: 30 });
     const id = await runOf("meta-2-old");
     expect(started.get(`formica-${id}-run`)!.args[0]).toBe("candidate");
+    // 流す Job の bundle の引数は、admission policy が受ける形に合う。合わないと、本物の cluster では Job が作れず、Meta の候補が
+    // 一度も評価されない。
+    const { readFileSync } = await import("node:fs");
+    const policy = readFileSync(new URL("../../../deploy/jobs/evaluation.yaml", import.meta.url), "utf8");
+    const pattern = /args\[0\] == 'candidate' &&\s*variables\.pod\.containers\[0\]\.args\[1\] == '--bundle' && variables\.pod\.containers\[0\]\.args\[2\]\.matches\('([^']+)'\)/.exec(policy)?.[1];
+    expect(pattern).toBeDefined();
+    expect(started.get(`formica-${id}-run`)!.args[2]).toBe(bundleKey);
+    expect(new RegExp(pattern!.replace(/\\\\/g, "\\")).test(bundleKey)).toBe(true);
     // 今の版でも、base のソースで流すなら印は候補の置き場にある。採点する Job は両方の置き場を読む。引数は admission policy が
     // 固めた形のままにする。
     expect(started.get(`formica-${id}-score`)!.args).toEqual(["score", "--run", id, "--kind", "replay", "--from", "f", "--to", "t", "--budget", "30"]);
