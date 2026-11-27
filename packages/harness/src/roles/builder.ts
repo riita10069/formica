@@ -121,6 +121,11 @@ export function overBudget(rules: FixedLayerRules, spent: { readonly cost: numbe
   return undefined;
 }
 
+/** builder が Issue を持っていなければ、その Issue の作業を始めない理由を返す。 */
+export function unheldRefusal(issue: { readonly state: string; readonly assignees?: readonly { readonly login: string }[] | null }, login: string, number: number): string | undefined {
+  return issue.state === "open" && (issue.assignees ?? []).some((a) => a.login === login) ? undefined : `You do not hold #${number}; take it with start_issue first.`;
+}
+
 /** 残りの run の数より多い件の作業は始めない。始めると、上限で途中で止まり、通した作業を push せずに捨てる。足りなければ理由を返す。 */
 export function runsShort(rules: FixedLayerRules, builds: number, items: number): string | undefined {
   const left = Math.max(0, rules.budgets.task.maxBuilderRuns - builds);
@@ -451,8 +456,8 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       // 名乗ってから読み直し、同じ時にほかの誰かが名乗っていれば手を引く。
       const assignRefusal = outputRefusal(deps, "builder", "github_assign", args.repo);
       if (assignRefusal !== undefined) return { output: text(assignRefusal), isError: true };
-      // 名乗る前に、始められるかを確かめる。始められない Issue に担当を残すと、ほかの誰も取れず、人間にも誰かが進めていると見える。
-      // 名乗る前に、plan の件数まで含めて始められるかを確かめる。名乗ってから断ると、見回りのたびに名乗っては外すことを繰り返す。
+      // 名乗る前に、plan の件数まで含めて始められるかを確かめる。始められない Issue に担当を残すと、ほかの誰も取れず、人間にも
+      // 誰かが進めていると見える。名乗ってから断ると、見回りのたびに名乗っては外すことを繰り返す。
       const ready = await preflight(api, ctx, args.repo, args.number, plan.length);
       if (ready.kind === "busy") return { output: text(ready.reason), isError: true };
       if (ready.kind === "over") {
@@ -481,6 +486,10 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       const pr = await identity.github.getPullRequest(args.repo, args.number);
       const issue = issueOfBranch(pr.head.ref);
       if (pr.state !== "open" || pr.user?.login !== identity.login || issue === undefined) return { output: text(`#${args.number} is not one of your open pull requests.`), isError: true };
+      // 担当でない Issue の PR は直さない。担当を外された Issue の作業は、役割の外の worker が一分のうちに止めるので、直さないまま
+      // 見込みの回数だけを使い、見回りのたびに繰り返して予算を使い切る。取り直すなら start_issue で名乗ってから続ける。
+      const notHeld = unheldRefusal(await identity.github.getIssue(args.repo, issue), identity.login, issue);
+      if (notHeld !== undefined) return { output: text(notHeld), isError: true };
       // 直すのは、builder が push したと印を残した commit の上だけ。書き込める協力者が積んだ commit の上で直すと、その人のコードが
       // builder の印の commit に入り、judge の approve で merge されてしまう。
       if (!(await pushedByBuilder(identity.github, args.repo, args.number, identity.login, pr.head.sha))) return { output: text(`The head of #${args.number} was not pushed by you; ask a person to look at it.`), isError: true };

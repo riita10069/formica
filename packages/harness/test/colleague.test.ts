@@ -4,7 +4,7 @@ import { commentOnce, latestMarked, MARKS, signal } from "../src/extensions/gith
 import { describe, expect, it } from "vitest";
 import { noticeText } from "../src/notices.ts";
 import { readRuns, runsKey } from "../src/roles/builder-doc.ts";
-import { dependenciesOf, itemHandoff, movedSinceChecked, nextWorkStep, runsShort, openDependency, renderVerified, renderWorkpad, startPoint, startRefusal } from "../src/roles/builder.ts";
+import { dependenciesOf, itemHandoff, movedSinceChecked, nextWorkStep, runsShort, unheldRefusal, openDependency, renderVerified, renderWorkpad, startPoint, startRefusal } from "../src/roles/builder.ts";
 import { issueOfBranch } from "../src/roles/judge.ts";
 import { deskSession, parsePlan, renderPlan, waitsForBetterSpec } from "../src/roles/planner.ts";
 import { attemptRecord, budgetedTasks, withTask } from "../src/roles/builder-doc.ts";
@@ -657,6 +657,16 @@ describe("builder の作業の次の一手", () => {
     const stopped = nextWorkStep(exampleRules, limit - 1, limit, { cost: 0, builds: limit });
     expect(stopped.step === "stop" && stopped.reason).toMatch(/the limit is/);
     expect(nextWorkStep(exampleRules, 0, 2, { cost: 0, builds: 0 })).toEqual({ step: "run" });
+  });
+});
+
+describe("builder が PR を直す前の担当の確かめ", () => {
+  it("は、担当を外された Issue と閉じた Issue の PR を直さない", () => {
+    const me = "formica-builder[bot]";
+    expect(unheldRefusal({ state: "open", assignees: [{ login: me }] }, me, 5)).toBeUndefined();
+    expect(unheldRefusal({ state: "open", assignees: [] }, me, 5)).toMatch(/do not hold #5/);
+    expect(unheldRefusal({ state: "open", assignees: null }, me, 5)).toMatch(/do not hold #5/);
+    expect(unheldRefusal({ state: "closed", assignees: [{ login: me }] }, me, 5)).toMatch(/do not hold #5/);
   });
 });
 
