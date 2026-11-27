@@ -13,7 +13,7 @@ import { viewForAgent } from "@formica/policy";
 import { parseTaskPrefix, scoringPrefix } from "../holdout.ts";
 import { deliverMailbox } from "../mailbox.ts";
 import { createRemoteReplyTask } from "../remote.ts";
-import type { RoleDeps } from "../roles/common.ts";
+import { loadRig, type RoleDeps } from "../roles/common.ts";
 import { missingProbeCount, probeList, qaRole } from "../roles/qa.ts";
 import { candidateKey } from "../roles/triage.ts";
 import { SnapshotConfigs } from "./evaluation.ts";
@@ -395,10 +395,15 @@ export async function checkRegressions(options: ScoreOptions, cases: readonly Be
       const scenarios = regressionsToRun(loaded.scenarios, repo, only);
       if (scenarios.length === 0) continue;
       for (const s of scenarios) results[`${repo}:${s.name}`] = false;
-      const rig = parseRigManifest(JSON.parse(textOf(await options.fixed.get(`rigs/${repo.replace("/", "__")}.json`)) ?? "{}"));
+      // judge と同じく loadRig で読み、固定層の playbook の file も sandbox に置く。直に読むと file が置かれず、file を使う周りの
+      // 部品が起動せず、採点そのものが投げて、どの候補も採られない。
+      const rig = await loadRig(options.fixed, repo);
       const { env } = await router.heavy(`regression-${repo}`, {}, undefined, rig.pool);
       await restoreWorktree(env, options.objects, { sha: main.sha, bundleKey: main.bundleKey }, env.cwd, BACKGROUND_CONTEXT);
-      for (const command of rig.setup) await sh(env, command, BACKGROUND_CONTEXT);
+      for (const command of rig.setup) {
+        const result = await sh(env, command, BACKGROUND_CONTEXT);
+        if (result.exitCode !== 0) throw new Error(`rig setup failed for ${repo}: ${command}\n${result.output.slice(-2000)}`);
+      }
       // judge と同じく、製品を起動してから probe を流す。
       await launchProduct(env, rig, BACKGROUND_CONTEXT);
       for (const o of await runDefinedSteps(env, rig, scenarios, loaded.steps, BACKGROUND_CONTEXT)) results[`${repo}:${o.scenario}`] = o.result === "passed";

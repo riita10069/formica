@@ -11,7 +11,7 @@ import { describe, expect, it } from "vitest";
 import { exampleRules } from "../../core/test/rules.ts";
 import { TOOL_CATALOG } from "../src/catalog.ts";
 import { parseTaskPrefix, taskPrefix } from "../src/holdout.ts";
-import { expectedWork, reportScorerStatus, runScorer } from "../src/loops/scorer.ts";
+import { checkRegressions, expectedWork, reportScorerStatus, runScorer } from "../src/loops/scorer.ts";
 import { MemoryObjectStore } from "@formica/core";
 
 const base = { source: "github" as const, occurredAt: "2026-11-24T00:00:00Z" };
@@ -168,5 +168,19 @@ describe("the regression scenarios a new version runs", () => {
     expect(regressionsToRun(scenarios, "acme/api", only).map((s) => s.name)).toEqual(["login"]);
     expect(await regressionsRunBy(objects, "outer-9-missing")).toBeUndefined();
     expect(regressionsToRun(scenarios, "acme/shop", undefined)).toHaveLength(3);
+  });
+});
+
+describe("checkRegressions", () => {
+  it("reads the product's rig with its playbook files, as the judge does, so services that need them can start", async () => {
+    const fixed = new MemoryObjectStore();
+    // rig が固定層の file を名指しするのに、その file が無い。loadRig で読めば、sandbox を取る前に、何が無いかを言って止まる。
+    await fixed.put("rigs/acme__web.json", JSON.stringify({ name: "web", pool: "node", setup: [], checks: [{ name: "unit", command: "true" }], probes: [], files: ["twins/payments.mjs"] }));
+    const holdout = new MemoryObjectStore();
+    await holdout.put("holdout/regression/acme/web/7/pay.feature", "Feature: Pay\n  Scenario: Pay by card\n    Given a cart\n");
+    const sandboxes = { create: () => Promise.reject(new Error("no sandbox in this test")) } as never;
+    const options = { fixed, objects: new MemoryObjectStore(), regression: { holdout, prefix: "holdout/regression/" } } as never;
+    const report = { cost: 0, mains: [{ repo: "acme/web", sha: "a".repeat(40), bundleKey: "mains/acme/web/a.bundle" }] } as never;
+    await expect(checkRegressions(options, [{ repo: "acme/web" }] as never, report, sandboxes)).rejects.toThrow(/names twins\/payments\.mjs, but the fixed layer has no playbooks\/acme__web\/twins\/payments\.mjs/);
   });
 });
