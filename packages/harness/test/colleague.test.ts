@@ -585,8 +585,10 @@ describe("builder の一件ごとの run", () => {
     ];
     const handoff = itemHandoff({ title: "Implement #1", repo: "acme/shop", items }, 1);
     expect(handoff).toContain("one plan item per run");
-    expect(handoff).toContain("- done: Add search");
-    expect(handoff).toContain("- later: Page the results");
+    // 題は役割と Issue の作者が書いた文章なので、引用として渡す。
+    expect(handoff).toContain("> - done: Add search");
+    expect(handoff).toContain("> - later: Page the results");
+    expect(handoff).toContain("> issue: Implement #1");
     expect(handoff).not.toContain("Show the count");
     expect(handoff).toContain("Use recall");
   });
