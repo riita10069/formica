@@ -227,13 +227,17 @@ async function openDesk(session: Parameters<RoleRuntime["open"]>[0], deps: RoleD
   const writePlan = defineTool({
     name: "write_plan",
     description:
-      "Record the ordered plan. Each item must be finishable in one builder run and keep the build green. Rate your confidence that the plan delivers the spec: high when the spec and the code leave no real doubt, medium when small assumptions remain, low when the spec lacks something the builder cannot decide; list what is missing in gaps. A low plan goes back to the PM instead of the builder.",
+      "Record the ordered plan. Each item must be finishable in one builder run and keep the build green; the builder has a fixed number of runs per issue, and a plan with more items than that is refused. Rate your confidence that the plan delivers the spec: high when the spec and the code leave no real doubt, medium when small assumptions remain, low when the spec lacks something the builder cannot decide; list what is missing in gaps. A low plan goes back to the PM instead of the builder.",
     parameters: obj({
       items: arr(obj({ title: str({ minLength: 1 }), detail: str() }), { minItems: 1, maxItems: 30 }),
       confidence: opt(oneOf(["high", "medium", "low"])),
       gaps: opt(arr(str({ maxLength: 300 }), { maxItems: 10 })),
     }),
     execute: async (args, api, ctx) => {
+      // builder は一件に少なくとも一回の run を使い、固定層の上限の回数で止まる。上限より多い件の plan は、最後まで作れずに
+      // 予算を使い切るだけなので、受けずに分け直させる。
+      const runs = deps.rules().budgets.task.maxBuilderRuns;
+      if (args.items.length > runs) return { output: [{ type: "text", text: `The builder can make at most ${runs} runs on an issue; merge items until the plan has ${runs} or fewer.` }], isError: true };
       const key = `plans/${session.sessionId}.json`;
       await deps.objects.put(key, JSON.stringify(args.items satisfies PlanItem[]));
       await api.commit(async (tx) => {
