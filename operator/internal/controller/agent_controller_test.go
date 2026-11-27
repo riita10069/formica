@@ -322,6 +322,12 @@ func TestTheAPIServerRejectsInvalidAgents(t *testing.T) {
 	if err := k8s.Create(ctx, mcp); err == nil {
 		t.Fatal("a sandbox MCP server without a command was accepted")
 	}
+	// 考える深さは Pi の名前だけを受ける。
+	deep := agent("deep", "planner")
+	deep.Spec.ThinkingLevel = "deepest"
+	if err := k8s.Create(ctx, deep); err == nil {
+		t.Fatal("a thinking level Pi does not name was accepted")
+	}
 }
 
 func TestKEDAScalesIdleRolesToZero(t *testing.T) {
@@ -349,6 +355,15 @@ func TestKEDAScalesIdleRolesToZero(t *testing.T) {
 	metadata := triggers[0].(map[string]any)["metadata"].(map[string]any)
 	if metadata["query"] != "SELECT formica.desired_replicas('judge', 8, 20, true)" || metadata["targetQueryValue"] != "1" || metadata["activationTargetQueryValue"] != "0" {
 		t.Fatalf("metadata = %v", metadata)
+	}
+	// 増やすときは待たずに三十秒に四つまで。仕事が無くなってから 0 にするまでは五分待つ。
+	up, _, _ := unstructured.NestedMap(scaled.Object, "spec", "advanced", "horizontalPodAutoscalerConfig", "behavior", "scaleUp")
+	upPolicies, _ := up["policies"].([]any)
+	if up["stabilizationWindowSeconds"] != int64(0) || len(upPolicies) != 1 || upPolicies[0].(map[string]any)["value"] != int64(4) || upPolicies[0].(map[string]any)["periodSeconds"] != int64(30) {
+		t.Fatalf("scaleUp = %v", up)
+	}
+	if cooldown, _, _ := unstructured.NestedInt64(scaled.Object, "spec", "cooldownPeriod"); cooldown != 300 {
+		t.Fatalf("cooldownPeriod = %d", cooldown)
 	}
 	// 減らすときは一分に一つずつ、五分続けて少ないときだけ。
 	down, _, _ := unstructured.NestedMap(scaled.Object, "spec", "advanced", "horizontalPodAutoscalerConfig", "behavior", "scaleDown")
