@@ -421,7 +421,6 @@ export function triageRole(deps: RoleDeps): RoleRuntime {
             patrol.extension,
             createContextExtension({ contextWindow: deps.contextWindow ?? 200_000 }),
           ],
-          ...(deps.smallModel === undefined ? {} : { model: deps.smallModel }),
           maxTurns: 20,
         },
         context,
