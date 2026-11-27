@@ -37,7 +37,7 @@ Oh My Pi は Pi のコーディングエージェントを fork した MIT ラ�
 | capacity、replicas | 一つの Pod の同時の session と Pod の数の幅 | 同時に 8、KEDA が仕事の量で決める。bus の SQS を読んで外の知らせを配る triage は 1 から 10、ほかの役割は 0 から 10 |
 | image | 役割の Pod のイメージ | operator が受けた今の版のイメージ。holdout を読む qa と judge は固定層から作る evaluator のイメージ、ほかの役割は harness のイメージ |
 | env、secretNames | 役割の Pod の環境変数と、つなぐ Secret | 環境変数は instance が役割ごとに置く formica-role-<役割> の ConfigMap から読み、env は同じ名前の値を上書きする。Secret は役割のデータベースの利用者、役割の GitHub App、triage と PM には Slack |
-| schedules | 定期実行の cron と依頼 | 入れない |
+| schedules | 定期実行の cron と、回ごとに頼む仕事の種類。種類は今は patrol だけで、依頼の文は formica のコードが決める。YAML に書いた人の文章を役割の会話に入れる経路は作らず、人が頼む中身は GitHub と Slack に書く | 入れない |
 
 skill は Outer Loop の設定の版の skill より前に置きます。同じ名前の skill を Outer Loop の設定の版が持てば、反応から書き直したその版のほうを使います。skill の名前を間違えたり、ConfigMap が無かったりすると、harness は起動しません。名前を間違えた YAML で、skill の無い役割が黙って動くことはありません。
 

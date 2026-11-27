@@ -474,10 +474,6 @@ spec:
                 items:
                   description: AgentSchedule は一つの定期実行。
                   properties:
-                    content:
-                      maxLength: 2000
-                      minLength: 1
-                      type: string
                     cron:
                       description: |-
                         UTC の cron の式。五つの欄か、@daily のような決まった書き方。欄の中身は Temporal が確かめ、作れなければ dispatcher が
@@ -488,10 +484,17 @@ spec:
                     name:
                       pattern: ^[a-z0-9][a-z0-9-]{0,62}$
                       type: string
+                    task:
+                      description: |-
+                        回ごとに役割に頼む仕事の種類。依頼の文は formica のコードが決め、YAML に書いた人の文章は役割の会話に入れない。tenets は
+                        人間がエージェントの context に直接書き込む経路を作らないので、人が頼む中身は GitHub と Slack に書く。
+                      enum:
+                      - patrol
+                      type: string
                   required:
-                  - content
                   - cron
                   - name
+                  - task
                   type: object
                 type: array
                 x-kubernetes-list-map-keys:

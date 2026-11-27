@@ -504,7 +504,7 @@ func TestAgentSchedulesGatherIntoOneConfigMapForTheDispatcher(t *testing.T) {
 	defer stop()
 	ctx := context.Background()
 	pm := agent("pm", "pm")
-	pm.Spec.Schedules = []formicav1alpha1.AgentSchedule{{Name: "morning-plan", Cron: "0 0 * * *", Content: "Plan the day from the vision and the KPIs."}}
+	pm.Spec.Schedules = []formicav1alpha1.AgentSchedule{{Name: "morning-plan", Cron: "0 0 * * *", Task: "patrol"}}
 	if err := k8s.Create(ctx, pm); err != nil {
 		t.Fatal(err)
 	}
@@ -513,7 +513,7 @@ func TestAgentSchedulesGatherIntoOneConfigMapForTheDispatcher(t *testing.T) {
 	eventually(t, "the schedules", func() bool {
 		return k8s.Get(ctx, key, &configMap) == nil && strings.Contains(configMap.Data["schedules.json"], "pm-morning-plan")
 	})
-	if configMap.Data["schedules.json"] != `[{"role":"pm","name":"pm-morning-plan","cron":"0 0 * * *","content":"Plan the day from the vision and the KPIs."}]` {
+	if configMap.Data["schedules.json"] != `[{"role":"pm","name":"pm-morning-plan","cron":"0 0 * * *","content":"Patrol now, as you do on your regular patrol: look over the work your role watches and act on what needs you."}]` {
 		t.Fatalf("schedules = %s", configMap.Data["schedules.json"])
 	}
 	if err := k8s.Delete(ctx, pm); err != nil {
@@ -591,9 +591,9 @@ func TestASecondAgentForTheSameRoleWaitsAndSaysWhy(t *testing.T) {
 	defer stop()
 	ctx := context.Background()
 	first := agent("builder", "builder")
-	first.Spec.Schedules = []formicav1alpha1.AgentSchedule{{Name: "nightly", Cron: "0 3 * * *", Content: "Look at the night's failures."}}
+	first.Spec.Schedules = []formicav1alpha1.AgentSchedule{{Name: "nightly", Cron: "0 3 * * *", Task: "patrol"}}
 	second := agent("a-builder", "builder")
-	second.Spec.Schedules = []formicav1alpha1.AgentSchedule{{Name: "nightly", Cron: "0 9 * * *", Content: "Look at the morning's failures."}}
+	second.Spec.Schedules = []formicav1alpha1.AgentSchedule{{Name: "nightly", Cron: "0 9 * * *", Task: "patrol"}}
 	if err := k8s.Create(ctx, first); err != nil {
 		t.Fatal(err)
 	}
@@ -656,7 +656,7 @@ func TestAScheduleTakesACronExpressionOrAShortcut(t *testing.T) {
 	ctx := context.Background()
 	for i, cron := range []string{"0 0 * * *", "*/15 9-17 * * MON-FRI", "@daily"} {
 		a := agent(fmt.Sprintf("good-%d", i), "pm")
-		a.Spec.Schedules = []formicav1alpha1.AgentSchedule{{Name: "plan", Cron: cron, Content: "Plan the day."}}
+		a.Spec.Schedules = []formicav1alpha1.AgentSchedule{{Name: "plan", Cron: cron, Task: "patrol"}}
 		if err := k8s.Create(ctx, a); err != nil {
 			t.Errorf("the cron %q was refused: %v", cron, err)
 		}
@@ -664,7 +664,7 @@ func TestAScheduleTakesACronExpressionOrAShortcut(t *testing.T) {
 	}
 	for i, cron := range []string{"every morning", "0 0 * *", "@sometimes", "0 0 * * * ; rm"} {
 		a := agent(fmt.Sprintf("bad-%d", i), "pm")
-		a.Spec.Schedules = []formicav1alpha1.AgentSchedule{{Name: "plan", Cron: cron, Content: "Plan the day."}}
+		a.Spec.Schedules = []formicav1alpha1.AgentSchedule{{Name: "plan", Cron: cron, Task: "patrol"}}
 		if err := k8s.Create(ctx, a); err == nil {
 			t.Errorf("the cron %q was taken", cron)
 			_ = k8s.Delete(ctx, a)

@@ -75,9 +75,10 @@ type AgentSchedule struct {
 	// 前の式のまま残す。
 	// +kubebuilder:validation:Pattern=`^(@(yearly|annually|monthly|weekly|daily|midnight|hourly)|[0-9A-Za-z*/,?#-]+( [0-9A-Za-z*/,?#-]+){4})$`
 	Cron string `json:"cron"`
-	// +kubebuilder:validation:MinLength=1
-	// +kubebuilder:validation:MaxLength=2000
-	Content string `json:"content"`
+	// 回ごとに役割に頼む仕事の種類。依頼の文は formica のコードが決め、YAML に書いた人の文章は役割の会話に入れない。tenets は
+	// 人間がエージェントの context に直接書き込む経路を作らないので、人が頼む中身は GitHub と Slack に書く。
+	// +kubebuilder:validation:Enum=patrol
+	Task string `json:"task"`
 }
 
 // AgentSkill は役割の system prompt に入れる skill。名前だけを書けば harness のイメージに入っている skill を使い、configMap を
