@@ -46,8 +46,10 @@ export const blocking = (findings: readonly Finding[]): Finding[] =>
  * 気づく。edit と write の道具の名前だけを数えると、bash で書き換えた変更は review を経ずに通る。
  */
 export async function treeFingerprint(env: ExecutionEnv, context: Context): Promise<string | undefined> {
-  // 本物の index を写すと、その stat の覚えで、同じ大きさで同じ秒に書き換えたファイルを変わっていないとみなす。空の index から積む。
-  const result = await sh(env, 'f=$(mktemp) && rm -f "$f" && GIT_INDEX_FILE="$f" git add -A >/dev/null 2>&1 && GIT_INDEX_FILE="$f" git write-tree; s=$?; rm -f "$f"; exit $s', context);
+  // 本物の index を写すと、その stat の覚えで、同じ大きさで同じ秒に書き換えたファイルを変わっていないとみなす。HEAD の tree を stat の
+  // 覚えの無い一時の index に読んでから積むので、中身から取り直し、.gitignore に当たる追跡済みのファイルの変更も afterRun の commit と
+  // 同じく入る。HEAD の無いリポジトリでは空の index から積む。
+  const result = await sh(env, 'f=$(mktemp) && rm -f "$f" && { GIT_INDEX_FILE="$f" git read-tree HEAD 2>/dev/null || true; } && GIT_INDEX_FILE="$f" git add -A >/dev/null 2>&1 && GIT_INDEX_FILE="$f" git write-tree; s=$?; rm -f "$f"; exit $s', context);
   const id = result.output.trim();
   return result.exitCode === 0 && /^[0-9a-f]{40,64}$/.test(id) ? id : undefined;
 }

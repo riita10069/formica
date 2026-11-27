@@ -10,7 +10,7 @@ import { sh } from "../src/checks.ts";
 import { RequestDoc, ResultDoc, SandboxDoc, WorktreeDoc } from "../src/docs.ts";
 import { CodingExtension } from "../src/extensions/coding.ts";
 import { createRalphExtension, failureSignature, SAME_FAILURE_LIMIT } from "../src/extensions/ralph.ts";
-import { createReviewExtension } from "../src/extensions/review.ts";
+import { createReviewExtension, treeFingerprint } from "../src/extensions/review.ts";
 import { createBrowserExtension } from "../src/extensions/browser.ts";
 import { browse, browserTarget } from "../src/browser-run.ts";
 import { runDir } from "../src/rig-run.ts";
@@ -274,4 +274,21 @@ describe("ralph extension", () => {
       await h.close();
     }
   }, 120_000);
+});
+
+describe("treeFingerprint", () => {
+  it("is the last commit's tree when nothing changed, and changes for edits to tracked files that .gitignore matches", async () => {
+    const router = new SandboxRouter({ provider: new LocalDaemonProvider(), pool: "node", idleMs: 60_000 });
+    routers.push(router);
+    const { env } = await router.heavy(`fp-${Math.random().toString(36).slice(2)}`);
+    await sh(env, "git init -q . && mkdir dist && echo 'dist/' > .gitignore && echo one > dist/app.js && echo a > a.txt && git add . && git add -f dist/app.js && git -c user.name=x -c user.email=x@x commit -qm base", context);
+    const head = (await sh(env, "git rev-parse HEAD^{tree}", context)).output.trim();
+    expect(await treeFingerprint(env, context)).toBe(head);
+    await sh(env, "echo two > dist/app.js", context);
+    const changed = await treeFingerprint(env, context);
+    expect(changed).not.toBe(head);
+    // 同じ大きさで同じ秒に書き換えても、中身から取り直す。
+    await sh(env, "echo tw0 > dist/app.js", context);
+    expect(await treeFingerprint(env, context)).not.toBe(changed);
+  });
 });
