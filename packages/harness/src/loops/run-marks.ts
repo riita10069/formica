@@ -75,3 +75,31 @@ export async function stopReason(run: ObjectStore): Promise<string | undefined> 
     return undefined;
   }
 }
+
+/** 予算の何倍を越えたら候補を止めるか。採用条件の Rego が拒む倍率と同じにする。 */
+export const OVERSPEND_FACTOR = 1.25;
+
+/**
+ * 採点する Job が待つあいだに、Meta の候補が使ったお金を見張る。候補の手が届かない Bedrock の記録を、評価の印の時刻から今まで
+ * 数え、予算の OVERSPEND_FACTOR 倍を越えたら止める理由を返す。記録を読むのは everyMs に一度だけにする。予算の無い評価と、印の
+ * 無い評価は見張らない。
+ */
+export function spendWatch(options: {
+  readonly budget: number;
+  readonly markedAt: () => Promise<number | undefined>;
+  readonly spent: (from: number, to: number) => Promise<number>;
+  readonly now?: () => number;
+  readonly everyMs?: number;
+}): () => Promise<string | undefined> {
+  const now = options.now ?? Date.now;
+  let checkedAt: number | undefined;
+  return async () => {
+    if (!(options.budget > 0)) return undefined;
+    if (checkedAt !== undefined && now() - checkedAt < (options.everyMs ?? 5 * 60_000)) return undefined;
+    checkedAt = now();
+    const from = await options.markedAt();
+    if (from === undefined) return undefined;
+    const spent = await options.spent(from, now());
+    return spent > options.budget * OVERSPEND_FACTOR ? `the candidate spent ${spent.toFixed(2)} USD, over ${OVERSPEND_FACTOR} times its budget of ${options.budget} USD` : undefined;
+  };
+}

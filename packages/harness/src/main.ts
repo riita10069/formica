@@ -20,7 +20,7 @@ import { loadSkills } from "./skills.ts";
 import { flag, parseAgentConfig, parseProcessConfig, parseRequiredStatuses, parseServeConfig, parseStoreLocation, type ProcessConfig, type StoreLocation } from "./config.ts";
 import { OpaAdoption } from "./loops/adoption.ts";
 import { BedrockInvocationLogMeter, meteredCost, parsePrices } from "./loops/usage-meter.ts";
-import { checkSchemaVersion, clearRun, markRunFailed, readRunReport, REPORTED, stopReason, watchStopMark } from "./loops/run-marks.ts";
+import { checkSchemaVersion, clearRun, markRunFailed, readRunReport, REPORTED, spendWatch, stopReason, watchStopMark } from "./loops/run-marks.ts";
 import { releaseRunnerSandboxes } from "./loops/sandbox-cleanup.ts";
 import { runBenchmark, runReplay } from "./loops/benchmark.ts";
 import { readSession } from "./loops/costs.ts";
@@ -464,26 +464,21 @@ async function main(): Promise<void> {
         // Meta の候補は、予算で止めるコードも自分のソースなので予算を無視できる。待つあいだも Bedrock の記録から使った分を
         // 数え、採用条件の Rego が拒む予算の 1.25 倍を越えたら、止める印を置いて採点をやめる。
         const candidateBudget = flag(argv, "adopt") === "meta" ? Number(flag(argv, "budget")) : Number.NaN;
-        let spendCheckedAt = 0;
-        const overspent = async (): Promise<string | undefined> => {
-          const usageBucket = process.env.FORMICA_USAGE_BUCKET;
-          const usagePrefix = process.env.FORMICA_USAGE_PREFIX;
-          const runnerRole = process.env.FORMICA_RUNNER_ROLE_NAME;
-          if (!(candidateBudget > 0) || usageBucket === undefined || usagePrefix === undefined || runnerRole === undefined) return undefined;
-          if (Date.now() - spendCheckedAt < 5 * 60_000) return undefined;
-          spendCheckedAt = Date.now();
-          const mark = JSON.parse(textOf(await objects.get(`evaluations/locks/candidate/${id}.json`)) ?? "{}") as { at?: number };
-          if (typeof mark.at !== "number") return undefined;
-          const spent = await meteredCost({
-            logs: store({ kind: "s3", bucket: usageBucket, prefix: "" }),
-            prefix: usagePrefix,
-            roleName: runnerRole,
-            prices: parsePrices(textOf(await fixed.get("prices.json"))),
-            from: mark.at,
-            to: Date.now(),
-          });
-          return spent > candidateBudget * 1.25 ? `the candidate spent ${spent.toFixed(2)} USD, over 1.25 times its budget of ${candidateBudget} USD` : undefined;
-        };
+        const usageBucket = process.env.FORMICA_USAGE_BUCKET;
+        const usagePrefix = process.env.FORMICA_USAGE_PREFIX;
+        const runnerRole = process.env.FORMICA_RUNNER_ROLE_NAME;
+        const overspent =
+          usageBucket === undefined || usagePrefix === undefined || runnerRole === undefined
+            ? () => Promise.resolve(undefined)
+            : spendWatch({
+                budget: candidateBudget,
+                markedAt: async () => {
+                  const mark = JSON.parse(textOf(await objects.get(`evaluations/locks/candidate/${id}.json`)) ?? "{}") as { at?: number };
+                  return typeof mark.at === "number" ? mark.at : undefined;
+                },
+                spent: async (from, to) =>
+                  meteredCost({ logs: store({ kind: "s3", bucket: usageBucket, prefix: "" }), prefix: usagePrefix, roleName: runnerRole, prices: parsePrices(textOf(await fixed.get("prices.json"))), from, to }),
+              });
         const score = await runScorer({
           ...common,
           // Job は四時間で殺される。そのあとの Bedrock の記録の待ちと合わせて間に合うよう、二時間半で待つのをやめ、finally で schema と sandbox を片付ける。
