@@ -142,11 +142,14 @@ async function runListing(
   const result = await env.exec(command, { onOutput: (chunk) => (output += chunk) }, context);
   if (!result.ok) return { output: text(result.error.message), isError: true };
   const lines = output.split("\n").filter((line) => line !== "");
-  if (result.value.exitCode > 1) return { output: text(output || `exit ${result.value.exitCode}`), isError: true };
-  if (lines.length === 0) return { output: text(empty) };
+  const failed = result.value.exitCode > 1;
+  if (lines.length === 0) return failed ? { output: text(`exit ${result.value.exitCode}`), isError: true } : { output: text(empty) };
+  // 誤りで終わっても、出力は同じく切り詰める。grep -r は読めないファイルが一つあると、一致した行をすべて出したうえで 2 で終わり、
+  // 切り詰めないと数千行の一致が context に入る。
   const shown = lines.slice(0, MAX_OUTPUT_LINES).map((line) => (line.length > MAX_LINE_CHARS ? `${line.slice(0, MAX_LINE_CHARS)} [line cut at ${MAX_LINE_CHARS} characters]` : line));
   const more = lines.length > shown.length ? [`(${lines.length - shown.length} more; narrow the search)`] : [];
-  return { output: text([...shown, ...more].join("\n")) };
+  const exit = failed ? [`(exit ${result.value.exitCode})`] : [];
+  return { output: text([...shown, ...more, ...exit].join("\n")), ...(failed ? { isError: true } : {}) };
 }
 
 /**
