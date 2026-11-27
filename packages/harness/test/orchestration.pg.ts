@@ -213,6 +213,20 @@ describe("sessions on Temporal", () => {
       second = pod(pmRole, "pm-pod-2", 60_000);
       await first.stop();
       await until(() => Promise.resolve(second!.worker.openSessions.includes(pmSession)), dispatcher);
+      // 引き継ぎは試し直しに数えず、新しい activity の一回目として動く。heartbeat には動かしている Pod と動いている時間と、
+      // run が動いているかを載せる。
+      const converter = client("pm").options.loadedDataConverter.payloadConverter;
+      const beat = async () => {
+        const pending = (await handle.describe()).raw.pendingActivities?.[0];
+        const payload = pending?.heartbeatDetails?.payloads?.[0];
+        return { attempt: pending?.attempt ?? 0, details: payload === undefined || payload === null ? undefined : converter.fromPayload<{ sessionId?: string; holder?: string; runningForMs?: number; active?: boolean }>(payload) };
+      };
+      await until(async () => (await beat()).details?.holder === "pm-pod-2", dispatcher);
+      const { attempt, details } = await beat();
+      expect(attempt).toBe(1);
+      expect(details).toMatchObject({ sessionId: pmSession, holder: "pm-pod-2" });
+      expect(typeof details?.runningForMs).toBe("number");
+      expect(typeof details?.active).toBe("boolean");
     } finally {
       await first.stop().catch(() => undefined);
       await second?.stop();
@@ -368,8 +382,33 @@ describe("sessions on Temporal", () => {
     const order: string[] = [];
     const worker = new Worker({ pool, schema, role: plannerRole, holder: "planner-graph", idleGraceMs: 0, pollMs: 50 });
     const drive = driveActivities(worker);
+    // long は開いたまま仕事を待ち続ける worker で動かし、親を取り消すときにも activity が動いているようにする。
+    const keeper = new Worker({ pool, schema, role: plannerRole, holder: "planner-graph-long", idleGraceMs: 600_000, pollMs: 50 });
+    const keep = driveActivities(keeper);
+    const ended: string[] = [];
     const stop = new AbortController();
-    const running = runRoleWorker({ address: server.address, namespace: namespaceOf("planner"), role: "planner", activities: { drive: (input) => (order.push(input.sessionId), drive.drive(input)) }, capacity: 4, shutdownGraceMs: 5_000, signal: stop.signal, beforeShutdown: () => worker.stop() });
+    const running = runRoleWorker({
+      address: server.address,
+      namespace: namespaceOf("planner"),
+      role: "planner",
+      activities: {
+        drive: (input) => {
+          order.push(input.sessionId);
+          if (input.sessionId !== long) return drive.drive(input);
+          return keep.drive(input).then(
+            (result) => (ended.push(`result:${result.outcome}`), result),
+            (error: unknown) => (ended.push(`error:${(error as Error).name}`), Promise.reject(error as Error)),
+          );
+        },
+      },
+      capacity: 4,
+      shutdownGraceMs: 5_000,
+      signal: stop.signal,
+      beforeShutdown: async () => {
+        await worker.stop();
+        await keeper.stop();
+      },
+    });
     try {
       const graph: unknown = await client("planner").workflow.execute("taskGraphWorkflow", {
         workflowId: `graph-${randomUUID()}`,
@@ -384,12 +423,21 @@ describe("sessions on Temporal", () => {
       const parent = await client("planner").workflow.start("taskGraphWorkflow", { workflowId: `graph-${randomUUID()}`, taskQueue: controlQueueOf("planner"), args: [{ steps: [{ id: "long", sessionId: long, role: "planner" }], timeouts: { heartbeatSeconds: 5, retrySeconds: 1 } }] });
       const child = client("planner").workflow.getHandle(workflowIdOf(long));
       const deadline = Date.now() + 30_000;
-      while (Date.now() < deadline && !(await child.describe().then(() => true, () => false))) await new Promise((r) => setTimeout(r, 100));
+      while (Date.now() < deadline && !keeper.openSessions.includes(long)) await new Promise((r) => setTimeout(r, 100));
+      expect(keeper.openSessions).toContain(long);
       await parent.cancel();
       await expect(parent.result()).rejects.toThrow();
       const until2 = Date.now() + 30_000;
       while (Date.now() < until2 && (await child.describe()).status.name === "RUNNING") await new Promise((r) => setTimeout(r, 200));
       expect((await child.describe()).status.name).toBe("CANCELLED");
+      // 取り消しは session を動かしている activity にも届き、session を閉じて lease を手放してから、取り消しとして終わる。
+      const until3 = Date.now() + 30_000;
+      while (Date.now() < until3 && ended.length === 0) await new Promise((r) => setTimeout(r, 100));
+      expect(ended).toEqual(["error:CancelledFailure"]);
+      expect(keeper.openSessions).not.toContain(long);
+      const other = new Worker({ pool, schema, role: plannerRole, holder: "planner-graph-other", idleGraceMs: 0, pollMs: 50 });
+      await expect(other.drive(long, { heartbeat: () => undefined, signal: AbortSignal.timeout(5_000) }, context)).resolves.toBeDefined();
+      await other.stop();
     } finally {
       stop.abort();
       await running;
