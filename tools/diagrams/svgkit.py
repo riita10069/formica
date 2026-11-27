@@ -89,6 +89,13 @@ class Svg:
         self.over.append(f'<text x="{x0 + w / 2}" y="{y + 1}" font-size="{size}" font-weight="{weight}" '
                          f'fill="{col}" text-anchor="middle">{html.escape(s)}</text>')
 
+    def icon(self, x, y, name, size=36):
+        """tools/diagrams/icons の PNG を埋め込む。"""
+        import base64
+        from pathlib import Path
+        data = base64.b64encode((Path(__file__).parent / "icons" / f"{name}.png").read_bytes()).decode()
+        self.parts.append(f'<image x="{x}" y="{y}" width="{size}" height="{size}" href="data:image/png;base64,{data}"/>')
+
     def html(self):
         defs = ('<defs><filter id="sh" x="-10%" y="-10%" width="120%" height="130%">'
                 '<feDropShadow dx="0" dy="1.5" stdDeviation="2" flood-color="#0F172A" flood-opacity="0.08"/>'
