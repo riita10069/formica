@@ -155,6 +155,26 @@ describe("sessions on Temporal", () => {
     expect([added, removed]).toEqual([1, 1]);
   }, 60_000);
 
+  it("returns from a stopped worker only after it has handed off its sessions, so the pod does not close the pool under the hand-off", async () => {
+    const stop = new AbortController();
+    let handedOff = false;
+    const drive = { drive: () => Promise.resolve({ outcome: "idle" as const }) };
+    const running = runRoleWorker({
+      address: server.address,
+      namespace: namespaceOf("qa"),
+      role: "qa",
+      activities: drive,
+      shutdownGraceMs: 1_000,
+      signal: stop.signal,
+      // 引き継ぎは worker の poll が止まったあとも続く。lease を手放すまでに時間がかかる。
+      beforeShutdown: () => new Promise((resolve) => setTimeout(() => ((handedOff = true), resolve()), 1_500)),
+    });
+    await new Promise((r) => setTimeout(r, 1_000));
+    stop.abort();
+    await running;
+    expect(handedOff).toBe(true);
+  }, 60_000);
+
   it("hands each session with work to a worker of its role through Temporal, and a request and its reply cross between roles", async () => {
     const pmSession = `pm-${randomUUID()}`;
     const plannerSession = `planner-${randomUUID()}`;

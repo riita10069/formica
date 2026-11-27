@@ -31,6 +31,8 @@ export interface RoleWorkerOptions {
   readonly signal: AbortSignal;
   /** 止まる前に呼ぶ。開いている session を閉じて lease を手放し、別の worker に引き継ぐ。 */
   readonly beforeShutdown?: () => Promise<void>;
+  /** beforeShutdown が投げた誤りを書く。止める途中の誤りで process は落とさないが、黙って捨てもしない。 */
+  readonly log?: (message: string, error: unknown) => void;
 }
 
 /**
@@ -63,14 +65,17 @@ export async function runRoleWorker(options: RoleWorkerOptions): Promise<void> {
       ...(control === undefined ? {} : { maxCachedWorkflows: 100, workflowThreadPoolSize: 1, ...CONTROL_LIMITS }),
       shutdownGraceTime: options.shutdownGraceMs ?? 60_000,
     });
+    // 止める処理は、worker.run() が終わったあとも待つ。待たないと、呼び手が pool を閉じたあとに session の引き継ぎが走り、
+    // lease を手放せず sandbox も眠らせられないまま process が終わる。
+    let stopping: Promise<void> | undefined;
     const stop = () => {
-      void (async () => {
+      stopping = (async () => {
         // 先に新しい activity の poll をやめる。shutdown は動いている activity を期限まで待つので、そのあいだに session を引き継ぐ。
         // 引き継ぎを先にすると、その間も poll を続けて新しい session を受け取る。落ちたあとの worker は shutdown で投げる。止める
         // 知らせが遅れて届いても、process ごと落とさない。
         if (worker.getState() === "RUNNING") worker.shutdown();
         await options.beforeShutdown?.();
-      })().catch(() => undefined);
+      })().catch((error: unknown) => options.log?.("handing off sessions before shutdown failed", error));
     };
     if (options.signal.aborted) stop();
     else options.signal.addEventListener("abort", stop, { once: true });
@@ -82,6 +87,7 @@ export async function runRoleWorker(options: RoleWorkerOptions): Promise<void> {
       clearInterval(refresh);
       // keepRunning は同じ signal で worker を動かし直すので、終わった worker を止める知らせを残さない。
       options.signal.removeEventListener("abort", stop);
+      await stopping;
     }
   } finally {
     await connection.close();

@@ -339,6 +339,7 @@ export async function startFormica(options: FormicaOptions): Promise<Formica> {
                 ...(orchestration.token === undefined ? {} : { token: orchestration.token }),
                 signal,
                 beforeShutdown: () => worker.stop(),
+                log: (message, error) => options.log?.(message, { role, error: String(error) }),
               }),
             );
       // SQS や Kubernetes の API が一度落ちても process を終わらせない。誤りを記録し、間を空けて続ける。
