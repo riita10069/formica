@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AgentSandboxProvider, claimName, type KubeObject, type KubeObjects } from "../src/index.ts";
+import { AgentSandboxProvider, claimName, UNASSIGNED_CLAIM_MS, type KubeObject, type KubeObjects } from "../src/index.ts";
 
 /** Agent Sandbox の controller の代わりに、claim に Sandbox を割り当てて Ready にする偽の API。 */
 class FakeKube implements KubeObjects {
@@ -108,6 +108,11 @@ describe("AgentSandboxProvider", () => {
     await expect(provider(api).pause("late:1")).rejects.toThrow("no sandbox yet");
     // claim が無ければ、眠らせるものは無い。
     await expect(provider(api).pause("gone:1")).resolves.toBeUndefined();
+    // 割り当てを待つ期限の何倍も割り当てられない claim は、この先も割り当てられないので消す。
+    const old = new Date(Date.now() - UNASSIGNED_CLAIM_MS - 1000).toISOString();
+    api.objects.set(`sandboxclaims/${claimName("never:1")}`, { metadata: { name: claimName("never:1"), creationTimestamp: old }, spec: {}, status: {} });
+    await expect(provider(api).pause("never:1")).resolves.toBeUndefined();
+    expect(api.objects.has(`sandboxclaims/${claimName("never:1")}`)).toBe(false);
   });
 
   it("derives DNS-safe, stable names from any key", () => {

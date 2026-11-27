@@ -9,6 +9,9 @@ export const API_VERSION = "v1beta1";
 const POD_NAME_ANNOTATION = "agents.x-k8s.io/pod-name";
 
 /** provider が使う Kubernetes の API の範囲。テストでは envtest の API server か偽物を渡す。 */
+/** sandbox が割り当てられないまま、これだけ過ぎた claim は、この先も割り当てられないとみなして消す。 */
+export const UNASSIGNED_CLAIM_MS = 15 * 60_000;
+
 export interface KubeObjects {
   create(group: string, plural: string, body: object): Promise<void>;
   get(group: string, plural: string, name: string): Promise<KubeObject | undefined>;
@@ -19,7 +22,7 @@ export interface KubeObjects {
 }
 
 export interface KubeObject {
-  readonly metadata: { readonly name: string; readonly generation?: number; readonly annotations?: Readonly<Record<string, string>> };
+  readonly metadata: { readonly name: string; readonly generation?: number; readonly annotations?: Readonly<Record<string, string>>; readonly creationTimestamp?: string };
   readonly spec?: Record<string, unknown>;
   readonly status?: {
     readonly sandbox?: { readonly name?: string };
@@ -94,8 +97,17 @@ export class AgentSandboxProvider implements SandboxProvider {
     if (claim === undefined) return;
     const sandbox = claim.status?.sandbox?.name;
     // claim はあるが sandbox がまだ割り当てられていなければ、眠らせたことにしない。投げれば router は印を残して次の sweep で
-    // また試す。黙って返すと印が消え、あとで割り当てられた sandbox は誰にも眠らされずに動き続ける。
-    if (sandbox === undefined) throw new Error(`the claim for ${key} has no sandbox yet`);
+    // また試す。黙って返すと印が消え、あとで割り当てられた sandbox は誰にも眠らされずに動き続ける。ただし、割り当てを待つ
+    // 期限の何倍も待っても割り当てられない claim は、名前の合う pool が無いなどで、この先も割り当てられない。claim を消して
+    // 終える。sandbox がまだ無いので、消しても残す作業は無い。
+    if (sandbox === undefined) {
+      const created = Date.parse(claim.metadata.creationTimestamp ?? "");
+      if (Number.isFinite(created) && Date.now() - created > UNASSIGNED_CLAIM_MS) {
+        await this.#options.api.delete(CLAIM_GROUP, "sandboxclaims", claimName(key));
+        return;
+      }
+      throw new Error(`the claim for ${key} has no sandbox yet`);
+    }
     await this.#options.api.mergePatch(SANDBOX_GROUP, "sandboxes", sandbox, { spec: { operatingMode: "Suspended" } });
   }
 
