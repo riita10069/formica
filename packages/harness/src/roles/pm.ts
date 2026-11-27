@@ -9,6 +9,7 @@ import { createContextExtension } from "../extensions/context.ts";
 import { carriesMark, commentOnce, exposureOfAuthor, LABELS, latestMarked, MARKS, signal, signaledBy } from "../extensions/github.ts";
 import { withRetries } from "../phases.ts";
 import type { RoleRuntime } from "../worker.ts";
+import { runsOnIssue } from "./builder-doc.ts";
 import { waitsForBetterSpec } from "./planner.ts";
 import { ASK_FIRST_PATH, leaksScenarios, renderSpec, slackPostFacts, SlackDoc, specTexts, summarizeSignals } from "./spec.ts";
 import { asSession, githubExtension, openRole, outputRefusal, type RoleDeps } from "./common.ts";
@@ -505,7 +506,7 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
 
       const checkProgress = defineTool({
         name: "check_progress",
-        description: `Look at an issue the builder holds. If its pull request has not moved for ${STALE_HOURS} hours since you first looked, take the builder off it and say why, so the work can be split or tried again.`,
+        description: `Look at an issue the builder holds. If neither its pull request nor the builder's runs have moved for ${STALE_HOURS} hours since you first looked, take the builder off it and say why, so the work can be split or tried again.`,
         parameters: obj({ repo: str(), number: int({ minimum: 1 }) }),
         execute: async (args, api, ctx) => {
           const refusal = allowed(args.repo);
@@ -519,7 +520,9 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
           const held = builder !== undefined && issue.state === "open" && (issue.assignees ?? []).some((a) => a.login === builder);
           const owner = args.repo.split("/")[0]!;
           const pr = held ? (await identity.github.listPullRequests(args.repo, `${owner}:formica/issue-${args.number}`))[0] : undefined;
-          const head = held ? (pr?.head.sha ?? "none") : "";
+          // 進み具合は、PR の head と、builder が回した run の数の両方で見る。builder は plan の全件が通るまで push しないので、head
+          // だけを見ると、最初の push までに STALE_HOURS を越える長い plan の作業を途中で外し、通した commit を捨てさせる。
+          const head = held ? `${pr?.head.sha ?? "none"}:${await runsOnIssue(deps.objects, args.repo, args.number)}` : "";
           // judge が人に回した PR と、講評の回数の上限で止めた PR は、head が動かなくても builder の作業が止まったのではない。外すと
           // builder が取り直し、人が見ている head を作り直した commit で上書きするか、上限のまま予算を使い切るまで作り直す。
           const waiting = pr === undefined ? undefined : await judgeHolds(identity.github, args.repo, pr.number, pr.head.sha, deps.colleagues?.judge, (login) => exposureOfAuthor(deps.policy(), login, Object.values(deps.colleagues ?? {}).filter((l): l is string => typeof l === "string")) !== "hidden");

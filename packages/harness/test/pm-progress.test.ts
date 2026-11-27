@@ -14,6 +14,7 @@ import { describe, expect, it } from "vitest";
 import { exampleRules } from "../../core/test/rules.ts";
 import { TOOL_CATALOG } from "../src/catalog.ts";
 import { createRemoteReplyTask } from "../src/remote.ts";
+import { runsKey } from "../src/roles/builder-doc.ts";
 import { pmRole } from "../src/roles/pm.ts";
 import { FakeClock } from "./clock.ts";
 
@@ -42,12 +43,13 @@ describe("PM の check_progress", { timeout: 30_000 }, () => {
     const models = createModels();
     models.setProvider(faux.provider);
     const services = { sessionId: "pm", directory: { create: () => Promise.resolve(), send: () => Promise.resolve() } as unknown as SessionDirectory };
+    const objects = new MemoryObjectStore();
     const role = pmRole({
       models,
       model: { provider: "faux-pm-progress", modelId: faux.getModel().id },
       rules: () => exampleRules,
       policy: () => policy,
-      objects: new MemoryObjectStore(),
+      objects,
       router: new SandboxRouter({ provider: new LocalDaemonProvider(), pool: "node", idleMs: 60_000 }),
       configs: { active: () => Promise.resolve(undefined), history: () => Promise.resolve([]) },
       identity: { login: "formica-pm[bot]", github: as("ghs_pm"), git: { baseUrl: url, token: () => Promise.resolve("ghs_pm") } },
@@ -65,10 +67,16 @@ describe("PM の check_progress", { timeout: 30_000 }, () => {
       faux.setResponses(check());
       await (await root.submit({ type: "input", content: "Patrol." }, context)).wait(context);
       expect((github.issues("acme/shop").find((i) => i.number === stuck)?.assignees ?? []).map((a) => a.login)).toEqual(["formica-builder[bot]"]);
+      // PR がまだ無くても、builder が run を回していれば動いているとみなし、外さない。
+      await objects.put(runsKey("builder", "acme/shop", stuck, 3), "2");
       clock.advance(2 * HOUR);
       faux.setResponses(check());
       await (await root.submit({ type: "input", content: "Patrol again." }, context)).wait(context);
       const assignees = (n: number) => (github.issues("acme/shop").find((i) => i.number === n)?.assignees ?? []).map((a) => a.login);
+      expect(assignees(stuck)).toEqual(["formica-builder[bot]"]);
+      clock.advance(25 * HOUR);
+      faux.setResponses(check());
+      await (await root.submit({ type: "input", content: "Patrol again." }, context)).wait(context);
       expect(assignees(stuck)).toEqual([]);
       expect(github.issues("acme/shop").find((i) => i.number === stuck)?.comments.map((c) => c.body).join("\n")).toContain("did not move for 24 hours");
     } finally {
