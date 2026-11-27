@@ -15,7 +15,7 @@ import { commentOnce, exposureOfAuthor, LABELS, latestMarked, MARKS, signal, sig
 import { taskPrefix } from "../holdout.ts";
 import type { RoleRuntime } from "../worker.ts";
 import { asSession, assertOutput, githubExtension, issueKey, openRole, rigFor, type RoleDeps } from "./common.ts";
-import { issueOfBranch } from "./judge.ts";
+import { issueOfBranch, planSpecDigest } from "./judge.ts";
 import { deskSession } from "./planner.ts";
 import { specDigest } from "./spec.ts";
 
@@ -354,7 +354,8 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       // 見回りが新しい spec から書き直す。
       if (input.spec !== undefined) {
         const latest = await latestMarked(identity.github, input.repo, input.number, deps.colleagues?.pm, MARKS.spec);
-        if (latest === undefined || specDigest(latest) !== specDigest(input.spec)) return { done: `The spec of ${input.repo}#${input.number} changed while QA wrote scenarios; they were not labeled. Write them again from the new spec.` };
+        const plannedNow = await planSpecDigest(identity.github, input.repo, input.number, deps.colleagues?.planner);
+        if (latest === undefined || specDigest(latest) !== specDigest(input.spec) || (plannedNow !== undefined && plannedNow !== specDigest(input.spec))) return { done: `The spec of ${input.repo}#${input.number} changed while QA wrote scenarios; they were not labeled. Write them again from the new spec.` };
       }
       // 書いたことと数だけを知らせる。scenario の文面を GitHub に書くと、builder と planner に答えが伝わる。
       assertOutput(deps, "qa", "github_comment", input.repo);
@@ -399,6 +400,10 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       }
       const spec = await latestMarked(identity.github, args.repo, args.number, deps.colleagues?.pm, MARKS.spec);
       if (spec === undefined) return { output: text(`#${args.number} has no spec from the PM yet.`), isError: true };
+      // judge は plan の元の spec の digest の置き場を読むので、その spec から書く。最新の spec が plan の元と違えば、spec が消されたか
+      // 書き直されたので、plan が立て直されるまで書かない。書くと judge が読まない置き場に scenario を置き、合図だけが残る。
+      const planned = await planSpecDigest(identity.github, args.repo, args.number, deps.colleagues?.planner);
+      if (planned !== undefined && planned !== specDigest(spec)) return { output: text(`The latest spec of #${args.number} is not the one its plan was made from; wait for the planner to plan it again.`), isError: true };
       const vision = textOf(await deps.fixed?.get("vision.md")) ?? "";
       const started = await start(api, ctx, {
         repo: args.repo,
