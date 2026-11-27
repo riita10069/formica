@@ -947,6 +947,10 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       if (askFirst === undefined) return { output: text(`The spec #${issue} was planned from was edited or removed; wait for the PM to write it again.`), isError: true };
       const needsHuman = stoppedForOwners ? humanFiles(rules, args.repo, await identity.github.pullRequestFiles(args.repo, args.number), askFirst) : [];
       if (stoppedForOwners && needsHuman.length > 0) {
+        // ファイルの一覧は PR の今の head のもの。一覧を取る間に head が動いていれば、止めた commit に別の commit のファイルで
+        // 決めた status を付けてしまうので、何も出さずに次の見回りに任せる。
+        const moved = await headMoved(identity.github, args.repo, args.number, pr.head.sha);
+        if (moved !== undefined) return { output: text(moved), isError: true };
         const codeowners = await readCodeOwners(identity.github, args.repo);
         const unowned = needsHuman.filter((f) => !ownedByCodeOwners(codeowners?.text, f, codeowners?.invalidLines));
         if (unowned.length > 0) return { output: text(`#${args.number} waits for CODEOWNERS on the default branch to cover ${unowned.join(", ")}.`), isError: true };
