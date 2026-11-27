@@ -53,7 +53,7 @@ const ASK_FIRST_PATHS_HEADING = "### Ask first paths";
 export function askFirstPathsOf(body: string): string[] | undefined {
   const lines = body.split(/\r?\n/);
   // 見出しが二つ以上あれば、どれが renderSpec の書いた節か決められない。前の版は自由文に同じ見出しを書けたので、読まずに
-  // undefined を返し、PM が書き直すのを待たせる。
+  // undefined を返す。judge はそのとき、PR のどのファイルも人の Code Owner に回す。
   if (lines.filter((line) => line === ASK_FIRST_PATHS_HEADING).length > 1) return undefined;
   const start = lines.indexOf(ASK_FIRST_PATHS_HEADING);
   if (start === -1) return [];
