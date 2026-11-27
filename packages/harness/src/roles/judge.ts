@@ -187,11 +187,14 @@ export function critiqueReason(reason: string): string {
 }
 
 /** holdout の置き場から scenario と step definition を読む。 */
-export async function loadScenarios(holdout: ObjectStore, prefix: string): Promise<{ scenarios: ScenarioText[]; steps: StepDefinition[] }> {
+export async function loadScenarios(holdout: ObjectStore, prefix: string, directOnly = false): Promise<{ scenarios: ScenarioText[]; steps: StepDefinition[] }> {
   const scenarios: ScenarioText[] = [];
   const steps: StepDefinition[] = [];
   const names = new Map<string, number>();
   for (const key of await holdout.list(prefix)) {
+    // spec の digest で分ける前の置き場を読むときは、直下の file だけを読む。list は下の段まで返すので、digest ごとの置き場の
+    // scenario が混ざる。
+    if (directOnly && key.slice(prefix.length).includes("/")) continue;
     const text = textOf(await holdout.get(key)) ?? "";
     // 判定は名前で引くので、同じ名前の scenario には番号を足し、どれも別々に判定する。QA は同じ名前を書かないが、読む側でも重ねない。
     if (key.endsWith(".feature"))
@@ -241,7 +244,12 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
         const request = (await api.snapshot(RequestDoc, api.conversationId, ctx))?.data ?? {};
         const prefix = judgePrefix(request.scenarioPrefix);
         const rig: RigManifest = await rigOf(deps.fixed, prefix, request.rig);
-        return { prefix, rig, ...(await loadScenarios(holdout, prefix)) };
+        // spec の digest の置き場が空なら、digest で分ける前に QA が書いた置き場の直下を読む。plan に digest を書くようになってから
+        // scenario を digest の下に置くようになるまでの間に書かれた Issue は、そこに scenario がある。
+        const loaded = await loadScenarios(holdout, prefix);
+        const undivided = /\/[0-9a-f]{16}\/$/.test(prefix) ? prefix.replace(/[0-9a-f]{16}\/$/, "") : undefined;
+        if (loaded.scenarios.length === 0 && undivided !== undefined) return { prefix, rig, ...(await loadScenarios(holdout, undivided, true)) };
+        return { prefix, rig, ...loaded };
       };
 
       const ensureLaunched = (env: ExecutionEnv, rig: RigManifest, ctx: Context) => ensureProduct(env, rig, launched, ctx);

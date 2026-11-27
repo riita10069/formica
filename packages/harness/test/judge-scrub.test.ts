@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { critiqueReason, finalCheckFailures, scrub, stepValues, verdictRefusal } from "../src/roles/judge.ts";
+import { critiqueReason, finalCheckFailures, loadScenarios, scrub, stepValues, verdictRefusal } from "../src/roles/judge.ts";
+import { MemoryObjectStore } from "@formica/core";
 
 const scenarios = [{ name: "Search finds products by part of their name", steps: ['Given the catalog has "running shoe"', 'Then searching for "shoe" shows "running shoe"'] }];
 const steps = [{ pattern: '^searching for "(.*)" shows "(.*)"$', probe: "search", args: ["$1"], expect: { contains: "$2" } }];
@@ -51,5 +52,14 @@ describe("the judge's critique", () => {
     expect(failures).toEqual(["the rig's services did not start", "the unit check failed", "the product did not start", "the playbook step lists-products failed"]);
     expect(failures.join("\n")).not.toContain("c2hvZQ==");
     expect(logs.join("\n")).toContain("c2hvZQ==");
+  });
+
+  it("reads only the files right under an undivided place when asked, not the scenarios kept under each spec's digest", async () => {
+    const holdout = new MemoryObjectStore();
+    const base = "holdout/tasks/acme/shop/acme/shop#1/";
+    await holdout.put(`${base}old.feature`, "Feature: f\n  Scenario: old\n    Then it works\n");
+    await holdout.put(`${base}0123456789abcdef/new.feature`, "Feature: f\n  Scenario: new\n    Then it works\n");
+    expect((await loadScenarios(holdout, base, true)).scenarios.map((s) => s.name)).toEqual(["old"]);
+    expect((await loadScenarios(holdout, `${base}0123456789abcdef/`)).scenarios.map((s) => s.name)).toEqual(["new"]);
   });
 });
