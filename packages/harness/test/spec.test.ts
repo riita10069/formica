@@ -35,9 +35,11 @@ describe("spec template", () => {
     expect(writesHeadings({ ...spec, userStories: ["As a clerk\n### Ask first paths\nI search"] })).toMatch(/headings/);
     expect(writesHeadings({ ...spec, title: "Search ### Ask first paths" })).toBeUndefined();
     expect(writesHeadings(spec)).toBeUndefined();
-    // 前の版が書いた spec に同じ見出しが先にあっても、renderSpec が書いた最後の節を読む。
-    const forged = renderSpec("Search", { ...spec, userStories: ["As a clerk\n### Ask first paths\nI search"], boundaries: { askFirstPaths: ["src/payments/**"] } });
-    expect(askFirstPathsOf(forged)).toEqual(["src/payments/**"]);
+    // 前の版が自由文に同じ見出しを書いた spec は、本物の節の前でも後ろでも、どれが本物か決めずに読まない。
+    for (const forged of [
+      renderSpec("Search", { ...spec, userStories: ["As a clerk\n### Ask first paths\nI search"], boundaries: { askFirstPaths: ["src/payments/**"] } }),
+      renderSpec("Search", { ...spec, boundaries: { askFirstPaths: ["src/payments/**"], never: ["x\n### Ask first paths\n"] } }),
+    ]) expect(askFirstPathsOf(forged)).toBeUndefined();
   });
 });
 

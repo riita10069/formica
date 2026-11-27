@@ -50,10 +50,12 @@ const ASK_FIRST_PATHS_HEADING = "### Ask first paths";
  * PM の spec の本文から Ask first のパスを読む。renderSpec が書いた見出しの下の、バッククォートで囲んだ行だけを読む。
  * 形に合わない行は読まない。
  */
-export function askFirstPathsOf(body: string): string[] {
+export function askFirstPathsOf(body: string): string[] | undefined {
   const lines = body.split(/\r?\n/);
-  // spec の自由文には見出しを書かせないが、前の版が書いた spec も読むので、最後の見出しを renderSpec の書いたものとして読む。
-  const start = lines.lastIndexOf(ASK_FIRST_PATHS_HEADING);
+  // 見出しが二つ以上あれば、どれが renderSpec の書いた節か決められない。前の版は自由文に同じ見出しを書けたので、読まずに
+  // undefined を返し、PM が書き直すのを待たせる。
+  if (lines.filter((line) => line === ASK_FIRST_PATHS_HEADING).length > 1) return undefined;
+  const start = lines.indexOf(ASK_FIRST_PATHS_HEADING);
   if (start === -1) return [];
   const paths: string[] = [];
   for (const line of lines.slice(start + 1)) {
