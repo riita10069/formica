@@ -257,6 +257,15 @@ describe("the planner's confidence", () => {
     expect(noticeRoles(event("github.issues.unlabeled", logins.pm) as never, logins, [])).toEqual(["planner"]);
   });
 
+  it("tells the builder to let go of an issue only when the PM's App labeled it blocked or given up", async () => {
+    const { noticeRoles } = await import("../src/notices.ts");
+    const logins = { pm: "formica-pm[bot]", builder: "formica-builder[bot]" };
+    const labeled = (name: string, by: string) => ({ id: "e", source: "github" as const, type: "github.issues.labeled", occurredAt: "", actor: { kind: "system" as const, name: "github" as const, login: by }, refs: { repo: "acme/shop", issue: 1 }, labels: [{ name, by: { kind: "system" as const, name: "github" as const, login: by } }] });
+    expect(noticeRoles(labeled("formica:gave-up", logins.pm) as never, logins, [])).toEqual(["builder"]);
+    expect(noticeRoles(labeled("formica:blocked", logins.pm) as never, logins, [])).toEqual(["builder"]);
+    expect(noticeRoles(labeled("formica:gave-up", "mallory") as never, logins, [])).toEqual([]);
+  });
+
   it("tells the planner when the PM writes on an issue, so a plan made from an older spec is made again", async () => {
     const { noticeRoles } = await import("../src/notices.ts");
     const logins = { pm: "formica-pm[bot]", planner: "formica-planner[bot]" };
@@ -425,7 +434,9 @@ describe("WIP と依存", () => {
     expect(await startRefusal(github(by) as never, "acme/shop", 5, all, colleagues)).toBeUndefined();
     expect(await startRefusal(github(by) as never, "acme/shop", 5, ["formica:planned", "formica:scenarios"], colleagues)).toMatch(/not formica:ready by the PM/);
     expect(await startRefusal(github({ ...by, "formica:ready": "mallory" }) as never, "acme/shop", 5, all, colleagues)).toMatch(/not formica:ready by the PM/);
-    expect(await startRefusal(github(by) as never, "acme/shop", 5, [...all, "formica:blocked"], colleagues)).toMatch(/blocked or given up/);
+    expect(await startRefusal(github({ ...by, "formica:blocked": colleagues.pm }) as never, "acme/shop", 5, [...all, "formica:blocked"], colleagues)).toMatch(/blocked or given up/);
+    // PM の App でない人が付けた止める合図は数えない。PM も WIP に数え続けるので、断ると誰も進めない Issue が枠を埋める。
+    expect(await startRefusal(github({ ...by, "formica:gave-up": "mallory" }) as never, "acme/shop", 5, [...all, "formica:gave-up"], colleagues)).toBeUndefined();
   });
 
   it("builder は spec の Depends on の Issue が閉じるまで取らない", async () => {

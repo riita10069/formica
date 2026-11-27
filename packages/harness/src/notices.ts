@@ -39,7 +39,9 @@ export function noticeRoles(event: FormicaEvent, logins: RoleLogins, ciApps: rea
     if (label === LABELS.ready) out.add("planner");
     // QA は、planner が spec から確かな plan を立てたあとに scenario を書く。
     if (label === LABELS.planned) out.add("qa");
-    if (label === LABELS.planned || label === LABELS.scenarios || label === LABELS.blocked || label === LABELS.gaveUp) out.add("builder");
+    if (label === LABELS.planned || label === LABELS.scenarios) out.add("builder");
+    // 止める合図は、PM の App が付けたときだけ builder に手を引かせる。ほかの人が付けても builder も PM も合図に数えない。
+    if ((label === LABELS.blocked || label === LABELS.gaveUp) && labelerLogin !== undefined && labelerLogin === logins.pm) out.add("builder");
     // 信頼する人が formica のものではないラベルを付けたら、triage に知らせる。trust.md のとおり、信頼しない人の Issue も、信頼する人が
     // ラベルを付けた時点で受けられる。
     if (label !== undefined && !label.startsWith("formica:") && labeler !== undefined && trusted(labeler)) out.add("triage");
