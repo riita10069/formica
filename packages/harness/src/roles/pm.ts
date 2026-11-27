@@ -184,12 +184,13 @@ export async function overWip(
   let open = 0;
   // 諦めた Issue と、harness の改善を待つ Issue は、ready のまま開いていても誰も進めないので数えない。数えないのは、その合図を
   // PM の App が付けたときだけ。Issue に書き込める人なら誰でもラベルを付けられ、付けて外せば WIP の上限を越えて ready を積める。
+  // ready も PM の App が付けたものだけを数える。builder はほかの人が付けた ready では取らないので、それを数えると、誰も進めない
+  // Issue が WIP の枠を埋め、ラベルを付けられるだけの協力者が Inner Loop を止められる。
   const idle = async (target: string, i: { number: number; labels?: readonly { name: string }[] }) => {
     const marks = (i.labels ?? []).map((l) => l.name).filter((n) => n === LABELS.gaveUp || n === LABELS.blocked);
-    if (marks.length === 0) return false;
-    if (pm === undefined || github.labelers === undefined) return true;
+    if (pm === undefined || github.labelers === undefined) return marks.length > 0;
     const by = await github.labelers(target, i.number);
-    return marks.some((m) => by[m] === pm);
+    return by[LABELS.ready] !== pm || marks.some((m) => by[m] === pm);
   };
   for (const allowed of repos) {
     for (const i of await github.listIssues(allowed, { state: "open", labels: [LABELS.ready] })) {

@@ -408,8 +408,13 @@ describe("WIP と依存", () => {
     const idle = { listIssues: () => Promise.resolve([{ number: 4, labels: [{ name: "formica:gave-up" }] }, { number: 5, labels: [{ name: "formica:blocked" }] }]) };
     expect(await overWip(idle, ["acme/shop"], 1, "acme/shop", 6)).toBeUndefined();
     // 数えないのは、その合図を PM の App が付けたときだけ。ほかの人が付けた gave-up では、WIP の枠は空かない。
-    const forged = { ...idle, labelers: (_r: string, n: number) => Promise.resolve<Record<string, string>>(n === 4 ? { "formica:gave-up": "mallory" } : { "formica:blocked": "formica-pm[bot]" }) };
-    expect(await overWip(forged, ["acme/shop"], 1, "acme/shop", 6, "formica-pm[bot]")).toMatch(/1 issues are already ready/);
+    const pm = "formica-pm[bot]";
+    const forged = { ...idle, labelers: (_r: string, n: number) => Promise.resolve<Record<string, string>>(n === 4 ? { "formica:ready": pm, "formica:gave-up": "mallory" } : { "formica:ready": pm, "formica:blocked": pm }) };
+    expect(await overWip(forged, ["acme/shop"], 1, "acme/shop", 6, pm)).toMatch(/1 issues are already ready/);
+    // ready も PM の App が付けたものだけを数える。ほかの人が付けた ready では builder は取らないので、枠を埋めさせない。
+    const stranger = { listIssues: () => Promise.resolve([{ number: 7, labels: [{ name: "formica:ready" }] }, { number: 8, labels: [{ name: "formica:ready" }] }]), labelers: (_r: string, n: number) => Promise.resolve<Record<string, string>>({ "formica:ready": n === 7 ? "mallory" : pm }) };
+    expect(await overWip(stranger, ["acme/shop"], 2, "acme/shop", 6, pm)).toBeUndefined();
+    expect(await overWip(stranger, ["acme/shop"], 1, "acme/shop", 6, pm)).toMatch(/1 issues are already ready/);
   });
 
   it("PM は答えの来ない Issue を ready から外して WIP の枠を空け、spec は残す", async () => {
