@@ -23,7 +23,7 @@ session を動かす activity は、Pi Durable の session を開いて仕事が
 | worker の処理能力に応じて配る | worker が同時に受ける activity の数を Agent の capacity で決める。Pod の CPU とメモリは Agent の resources で、その数の session を動かせる大きさにとる。空きの無い worker は poll しない |
 | リアルタイムとバッチの優先度を分ける | 人間の Slack の呼びかけ、レビューと CI の知らせを受ける役割の会話は priorityKey 1、Issue の実装と PR の直しを進める作業の session は 3、評価の再生と Outer と Meta の改善は 5 |
 | 人や製品ごとに公平に配る | fairnessKey を、dispatcher が allowlist と照らして決めた Issue のリポジトリにし、リポジトリの分からない session は役割ごとにまとめる。人は Issue と Slack を通して役割に頼むので、依頼した人では分けない。Temporal の matching.enableFairness は tools/install/temporal-values.yaml の dynamic config で、すべての queue に効かせる |
-| LLM と道具ごとの実行数と呼び出しの速さを絞る | LLM の呼び出しは Aurora の上の呼び出しの窓で、モデルごとの TPM と同時の数を固定層の上限に収める。評価の Job は同じ quota を使うが記録が評価の schema に残るので、固定層の evaluationShare で本番と評価に上限を分け、合わせても上限を越えない。窓の確かめは serializable の transaction で行い、誰でも取れる advisory lock は使わない。重い sandbox の数は、固定層の sandbox の数で Pod の数を抑えて絞る |
+| LLM と道具ごとの実行数と呼び出しの速さを絞る | LLM の呼び出しは Aurora の上の呼び出しの窓で、モデルごとの TPM と同時の数を固定層の上限に収める。評価の Job は同じ quota を使うが記録が評価の schema に残るので、固定層の evaluationShare で本番と評価に上限を分け、合わせても上限を越えない。どちらの分も一つ以上の TPM と同時の呼び出しを持つ割合だけを受ける。Meta の候補は分け方のコードも自分のソースで動かすので、この分け方を守るとは限らない。候補は一つずつしか流れず、越えた分は Bedrock が断り、使ったお金は採点する Job が数えて止める。窓の確かめは serializable の transaction で行い、誰でも取れる advisory lock は使わない。重い sandbox の数は、固定層の sandbox の数で Pod の数を抑えて絞る |
 | 複数の agent を別の worker で並べて動かし、結果をまとめる | task のグラフの workflow が、依存の無い step の session を子の workflow として並べて始め、全部の結果を待ってまとめる |
 | agent、ブラウザ、コード実行を別のサービスとしてつなぐ | コード実行とブラウザは Agent Sandbox の sandbox の Pod で、web の読み込みは web の proxy で、MCP は MCP の proxy で、それぞれ権限を分けた別のサービスとして動く。session をまたぐ制御は、dispatcher の Pod が制御の activity として受ける |
 | task の依存を持つ (A と B のあとに C) | task のグラフの step に after を書き、そこに挙げた step がすべて終わってから始める |

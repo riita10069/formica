@@ -78,17 +78,22 @@ export interface ScalingRules {
 /** 省いたときの、評価の Job に分ける割合。 */
 export const DEFAULT_EVALUATION_SHARE = 0.25;
 
+/** 評価に分ける TPM と同時の数。本番はこれを引いた残りを使うので、二つを足しても固定層の上限と同じになる。 */
+const evaluationPart = (limit: { readonly tpm: number; readonly concurrency: number }, share: number) => ({
+  tpm: Math.floor(limit.tpm * share),
+  concurrency: Math.floor(limit.concurrency * share),
+});
+
 /**
- * 本番か評価の process が使ってよいモデルの上限。本番は評価の分を引いた残り、評価は評価の分だけを使う。同時の数は一つ以上を残す。
+ * 本番か評価の process が使ってよいモデルの上限。評価は評価の分だけ、本番はそれを引いた残りを使い、足しても固定層の上限を越えない。
+ * どちらの分も一つ以上になることは、parseFixedLayerRules が確かめる。
  */
 export function modelLimitsFor(scaling: ScalingRules, budget: "production" | "evaluation"): ScalingRules["models"] {
   const share = scaling.evaluationShare ?? DEFAULT_EVALUATION_SHARE;
-  const part = budget === "evaluation" ? share : 1 - share;
   return Object.fromEntries(
     Object.entries(scaling.models).map(([model, limit]) => {
-      const evaluation = Math.floor(limit.concurrency * share);
-      const concurrency = Math.max(1, budget === "evaluation" ? evaluation : limit.concurrency - evaluation);
-      return [model, { tpm: Math.max(1, Math.floor(limit.tpm * part)), concurrency }];
+      const evaluation = evaluationPart(limit, share);
+      return [model, budget === "evaluation" ? evaluation : { tpm: limit.tpm - evaluation.tpm, concurrency: limit.concurrency - evaluation.concurrency }];
     }),
   );
 }
@@ -156,7 +161,16 @@ export function parseFixedLayerRules(text: string): FixedLayerRules {
     if (!(scaling.connectionShare > 0 && scaling.connectionShare <= 1)) throw new Error("scaling.connectionShare must be in (0, 1]");
     if (!(scaling.headroom > 0 && scaling.headroom <= 1)) throw new Error("scaling.headroom must be in (0, 1]");
     if (!(scaling.tpmPerSession > 0)) throw new Error("scaling.tpmPerSession must be above 0");
-    if (scaling.evaluationShare !== undefined && !(scaling.evaluationShare >= 0 && scaling.evaluationShare < 1)) throw new Error("scaling.evaluationShare must be in [0, 1)");
+    // 評価の分も本番の分も、TPM と同時の数が一つ以上になる割合だけを受ける。どちらかが 0 になると、丸めのせいで足して上限を
+    // 越えるか、評価の Job が一つも呼べなくなる。評価を止めるのは停止スイッチで、割合ではない。
+    const share = scaling.evaluationShare ?? DEFAULT_EVALUATION_SHARE;
+    if (!(share > 0 && share < 1)) throw new Error("scaling.evaluationShare must be in (0, 1)");
+    for (const [model, limit] of Object.entries(scaling.models)) {
+      const evaluation = evaluationPart(limit, share);
+      if (evaluation.tpm < 1 || evaluation.concurrency < 1 || limit.tpm - evaluation.tpm < 1 || limit.concurrency - evaluation.concurrency < 1) {
+        throw new Error(`scaling.models.${model} cannot be split by evaluationShare ${share}: both production and evaluation need at least 1 TPM and 1 concurrent call`);
+      }
+    }
   }
   // 同じ process で動く役割のコードが、読んだ決まりの停止スイッチや予算を書き換えて、ほかの確かめを欺けないようにする。
   return deepFreeze(rules);

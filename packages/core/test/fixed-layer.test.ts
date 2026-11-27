@@ -96,5 +96,18 @@ describe("modelLimitsFor", () => {
     // 省けば 0.25 を評価に分ける。
     const { evaluationShare: _omit, ...plain } = scaling;
     expect(modelLimitsFor(plain, "evaluation").m!.tpm).toBe(250_000);
+    // 割り切れなくても、本番は評価の分を引いた残りなので、足して上限を越えない。
+    const odd = { ...scaling, models: { m: { tpm: 1_001, concurrency: 7 } }, evaluationShare: 0.25 };
+    const sum = (k: "tpm" | "concurrency") => modelLimitsFor(odd, "production").m![k] + modelLimitsFor(odd, "evaluation").m![k];
+    expect([sum("tpm"), sum("concurrency")]).toEqual([1_001, 7]);
+  });
+
+  it("refuses a split that would leave production or evaluation without a concurrent call", () => {
+    const base = JSON.parse(readFileSync(fileURLToPath(new URL("../../../fixed-layer/examples/rules.json", import.meta.url)), "utf8")) as Record<string, unknown> & { scaling: Record<string, unknown> };
+    const withScaling = (models: Record<string, { tpm: number; concurrency: number }>, evaluationShare?: number) =>
+      JSON.stringify({ ...base, scaling: { ...base.scaling, models, ...(evaluationShare === undefined ? {} : { evaluationShare }) } });
+    expect(() => parseFixedLayerRules(withScaling({ small: { tpm: 100_000, concurrency: 2 } }))).toThrow(/cannot be split by evaluationShare/);
+    expect(() => parseFixedLayerRules(withScaling({ m: { tpm: 100_000, concurrency: 8 } }, 0))).toThrow(/must be in \(0, 1\)/);
+    expect(() => parseFixedLayerRules(withScaling({ m: { tpm: 100_000, concurrency: 8 } }))).not.toThrow();
   });
 });
