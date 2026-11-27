@@ -881,13 +881,16 @@ async function runDispatcher(options: { pool: ReturnType<typeof createPool>; sch
   try {
     while (!options.signal.aborted) {
       await dispatcher.tick().catch((error: unknown) => options.log("dispatch round failed", { error: String(error) }));
+      // 待ち終えたら abort の聞き手を外す。外さないと、毎秒と知らせのたびに一つずつ増え、dispatcher の Pod の中にたまり続ける。
       await new Promise<void>((resolve) => {
-        const timer = setTimeout(resolve, 1_000);
-        wake = () => {
+        const done = () => {
           clearTimeout(timer);
+          options.signal.removeEventListener("abort", done);
           resolve();
         };
-        options.signal.addEventListener("abort", () => resolve(), { once: true });
+        const timer = setTimeout(done, 1_000);
+        wake = done;
+        options.signal.addEventListener("abort", done, { once: true });
       });
     }
   } finally {
