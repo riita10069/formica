@@ -46,7 +46,8 @@ describe("the work a replay should produce", () => {
     expect(expectedWork(events, policy).map((w) => w.event.id)).toEqual(["a", "d", "f"]);
     // 採点が数える障害の仕事の鍵は、judge が一緒に確かめる障害の鍵の形に入る。入らないと、その仕事はいつも 0 点になる。
     for (const work of expectedWork(events, policy)) expect(INCIDENT_KEY.test(work.key), work.key).toBe(true);
-    expect(INCIDENT_KEY.test("alarm:api 5xx")).toBe(true);
+    for (const key of ["alarm:api 5xx", "alarm:checkout 5xx (prod)", "alarm:api p99 > 2s"]) expect(INCIDENT_KEY.test(key), key).toBe(true);
+    expect(INCIDENT_KEY.test("alarm:a\nIncident: b")).toBe(false);
     // 範囲より前に立った Issue へのラベルと開き直しは、再生の mock でし直せないので数えない。
     const before = [
       { ...base, id: "x", type: "github.issues.labeled", actor: { kind: "person" as const, github: "alice" }, refs: { repo: "acme/shop", issue: 9 }, labels: [{ name: "bug", by: "alice" }] },

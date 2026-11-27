@@ -115,8 +115,11 @@ export const VerdictDoc = defineDoc<{ verdicts: Record<string, Verdict>; undecid
  * 採点した commit から PR の head が動いていれば、レビューを出さない理由を返す。人に回すファイルは PR の今の head の一覧から決める
  * ので、head が動いたあとの一覧で採点した commit の承認と status を決めると、別の commit のファイルで人を通さない承認が残る。
  */
-/** 採点で一緒に確かめる、triage がまとめた障害の鍵の形。triage の candidateKey が作る障害の鍵が入るようにする。 */
-export const INCIDENT_KEY = /^[\w.:/#@ -]{1,200}$/;
+/**
+ * 採点で一緒に確かめる、triage がまとめた障害の鍵の形。CloudWatch の alarm の名前は制御文字のほかを許すので、鍵も制御文字のほかを
+ * 受ける。絞ると、採点が仕事に数える alarm の障害を judge が確かめず、その仕事がいつも 0 点になる。
+ */
+export const INCIDENT_KEY = /^[^\p{Cc}]{1,200}$/u;
 
 export async function headMoved(github: Pick<GitHubClient, "getPullRequest">, repo: string, number: number, sha: string): Promise<string | undefined> {
   const current = await github.getPullRequest(repo, number);
