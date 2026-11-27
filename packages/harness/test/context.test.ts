@@ -59,7 +59,8 @@ describe("context extension", () => {
         (ctx) => {
           record(ctx);
           const visible = JSON.stringify(ctx.messages.filter((m) => m.role === "user" || m.role === "assistant"));
-          const refs = [...visible.matchAll(/m\d{5}/g)].map((m) => m[0]);
+          // 目印は acp の tag の中だけから拾う。message の JSON にはほかの欄もあり、id や時刻の中の m と五桁の数字を拾うと、ないはずの目印を指す。
+          const refs = [...visible.matchAll(/>(m\d{5})<\/acp>/g)].map((m) => m[1]!);
           return fauxAssistantMessage(
             fauxToolCall("compress", { ranges: [{ startRef: refs[2]!, endRef: refs[3]!, summary: "SUMMARY: pnpm is used for every build, and the long build log only repeated the same line." }] }),
             { stopReason: "toolUse" },
