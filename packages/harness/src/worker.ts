@@ -131,6 +131,7 @@ export class Worker {
   #listener: PoolClient | undefined;
   #wakeUp: (() => void) | undefined;
   #stopped = false;
+  #releaseCheck: Promise<void> | undefined;
 
   constructor(options: WorkerOptions) {
     this.#options = options;
@@ -224,7 +225,7 @@ export class Worker {
     // 遅れたりしても、開いている session の lease は切らさない。切れると、別の Pod が同じ task を開き、ここで進めている
     // phase の外への副作用と重なる。
     await this.#renewAll(context);
-    await this.#checkReleased();
+    this.#startReleaseCheck();
     try {
       await this.#claim(context);
     } catch (error) {
@@ -278,7 +279,7 @@ export class Worker {
           await this.#drop(entry, true, context);
           throw new SessionHaltedError(sessionId, stopNow);
         }
-        await this.#checkReleased();
+        this.#startReleaseCheck();
         if (this.#open.get(sessionId) !== entry) break;
         if (hooks.signal.aborted || this.#stopped) {
           // 縮めるときと止めるときは、閉じて lease を手放す。Temporal は別の worker に配り直し、その worker が続きから開く。
@@ -329,6 +330,18 @@ export class Worker {
         this.#log("renewing a lease failed", { sessionId: entry.sessionId, error: String(error) });
       }
     }
+  }
+
+  /**
+   * 手放す確かめを、lease の更新と session の進みを待たせずに裏で始める。確かめは session ごとに GitHub を呼び、rate limit の
+   * 間は一回に一分ほど待つので、待ってから lease を更新すると TTL を越えて lease を失い、別の Pod が同じ session を開く。
+   * 前の確かめが終わるまでは、次を始めない。
+   */
+  #startReleaseCheck(): void {
+    if (this.#releaseCheck !== undefined) return;
+    this.#releaseCheck = this.#checkReleased().finally(() => {
+      this.#releaseCheck = undefined;
+    });
   }
 
   /** 続けてはいけなくなった session に、止める知らせを送る。確かめるのは session ごとに一分に一度。 */

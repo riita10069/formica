@@ -350,6 +350,24 @@ describe("Worker", () => {
     await first.stop();
   });
 
+  it("keeps renewing the leases of open sessions while checking whether they were released waits on GitHub", async () => {
+    const sessionId = `planner-${randomUUID()}`;
+    // GitHub の rate limit の待ちのように、確かめがいつまでも返らない。
+    const first = new Worker({ pool, schema, role: plannerRole, holder: "waiting-pod", leaseTtlMs: 300, idleGraceMs: 60_000, released: () => new Promise<undefined>(() => {}) });
+    await first.directory.create({ sessionId, role: "planner" });
+    await first.tick(context);
+    expect(first.openSessions).toContain(sessionId);
+    for (let i = 0; i < 6; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      await Promise.race([first.tick(context), new Promise((_, reject) => setTimeout(() => reject(new Error("the tick waited on the release check")), 1_000))]);
+    }
+    const second = new Worker({ pool, schema, role: plannerRole, holder: "other-pod", idleGraceMs: 60_000 });
+    await second.tick(context);
+    expect(second.openSessions).not.toContain(sessionId);
+    await second.stop();
+    await first.stop();
+  });
+
   it("lets another pod resume a session whose pod died without releasing its lease", async () => {
     const sessionId = `planner-${randomUUID()}`;
     // close は sandbox のような外の資源を消す。lease を失った Pod がそれを呼ぶと、引き継いだ Pod の資源を消してしまう。
