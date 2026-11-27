@@ -14,5 +14,5 @@ shot() {
   "$CHROME" --headless --disable-gpu --hide-scrollbars --force-device-scale-factor=2 \
     --window-size="$3" --screenshot="$out/$2.png" "file://$tmp/$1.html" 2>/dev/null
 }
-shot arch architecture 1680,1196
+shot arch architecture 1920,1580
 shot loops loops 1680,1060
