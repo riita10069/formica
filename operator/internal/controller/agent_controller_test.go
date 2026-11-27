@@ -223,6 +223,10 @@ func TestAnAgentThatLeavesImageAndReplicasOutRunsWithTheRoleDefaults(t *testing.
 		if got := deployment.Spec.Template.Spec.Containers[0].Image; got != image {
 			t.Fatalf("%s image = %s, want %s", role, got, image)
 		}
+		// resources を書かなくても BestEffort にせず、メモリが足りないときに真っ先に追い出させない。
+		if requests := deployment.Spec.Template.Spec.Containers[0].Resources.Requests; requests.Cpu().IsZero() || requests.Memory().IsZero() {
+			t.Fatalf("%s requests = %v", role, requests)
+		}
 		// env を書かなければ、instance が役割ごとに置く既定の ConfigMap から読む。
 		if from := deployment.Spec.Template.Spec.Containers[0].EnvFrom; len(from) != 1 || from[0].ConfigMapRef == nil || from[0].ConfigMapRef.Name != "formica-role-"+role {
 			t.Fatalf("%s envFrom = %+v", role, from)

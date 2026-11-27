@@ -14,6 +14,7 @@ import (
 	policyv1 "k8s.io/api/policy/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -797,7 +798,7 @@ func mutateDeployment(deployment *appsv1.Deployment, agent *formicav1alpha1.Agen
 		// 役割の既定の設定は、instance が役割ごとに置く ConfigMap から読む。Agent の env は後ろに並び、同じ名前なら Agent の値が勝つ。
 		EnvFrom:      []corev1.EnvFromSource{{ConfigMapRef: &corev1.ConfigMapEnvSource{LocalObjectReference: corev1.LocalObjectReference{Name: RoleDefaultsConfigMap(agent.Spec.Role)}, Optional: ptr.To(true)}}},
 		Env:          env,
-		Resources:    agent.Spec.Resources,
+		Resources:    resourcesOf(agent),
 		VolumeMounts: mounts,
 		SecurityContext: &corev1.SecurityContext{
 			AllowPrivilegeEscalation: ptr.To(false),
@@ -840,4 +841,18 @@ func (r *AgentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Owns(&policyv1.PodDisruptionBudget{}).
 		Named("agent").
 		Complete(r)
+}
+
+// resourcesOf は harness の container の resources。Agent が requests を書かなければ、example の Agent と同じ requests を置く。
+// requests の無い Pod は BestEffort になり、node のメモリが足りなくなると真っ先に追い出され、session を引き継ぐ猶予も効かない。
+func resourcesOf(agent *formicav1alpha1.Agent) corev1.ResourceRequirements {
+	resources := *agent.Spec.Resources.DeepCopy()
+	if len(resources.Requests) == 0 {
+		resources.Requests = corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("250m"), corev1.ResourceMemory: resource.MustParse("512Mi")}
+		// limits だけを書いた Agent は、requests が limits と同じになる Kubernetes の既定に従わせる。
+		for name, quantity := range resources.Limits {
+			resources.Requests[name] = quantity
+		}
+	}
+	return resources
 }
