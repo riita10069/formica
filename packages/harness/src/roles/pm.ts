@@ -534,32 +534,32 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
           // judge が人に回した PR と、講評の回数の上限で止めた PR は、head が動かなくても builder の作業が止まったのではない。外すと
           // builder が取り直し、人が見ている head を作り直した commit で上書きするか、上限のまま予算を使い切るまで作り直す。
           const waiting = pr === undefined ? undefined : await judgeHolds(identity.github, args.repo, pr.number, pr.head.sha, deps.colleagues?.judge, (login) => exposureOfAuthor(deps.policy(), login, Object.values(deps.colleagues ?? {}).filter((l): l is string => typeof l === "string")) !== "hidden");
-          if (waiting === "human") return { output: text(`${key} waits for a human Code Owner on its pull request; leave the builder on it.`) };
-          if (waiting === "limit") return { output: text(`${key} reached the judge's review limit; label it ${LABELS.gaveUp} with github_label and say why, or split it.`) };
-          const seen = (await api.snapshot(PmDoc, ctx))?.watch?.[key];
           const now = api.now();
-          const staleMs = staleAfterMs(deps.rules());
-          const moved = progressOf(held, seen, head, now, staleMs);
-          if (moved === "note") {
-            await api.commit(async (tx) => {
+          const note = (watched: { at: number; head: string } | undefined) =>
+            api.commit(async (tx) => {
               const doc = await tx.doc(PmDoc);
               const watch = { ...(doc.watch ?? {}) };
-              if (held) watch[key] = { at: now, head };
+              if (watched !== undefined) watch[key] = watched;
               else delete watch[key];
               doc.watch = watch;
             }, ctx);
+          // 待っている間も、今を覚え直す。覚え直さないと、人が答えた直後の見回りで、待った時間を builder が止まった時間として数え、
+          // 直し始める前の builder を外す。
+          if (waiting !== undefined) await note({ at: now, head });
+          if (waiting === "human") return { output: text(`${key} waits for a human Code Owner on its pull request; leave the builder on it.`) };
+          if (waiting === "limit") return { output: text(`${key} reached the judge's review limit; label it ${LABELS.gaveUp} with github_label and say why, or split it.`) };
+          const seen = (await api.snapshot(PmDoc, ctx))?.watch?.[key];
+          const staleMs = staleAfterMs(deps.rules());
+          const moved = progressOf(held, seen, head, now, staleMs);
+          if (moved === "note") {
+            await note(held ? { at: now, head } : undefined);
             return { output: text(held ? `Noted the state of ${key}; look again later.` : `${key} is not held by the builder.`) };
           }
           if (moved === "fresh" || seen === undefined || builder === undefined) return { output: text(`${key} last moved ${(((now - (seen?.at ?? now)) / 3_600_000)).toFixed(1)} hours ago.`) };
           // 担当を外すと、役割の外の worker がその Issue の builder の作業を止める。
           await identity.github.removeAssignees(args.repo, args.number, [builder]);
           await commentOnce(identity.github, args.repo, args.number, `The builder's work on this issue did not move for ${Math.round(staleMs / 3_600_000)} hours, so the PM took the builder off it. Split it or label it ready again.`, `stale:${key}:${seen.at}`, identity.login);
-          await api.commit(async (tx) => {
-            const doc = await tx.doc(PmDoc);
-            const watch = { ...(doc.watch ?? {}) };
-            delete watch[key];
-            doc.watch = watch;
-          }, ctx);
+          await note(undefined);
           return { output: text(`Took the builder off ${key}.`) };
         },
       });
