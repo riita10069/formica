@@ -639,7 +639,7 @@ describe("builder が取り直した Issue の作業", () => {
     });
     expect(await startPoint(github([], head) as never, "acme/shop", 5, me)).toEqual({ ref: "main" });
     // 担当を外されたあとや plan を作り直したあとも、開いた PR の head から続けるので、人が見ている head を消さない。
-    expect(await startPoint(github([{ number: 7, user: { login: me }, head: { sha: head } }], head) as never, "acme/shop", 5, me)).toEqual({ ref: "formica/issue-5" });
+    expect(await startPoint(github([{ number: 7, user: { login: me }, head: { sha: head } }], head) as never, "acme/shop", 5, me)).toEqual({ ref: "formica/issue-5", sha: head });
     expect((await startPoint(github([{ number: 7, user: { login: me }, head: { sha: head } }], "b".repeat(40)) as never, "acme/shop", 5, me)).refusal).toMatch(/not pushed by you/);
   });
 });

@@ -120,7 +120,7 @@ export function overBudget(rules: FixedLayerRules, spent: { readonly cost: numbe
   return undefined;
 }
 
-type WorkInput = { repo: string; number: number; title: string; branch: string; from: string; items: PlanItem[]; spentBefore: number; buildsBefore: number };
+type WorkInput = { repo: string; number: number; title: string; branch: string; from: string; items: PlanItem[]; spentBefore: number; buildsBefore: number; fromSha?: string };
 type WorkMemo = { index: number; builds: number; failures: number; cost: number; base?: Snapshot; last?: Snapshot };
 
 const COLLEAGUE =
@@ -159,12 +159,12 @@ export async function startPoint(
   repo: string,
   number: number,
   login: string,
-): Promise<{ ref: string; refusal?: undefined } | { ref?: undefined; refusal: string }> {
+): Promise<{ ref: string; sha?: string; refusal?: undefined } | { ref?: undefined; refusal: string }> {
   const branch = `formica/issue-${number}`;
   const open = (await github.listPullRequests(repo, `${repo.split("/")[0]!}:${branch}`)).find((p) => p.user?.login === login);
   if (open === undefined) return { ref: "main" };
   if (!(await pushedByBuilder(github, repo, open.number, login, open.head.sha))) return { refusal: `The head of your open pull request #${open.number} was not pushed by you; ask a person to look at it.` };
-  return { ref: branch };
+  return { ref: branch, sha: open.head.sha };
 }
 
 /**
@@ -253,7 +253,11 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       let progress = memo as unknown as WorkMemo;
       const rig = await rigFor(deps, input.repo);
       if (reply === undefined) {
-        progress = { ...progress, base: await fetchBranch(identity.git, deps.objects, input.repo, input.from, "builder") };
+        const base = await fetchBranch(identity.git, deps.objects, input.repo, input.from, "builder");
+        // 確かめた head から始める。確かめてから取るまでに、書き込める協力者が branch に commit を積んでいれば、その上には作らない。
+        // 作ると、その人のコードが builder の印の commit に入り、judge の approve で merge される。
+        if (input.fromSha !== undefined && base.sha !== input.fromSha) return { done: `${input.from} of ${input.repo} moved after it was checked; someone else pushed to it. Ask a person to look at #${input.number}.` };
+        progress = { ...progress, base };
       } else {
         if (reply.timedOut) return { done: `The builder run on ${input.repo}#${input.number} did not finish in time; release the issue or try again.` };
         const result = reply.reply?.result ?? {};
@@ -393,7 +397,7 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       }
       const claim = await claimIssue(identity.github, args.repo, args.number, identity.login);
       if (!claim.took) return { output: text(claim.message), isError: true };
-      const started = await begin(api, ctx, { repo: args.repo, number: args.number, title: `Implement #${args.number}`, branch: `formica/issue-${args.number}`, from: from.ref, items: plan });
+      const started = await begin(api, ctx, { repo: args.repo, number: args.number, title: `Implement #${args.number}`, branch: `formica/issue-${args.number}`, from: from.ref, ...(from.sha === undefined ? {} : { fromSha: from.sha }), items: plan });
       if (started !== undefined) {
         // 名乗ったあとで始められなくなったら、担当を外して手を引く。
         await identity.github.removeAssignees(args.repo, args.number, [identity.login]);
@@ -430,7 +434,7 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       const ci = await ciConclusion(identity.github, args.repo, pr.head.sha, deps.rules().ci.apps);
       if (ci === "failure") asks.push({ title: "Make CI pass", detail: `CI failed on pull request #${args.number}. Run the checks and fix the failures.` });
       if (asks.length === 0) return { output: text(`Nothing is asked of the head of #${args.number}.`), isError: true };
-      const started = await begin(api, ctx, { repo: args.repo, number: issue, title: `Implement #${issue}`, branch: pr.head.ref, from: pr.head.ref, items: asks });
+      const started = await begin(api, ctx, { repo: args.repo, number: issue, title: `Implement #${issue}`, branch: pr.head.ref, from: pr.head.ref, fromSha: pr.head.sha, items: asks });
       if (started !== undefined) return { output: text(started), isError: true };
       return { output: text(`Started revising #${args.number}.`) };
     },
