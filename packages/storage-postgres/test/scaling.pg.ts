@@ -105,6 +105,16 @@ describe("desired replicas", () => {
     expect(await scaling.desiredReplicas("pm", 2, 20, false)).toBe(2);
   });
 
+  it("does not let forged worker rows of a role lift its pods past the limits as if they were running pods", async () => {
+    // builder の側の sandbox は 8 で、Pod ごとに二つ使うので四つまで。
+    await scaling.publish(limits({ sandboxes: 16 }));
+    await work("builder", 20);
+    expect(await scaling.desiredReplicas("builder", 2, 20, true)).toBe(4);
+    // builder の利用者は builder の名の行を自由に足せる。本物の Pod は許した四つを越えないので、行の数は下限に使わない。
+    for (let i = 0; i < 10; i++) await pool.query(`INSERT INTO ${schema}.worker_status (holder, role, capacity, running, sandboxes, tools) VALUES ($1, 'builder', 2, 0, 0, 0)`, [`forged-${i}`]);
+    expect(await scaling.desiredReplicas("builder", 2, 20, true)).toBe(4);
+  });
+
   it("counts the sandboxes and connections another role was already given, so roles asked one by one stay within the shared limits together", async () => {
     // sandbox の 16 のうち、builder でない側の分は 8。
     await scaling.publish(limits({ sandboxes: 16 }));

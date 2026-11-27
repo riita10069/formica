@@ -156,6 +156,22 @@ const DESIRED_REPLICAS_V17 = [
 }, DESIRED_REPLICAS_V16);
 
 /**
+ * 生きている Pod の数を、前に許した Pod の数までに抑える desired_replicas。builder の利用者は builder の名の worker_status の行を
+ * いくつでも足せるので、行を数えただけの数を下限にすると、TPM、接続、sandbox のどの上限も下から押し上げられた。Pod は KEDA が
+ * 許された数までしか作らないので、本物の Pod は前に許した数を越えない。scaling_grants は builder の利用者が書けない表なので、
+ * 偽の行を足しても下限は上がらない。前に許した記録がまだ無い初めての問い合わせだけは、行の数をそのまま使う。
+ */
+const DESIRED_REPLICAS_V20 = [
+  [
+    "SELECT count(*)::integer INTO v_live FROM worker_status WHERE role = p_role AND updated_at > now() - interval '60 seconds';",
+    "SELECT least(count(*)::integer, coalesce((SELECT g.pods FROM scaling_grants g WHERE g.role = p_role), count(*)::integer)) INTO v_live FROM worker_status WHERE role = p_role AND updated_at > now() - interval '60 seconds';",
+  ],
+].reduce((sql, [from, to]) => {
+  if (!sql.includes(from!)) throw new Error(`DESIRED_REPLICAS_V20 could not find ${from}`);
+  return sql.replace(from!, to!);
+}, DESIRED_REPLICAS_V17);
+
+/**
  * formica の schema の履歴。一度入れた版は書き換えず、変えるときは版を足す。
  * どの表も session_id を先頭の列に持ち、一つの database に多くの session を置く。
  * session ごとに schema を分けないのは、task ごとに session ができるので schema が際限なく増えるため。
@@ -485,6 +501,11 @@ export const MIGRATIONS: readonly { readonly version: number; readonly statement
            AND EXISTS (SELECT 1 FROM sessions s JOIN confined_users c ON c.role = s.role AND c.usename = session_user WHERE s.session_id = p_session)
        $fn$`,
     ],
+  },
+  {
+    // 生きている Pod の数を前に許した数までに抑え、builder の偽の worker_status の行で上限を下から押し上げさせない。
+    version: 20,
+    statements: [DESIRED_REPLICAS_V20],
   },
 ];
 
