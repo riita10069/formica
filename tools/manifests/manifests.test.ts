@@ -303,10 +303,15 @@ describe("the deploy manifests", () => {
   it("let the operator touch only the permissions ConfigMap in the Temporal namespace, never the server's own config", () => {
     const role = find("Role", "formica-operator", "temporal") as { rules: { resources: string[]; verbs: string[]; resourceNames?: string[] }[] };
     for (const rule of role.rules) {
-      if (rule.verbs.some((v) => v !== "create")) expect(rule.resourceNames, rule.verbs.join(",")).toEqual(["formica-temporal-permissions"]);
+      expect(rule.resourceNames, rule.verbs.join(",")).toEqual(["formica-temporal-permissions"]);
+      // create は名前で絞れないので与えず、ConfigMap は manifest が先に置く。
+      expect(rule.verbs).not.toContain("create");
       expect(rule.verbs).not.toContain("delete");
       expect(rule.verbs).not.toContain("list");
     }
+    const permissions = find("ConfigMap", "formica-temporal-permissions", "temporal") as { data?: unknown } | undefined;
+    expect(permissions).toBeDefined();
+    expect(permissions?.data).toBeUndefined();
   });
 
   it("declare the operators' identity for Temporal as a ServiceAccount no pod uses", () => {

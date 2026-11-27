@@ -23,6 +23,14 @@ roleRef:
 subjects:
   - { kind: ServiceAccount, name: temporal, namespace: temporal }
 ---
+# Agent から作る Temporal の権限の対応。operator は名前で絞った get と update だけを持ち、create は名前で絞れないので
+# 与えない。中身は operator が書くので、ここでは data を置かない。apply し直しても operator の書いた中身は消えない。
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: formica-temporal-permissions
+  namespace: temporal
+---
 # operator は Agent から作る権限の対応を、この namespace の ConfigMap にだけ書ける。
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
