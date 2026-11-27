@@ -96,7 +96,7 @@ export function stepValues(scenarios: readonly ScenarioText[], steps: readonly S
 }
 
 /** judge の会話の判定。scenario の名前を鍵に持つので、依頼した側には返さない。 */
-export const VerdictDoc = defineDoc<{ verdicts: Record<string, Verdict>; undecided: string[] }>({
+export const VerdictDoc = defineDoc<{ verdicts: Record<string, Verdict>; undecided: string[]; startLogs?: string[] }>({
   kind: "formica.judge-verdicts",
   version: 1,
   scope: "conversation",
@@ -360,7 +360,12 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
           const { failures, logs } = finalCheckFailures(verified);
           await api.commit(async (tx) => {
             const result = await tx.doc(ResultDoc, api.conversationId);
-            result.value = { ...result.value, checksPassed: failures.length === 0, checksFailed: failures, ...(logs.length === 0 ? {} : { startLogs: logs }), charters: (rig.explore ?? []).map((c) => c.name) };
+            result.value = { ...result.value, checksPassed: failures.length === 0, checksFailed: failures, charters: (rig.explore ?? []).map((c) => c.name) };
+            // 起動の記録は、依頼した会話に返る ResultDoc には入れない。評価では依頼した会話が候補の builder の process にあり、
+            // 記録に符号にした holdout の値が載っていれば候補に届く。
+            const judged = await tx.doc(VerdictDoc, api.conversationId);
+            if (logs.length === 0) delete judged.startLogs;
+            else judged.startLogs = logs;
           }, ctx);
           return { output: [{ type: "text", text: failures.length === 0 ? "Every check and playbook step passed." : failures.join("\n") }] };
         },
