@@ -222,6 +222,23 @@ export function triageRole(deps: RoleDeps): RoleRuntime {
               const doc = await tx.doc(TriageDoc);
               for (const incident of keys) doc.incidents[incident] = issue;
             }, ctx);
+          // 障害の鍵のうち、この Issue (省けば新しく立てる Issue) が受け持つもの。ほかの開いた Issue がもう受け持つ鍵は除く。
+          // 書くと、その障害を直していない PR の採点が、直した Issue の採点を上書きする。結び付いた Issue が閉じているか
+          // allowlist の外なら、受け持ち直す。
+          const keysFor = async (issue?: string) => {
+            const mine: string[] = [];
+            for (const incident of incidents) {
+              const owner = doc?.incidents[incident];
+              if (owner === undefined || owner === issue) mine.push(incident);
+              else {
+                const at = owner.lastIndexOf("#");
+                const ownerRepo = owner.slice(0, at);
+                const open = productAllowed(ownerRepo) === undefined && (await identity.github.getIssue(ownerRepo, Number(owner.slice(at + 1)))).state === "open";
+                if (!open) mine.push(incident);
+              }
+            }
+            return mine;
+          };
           for (const known of new Set(incidents.flatMap((i) => (doc?.incidents[i] === undefined ? [] : [doc.incidents[i]])))) {
             const [repo, number] = [known.slice(0, known.lastIndexOf("#")), Number(known.slice(known.lastIndexOf("#") + 1))];
             // イベントがリポジトリを名指すなら、そのリポジトリの Issue にだけ書き足す。Sentry と alarm はリポジトリを名指さないので、
@@ -230,28 +247,18 @@ export function triageRole(deps: RoleDeps): RoleRuntime {
             if ((await identity.github.getIssue(repo, number)).state !== "open") continue;
             // まとめた障害の鍵を、本文と同じ節の形でコメントにも書く。judge は評価で Issue の本文の節から鍵を読むので、あとから
             // 結び付けた鍵を書かないと、その障害の採点用の scenario を確かめず、仕事がいつも 0 点になる。
-            // ほかの開いた Issue がもう受け持つ障害の鍵は書かない。書くと、その障害を直していない PR の採点が、直した Issue の
-            // 採点を上書きする。
-            const mine: string[] = [];
-            for (const incident of incidents) {
-              const owner = doc?.incidents[incident];
-              if (owner === undefined || owner === known) mine.push(incident);
-              else {
-                // 結び付いた Issue が閉じているか allowlist の外なら、この Issue が受け持ち直す。
-                const at = owner.lastIndexOf("#");
-                const ownerRepo = owner.slice(0, at);
-                const open = productAllowed(ownerRepo) === undefined && (await identity.github.getIssue(ownerRepo, Number(owner.slice(at + 1)))).state === "open";
-                if (!open) mine.push(incident);
-              }
-            }
+            const mine = await keysFor(known);
             await commentOnce(identity.github, repo, number, `The incident ${candidate.key} was seen again in ${args.eventIds.length} event(s).\n\n${INCIDENTS_MARK}\n${mine.map((i) => `Incident: ${i}`).join("\n")}`, `seen:${digest}`, identity.login);
             await bind(known, mine);
             return { output: text(`Noted on ${known}.`) };
           }
-          // 直したあとに再発したら、新しいイベントの組から新しい Issue を立てる。
-          const created = await openIssueOnce(identity.github, args.repo, { title: args.title, body: `${args.summary}\n\n${INCIDENTS_MARK}\n${(candidate.incidents ?? [candidate.key]).map((i) => `Incident: ${i}`).join("\n")}\nEvents: ${args.eventIds.join(", ")}` }, `incident:${candidate.key}:${digest}`, identity.login);
+          // 直したあとに再発したら、新しいイベントの組から新しい Issue を立てる。新しい Issue にも、ほかの開いた Issue が受け持つ
+          // 障害の鍵は書かず、結び付けもしない。
+          const fresh = await keysFor();
+          if (fresh.length === 0) return { output: text("Every incident in these events already has an open issue; comment there instead."), isError: true };
+          const created = await openIssueOnce(identity.github, args.repo, { title: args.title, body: `${args.summary}\n\n${INCIDENTS_MARK}\n${fresh.map((i) => `Incident: ${i}`).join("\n")}\nEvents: ${args.eventIds.join(", ")}` }, `incident:${candidate.key}:${digest}`, identity.login);
           await label(args.repo, created.number, args.kind);
-          await bind(issueKey(args.repo, created.number));
+          await bind(issueKey(args.repo, created.number), fresh);
           return { output: text(`Opened #${created.number} for ${candidate.key}.`) };
         },
       });

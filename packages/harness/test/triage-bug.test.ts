@@ -134,6 +134,9 @@ describe("triage and incidents", () => {
       ["sentry-c", { id: "sentry-c", source: "sentry", type: "sentry.issue.created", occurredAt: at, actor: { kind: "system", name: "sentry" }, refs: { incident: "sentry:c" } }],
       ["sentry-d", { id: "sentry-d", source: "sentry", type: "sentry.issue.created", occurredAt: at, actor: { kind: "system", name: "sentry" }, refs: { incident: "sentry:d" } }],
       ["sentry-d-2", { id: "sentry-d-2", source: "sentry", type: "sentry.issue.created", occurredAt: at, actor: { kind: "system", name: "sentry" }, refs: { incident: "sentry:d" } }],
+      ["sentry-x", { id: "sentry-x", source: "sentry", type: "sentry.issue.created", occurredAt: at, actor: { kind: "system", name: "sentry" }, refs: { incident: "sentry:x" } }],
+      ["sentry-x-2", { id: "sentry-x-2", source: "sentry", type: "sentry.issue.created", occurredAt: at, actor: { kind: "system", name: "sentry" }, refs: { incident: "sentry:x" } }],
+      ["alert-s2", { id: "alert-s2", source: "github", type: "github.security_alert.dependabot", occurredAt: at, actor: { kind: "system", name: "github-security" }, refs: { repo: "acme/shop", alert: "dependabot#9", incident: "github-dependabot:acme/shop#9" } }],
       ["alert-w", { id: "alert-w", source: "github", type: "github.security_alert.dependabot", occurredAt: at, actor: { kind: "system", name: "github-security" }, refs: { repo: "acme/web", alert: "dependabot#2", incident: "github-dependabot:acme/web#2" } }],
     ]);
     const store = { put: () => Promise.resolve(), get: (id: string) => Promise.resolve(known.get(id)), record: () => Promise.resolve(), since: () => Promise.resolve([]), expect: () => Promise.resolve(), find: () => Promise.resolve(undefined) };
@@ -200,6 +203,21 @@ describe("triage and incidents", () => {
       faux.setResponses([fauxAssistantMessage(fauxToolCall("open_incident_issue", { ...incident, repo: "acme/web", title: "Web search fails", eventIds: ["sentry-d"] }), { stopReason: "toolUse" }), fauxAssistantMessage("Noted.")]);
       await (await root.submit({ type: "input", content: "D again, from the web store." }, context)).wait(context);
       expect(github.issues("acme/web").filter((i) => i.title === "Web search fails")).toHaveLength(0);
+      // 別の製品に開いた Issue がある障害を、リポジトリを名指す alert と混ぜても、新しい Issue にはその障害の鍵を書かない。
+      faux.setResponses([
+        fauxAssistantMessage(fauxToolCall("open_incident_issue", { ...incident, repo: "acme/web", title: "Web X fails", eventIds: ["sentry-x"] }), { stopReason: "toolUse" }),
+        fauxAssistantMessage(fauxToolCall("open_incident_issue", { ...incident, repo: "acme/shop", title: "Shop alert", eventIds: ["alert-s2", "sentry-x-2"] }), { stopReason: "toolUse" }),
+        fauxAssistantMessage("Filed."),
+      ]);
+      await (await root.submit({ type: "input", content: "X and an alert." }, context)).wait(context);
+      const shopAlert = github.issues("acme/shop").find((i) => i.title === "Shop alert")!;
+      expect(incidentKeys(shopAlert.body)).toEqual(["github-dependabot:acme/shop#9"]);
+      // 結び付いた唯一の Issue が閉じたあとに同じ障害がまた届けば、新しい Issue を一つ立て、同じ組を試し直しても一つのまま。
+      github.issues("acme/web").find((i) => i.title === "Web X fails")!.state = "closed";
+      const again = () => fauxAssistantMessage(fauxToolCall("open_incident_issue", { ...incident, repo: "acme/web", title: "Web X fails again", eventIds: ["sentry-x-2"] }), { stopReason: "toolUse" });
+      faux.setResponses([again(), again(), fauxAssistantMessage("Filed.")]);
+      await (await root.submit({ type: "input", content: "X is back." }, context)).wait(context);
+      expect(github.issues("acme/web").filter((i) => i.title === "Web X fails again")).toHaveLength(1);
     } finally {
       await opened.harness.close(context);
       await router.close(context);
