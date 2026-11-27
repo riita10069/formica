@@ -8,6 +8,7 @@ import {
   GenerationTask,
   hook,
   hookTask,
+  LiveDoc,
   ToolResultEntry,
   type TaskRuntime,
   type YieldDecision,
@@ -28,11 +29,14 @@ import { conversationCost } from "../usage.ts";
  * 失敗の形で、repeats はそれが続いた回数。
  */
 /**
+ * run は、数えを持つ run の最初の entry の id。afterRun を経ずに終わった run の数えを次の run に持ち越さないよう、onYield は違う
+ * run を見たら数えを初めからにする。turn の上限で落ちた run には afterRun が流れない。
+ *
  * seen は、最後の onYield が rig の確かめを流す前に読んだ、builder の残した作業ツリーの id。onYield が builder を戻さなければ run は
  * そのまま終わるので、afterRun はこの id を builder の最後の作業ツリーとして読む。onYield の確かめと、そこで起動した製品があとから
  * 作業ツリーに書いても、builder の変更と取り違えない。
  */
-export const RalphDoc = defineDoc<{ continues: number; tags: number; signature?: string; repeats?: number; seen?: string }>({
+export const RalphDoc = defineDoc<{ continues: number; tags: number; signature?: string; repeats?: number; seen?: string; run?: number }>({
   kind: "formica.ralph",
   version: 1,
   scope: "conversation",
@@ -160,7 +164,11 @@ export function createRalphExtension(options: RalphOptions) {
     initial: () => ({ phase: "check" }),
     phases: {
       check: async (_task, runtime, context) => {
-        const counts = (await runtime.snapshot(RalphDoc, runtime.conversationId, context)) ?? { continues: 0, tags: 0 };
+        const run = (await runtime.snapshot(LiveDoc, runtime.conversationId, context))?.run?.first as number | undefined;
+        const stored = (await runtime.snapshot(RalphDoc, runtime.conversationId, context)) ?? { continues: 0, tags: 0 };
+        // 前の run が afterRun を経ずに終わっていれば、その数えはこの run のものではない。
+        const fresh = run !== undefined && stored.run !== run;
+        const counts = fresh ? { ...stored, continues: 0, signature: "", repeats: 0 } : stored;
         const reasons: string[] = [];
         // 失敗の形は、モデルに見せる末尾ではなく、確かめの出力の全体から作る。
         const shapes: string[] = [];
@@ -200,6 +208,12 @@ export function createRalphExtension(options: RalphOptions) {
         const repeats = signature !== "" && signature === counts.signature ? (counts.repeats ?? 1) + 1 : 1;
         await runtime.commit(async (tx) => {
           const doc = await tx.doc(RalphDoc, runtime.conversationId);
+          if (fresh) {
+            doc.continues = 0;
+            doc.signature = "";
+            doc.repeats = 0;
+          }
+          if (run !== undefined) doc.run = run;
           if (seen !== undefined) doc.seen = seen;
           else delete doc.seen;
           doc.signature = signature;

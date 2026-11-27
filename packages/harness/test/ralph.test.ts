@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { sh } from "../src/checks.ts";
 import { RequestDoc, ResultDoc, SandboxDoc, WorktreeDoc } from "../src/docs.ts";
 import { CodingExtension } from "../src/extensions/coding.ts";
-import { createRalphExtension, failureSignature, SAME_FAILURE_LIMIT } from "../src/extensions/ralph.ts";
+import { createRalphExtension, failureSignature, RalphDoc, SAME_FAILURE_LIMIT } from "../src/extensions/ralph.ts";
 import { createReviewExtension, treeFingerprint } from "../src/extensions/review.ts";
 import { createBrowserExtension } from "../src/extensions/browser.ts";
 import { browse, browserTarget } from "../src/browser-run.ts";
@@ -213,6 +213,23 @@ describe("ralph extension", () => {
       const { env } = await router.heavy(sessionId);
       expect((await sh(env, "git rev-parse HEAD", context)).output.trim()).toBe(passed.sha);
       expect(getOrThrow(await env.exists("hidden.txt", context))).toBe(false);
+    } finally {
+      await h.close();
+    }
+  });
+
+  it("starts counting again for a new run when the last run ended without afterRun, such as at the turn limit", async () => {
+    const { h } = await builder(1);
+    try {
+      // 前の run は戻す回数を使い切り、同じ失敗を二回数えたまま、afterRun を経ずに終わった。
+      await h.root.commit(async (tx) => {
+        Object.assign(await tx.doc(RalphDoc, h.root.id), { continues: 1, signature: "old", repeats: 2, run: 999_999 });
+      }, context);
+      h.faux.setResponses([write("wrong"), fauxAssistantMessage("done"), write("right"), review, fauxAssistantMessage("[]"), fauxAssistantMessage("done")]);
+      await (await h.root.submit({ type: "input", content: "make app.txt say right" }, context)).wait(context);
+      await h.root.waitForIdle(context);
+      expect((await h.harness.snapshot(ResultDoc, h.root.id, context))?.value).toMatchObject({ status: "done", tag: "ralph-1" });
+      expect(h.faux.getPendingResponseCount()).toBe(0);
     } finally {
       await h.close();
     }
