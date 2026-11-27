@@ -3,7 +3,7 @@ import { arr, int, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import type { Role } from "@formica/core";
 import type { GitHubClient, GitHubIssue } from "@formica/connectors";
 import type { TrustPolicy } from "@formica/policy";
-import { quote } from "@formica/policy";
+import { FORMICA_BRANCH, quote } from "@formica/policy";
 
 const text = (value: string) => [{ type: "text" as const, text: value }];
 
@@ -237,8 +237,8 @@ export function createGitHubExtension(options: GitHubExtensionOptions) {
       }
       if (issue.pull_request !== undefined) {
         const pr = await options.github.getPullRequest(args.repo, args.number);
-        // branch の名前も書き込める人なら誰でも付けられるので、formica の形のときだけ出す。
-        const branch = /^formica\/[\w.-]+$/.test(pr.head.ref) ? pr.head.ref : "(not a formica branch)";
+        // branch の名前も書き込める人と fork の持ち主なら誰でも付けられるので、formica が付ける形のときだけ出す。
+        const branch = FORMICA_BRANCH.test(pr.head.ref) ? pr.head.ref : "(not a formica branch)";
         lines.push(`head=${pr.head.sha} branch=${branch} merged=${String(pr.merged)} auto_merge=${pr.auto_merge === null || pr.auto_merge === undefined ? "off" : "on"} requested=${(pr.requested_reviewers ?? []).map((r) => r.login).join(",") || "-"}`);
         for (const review of await options.github.listReviews(args.repo, args.number)) {
           lines.push(`--- review ${review.state} by ${review.user?.login ?? "?"} on ${review.commit_id ?? "?"}`, shown(exposure(review.user?.login ?? undefined), review.body, review.edited === true));
