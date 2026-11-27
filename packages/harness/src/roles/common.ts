@@ -38,6 +38,14 @@ import { createTenetsExtension, productTenetsKey } from "../extensions/tenets.ts
 import { PruneExtension } from "../extensions/prune.ts";
 import { createRulesExtension, loadRules, type Rule } from "../extensions/rules.ts";
 import { createWebExtension } from "../extensions/web.ts";
+import { CodingExtension } from "../extensions/coding.ts";
+import { TodoExtension } from "../extensions/todo.ts";
+import { createBrowserExtension } from "../extensions/browser.ts";
+import { createContextExtension } from "../extensions/context.ts";
+import { createLspExtension, type LspServerConfig } from "../extensions/lsp.ts";
+import { createReviewExtension } from "../extensions/review.ts";
+import { createSubagentExtension } from "../extensions/subagent.ts";
+import { ProvisionExtension } from "../sandbox-env.ts";
 import { createEnvFactory } from "../sandbox-env.ts";
 import type { OpenedSession, SessionContext } from "../worker.ts";
 import { DEFAULT_CONFIGS } from "./prompts.ts";
@@ -108,6 +116,8 @@ export interface RoleDeps {
   /** 同僚の役割の App の login。書いた文章を引用として渡し、judge にレビューを頼むときに名指す。 */
   readonly colleagues?: Readonly<Partial<Record<Role, string>>>;
   readonly slack?: SlackClient;
+  /** sandbox で動かす LSP サーバー。lsp の extension を入れた役割が使う。 */
+  readonly lsp?: readonly LspServerConfig[];
   /** Agent の YAML で足した extension。MCP の道具など。 */
   readonly extraExtensions?: readonly Extension[];
   /** LLM の呼び出しの窓。渡せば、どの役割の呼び出しも固定層の上限に収める。 */
@@ -160,6 +170,54 @@ export const SELECTABLE_EXTENSIONS = ["coding", "lsp", "mcp", "subagent", "memor
  * 渡さず、judge と QA は採点と scenario が外の情報で揺れないよう渡さない。
  */
 export const WEB_ROLES: readonly Role[] = ["pm", "planner", "builder", "outer", "meta"];
+
+/**
+ * 役割のコードが、どれかの会話で入れる選べる extension。Agent の YAML で外せるのはこれで、prune、rules、mcp はどの役割にも入る。
+ * web は WEB_ROLES の役割に入る。
+ */
+export const ROLE_EXTENSIONS: Readonly<Record<Role, readonly string[]>> = {
+  triage: ["context"],
+  pm: ["context"],
+  qa: [],
+  planner: ["context"],
+  builder: ["coding", "todo", "provision", "browser", "lsp", "review", "subagent", "memory", "context", "ralph"],
+  judge: ["browser"],
+  outer: ["context"],
+  meta: ["coding", "todo", "provision", "context", "review"],
+};
+
+/**
+ * 役割のコードに無くても、Agent の YAML に書けばその役割のどの会話にも足せる extension。どれも sandbox と固定層の決まりのほかに
+ * 頼るものが無い。ralph と memory は builder の run と覚え書きの置き場に、web は proxy と token の配り方に結び付くので足せない。
+ */
+export const ADDABLE_EXTENSIONS = ["coding", "todo", "provision", "browser", "lsp", "review", "subagent", "context"] as const;
+
+/** どの役割にも入る、選べる extension。 */
+const EVERY_ROLE_EXTENSIONS = ["prune", "rules", "mcp"];
+
+/** Agent の YAML が選んだ extension のうち、この役割に入れられないもの。harness はこれがあれば起動しない。 */
+export function unsupportedExtensions(role: Role, selected: readonly string[] | undefined): string[] {
+  const allowed = new Set<string>([...ROLE_EXTENSIONS[role], ...ADDABLE_EXTENSIONS, ...EVERY_ROLE_EXTENSIONS, ...(WEB_ROLES.includes(role) ? ["web"] : [])]);
+  return (selected ?? []).filter((name) => !allowed.has(name));
+}
+
+/** 役割のコードに無く、Agent の YAML が足した extension を作る。 */
+export function addedExtensions(deps: RoleDeps, role: Role): Extension[] {
+  const smallModel = deps.smallModel === undefined ? {} : { model: deps.smallModel };
+  const make: Record<(typeof ADDABLE_EXTENSIONS)[number], () => Extension> = {
+    coding: () => CodingExtension,
+    todo: () => TodoExtension,
+    provision: () => ProvisionExtension,
+    browser: () => createBrowserExtension(),
+    lsp: () => createLspExtension({ servers: deps.lsp ?? [] }),
+    review: () => createReviewExtension(smallModel),
+    subagent: () => createSubagentExtension(smallModel),
+    context: () => createContextExtension({ contextWindow: deps.contextWindow ?? 200_000 }),
+  };
+  return (deps.selectedExtensions ?? [])
+    .filter((name): name is (typeof ADDABLE_EXTENSIONS)[number] => (ADDABLE_EXTENSIONS as readonly string[]).includes(name) && !ROLE_EXTENSIONS[role].includes(name))
+    .map((name) => make[name]());
+}
 
 export function selectExtensions(extensions: readonly Extension[], selected: readonly string[] | undefined): Extension[] {
   if (selected === undefined) return [...extensions];
@@ -282,7 +340,7 @@ export async function openRole(session: SessionContext, deps: RoleDeps, spec: Ro
     registry.install(createRateExtension({ window: deps.callWindow, role: spec.role, holder: deps.holder ?? spec.role, limits: () => deps.rules().scaling?.models, ...(deps.log === undefined ? {} : { log: deps.log }) }));
   }
   const web = deps.web !== undefined && WEB_ROLES.includes(spec.role) ? [createWebExtension({ ...deps.web, rules: deps.rules })] : [];
-  for (const extension of selectExtensions([...spec.extensions, ...web, ...(deps.extraExtensions ?? [])], deps.selectedExtensions)) registry.install(extension);
+  for (const extension of selectExtensions([...spec.extensions, ...web, ...addedExtensions(deps, spec.role), ...(deps.extraExtensions ?? [])], deps.selectedExtensions)) registry.install(extension);
   const fixedPrompt = spec.instructions === undefined ? await fixedInstructions(deps, spec.role) : ((await fixedInstructions(deps, spec.role, true)) ?? spec.instructions);
   let current = fixedPrompt === undefined ? ((await deps.configs.active(spec.role)) ?? undefined) : undefined;
   let config = fixedPrompt === undefined ? (current?.data ?? DEFAULT_CONFIGS[spec.role]) : { ...DEFAULT_CONFIGS[spec.role], instructions: fixedPrompt, skills: [] };

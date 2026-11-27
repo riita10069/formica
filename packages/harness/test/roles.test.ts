@@ -14,7 +14,7 @@ import { exampleRules } from "../../core/test/rules.ts";
 import { TOOL_CATALOG } from "../src/catalog.ts";
 import { createRemoteReplyTask } from "../src/remote.ts";
 import { builderRole } from "../src/roles/builder.ts";
-import { DEFAULT_THINKING, SELECTABLE_EXTENSIONS, selectExtensions, WEB_ROLES, type RoleDeps } from "../src/roles/common.ts";
+import { addedExtensions, DEFAULT_THINKING, ROLE_EXTENSIONS, SELECTABLE_EXTENSIONS, selectExtensions, unsupportedExtensions, WEB_ROLES, type RoleDeps } from "../src/roles/common.ts";
 import { judgeRole } from "../src/roles/judge.ts";
 import { metaRole } from "../src/roles/meta.ts";
 import { outerRole } from "../src/roles/outer.ts";
@@ -145,6 +145,29 @@ describe("roles", () => {
     const of = (role: string) => lists.find(([r]) => r === role)?.[1] ?? [];
     expect(of("builder")).toEqual(expect.arrayContaining(["todo", "browser"]));
     expect(of("meta")).toContain("todo");
+  });
+
+  it("add an extension the role's code lacks when the Agent YAML selects it, and refuse ones that cannot be added", () => {
+    const deps = (selected: string[]) => ({ selectedExtensions: selected }) as never;
+    expect(addedExtensions(deps(["coding", "lsp", "context"]), "planner").map((e) => e.name)).toEqual(["formica.coding", "formica.lsp"]);
+    // 役割のコードが入れる extension は足さない。builder の役割の会話に作業の session の道具を入れない。
+    expect(addedExtensions(deps(["coding", "lsp"]), "builder")).toEqual([]);
+    expect(unsupportedExtensions("planner", ["coding", "web", "prune"])).toEqual([]);
+    // ralph と memory は builder の run と覚え書きの置き場に、web は proxy と token の配り方に結び付く。
+    expect(unsupportedExtensions("planner", ["ralph", "memory"])).toEqual(["ralph", "memory"]);
+    expect(unsupportedExtensions("triage", ["web"])).toEqual(["web"]);
+  });
+
+  it("list in ROLE_EXTENSIONS the selectable extensions each role's code builds", () => {
+    const factories: Record<string, RegExp> = {
+      coding: /\bCodingExtension\b/, todo: /\bTodoExtension\b/, provision: /\bProvisionExtension\b/, browser: /createBrowserExtension\(/, lsp: /createLspExtension\(/,
+      review: /createReviewExtension\(/, subagent: /createSubagentExtension\(/, memory: /createMemoryExtension\(/, context: /createContextExtension\(/, ralph: /createRalphExtension\(/,
+    };
+    for (const role of Object.keys(ROLE_EXTENSIONS) as (keyof typeof ROLE_EXTENSIONS)[]) {
+      const source = readFileSync(new URL(`../src/roles/${role}.ts`, import.meta.url), "utf8");
+      const built = Object.entries(factories).filter(([, pattern]) => pattern.test(source)).map(([name]) => name).sort();
+      expect([...ROLE_EXTENSIONS[role]].sort(), role).toEqual(built);
+    }
   });
 
   it("keep guard and role tools when the Agent YAML selects only some extensions", () => {

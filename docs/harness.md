@@ -27,7 +27,7 @@ Oh My Pi は Pi のコーディングエージェントを fork した MIT ラ�
 |---|---|---|
 | model、smallModel | 役割の会話のモデルと、要約や下調べに使う軽いモデル | 書かなければ起動しない |
 | thinkingLevel | 考える深さ | コードを書き、計画を立て、採点し、改善を選ぶ役割は深く、受け付けと scenario 書きは浅く |
-| extensions | 上の表の extension のうち、入れるもの | 役割の既定のすべて。guard、tenets、steady、返事の task は選ばなくても入る |
+| extensions | 上の表の extension のうち、入れるもの。役割のコードに無い coding、todo、provision、browser、lsp、review、subagent、context も、書けばその役割のどの会話にも足す。ralph と memory は builder の run と覚え書きの置き場に、web は proxy と token の配り方に結び付くので、入れられない役割に書くと harness は起動しない | 役割の既定のすべて。guard、tenets、steady、返事の task は選ばなくても入る |
 | skills | system prompt に入れる skill。名前だけならイメージの skills/ の skill、configMap なら Agent と同じ namespace の ConfigMap の SKILL.md | builder と meta に karpathy-guidelines。空の list を書けば skill を入れない |
 | maxTurns | 会話ごとの turn の上限 | 会話ごとの既定。builder の一件の run は 120、meta の作業は 200 |
 | harness | Pi Durable の Harness の設定。retries、compactionReserveTokens、cacheRetention | 試し直しは 3 回、要約で残す token は 8192、prompt cache は long |
