@@ -135,7 +135,15 @@ export class SandboxRouter {
 
   async #claim(key: string, labels: Readonly<Record<string, string>>, prepare?: (env: ExecutionEnv) => Promise<void>, pool?: string): Promise<HeavyEntry> {
     if (pool !== undefined && !/^[a-z0-9-]{1,63}$/.test(pool)) throw new Error(`Not a sandbox pool: ${pool.slice(0, 80)}`);
-    const handle = await this.#options.provider.claim(key, { pool: pool ?? this.#options.pool, labels });
+    let handle: Awaited<ReturnType<SandboxProvider["claim"]>>;
+    try {
+      handle = await this.#options.provider.claim(key, { pool: pool ?? this.#options.pool, labels });
+    } catch (error) {
+      // 眠っていた sandbox を起こしたあと、用意を待つ期限を越えて投げることがある。Pod はあとから立ち上がるので、眠らせ損ねた
+      // 印を付けて sweep に眠らせる。印が無いと、誰も数えず眠らせない sandbox が残る。
+      this.#unsettled.set(key, { op: "pause", reserve: false });
+      throw error;
+    }
     const connection = new Connection({
       command: () => handle.daemonCommand(),
       ...(this.#options.onLog === undefined ? {} : { onLog: this.#options.onLog }),

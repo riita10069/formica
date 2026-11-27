@@ -44,6 +44,22 @@ describe("SandboxRouter", () => {
     expect(provider.isPaused("prep")).toBe(true);
   });
 
+  it("pauses a sandbox whose claim gave up waiting for it to be ready, since its pod may still come up", async () => {
+    let now = 0;
+    const provider = new LocalDaemonProvider();
+    const paused: string[] = [];
+    provider.claim = () => Promise.reject(new Error("the sandbox was not ready within 120 s"));
+    const pause = provider.pause.bind(provider);
+    provider.pause = (key: string) => (paused.push(key), pause(key));
+    const router = newRouter(provider, () => now);
+    await expect(router.heavy("slow")).rejects.toThrow("not ready");
+    expect(router.load.sandboxes).toBe(1);
+    now = 100_000;
+    await router.sweep();
+    expect(paused).toEqual(["slow"]);
+    expect(router.load.sandboxes).toBe(0);
+  });
+
   it("keeps one light sandbox per conversation and never shares files between them", async () => {
     const router = newRouter(new LocalDaemonProvider());
     const a = router.light("conv-a");
