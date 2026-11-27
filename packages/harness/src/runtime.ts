@@ -121,6 +121,8 @@ export interface FormicaOptions {
   /** Outer Loop と Harness Improvement Loop の採用条件と、ベンチマークと再生の Job。 */
   /** Outer と Meta の改善役が使う評価の Job。採否は評価の Job が決めるので、ループは採否の道具を持たない。 */
   readonly loops?: { readonly evaluations: Evaluations; readonly formicaRepo: string };
+  /** モデルの上限のうち、どちらの分を使うか。評価の Job は固定層の evaluationShare の分だけを使う。省けば本番。 */
+  readonly budget?: "production" | "evaluation";
 }
 
 export interface Formica {
@@ -237,6 +239,7 @@ export async function startFormica(options: FormicaOptions): Promise<Formica> {
   const orchestration = options.orchestration;
   const deps: RoleDeps = {
     callWindow: scaling,
+    ...(options.budget === undefined ? {} : { budget: options.budget }),
     // 役割の会話は well-known の session で動くので、期限が来た知らせはその session に届ける。
     ...(orchestration === undefined ? {} : { waits: (role: Role) => temporalWaits(orchestration, role, (WELL_KNOWN_SESSIONS as Partial<Record<Role, string>>)[role] ?? role) }),
     holder: options.holder,

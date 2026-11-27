@@ -26,7 +26,7 @@ import type {
   Role,
   RoleConfig,
 } from "@formica/core";
-import { parseRigManifest, textOf, type RigManifest } from "@formica/core";
+import { modelLimitsFor, parseRigManifest, textOf, type RigManifest } from "@formica/core";
 import type { GitHubClient, SlackClient } from "@formica/connectors";
 import type { TrustPolicy } from "@formica/policy";
 import type { SandboxRouter } from "@formica/sandbox";
@@ -123,6 +123,8 @@ export interface RoleDeps {
   readonly extraExtensions?: readonly Extension[];
   /** LLM の呼び出しの窓。渡せば、どの役割の呼び出しも固定層の上限に収める。 */
   readonly callWindow?: CallWindow;
+  /** 窓の上限のうち、本番と評価のどちらの分を使うか。省けば本番。 */
+  readonly budget?: "production" | "evaluation";
   /** Pod の名前。LLM の呼び出しの記録に残す。 */
   readonly holder?: string;
   /**
@@ -385,7 +387,11 @@ export async function openRole(session: SessionContext, deps: RoleDeps, spec: Ro
   if (chosen("prune")) registry.install(createPruneExtension(deps.extensionSettings?.prune));
   // LLM の呼び出しを、固定層のモデルごとの TPM と同時の数に収める。どの役割のコードが何をしても、この extension は役割の外で入る。
   if (deps.callWindow !== undefined) {
-    registry.install(createRateExtension({ window: deps.callWindow, role: spec.role, holder: deps.holder ?? spec.role, limits: () => deps.rules().scaling?.models, ...(deps.log === undefined ? {} : { log: deps.log }) }));
+    registry.install(createRateExtension({ window: deps.callWindow, role: spec.role, holder: deps.holder ?? spec.role, limits: () => {
+          const scaling = deps.rules().scaling;
+          // 評価の記録は評価の schema に残り本番の窓から見えないので、本番と評価で固定層の上限を分けて使う。
+          return scaling === undefined ? undefined : modelLimitsFor(scaling, deps.budget ?? "production");
+        }, ...(deps.log === undefined ? {} : { log: deps.log }) }));
   }
   const web = deps.web !== undefined && WEB_ROLES.includes(spec.role) ? [createWebExtension({ ...deps.web, rules: deps.rules })] : [];
   const added = addedExtensions(deps, spec.role);

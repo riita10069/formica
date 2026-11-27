@@ -172,6 +172,7 @@ export async function runScorer(options: ScoreOptions): Promise<Score> {
     pool: options.pool,
     schema: options.schema,
     holder: "scorer",
+    budget: "evaluation",
     roles: ["judge", "qa"],
     // 採点する process は、judge と QA の作業の session だけを受け持つ。PR を見つけて採点を頼む役割の会話は、評価される側の
     // process が受け持つ。どの build をどの scenario で確かめたかの観察は、ここで動く作業の session だけが残す。

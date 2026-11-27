@@ -11,7 +11,7 @@ import { SQSClient } from "@aws-sdk/client-sqs";
 import { checkFixedLayer } from "./fixed-check.ts";
 import { AgentCoreBrowserFetcher, AgentCoreWebSearch, DirectoryObjectStore, EventBridgeSqsBus, NatsJetStreamBus, S3ObjectStore, SqsAlarmSource } from "@formica/adapters";
 import { AlarmQueuePoller, Connector, GitHubClient, OutlookDeltaPoller, SlackClient, SlackSocketMode, slackBody, startWebhookServer } from "@formica/connectors";
-import { fetchRefusal, FileSecretSource, parseFixedLayerRules, PrefixedObjectStore, textOf, type Bus, type FormicaEvent, type FixedLayerRules, type ObjectStore, type Role } from "@formica/core";
+import { fetchRefusal, FileSecretSource, modelLimitsFor, parseFixedLayerRules, PrefixedObjectStore, textOf, type Bus, type FormicaEvent, type FixedLayerRules, type ObjectStore, type Role } from "@formica/core";
 import { loadPolicySchema, TrustPolicy, type ToolDescriptor } from "@formica/policy";
 import { AgentSandboxProvider, kubeObjects, LocalDaemonProvider, ScopedSandboxProvider, type SandboxProvider } from "@formica/sandbox";
 import { createPool, createSchemaExclusively, dropEvaluationSchema, grantCandidate, PostgresConfigRegistry, waitForSchema } from "@formica/storage-postgres";
@@ -332,7 +332,12 @@ async function main(): Promise<void> {
     if (temporal === undefined) throw new Error("dispatch needs FORMICA_TEMPORAL_ADDRESS");
     const roles = (process.env.FORMICA_DISPATCH_ROLES ?? "").split(",").map((r) => r.trim()).filter((r) => r !== "");
     const layer = await fixedLayer(fixed, TOOL_CATALOG);
-    await runDispatcher({ pool, schema: config.schema, roles, scaling: () => layer.rules().scaling ?? {}, repos: () => layer.rules().allowlist.repos, address: temporal.address, ...(temporal.namespacePrefix === undefined ? {} : { namespacePrefix: temporal.namespacePrefix }), ...(temporal.tokenFile === undefined ? {} : { tokenFile: temporal.tokenFile }), signal: stop.signal, log });
+    await runDispatcher({ pool, schema: config.schema, roles, scaling: () => {
+      // KEDA の desired_replicas が見る TPM は、評価に分けた分を引いた本番の分。評価の呼び出しは本番の記録に残らないので、
+      // 引いておかないと、本番と評価を合わせて固定層の上限を越える数の Pod を増やす。
+      const scaling = layer.rules().scaling;
+      return scaling === undefined ? {} : { ...scaling, models: modelLimitsFor(scaling, "production") };
+    }, repos: () => layer.rules().allowlist.repos, address: temporal.address, ...(temporal.namespacePrefix === undefined ? {} : { namespacePrefix: temporal.namespacePrefix }), ...(temporal.tokenFile === undefined ? {} : { tokenFile: temporal.tokenFile }), signal: stop.signal, log });
     await pool.end();
     return;
   }

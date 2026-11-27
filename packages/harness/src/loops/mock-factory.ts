@@ -123,6 +123,8 @@ export class MockFactory {
       pool: options.pool,
       schema: options.schema,
       holder: "mock-factory",
+      // 評価で流す formica は、固定層が評価に分けた分の TPM だけを使う。
+      budget: "evaluation",
       roles: options.roles ?? FACTORY_ROLES,
       // mock の上の formica 自身のリポジトリ。ベンチマークの case には無いので、ここへの merge は起きない。
       formicaRepo: "acme/formica",
