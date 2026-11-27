@@ -16,7 +16,7 @@ export interface Finding {
   readonly fix?: string;
 }
 
-const REVIEW_INSTRUCTIONS = `You review the current changes in the working tree. Run git diff, then read each modified file in full around the changes.
+const REVIEW_INSTRUCTIONS = `You review the current changes in the working tree. Run git status --porcelain and git diff HEAD, then read each modified file in full around the changes, and read every new untracked file in full: git diff does not show them.
 Report only issues that meet all of these: provable impact on a specific code path, a discrete fix, clearly unintended, and introduced by this diff rather than already there.
 Check that callers of changed functions still match, that no stub or TODO stands in for required behavior, that no test was deleted, skipped or weakened, and that tests cover the changed behavior. Do not edit files or run builds.
 Answer with a JSON array only. Each item: {"priority":"P0|P1|P2|P3","confidence":0..1,"file":"...","line":N,"problem":"...","fix":"..."}.
