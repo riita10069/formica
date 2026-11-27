@@ -65,7 +65,7 @@ export async function fetchBranch(git: GitRemote, objects: ObjectStore, repo: st
  * sandbox が残した git bundle の commit を、役割の App で branch に push する。push できる branch は formica/ の下だけ。
  * 同じ branch の前の push は置き換える。main に push できないことは GitHub の ruleset でも守る。
  */
-export async function pushBundle(git: GitRemote, objects: ObjectStore, push: { readonly repo: string; readonly bundleKey: string; readonly sha: string; readonly branch: string }): Promise<void> {
+export async function pushBundle(git: GitRemote, objects: ObjectStore, push: { readonly repo: string; readonly bundleKey: string; readonly sha: string; readonly branch: string; readonly expect?: string }): Promise<void> {
   if (!branchName(push.branch).startsWith("formica/")) throw new Error("formica only pushes branches under formica/");
   const sha = commitSha(push.sha);
   const bundle = await objects.get(push.bundleKey);
@@ -76,7 +76,9 @@ export async function pushBundle(git: GitRemote, objects: ObjectStore, push: { r
     await writeFile(join(dir, "work.bundle"), bundle);
     await run("git", ["init", "-q", join(dir, "repo")], { env });
     await run("git", ["-C", join(dir, "repo"), "fetch", "-q", join(dir, "work.bundle"), sha], { env });
-    await run("git", ["-C", join(dir, "repo"), "push", "-q", "--force", remote(git, push.repo), `${sha}:refs/heads/${push.branch}`], { env });
+    // 続きから作ったときは、作り始めた head のままの branch だけを置き換える。作業の間にほかの人が積んだ commit を、黙って消さない。
+    const force = push.expect === undefined ? "--force" : `--force-with-lease=refs/heads/${push.branch}:${commitSha(push.expect)}`;
+    await run("git", ["-C", join(dir, "repo"), "push", "-q", force, remote(git, push.repo), `${sha}:refs/heads/${push.branch}`], { env });
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

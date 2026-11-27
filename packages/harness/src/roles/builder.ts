@@ -318,7 +318,16 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       if (isStopped(deps.rules(), "inner")) return { done: `The Inner Loop is stopped; the work on #${input.number} was not pushed.` };
       assertOutput(deps, "builder", "github_push", input.repo);
       assertOutput(deps, "builder", "github_create_pr", input.repo);
-      await pushBundle(identity.git, deps.objects, { repo: input.repo, bundleKey: progress.last.bundleKey, sha: progress.last.sha, branch: input.branch });
+      // 開いた PR の head から続けたときは、その head のままの branch だけを置き換える。作業の間に書き込める協力者や人の Code
+      // Owner が積んだ commit を、force push で黙って消さない。main から作ったときは、閉じた PR の前の branch を置き換える。
+      const pushed = await pushBundle(identity.git, deps.objects, { repo: input.repo, bundleKey: progress.last.bundleKey, sha: progress.last.sha, branch: input.branch, ...(input.fromSha === undefined ? {} : { expect: input.fromSha }) }).then(
+        () => true,
+        (error: unknown) => {
+          if (input.fromSha !== undefined && /stale info|rejected/i.test(String(error))) return false;
+          throw error;
+        },
+      );
+      if (!pushed) return { done: `${input.branch} of ${input.repo} moved while the builder worked on it; someone else pushed to it. Ask a person to look at #${input.number}.` };
       const owner = input.repo.split("/")[0]!;
       const open = (await identity.github.listPullRequests(input.repo, `${owner}:${input.branch}`))[0];
       const number = open?.number ?? (await identity.github.createPullRequest(input.repo, { title: input.title, head: input.branch, base: "main", body: `Closes #${input.number}\n\nImplements the plan on #${input.number}.` })).number;
