@@ -81,12 +81,9 @@
             "registry.npmjs.org",
             "docs.aws.amazon.com",
             "docs.github.com",
-            "github.com",
-            "raw.githubusercontent.com",
             "pkg.go.dev",
             "go.dev",
             "docs.python.org",
-            "*.readthedocs.io",
             "www.typescriptlang.org"
         ]
     },
