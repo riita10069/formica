@@ -42,7 +42,7 @@ import { CodingExtension } from "../extensions/coding.ts";
 import { TodoExtension } from "../extensions/todo.ts";
 import { createBrowserExtension } from "../extensions/browser.ts";
 import { createContextExtension } from "../extensions/context.ts";
-import { createLspExtension, type LspServerConfig } from "../extensions/lsp.ts";
+import type { LspServerConfig } from "../extensions/lsp.ts";
 import { createReviewExtension } from "../extensions/review.ts";
 import { createSubagentExtension } from "../extensions/subagent.ts";
 import { ProvisionExtension } from "../sandbox-env.ts";
@@ -189,8 +189,9 @@ export const ROLE_EXTENSIONS: Readonly<Record<Role, readonly string[]>> = {
 /**
  * 役割のコードに無くても、Agent の YAML に書けばその役割のどの会話にも足せる extension。どれも sandbox と固定層の決まりのほかに
  * 頼るものが無い。ralph と memory は builder の run と覚え書きの置き場に、web は proxy と token の配り方に結び付くので足せない。
+ * lsp と memory のコードは Meta が自動で merge できる builder だけのファイルなので、ほかの役割の process では読み込まない。
  */
-export const ADDABLE_EXTENSIONS = ["coding", "todo", "provision", "browser", "lsp", "review", "subagent", "context"] as const;
+export const ADDABLE_EXTENSIONS = ["coding", "todo", "provision", "browser", "review", "subagent", "context"] as const;
 
 /** どの役割にも入る、選べる extension。 */
 const EVERY_ROLE_EXTENSIONS = ["prune", "rules", "mcp"];
@@ -209,7 +210,6 @@ export function addedExtensions(deps: RoleDeps, role: Role): Extension[] {
     todo: () => TodoExtension,
     provision: () => ProvisionExtension,
     browser: () => createBrowserExtension(),
-    lsp: () => createLspExtension({ servers: deps.lsp ?? [] }),
     review: () => createReviewExtension(smallModel),
     subagent: () => createSubagentExtension(smallModel),
     context: () => createContextExtension({ contextWindow: deps.contextWindow ?? 200_000 }),

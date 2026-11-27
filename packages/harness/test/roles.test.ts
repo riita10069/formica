@@ -149,12 +149,13 @@ describe("roles", () => {
 
   it("add an extension the role's code lacks when the Agent YAML selects it, and refuse ones that cannot be added", () => {
     const deps = (selected: string[]) => ({ selectedExtensions: selected }) as never;
-    expect(addedExtensions(deps(["coding", "lsp", "context"]), "planner").map((e) => e.name)).toEqual(["formica.coding", "formica.lsp"]);
+    expect(addedExtensions(deps(["coding", "browser", "context"]), "planner").map((e) => e.name)).toEqual(["formica.coding", "formica.browser"]);
     // 役割のコードが入れる extension は足さない。builder の役割の会話に作業の session の道具を入れない。
-    expect(addedExtensions(deps(["coding", "lsp"]), "builder")).toEqual([]);
+    expect(addedExtensions(deps(["coding", "browser"]), "builder")).toEqual([]);
     expect(unsupportedExtensions("planner", ["coding", "web", "prune"])).toEqual([]);
-    // ralph と memory は builder の run と覚え書きの置き場に、web は proxy と token の配り方に結び付く。
-    expect(unsupportedExtensions("planner", ["ralph", "memory"])).toEqual(["ralph", "memory"]);
+    // ralph と memory は builder の run と覚え書きの置き場に、web は proxy と token の配り方に結び付く。lsp と memory は Meta が
+    // 自動で merge できる builder だけのコードなので、ほかの役割の process には読み込まない。
+    expect(unsupportedExtensions("planner", ["ralph", "memory", "lsp"])).toEqual(["ralph", "memory", "lsp"]);
     expect(unsupportedExtensions("triage", ["web"])).toEqual(["web"]);
   });
 
