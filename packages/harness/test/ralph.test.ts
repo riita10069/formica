@@ -263,6 +263,31 @@ describe("ralph extension", () => {
     }
   });
 
+  it("also resets that worktree when the next run answers before calling any tool", async () => {
+    const { h, router, sessionId } = await builder(5);
+    try {
+      h.faux.setResponses([write("right"), review, fauxAssistantMessage("[]"), fauxAssistantMessage("done")]);
+      await (await h.root.submit({ type: "input", content: "make app.txt say right" }, context)).wait(context);
+      await h.root.waitForIdle(context);
+      const { env } = await router.heavy(sessionId);
+      await sh(env, "echo half > half.txt", context);
+      await h.root.commit(async (tx) => {
+        Object.assign(await tx.doc(RalphDoc, h.root.id), { run: 999_999, open: true });
+      }, context);
+      const note = fauxAssistantMessage(fauxToolCall("write", { path: "notes.txt", content: "more\n" }), { stopReason: "toolUse" });
+      h.faux.setResponses([fauxAssistantMessage("done"), note, review, fauxAssistantMessage("[]"), fauxAssistantMessage("done")]);
+      await (await h.root.submit({ type: "input", content: "add notes" }, context)).wait(context);
+      await h.root.waitForIdle(context);
+      const text = JSON.stringify((await h.root.entries({ order: "ascending" }, 1000, undefined, context)).items);
+      expect(text).toContain("the working tree was reset to the last passing commit");
+      expect((await h.harness.snapshot(ResultDoc, h.root.id, context))?.value).toMatchObject({ status: "done", tag: "ralph-2" });
+      expect((await sh(env, "git show --name-only --format= ralph-2", context)).output.trim()).toBe("notes.txt");
+      expect(getOrThrow(await env.exists("half.txt", context))).toBe(false);
+    } finally {
+      await h.close();
+    }
+  });
+
   it("stops after the continue limit and resets the tree to the last passing commit", async () => {
     const { h, router, sessionId, base } = await builder(1);
     try {

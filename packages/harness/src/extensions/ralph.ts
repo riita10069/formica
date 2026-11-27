@@ -114,6 +114,15 @@ async function rigOf(runtime: AnyRuntime, context: Context) {
  * と比べる。作業ツリーが同じでも、最後の review が直すべき所見を返していれば、直していないので戻す。作業ツリーを読めないときだけ、
  * edit と write の道具の呼び出しで判断する。
  */
+/** 作業ツリーを harness が記録した最後に通った commit に戻す。戻した commit を返す。記録が無ければ戻さない。 */
+async function resetToStart(runtime: AnyRuntime, env: ExecutionEnv, context: Context): Promise<string | undefined> {
+  const target = await startOf(runtime, context);
+  if (target === undefined) return undefined;
+  const done = await sh(env, `git reset -q --hard ${target} && git clean -qfd`, context);
+  if (done.exitCode !== 0) throw new Error(`could not reset the worktree to ${target}: ${tail(done.output, 500)}`);
+  return target;
+}
+
 /**
  * 作業ツリーの今の id と、この run が始まった commit の tree の id。rig の確かめを流す前に取り、harness が流した確かめの書き込みを
  * builder の変更と取り違えない。始まりの commit を知らなければ HEAD と比べる。
@@ -175,12 +184,7 @@ export function createRalphExtension(options: RalphOptions) {
         let reset: string | undefined;
         if (run !== undefined && stored?.run !== run && stored?.open === true) {
           const env = await runtime.env(context).catch(() => undefined);
-          const target = await startOf(runtime, context);
-          if (env !== undefined && target !== undefined) {
-            const done = await sh(env, `git reset -q --hard ${target} && git clean -qfd`, context);
-            if (done.exitCode !== 0) throw new Error(`could not reset the worktree to ${target}: ${tail(done.output, 500)}`);
-            reset = target;
-          }
+          if (env !== undefined) reset = await resetToStart(runtime, env, context);
         }
         // 会話は commit の外で開く。commit の中で開くと、その会話の書き込みを待って止まる。
         const root = reset === undefined ? undefined : await runtime.conversation(runtime.conversationId, context);
@@ -226,6 +230,25 @@ export function createRalphExtension(options: RalphOptions) {
         // 命令を流せない sandbox に builder を戻しても直せない。run を終え、afterRun が基盤の故障として残す。
         const down = env === undefined ? undefined : await sandboxFault(env, context);
         // builder が残した作業ツリーは、rig の確かめを流す前に読む。確かめや製品が作業ツリーに書くファイルを、builder の変更と取り違えない。
+        // 道具を一度も呼ばずに答えた新しい run は Begin を通らない。前の run が afterRun を経ずに終わっていれば、ここで作業ツリーを
+        // 戻し、やり直させる。
+        if (fresh && stored.open === true && env !== undefined && down === undefined) {
+          const reset = await resetToStart(runtime, env, context);
+          if (reset !== undefined) {
+            await runtime.commit(async (tx) => {
+              const doc = await tx.doc(RalphDoc, runtime.conversationId);
+              doc.run = run;
+              doc.open = true;
+              doc.continues = 1;
+              doc.signature = "";
+              doc.repeats = 0;
+              delete doc.seen;
+              const decision: YieldDecision = { continue: `The last run ended before formica could check it, so the working tree was reset to the last passing commit ${reset}. Do the work, then finish.` };
+              return { status: "terminal", outcome: { status: "completed", result: decision } };
+            }, context);
+            return;
+          }
+        }
         const state = down === undefined ? await treeState(env, context, await startOf(runtime, context)) : {};
         const seen = state.now;
         if (down === undefined && counts.continues < options.maxContinues) {
