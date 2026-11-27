@@ -122,7 +122,11 @@ describe("the deploy manifests", () => {
 
   it("bound the connections of the users whose code nobody reviews, so they cannot use up Aurora for production", () => {
     const sql = readFileSync(join(deploy, "database/roles.sql"), "utf8");
-    expect(sql).toMatch(/CONNECTION LIMIT %s', name, CASE name WHEN 'formica_builder' THEN 200 WHEN 'formica_candidate' THEN 40 ELSE -1 END/);
+    const limit = Number(/WHEN 'formica_builder' THEN (\d+) WHEN 'formica_candidate' THEN 40 ELSE -1 END/.exec(sql)?.[1]);
+    // builder の上限は、builder の Agent の Pod の上限と、入れ替えの間に一つ多く立つ分の接続をまかなう。足りないと、正しい builder の
+    // コードでも接続を断られ、lease を失って作業が止まる。
+    const builder = all.find((d) => d.kind === "Agent" && (d.spec as { role: string }).role === "builder")!.spec as { replicas?: { max?: number } };
+    expect(limit).toBeGreaterThanOrEqual(20 * ((builder.replicas?.max ?? 10) + 1));
   });
 
   it("never print the database users' passwords in the setup Job's log", () => {

@@ -21,9 +21,10 @@ BEGIN
       current_setting(CASE name WHEN 'formica_app' THEN 'formica.app_password' WHEN 'formica_outer' THEN 'formica.outer_password' WHEN 'formica_builder' THEN 'formica.builder_password' WHEN 'formica_evaluation' THEN 'formica.evaluation_password' WHEN 'formica_temporal' THEN 'formica.temporal_password' ELSE 'formica.candidate_password' END));
     -- Meta が自動で merge できる builder のコードと、誰もレビューしていない Meta の候補は、本番と同じ Aurora につなぐ。接続を開き
     -- 続けると max_connections を使い切り、本番の Pod も dispatcher も KEDA もつなげなくなるので、この二つの利用者の接続の数を
-    -- 縛る。builder は Pod ごとに 20 本、既定の上限の 10 Pod 分。候補は流す Job の一つの pool の 20 本に、間に合わせの分を足す。
+    -- 縛る。builder は Pod ごとに 20 本で、同梱の builder の Agent の上限の 16 Pod と、入れ替えの間に一つ多く立つ分の 17 Pod 分。
+    -- builder の上限を上げるときは、ここも上げる。候補は流す Job の一つの pool の 20 本に、間に合わせの分を足す。
     -- ほかの利用者は縛らない。
-    EXECUTE format('ALTER ROLE %I CONNECTION LIMIT %s', name, CASE name WHEN 'formica_builder' THEN 200 WHEN 'formica_candidate' THEN 40 ELSE -1 END);
+    EXECUTE format('ALTER ROLE %I CONNECTION LIMIT %s', name, CASE name WHEN 'formica_builder' THEN 340 WHEN 'formica_candidate' THEN 40 ELSE -1 END);
     -- schema を作れるのは、評価の一回ごとに schema を作る formica_evaluation だけ。本番の schema と設定の版の schema は、
     -- 下でそれぞれの持ち主に作っておく。どの Pod が先に起きても、持ち主が変わらないようにする。
     IF name = 'formica_evaluation' THEN
