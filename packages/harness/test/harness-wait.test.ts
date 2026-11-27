@@ -60,6 +60,23 @@ describe("an issue whose pull request a person reverted", () => {
       const waiting = await as("ghs_pm").getIssue("acme/shop", issue);
       expect(waiting.state).toBe("open");
       expect(waiting.labels.map((l) => l.name)).toContain(LABELS.blocked);
+      // 人が PR を merge せずに閉じ、Issue も自分で閉じたときは、開き直さず、待たせもしない。
+      const dropped = await github.openIssue("acme/shop", { title: "Wishlist", body: "Keep a wishlist.", user: "alice" });
+      await g("checkout", "-qb", `formica/issue-${dropped}`, "main");
+      writeFileSync(join(work, "wishlist.txt"), "wishlist\n");
+      await g("add", "-A");
+      await g("commit", "-qm", "wishlist");
+      await g("push", "-q", "origin", `formica/issue-${dropped}`);
+      const unwanted = await as("ghs_builder").createPullRequest("acme/shop", { title: "Wishlist", head: `formica/issue-${dropped}`, base: "main", body: `Closes #${dropped}` });
+      await github.closeWithReview("acme/shop", unwanted.number, "We do not want this.", "alice");
+      await github.closeIssue("acme/shop", dropped, "alice");
+      const closed: FormicaEvent = { id: "github:closed", source: "github", type: "github.pull_request.closed", occurredAt: "", actor: { kind: "person", github: "alice" }, refs: { repo: "acme/shop", pullRequest: unwanted.number } };
+      const both = { ...deps, events: { get: (id: string) => Promise.resolve(id === closed.id ? closed : id === reverted.id ? reverted : undefined) } } as unknown as RoleDeps;
+      const { waitForHarness: waitAgain } = harnessWaitTools(both, identity("ghs_pm", logins.pm), () => undefined);
+      expect((await call(waitAgain, { repo: "acme/shop", pullRequest: unwanted.number, eventId: closed.id })).text).toMatch(/closed by a person/);
+      const stays = await as("ghs_pm").getIssue("acme/shop", dropped);
+      expect(stays.state).toBe("closed");
+      expect(stays.labels.map((l) => l.name)).not.toContain(LABELS.blocked);
       // 改善の前は待ちを外さない。
       expect((await call(resume, { repo: "acme/shop", number: issue })).isError).toBe(true);
       // Outer の改善役が版を採ると、改善を待つ Issue にそう書き、PM はそれを見て待ちを外す。

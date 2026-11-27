@@ -109,8 +109,10 @@ export function harnessWaitTools(deps: RoleDeps, identity: NonNullable<RoleDeps[
       const pr = await identity.github.getPullRequest(args.repo, args.pullRequest);
       const issue = pr.user?.login === deps.colleagues?.builder ? issueOfBranch(pr.head.ref) : undefined;
       if (issue === undefined) return { output: text(`#${args.pullRequest} is not one of the builder's pull requests.`), isError: true };
-      // revert された PR の Issue は、merge で閉じている。開き直さないと、改善の知らせも builder の作り直しも届かない。
+      // revert された PR の Issue は、merge で閉じている。開き直さないと、改善の知らせも builder の作り直しも届かない。merge せずに
+      // 閉じた PR では Closes #N が働かないので、そのとき Issue が閉じているのは人が自分で閉じたときだけ。人が止めた仕事は戻さない。
       if ((await identity.github.getIssue(args.repo, issue)).state === "closed") {
+        if (!event.type.endsWith("reverted")) return { output: text(`#${issue} was closed by a person, so it does not wait and is not reopened.`) };
         const reopen = outputRefusal(deps, "pm", "github_reopen_issue", args.repo);
         if (reopen !== undefined) return { output: text(reopen), isError: true };
         await identity.github.reopenIssue(args.repo, issue);
