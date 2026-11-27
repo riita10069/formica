@@ -9,8 +9,10 @@ import type { RunnerReport, Score } from "./scorer.ts";
  * する値でも、その形に書き直す。合わない値をそのまま渡すと Job の作成が拒まれ、その週の評価が流れず、評価の印が Outer も待たせる。
  */
 export function budgetArg(budget: number): string {
-  if (!Number.isFinite(budget) || budget < 0.000001 || budget >= 1e9) throw new Error(`The evaluation budget ${budget} must be from 0.000001 to below 1e9 USD`);
-  return budget.toFixed(6).replace(/\.?0+$/, "");
+  // 範囲は六桁に丸めたあとで確かめる。丸める前に確かめると、1e9 のすぐ下の値が十桁に繰り上がって policy に合わない。
+  const arg = Number.isFinite(budget) ? budget.toFixed(6).replace(/\.?0+$/, "") : "";
+  if (!/^[0-9]{1,9}(\.[0-9]{1,6})?$/.test(arg) || Number(arg) < 0.000001) throw new Error(`The evaluation budget ${budget} must be from 0.000001 to below 1e9 USD`);
+  return arg;
 }
 
 export interface BenchmarkResult {

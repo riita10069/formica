@@ -272,5 +272,8 @@ describe("budgetArg", () => {
     expect(budgetArg(12.3456789)).toBe("12.345679");
     expect(() => budgetArg(5e-7)).toThrow(/budget/);
     expect(() => budgetArg(1e9)).toThrow(/budget/);
+    // 1e9 のすぐ下でも、六桁に丸めて十桁になる値は断る。
+    expect(() => budgetArg(999_999_999.9999996)).toThrow(/budget/);
+    expect(() => budgetArg(Number.NaN)).toThrow(/budget/);
   });
 });

@@ -13,7 +13,7 @@ package formica
 
 #Budget: {
 	// 評価の Job の admission policy が受ける予算の大きさに合わせる。
-	maxCostUsd: number & >=0.000001 & <1000000000
+	maxCostUsd: number & >=0.000001 & <=999999999.999999
 	...
 }
 
