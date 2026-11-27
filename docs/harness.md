@@ -33,7 +33,7 @@ Oh My Pi は Pi のコーディングエージェントを fork した MIT ラ�
 | harness | Pi Durable の Harness の設定。retries、compactionReserveTokens、cacheRetention | 試し直しは 3 回、要約で残す token は 8192、prompt cache は long |
 | contextWindow | context の大きさ | 200000 token |
 | lsp、mcp | sandbox の LSP サーバーと MCP サーバー | 入れない |
-| sandbox | 重い sandbox の雛形と、眠らせるまでの時間 | 重い sandbox を取らない |
+| sandbox | 重い sandbox の雛形と、眠らせるまでの時間 | builder、judge、Meta の作業の session は node の雛形で重い sandbox を取り、ほかの役割は取らない |
 | capacity、replicas | 一つの Pod の同時の session と Pod の数の幅 | 同時に 8、KEDA が仕事の量で 0 から 10 までで決める |
 | image | 役割の Pod のイメージ | operator が受けた今の版のイメージ。holdout を読む qa と judge は固定層から作る evaluator のイメージ、ほかの役割は harness のイメージ |
 | env、secretNames | 役割の Pod の環境変数と、つなぐ Secret | 環境変数は instance が役割ごとに置く formica-role-<役割> の ConfigMap から読み、env は同じ名前の値を上書きする。Secret は役割のデータベースの利用者、役割の GitHub App、triage と PM には Slack |

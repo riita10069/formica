@@ -720,7 +720,8 @@ async function main(): Promise<void> {
     ...(holdout === undefined ? {} : { holdout }),
     fixed,
     sandboxes,
-    sandboxPool: agent.sandbox?.pool ?? "default",
+    // 雛形を書かなければ、formica の node の雛形を使う。sandbox の admission が許す名前で、rig の無い仕事もこれで動く。
+    sandboxPool: agent.sandbox?.pool ?? "node",
     ...(agent.sandbox?.idleSeconds === undefined ? {} : { sandboxIdleMs: agent.sandbox.idleSeconds * 1000 }),
     // 役割は自分の GitHub App の名で読み書きする。トークンはこの役割の Pod にだけつながる Secret にある。
     ...(github === undefined || config.githubLogin === undefined
