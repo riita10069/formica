@@ -621,6 +621,9 @@ describe("PM の見回りの check_progress", () => {
     // 書き換えられた印と、前の head への印は数えない。
     expect(await judgeHolds(reviews("<!-- formica:needs-human -->\nx", { edited: true }) as never, "acme/shop", 2, head, judge)).toBeUndefined();
     expect(await judgeHolds(reviews("<!-- formica:needs-human -->\nx", { commit_id: "b".repeat(40) }) as never, "acme/shop", 2, head, judge)).toBeUndefined();
+    // 人に回したあとで人が変更を求めたら、もう人を待っていない。
+    const answered = { listReviews: () => Promise.resolve([{ user: { login: judge }, state: "COMMENTED", commit_id: head, body: "<!-- formica:needs-human -->\nx" }, { user: { login: "alice" }, state: "CHANGES_REQUESTED", commit_id: head, body: "rename the column" }]) };
+    expect(await judgeHolds(answered as never, "acme/shop", 2, head, judge)).toBeUndefined();
   });
 });
 

@@ -214,8 +214,12 @@ export function progressOf(held: boolean, seen: { readonly at: number; readonly 
  */
 export async function judgeHolds(github: Pick<GitHubClient, "listReviews">, repo: string, number: number, head: string, judge: string | undefined): Promise<"human" | "limit" | undefined> {
   if (judge === undefined) return undefined;
-  const mine = (await github.listReviews(repo, number)).filter((r) => r.user?.login === judge && r.state === "COMMENTED" && r.edited !== true && r.commit_id === head);
-  if (mine.some((r) => (r.body ?? "").startsWith(NEEDS_HUMAN_MARK) || (r.body ?? "").startsWith(NEEDS_CODEOWNERS_MARK))) return "human";
+  const all = await github.listReviews(repo, number);
+  const mine = all.filter((r) => r.user?.login === judge && r.state === "COMMENTED" && r.edited !== true && r.commit_id === head);
+  // 人に回したあとで、同じ head に変更を求めるレビューが付いていれば、もう人を待っていない。builder が直す番で、止まっていれば
+  // 外す。数えないと、直せずに止まった builder が Issue を持ったまま WIP の枠を使い続ける。
+  const asked = all.findIndex((r) => mine.includes(r) && ((r.body ?? "").startsWith(NEEDS_HUMAN_MARK) || (r.body ?? "").startsWith(NEEDS_CODEOWNERS_MARK)));
+  if (asked !== -1 && !all.slice(asked + 1).some((r) => r.commit_id === head && r.state === "CHANGES_REQUESTED")) return "human";
   if (mine.some((r) => (r.body ?? "").startsWith(LIMIT_MARK))) return "limit";
   return undefined;
 }
