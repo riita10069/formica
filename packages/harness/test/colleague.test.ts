@@ -3,7 +3,7 @@ import { renderSpec } from "../src/roles/spec.ts";
 import { commentOnce, latestMarked, MARKS, signal } from "../src/extensions/github.ts";
 import { describe, expect, it } from "vitest";
 import { noticeText } from "../src/notices.ts";
-import { dependenciesOf, itemHandoff, movedSinceChecked, nextWorkStep, openDependency, renderVerified, renderWorkpad, startPoint, startRefusal } from "../src/roles/builder.ts";
+import { dependenciesOf, itemHandoff, movedSinceChecked, nextWorkStep, runsKey, openDependency, renderVerified, renderWorkpad, startPoint, startRefusal } from "../src/roles/builder.ts";
 import { issueOfBranch } from "../src/roles/judge.ts";
 import { deskSession, parsePlan, renderPlan, waitsForBetterSpec } from "../src/roles/planner.ts";
 import { attemptRecord, budgetedTasks, withTask } from "../src/roles/builder-doc.ts";
@@ -656,5 +656,16 @@ describe("builder の作業の次の一手", () => {
     const stopped = nextWorkStep(exampleRules, limit - 1, limit, { cost: 0, builds: limit });
     expect(stopped.step === "stop" && stopped.reason).toMatch(/the limit is/);
     expect(nextWorkStep(exampleRules, 0, 2, { cost: 0, builds: 0 })).toEqual({ step: "run" });
+  });
+});
+
+describe("builder が回した run の数の置き場", () => {
+  it("は、builder の Pod の IAM が書けて読める置き場の下にある", async () => {
+    const { readFileSync } = await import("node:fs");
+    const iam = readFileSync(new URL("../../../terraform/iam.tf", import.meta.url), "utf8");
+    const patterns = (name: string) => [...(new RegExp(`${name} = \\{[\\s\\S]*?Resource = ([^\\n]+)`).exec(iam)?.[1] ?? "").matchAll(/objects"\]\}\/([^"]+)"/g)].map((m) => new RegExp(`^${m[1]!.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*")}$`));
+    const key = runsKey("builder", 12);
+    expect(patterns("builder_bundles").some((p) => p.test(key)), "PutObject").toBe(true);
+    expect(patterns("builder_read").some((p) => p.test(key)), "GetObject").toBe(true);
   });
 });

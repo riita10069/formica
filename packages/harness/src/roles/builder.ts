@@ -120,8 +120,11 @@ export function overBudget(rules: FixedLayerRules, spent: { readonly cost: numbe
   return undefined;
 }
 
-/** 作業の task が実際に回した run の数を残す置き場。 */
-const runsKey = (session: string, task: number) => `builder-runs/${session}/${task}.json`;
+/**
+ * 作業の task が実際に回した run の数を残す置き場。builder の Pod の IAM が読み書きできる bundles/builder-* の下に置く。ほかの
+ * 置き場に置くと、本番では書けずに作業が止まる。
+ */
+export const runsKey = (session: string, task: number) => `bundles/builder-runs/${session}/${task}.json`;
 
 /**
  * plan の作業の次の一手。件が残っていれば、予算を確かめてから次の run を頼む (run)。残っていなければ push する (push)。予算は次の
@@ -374,7 +377,8 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
     let ran = 0;
     for (const task of budgetedTasks(record)) {
       spent += await ownedCost(session.services, task);
-      ran += Number(textOf(await deps.objects.get(runsKey(session.sessionId, task))) ?? 0);
+      // まだ残っていない数は 0 として、見込みの件数で数える。S3 は読む権限だけでは、無い object を AccessDenied で返すことがある。
+      ran += Number(textOf(await deps.objects.get(runsKey(session.sessionId, task)).catch(() => undefined)) ?? 0);
     }
     // 回数は、始めるときに見込んで足した件数と、作業が実際に回した run の数の大きいほうで数える。落ちた件をやり直した run は
     // 見込みに入らないので、見込みだけで数えると上限を越えて回る。
