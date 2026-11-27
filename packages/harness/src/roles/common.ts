@@ -196,10 +196,16 @@ export const ADDABLE_EXTENSIONS = ["coding", "todo", "provision", "browser", "re
 /** どの役割にも入る、選べる extension。 */
 const EVERY_ROLE_EXTENSIONS = ["prune", "rules", "mcp"];
 
-/** Agent の YAML が選んだ extension のうち、この役割に入れられないもの。harness はこれがあれば起動しない。 */
-export function unsupportedExtensions(role: Role, selected: readonly string[] | undefined): string[] {
+/** 重い sandbox が無いと動かない extension。provision は重い sandbox を取り、browser は sandbox の中で Chromium を動かす。 */
+const HEAVY_EXTENSIONS = ["provision", "browser"];
+
+/**
+ * Agent の YAML が選んだ extension のうち、この役割に入れられないもの。harness はこれがあれば起動しない。heavySandbox は、この
+ * process が重い sandbox を取れるか。取れない役割に provision と browser を足すと、道具は見えても呼ぶたびに落ちる。
+ */
+export function unsupportedExtensions(role: Role, selected: readonly string[] | undefined, heavySandbox = true): string[] {
   const allowed = new Set<string>([...ROLE_EXTENSIONS[role], ...ADDABLE_EXTENSIONS, ...EVERY_ROLE_EXTENSIONS, ...(WEB_ROLES.includes(role) ? ["web"] : [])]);
-  return (selected ?? []).filter((name) => !allowed.has(name));
+  return (selected ?? []).filter((name) => !allowed.has(name) || (!heavySandbox && HEAVY_EXTENSIONS.includes(name) && !ROLE_EXTENSIONS[role].includes(name)));
 }
 
 /** 役割のコードに無く、Agent の YAML が足した extension を作る。 */

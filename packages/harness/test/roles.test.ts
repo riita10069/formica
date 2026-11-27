@@ -157,6 +157,9 @@ describe("roles", () => {
     // 自動で merge できる builder だけのコードなので、ほかの役割の process には読み込まない。
     expect(unsupportedExtensions("planner", ["ralph", "memory", "lsp"])).toEqual(["ralph", "memory", "lsp"]);
     expect(unsupportedExtensions("triage", ["web"])).toEqual(["web"]);
+    // 重い sandbox を取れない役割には、それが要る provision と browser を足せない。
+    expect(unsupportedExtensions("planner", ["coding", "provision", "browser"], false)).toEqual(["provision", "browser"]);
+    expect(unsupportedExtensions("planner", ["coding", "provision", "browser"], true)).toEqual([]);
   });
 
   it("list in ROLE_EXTENSIONS the selectable extensions each role's code builds", () => {

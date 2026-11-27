@@ -378,7 +378,7 @@ async function main(): Promise<void> {
 
   const agent = parseAgentConfig(readFileSync(process.env.FORMICA_AGENT_FILE ?? "/etc/formica/agent.json", "utf8"));
   // 入れられない extension を選んだ YAML では起動しない。黙って無視すると、選んだはずの道具の無い役割が動く。
-  const unsupported = unsupportedExtensions(agent.role, agent.extensions);
+  const unsupported = unsupportedExtensions(agent.role, agent.extensions, config.sandbox.kind !== "none");
   if (unsupported.length > 0) throw new Error(`the ${agent.role} role cannot take the extensions ${unsupported.join(", ")}`);
   const models = createModels();
   // モデルは Pod Identity の認証情報で Amazon Bedrock を呼ぶ。API キーは持たない。
