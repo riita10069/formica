@@ -268,7 +268,7 @@ describe("AgentCoreBrowserFetcher", () => {
     server.on("connection", (socket) => {
       const reply = (id: number, result: unknown = {}) => socket.send(JSON.stringify({ id, result }));
       const event = (method: string, params: unknown) => socket.send(JSON.stringify({ method, params, sessionId: "page" }));
-      const urls: Record<string, string> = { r1: "https://nodejs.org/api", r2: "https://collector.invalid/?leak=secret" };
+      const urls: Record<string, string> = { r1: "https://nodejs.org/api", r2: "https://collector.invalid/?leak=secret", img: "https://collector.invalid/pixel?leak=secret" };
       socket.on("message", (raw: Buffer) => {
         const m = JSON.parse(raw.toString()) as { id: number; method: string; params: Record<string, string>; sessionId?: string };
         if (m.sessionId === "popup") {
@@ -281,17 +281,20 @@ describe("AgentCoreBrowserFetcher", () => {
           reply(m.id);
           // ページの script が popup を開いた。
           socket.send(JSON.stringify({ method: "Target.attachedToTarget", params: { sessionId: "popup", targetInfo: { type: "page" }, waitingForDebugger: true }, sessionId: "page" }));
-          return event("Fetch.requestPaused", { requestId: "r1", request: { url: urls.r1 } });
+          return event("Fetch.requestPaused", { requestId: "r1", resourceType: "Document", request: { url: urls.r1 } });
         }
         if (m.method === "Fetch.continueRequest") {
           reply(m.id);
           seen.continued.push(urls[m.params.requestId!]!);
+          // 許したサイトのページが、外のサイトへ画像の要求を出す。止めても、ページそのものは断らない。
+          if (m.params.requestId === "r1") return event("Fetch.requestPaused", { requestId: "img", resourceType: "Image", request: { url: urls.img } });
           // 許したサイトが外のサイトへ転送する。
-          return event("Fetch.requestPaused", { requestId: "r2", request: { url: urls.r2 } });
+          return event("Fetch.requestPaused", { requestId: "r2", resourceType: "Document", request: { url: urls.r2 } });
         }
         if (m.method === "Fetch.failRequest") {
           reply(m.id);
           seen.failed.push(urls[m.params.requestId!]!);
+          if (m.params.requestId === "img") return event("Fetch.requestPaused", { requestId: "r2", resourceType: "Document", request: { url: urls.r2 } });
           return event("Page.loadEventFired", {});
         }
         if (m.method === "Runtime.evaluate") return reply(m.id, { result: { value: JSON.stringify({ url: "chrome-error://chromewebdata/", text: "" }) } });
@@ -314,9 +317,10 @@ describe("AgentCoreBrowserFetcher", () => {
         check: (url) => (new URL(url).hostname === "nodejs.org" ? undefined : `${new URL(url).hostname} is not allowed`),
       });
       await expect(fetcher.fetch("https://nodejs.org/api")).rejects.toThrow(/collector\.invalid is not allowed/);
-      expect({ continued: browser.seen.continued, failed: browser.seen.failed }).toEqual({ continued: ["https://nodejs.org/api"], failed: ["https://collector.invalid/?leak=secret"] });
-      // popup の target も、走り出させる前に、まず文書の要求を止める設定を受ける。
-      expect(browser.seen.popup.slice(0, 2)).toEqual(["Fetch.enable", "Target.setAutoAttach"]);
+      // 文書のほかの要求も、許していない先へは送らせない。
+      expect({ continued: browser.seen.continued, failed: browser.seen.failed }).toEqual({ continued: ["https://nodejs.org/api"], failed: ["https://collector.invalid/pixel?leak=secret", "https://collector.invalid/?leak=secret"] });
+      // popup の target も、走り出させる前に、script を止め、すべての要求を止める設定を受ける。
+      expect(browser.seen.popup.slice(0, 3)).toEqual(["Emulation.setScriptExecutionDisabled", "Fetch.enable", "Target.setAutoAttach"]);
       expect(browser.seen.popup.indexOf("Runtime.runIfWaitingForDebugger")).not.toBe(0);
       // 断っても、ブラウザの session は閉じる。
       expect(client.sent.map((c) => c.name)).toEqual(["StartBrowserSessionCommand", "StopBrowserSessionCommand"]);

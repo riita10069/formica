@@ -146,21 +146,24 @@ export class AgentCoreBrowserFetcher implements WebFetcher {
         let refused: string | undefined;
         const check = this.#check;
         if (check !== undefined) {
-          // 文書の要求を一つずつ止める。止めるのは文書だけにする。ページが読み込む画像や script は builder が選んだ URL ではなく、
-          // 止めると描けないページが増える。
+          // ページのすべての要求を一つずつ止める。文書だけを止めると、許したサイトに置かれた第三者のページの script が、URL に
+          // 詰めた中身を画像や fetch の要求で許していないサイトへ送れる。許していない先への文書のほかの要求は黙って断り、ページは
+          // 描ける分だけ描く。script も動かさない。止められない WebSocket で外へ送らせないためで、読むのは文書の文章だけだから。
           const guard = async (session: string) => {
             cdp.on("Fetch.requestPaused", session, (params) => {
               const requestId = params.requestId as string;
               const target = (params.request as { url?: string } | undefined)?.url ?? "";
-              const refusal = check(target);
+              // data: と blob: はページの中にあるもので、外へは出ない。
+              const refusal = /^(?:data|blob):/i.test(target) ? undefined : check(target);
               if (refusal === undefined) {
                 void cdp.send("Fetch.continueRequest", { requestId }, session).catch(() => undefined);
                 return;
               }
-              refused ??= `${target}: ${refusal}`;
+              if (params.resourceType === "Document") refused ??= `${target}: ${refusal}`;
               void cdp.send("Fetch.failRequest", { requestId, errorReason: "BlockedByClient" }, session).catch(() => undefined);
             });
-            await cdp.send("Fetch.enable", { patterns: [{ urlPattern: "*", resourceType: "Document", requestStage: "Request" }] }, session);
+            await cdp.send("Emulation.setScriptExecutionDisabled", { value: true }, session);
+            await cdp.send("Fetch.enable", { patterns: [{ urlPattern: "*", requestStage: "Request" }] }, session);
             // 別の process で動く iframe と、ページが開く popup の target も、走り出す前に同じ止め方を掛ける。
             await cdp.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, session);
           };
