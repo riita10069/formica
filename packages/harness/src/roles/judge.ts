@@ -487,8 +487,13 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
   };
 }
 
-/** judge が付けたレビューのうち、その commit を採点し終えたしるしになるもの。approve と changes requested と、人に回した記録。 */
-export const countsAsReview = (review: { state?: string; body?: string | null }) => review.state !== "COMMENTED" || (review.body ?? "").startsWith(NEEDS_HUMAN_MARK);
+/**
+ * judge が付けたレビューのうち、その commit を採点し終えたしるしになるもの。approve と changes requested と、人に回した記録。
+ * 人に回した記録は本文の印で見分けるので、作者のほかの人が書き換えたものは数えない。書き込める人が judge のほかのコメントの
+ * レビューを印で始まる本文に書き換えると、judge が採点し終えたとみなし、status を書き直さずに PR を止めたままにする。
+ */
+export const countsAsReview = (review: { state?: string; body?: string | null; edited?: boolean }) =>
+  review.state !== "COMMENTED" || (review.edited !== true && (review.body ?? "").startsWith(NEEDS_HUMAN_MARK));
 
 /** builder の PR の branch から、閉じようとする Issue の番号を読む。branch は builder が formica/issue-<番号> と決めて作る。 */
 export function issueOfBranch(branch: string): number | undefined {
@@ -908,8 +913,9 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       const reviewed = reviews.some((r) => r.user?.login === identity.login && r.commit_id === sha && countsAsReview(r));
       if (reviewed) return { done: `Already reviewed ${sha.slice(0, 12)} of #${input.number}.` };
       const satisfaction = Number(result.satisfaction ?? 0);
-      // 前回の講評は、judge が印を付けて書いた最後の changes requested。取り下げられても本文と印は残る。
-      const previous = reviews.filter((r) => r.user?.login === identity.login && (r.body ?? "").startsWith(CHANGES_MARK)).at(-1)?.body;
+      // 前回の講評は、judge が印を付けて書いた最後の changes requested。取り下げられても本文と印は残る。作者のほかの人が書き換えた
+      // 講評は使わない。直った行は fixed として新しい講評にそのまま写すので、書き足された一行が judge の講評として builder に届く。
+      const previous = reviews.filter((r) => r.user?.login === identity.login && r.edited !== true && (r.body ?? "").startsWith(CHANGES_MARK)).at(-1)?.body;
       // 人に回すファイルは PR の今の head のファイルの一覧から決める。採点の間に head が動いていれば、その一覧は採点した commit の
       // ものではないので、ここでは出さず、次の見回りで今の head を採点し直す。採点した commit に、別の commit のファイルで決めた
       // 承認と status を残さない。

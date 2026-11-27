@@ -178,6 +178,8 @@ describe("the signals the roles leave each other on GitHub", () => {
     expect(human.body).not.toContain("- cli.js");
     // 人に回した記録も、その commit を採点し終えたしるしに数える。数えないと、人が見るまで見回りのたびに採点をやり直す。
     expect(countsAsReview({ state: "COMMENTED", body: human.body })).toBe(true);
+    // 書き込める人が judge のコメントを人に回した記録の本文に書き換えても、採点し終えたしるしには数えない。
+    expect(countsAsReview({ state: "COMMENTED", body: human.body, edited: true })).toBe(false);
     expect(countsAsReview({ state: "COMMENTED", body: "a note" })).toBe(false);
     expect(countsAsReview({ state: "CHANGES_REQUESTED", body: "" })).toBe(true);
     // ほかのリポジトリの決まりは当てない。通らなければ、どのパスでも changes requested にする。
