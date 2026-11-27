@@ -1,0 +1,79 @@
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
+import { createModels } from "@earendil-works/pi-ai/models";
+import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import { MemoryStorage } from "@earendil-works/pi-durable";
+import { GitHubClient } from "@formica/connectors";
+import { MemoryObjectStore, type SessionDirectory } from "@formica/core";
+import { MockGitHub } from "@formica/mocks";
+import { LocalDaemonProvider, SandboxRouter } from "@formica/sandbox";
+import { loadPolicyFiles, TrustPolicy } from "@formica/policy";
+import { describe, expect, it } from "vitest";
+import { exampleRules } from "../../core/test/rules.ts";
+import { TOOL_CATALOG } from "../src/catalog.ts";
+import { createRemoteReplyTask } from "../src/remote.ts";
+import { pmRole } from "../src/roles/pm.ts";
+import { FakeClock } from "./clock.ts";
+
+const HOUR = 60 * 60 * 1000;
+
+describe("PM の check_progress", { timeout: 30_000 }, () => {
+  it("は、builder の作業が決まった時間動かない Issue から担当を外し、そのことを Issue に書く", async () => {
+    const files = await loadPolicyFiles();
+    const policy = TrustPolicy.load({ policies: files.examplePolicies, schema: files.schema, rules: exampleRules, tools: TOOL_CATALOG });
+    const github = new MockGitHub({ token: "ghs_app", adminToken: "admin", webhookSecret: "whsec", appLogin: "formica[bot]", apps: { ghs_pm: "formica-pm[bot]", ghs_builder: "formica-builder[bot]", ghs_judge: "formica-judge[bot]" } });
+    const seed = mkdtempSync(join(tmpdir(), "formica-seed-"));
+    mkdirSync(join(seed, "src"));
+    writeFileSync(join(seed, "src/a.txt"), "a\n");
+    github.createRepo("acme/shop", seed);
+    const server = await github.listen(0);
+    const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+    const as = (token: string) => new GitHubClient({ baseUrl: url, token: () => Promise.resolve(token) });
+    const stuck = await github.openIssue("acme/shop", { title: "Search", body: "Find products.", user: "alice" });
+    await as("ghs_builder").addAssignees("acme/shop", stuck, ["formica-builder[bot]"]);
+    const clock = new FakeClock(Date.UTC(2026, 10, 26, 12));
+    const faux = fauxProvider({ provider: "faux-pm-progress" });
+    const check = () => [
+      fauxAssistantMessage(fauxToolCall("check_progress", { repo: "acme/shop", number: stuck }), { stopReason: "toolUse" }),
+      fauxAssistantMessage("Checked."),
+    ];
+    const models = createModels();
+    models.setProvider(faux.provider);
+    const services = { sessionId: "pm", directory: { create: () => Promise.resolve(), send: () => Promise.resolve() } as unknown as SessionDirectory };
+    const role = pmRole({
+      models,
+      model: { provider: "faux-pm-progress", modelId: faux.getModel().id },
+      rules: () => exampleRules,
+      policy: () => policy,
+      objects: new MemoryObjectStore(),
+      router: new SandboxRouter({ provider: new LocalDaemonProvider(), pool: "node", idleMs: 60_000 }),
+      configs: { active: () => Promise.resolve(undefined), history: () => Promise.resolve([]) },
+      identity: { login: "formica-pm[bot]", github: as("ghs_pm"), git: { baseUrl: url, token: () => Promise.resolve("ghs_pm") } },
+      colleagues: { pm: "formica-pm[bot]", builder: "formica-builder[bot]", judge: "formica-judge[bot]" },
+      now: clock.now,
+      setTimer: clock.setTimer,
+    } as never);
+    const opened = await role.open({ sessionId: "pm", storage: new MemoryStorage() as never, services, replyTask: createRemoteReplyTask(services), onWake: () => undefined }, context);
+    try {
+      const root = await opened.harness.root(context);
+      faux.setResponses(check());
+      await (await root.submit({ type: "input", content: "Patrol." }, context)).wait(context);
+      // 二十三時間では外さない。
+      clock.advance(23 * HOUR);
+      faux.setResponses(check());
+      await (await root.submit({ type: "input", content: "Patrol." }, context)).wait(context);
+      expect((github.issues("acme/shop").find((i) => i.number === stuck)?.assignees ?? []).map((a) => a.login)).toEqual(["formica-builder[bot]"]);
+      clock.advance(2 * HOUR);
+      faux.setResponses(check());
+      await (await root.submit({ type: "input", content: "Patrol again." }, context)).wait(context);
+      const assignees = (n: number) => (github.issues("acme/shop").find((i) => i.number === n)?.assignees ?? []).map((a) => a.login);
+      expect(assignees(stuck)).toEqual([]);
+      expect(github.issues("acme/shop").find((i) => i.number === stuck)?.comments.map((c) => c.body).join("\n")).toContain("did not move for 24 hours");
+    } finally {
+      await opened.harness.close(context);
+      await github.close();
+    }
+  });
+});
