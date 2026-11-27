@@ -4,7 +4,7 @@ import { commentOnce, latestMarked, MARKS, signal } from "../src/extensions/gith
 import { describe, expect, it } from "vitest";
 import { noticeText } from "../src/notices.ts";
 import { readRuns, runsKey } from "../src/roles/builder-doc.ts";
-import { dependenciesOf, itemHandoff, movedSinceChecked, nextWorkStep, runsShort, unheldRefusal, openDependency, renderVerified, renderWorkpad, startPoint, startRefusal } from "../src/roles/builder.ts";
+import { dependenciesOf, foreignPullRequest, itemHandoff, movedSinceChecked, nextWorkStep, runsShort, unheldRefusal, openDependency, renderVerified, renderWorkpad, startPoint, startRefusal } from "../src/roles/builder.ts";
 import { headMoved, issueOfBranch } from "../src/roles/judge.ts";
 import { deskSession, parsePlan, renderPlan, waitsForBetterSpec } from "../src/roles/planner.ts";
 import { attemptRecord, budgetedTasks, withTask } from "../src/roles/builder-doc.ts";
@@ -661,6 +661,16 @@ describe("builder が取り直した Issue の作業", () => {
     expect(movedSinceChecked({ from: "formica/issue-5", repo: "acme/shop", number: 5, fromSha: head }, head)).toBeUndefined();
     expect(movedSinceChecked({ from: "formica/issue-5", repo: "acme/shop", number: 5, fromSha: head }, "c".repeat(40))).toMatch(/moved after it was checked/);
     expect(movedSinceChecked({ from: "main", repo: "acme/shop", number: 5 }, "c".repeat(40))).toBeUndefined();
+  });
+});
+
+describe("builder の branch から出た PR", () => {
+  it("は、builder の App のものだけなら push し、協力者が開いたものがあれば push せずに人に回す", () => {
+    const me = "formica-builder[bot]";
+    const input = { repo: "acme/shop", number: 5, branch: "formica/issue-5" };
+    expect(foreignPullRequest([], me, input)).toBeUndefined();
+    expect(foreignPullRequest([{ number: 7, user: { login: me } }], me, input)).toBeUndefined();
+    expect(foreignPullRequest([{ number: 7, user: { login: me } }, { number: 8, user: { login: "mallory" } }], me, input)).toMatch(/#8 was opened from formica\/issue-5 .* by someone else/);
   });
 });
 
