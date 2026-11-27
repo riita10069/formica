@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import { defineExtension, defineTool, type ToolExecutionApi } from "@earendil-works/pi-durable";
@@ -124,6 +125,12 @@ export function overBudget(rules: FixedLayerRules, spent: { readonly cost: numbe
  * 作業の task が実際に回した run の数を残す置き場。builder の Pod の IAM が読み書きできる bundles/builder-* の下に置く。ほかの
  * 置き場に置くと、本番では書けずに作業が止まる。
  */
+/** 残りの run の数より多い件の作業は始めない。始めると、上限で途中で止まり、通した作業を push せずに捨てる。足りなければ理由を返す。 */
+export function runsShort(rules: FixedLayerRules, builds: number, items: number): string | undefined {
+  const left = Math.max(0, rules.budgets.task.maxBuilderRuns - builds);
+  return items > left ? `has ${left} builder run(s) left and the work has ${items} item(s); split it into fewer items or give it up.` : undefined;
+}
+
 export const runsKey = (session: string, task: number) => `bundles/builder-runs/${session}/${task}.json`;
 
 /**
@@ -371,7 +378,7 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
    * harness が最初から実装し直すので、前の試みで使い切った予算で止めない。
    */
   /** 作業を始められるかを確かめる。始められなければ、ほかの作業が走っているか予算を越えたかの理由を返す。 */
-  const preflight = async (api: ToolExecutionApi, ctx: Context, repo: string, number: number) => {
+  const preflight = async (api: ToolExecutionApi, ctx: Context, repo: string, number: number, items?: number) => {
     const doc = (await api.snapshot(BuilderDoc, ctx)) ?? { issues: {} };
     const key = issueKey(repo, number);
     if (doc.current !== undefined && (await working(api, doc.current.task, ctx))) return { kind: "busy", reason: `You are still working on ${doc.current.key}; finish it first.` } as const;
@@ -389,16 +396,25 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
     const builds = Math.max(record.builds, ran);
     const refusal = overBudget(deps.rules(), { cost: spent, builds });
     if (refusal !== undefined) return { kind: "over", reason: `${key} is over its budget: ${refusal}.`, key, attempt } as const;
+    const short = items === undefined ? undefined : runsShort(deps.rules(), builds, items);
+    if (short !== undefined) return { kind: "over", reason: `${key} ${short}`, key, attempt } as const;
     return { kind: "ready", key, attempt, record: { ...record, builds }, spent } as const;
   };
 
+  /**
+   * 予算を越えたか、残りの run が足りない Issue は、理由を Issue に書いて手を引く。PM はその知らせで分け直すか諦める。書かないと、
+   * Issue は ready のまま担当もなく止まり、PM の見回りも builder が持つ Issue しか見ないので、誰も気づかない。
+   */
+  const tellOver = async (repo: string, number: number, over: { readonly reason: string; readonly key: string; readonly attempt: number }) => {
+    if (outputRefusal(deps, "builder", "github_comment", repo) !== undefined) return;
+    await commentOnce(identity.github, repo, number, `The builder will not take this issue: ${over.reason}`, `over:${over.key}:${over.attempt}:${createHash("sha256").update(over.reason).digest("hex").slice(0, 8)}`, identity.login);
+  };
+
   const begin = async (api: ToolExecutionApi, ctx: Context, input: Omit<WorkInput, "spentBefore" | "buildsBefore">) => {
-    const ready = await preflight(api, ctx, input.repo, input.number);
+    const ready = await preflight(api, ctx, input.repo, input.number, input.items.length);
+    if (ready.kind === "over") await tellOver(input.repo, input.number, ready);
     if (ready.kind !== "ready") return ready.reason;
     const { key, attempt, record, spent } = ready;
-    // 残りの run の数より多い件の作業は始めない。始めると、上限で途中で止まり、通した作業を push せずに捨てる。
-    const left = deps.rules().budgets.task.maxBuilderRuns - record.builds;
-    if (input.items.length > left) return `${key} has ${left} builder run(s) left and the work has ${input.items.length} item(s); split it or give it up.`;
     await api.commit(async (tx) => {
       const current = await tx.doc(BuilderDoc);
       const task = await tx.createTask(Work, { ...input, spentBefore: spent, buildsBefore: record.builds }, { ownership: { kind: "conversation" }, conversationId: api.conversationId, background: true });
@@ -438,11 +454,11 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       const assignRefusal = outputRefusal(deps, "builder", "github_assign", args.repo);
       if (assignRefusal !== undefined) return { output: text(assignRefusal), isError: true };
       // 名乗る前に、始められるかを確かめる。始められない Issue に担当を残すと、ほかの誰も取れず、人間にも誰かが進めていると見える。
-      const ready = await preflight(api, ctx, args.repo, args.number);
+      // 名乗る前に、plan の件数まで含めて始められるかを確かめる。名乗ってから断ると、見回りのたびに名乗っては外すことを繰り返す。
+      const ready = await preflight(api, ctx, args.repo, args.number, plan.length);
       if (ready.kind === "busy") return { output: text(ready.reason), isError: true };
       if (ready.kind === "over") {
-        // 予算を越えた Issue は、理由を Issue に書いて手を引く。PM はそれを見て分け直すか諦める。
-        if (outputRefusal(deps, "builder", "github_comment", args.repo) === undefined) await commentOnce(identity.github, args.repo, args.number, `The builder will not take this issue: ${ready.reason}`, `over:${ready.key}:${ready.attempt}`, identity.login);
+        await tellOver(args.repo, args.number, ready);
         return { output: text(ready.reason), isError: true };
       }
       const claim = await claimIssue(identity.github, args.repo, args.number, identity.login);

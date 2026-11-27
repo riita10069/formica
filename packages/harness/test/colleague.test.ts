@@ -3,7 +3,7 @@ import { renderSpec } from "../src/roles/spec.ts";
 import { commentOnce, latestMarked, MARKS, signal } from "../src/extensions/github.ts";
 import { describe, expect, it } from "vitest";
 import { noticeText } from "../src/notices.ts";
-import { dependenciesOf, itemHandoff, movedSinceChecked, nextWorkStep, runsKey, openDependency, renderVerified, renderWorkpad, startPoint, startRefusal } from "../src/roles/builder.ts";
+import { dependenciesOf, itemHandoff, movedSinceChecked, nextWorkStep, runsKey, runsShort, openDependency, renderVerified, renderWorkpad, startPoint, startRefusal } from "../src/roles/builder.ts";
 import { issueOfBranch } from "../src/roles/judge.ts";
 import { deskSession, parsePlan, renderPlan, waitsForBetterSpec } from "../src/roles/planner.ts";
 import { attemptRecord, budgetedTasks, withTask } from "../src/roles/builder-doc.ts";
@@ -656,6 +656,16 @@ describe("builder の作業の次の一手", () => {
     const stopped = nextWorkStep(exampleRules, limit - 1, limit, { cost: 0, builds: limit });
     expect(stopped.step === "stop" && stopped.reason).toMatch(/the limit is/);
     expect(nextWorkStep(exampleRules, 0, 2, { cost: 0, builds: 0 })).toEqual({ step: "run" });
+  });
+});
+
+describe("builder が始める前の run の残り", () => {
+  it("は、plan の件数が残りの run より多ければ、名乗る前に理由を返す", async () => {
+    const { exampleRules } = await import("../../core/test/rules.ts");
+    const limit = exampleRules.budgets.task.maxBuilderRuns;
+    expect(runsShort(exampleRules, limit - 2, 2)).toBeUndefined();
+    expect(runsShort(exampleRules, limit - 2, 3)).toMatch(/has 2 builder run\(s\) left and the work has 3 item\(s\)/);
+    expect(runsShort(exampleRules, limit + 1, 1)).toMatch(/has 0 builder run/);
   });
 });
 
