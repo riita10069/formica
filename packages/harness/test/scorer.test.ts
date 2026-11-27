@@ -12,6 +12,7 @@ import { exampleRules } from "../../core/test/rules.ts";
 import { TOOL_CATALOG } from "../src/catalog.ts";
 import { parseTaskPrefix, taskPrefix } from "../src/holdout.ts";
 import { checkRegressions, expectedWork, reportScorerStatus, runScorer } from "../src/loops/scorer.ts";
+import { loadRig } from "../src/roles/common.ts";
 import { MemoryObjectStore } from "@formica/core";
 
 const base = { source: "github" as const, occurredAt: "2026-11-24T00:00:00Z" };
@@ -182,5 +183,15 @@ describe("checkRegressions", () => {
     const options = { fixed, objects: new MemoryObjectStore(), regression: { holdout, prefix: "holdout/regression/" } } as never;
     const report = { cost: 0, mains: [{ repo: "acme/web", sha: "a".repeat(40), bundleKey: "mains/acme/web/a.bundle" }] } as never;
     await expect(checkRegressions(options, [{ repo: "acme/web" }] as never, report, sandboxes)).rejects.toThrow(/names twins\/payments\.mjs, but the fixed layer has no playbooks\/acme__web\/twins\/payments\.mjs/);
+  });
+});
+
+describe("loadRig", () => {
+  it("reads formica's own rig from rigs/formica.json with its playbook files, for the Meta loop's sandbox", async () => {
+    const fixed = new MemoryObjectStore();
+    await fixed.put("rigs/formica.json", JSON.stringify({ name: "formica", pool: "node", setup: [], checks: [{ name: "e2e", command: 'sh "$FORMICA_PLAYBOOK/e2e/run.sh"' }], probes: [], files: ["e2e/run.sh"] }));
+    await fixed.put("playbooks/riita10069__formica/e2e/run.sh", "make check\n");
+    const rig = await loadRig(fixed, "riita10069/formica", "rigs/formica.json");
+    expect(rig.assets).toEqual({ "e2e/run.sh": "make check\n" });
   });
 });

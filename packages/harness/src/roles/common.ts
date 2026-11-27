@@ -394,8 +394,8 @@ export async function rigFor(deps: Pick<RoleDeps, "fixed">, repo: string): Promi
  * 固定層から製品の rig を読み、playbook の file も読んで、sandbox に置けるよう rig に持たせる。builder も judge もこれで読むので、
  * judge は自分の新しい sandbox に、固定層の中身をそのまま置き直す。無い file は、書き手の誤りとして止める。
  */
-export async function loadRig(fixed: ObjectStore | undefined, repo: string): Promise<RigManifest> {
-  const raw = textOf(await fixed?.get(`rigs/${repo.replace("/", "__")}.json`));
+export async function loadRig(fixed: ObjectStore | undefined, repo: string, key = `rigs/${repo.replace("/", "__")}.json`): Promise<RigManifest> {
+  const raw = textOf(await fixed?.get(key));
   if (raw === undefined) throw new Error(`No rig for ${repo} in the fixed layer`);
   const rig = parseRigManifest(JSON.parse(raw));
   const assets: Record<string, string> = {};

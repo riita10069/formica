@@ -1,7 +1,7 @@
 import type { Context } from "@earendil-works/chord/context";
 import { defineDoc, defineExtension, defineTask, defineTool, SubmissionSettled } from "@earendil-works/pi-durable";
 import { arr, int, obj, opt, str } from "@earendil-works/pi-schema";
-import { isStopped, parseRigManifest, textOf, type Role } from "@formica/core";
+import { isStopped, textOf, type Role } from "@formica/core";
 import { viewForAgent } from "@formica/policy";
 import { snapshotWorktree } from "@formica/sandbox";
 import { sh } from "../checks.ts";
@@ -17,7 +17,7 @@ import { fetchBranch, pushBundle } from "../git-remote.ts";
 import { ProvisionExtension } from "../sandbox-env.ts";
 import { withRetries } from "../phases.ts";
 import type { RoleRuntime } from "../worker.ts";
-import { asSession, assertOutput, githubExtension, openRole, outputRefusal, type OpenedRole, type RoleDeps } from "./common.ts";
+import { asSession, assertOutput, githubExtension, loadRig, openRole, outputRefusal, type OpenedRole, type RoleDeps } from "./common.ts";
 import type { InnerResult } from "./outer.ts";
 import { nextWeekday } from "./schedule.ts";
 
@@ -179,7 +179,9 @@ export function metaRole(deps: MetaDeps): RoleRuntime {
             // commit が作業ツリーに残る。土台がその commit の祖先なら作業ツリーは戻されず、この週の候補もその上に積まれて、同じ
             // 理由で毎週断られる。
             await deps.router.release(session.sessionId);
-            const rig = textOf(await deps.fixed?.get("rigs/formica.json"));
+            // formica 自身の rig は rigs/formica.json に置く。judge と builder と同じく loadRig で読み、rig が名指す固定層の playbook の
+            // file も sandbox に置かせる。直に読むと file が置かれず、file を使う確かめが毎週落ち、Meta は一度も候補を出せない。
+            const rig = (await deps.fixed?.get("rigs/formica.json")) === undefined ? undefined : await loadRig(deps.fixed, deps.formicaRepo, "rigs/formica.json");
             const root = await runtime.conversation(runtime.conversationId, ctx);
             const startCost = await sessionTotal(ctx);
             await runtime.commit(async (tx) => {
@@ -192,7 +194,7 @@ export function metaRole(deps: MetaDeps): RoleRuntime {
               });
               const data = (await tx.doc(RequestDoc, runtime.conversationId)).data;
               data.base = base;
-              if (rig !== undefined) data.rig = parseRigManifest(JSON.parse(rig)) as never;
+              if (rig !== undefined) data.rig = rig as never;
               return { status: "sleeping", signals: [SubmissionSettled.key(`week-${at}`)], checkpoint: { phase: "publish", at } };
             }, ctx);
           },
