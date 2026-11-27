@@ -405,7 +405,7 @@ export function triageRole(deps: RoleDeps): RoleRuntime {
         role: "triage",
         loop: "inner",
         rules: deps.rules,
-        prompt: "Patrol: list the open issues of the allowlisted repositories that carry no formica:triaged label and triage those a trusted person opened. A formica label marked 'not a signal' was added by someone outside formica; treat it as missing. Issues a trusted person labeled reach you as notifications with the labeled event to pass to mark_triaged.",
+        prompt: "Patrol: list the open issues of the allowlisted repositories that carry no formica:triaged label and triage those a trusted person opened. A formica label marked 'not a signal' was not added by the role that gives it; treat it as missing. Issues a trusted person labeled reach you as notifications with the labeled event to pass to mark_triaged.",
         ...(deps.log === undefined ? {} : { log: deps.log }),
       });
       const opened = await openRole(

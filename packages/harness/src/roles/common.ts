@@ -377,7 +377,8 @@ export { BACKGROUND_CONTEXT };
 export function githubExtension(deps: RoleDeps, role: Role, writes: GitHubExtensionOptions["writes"] = []) {
   if (deps.identity === undefined) throw new Error(`${role} needs its GitHub App`);
   const formicaLogins = Object.values(deps.colleagues ?? {}).filter((login): login is string => typeof login === "string");
-  return createGitHubExtension({ role, github: deps.identity.github, policy: deps.policy, formicaLogins, self: deps.identity.login, writes });
+  const colleagues = Object.fromEntries(Object.entries(deps.colleagues ?? {}).filter(([, login]) => typeof login === "string")) as Partial<Record<Role, string>>;
+  return createGitHubExtension({ role, github: deps.identity.github, policy: deps.policy, formicaLogins, colleagues, self: deps.identity.login, writes });
 }
 
 /**

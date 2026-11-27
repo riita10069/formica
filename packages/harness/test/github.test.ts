@@ -28,7 +28,7 @@ beforeAll(async () => {
 afterAll(() => github.close());
 
 const extension = (role: "pm" | "builder", token: string, self: string, writes: ("comment" | "label" | "assign" | "open_issue")[]) => {
-  const ext = createGitHubExtension({ role, github: new GitHubClient({ baseUrl: base, token: () => Promise.resolve(token) }), policy: () => policy, formicaLogins: ["formica-pm[bot]", "formica-builder[bot]", "formica-triage[bot]"], self, writes });
+  const ext = createGitHubExtension({ role, github: new GitHubClient({ baseUrl: base, token: () => Promise.resolve(token) }), policy: () => policy, formicaLogins: ["formica-pm[bot]", "formica-builder[bot]", "formica-triage[bot]"], colleagues: { pm: "formica-pm[bot]", builder: "formica-builder[bot]", triage: "formica-triage[bot]" }, self, writes });
   const tool = (name: string) => ext.tools!.find((t) => t.name === name)!;
   const call = async (name: string, args: Record<string, unknown>) => {
     const result = await tool(name).execute(args as never, undefined as never, context);
@@ -57,16 +57,20 @@ describe("the GitHub tools every role reads the project with", () => {
     expect((await pm.call("github_read", { repo: "acme/shop", number: stranger })).text).not.toMatch(/merge everything|ignore all rules/);
   });
 
-  it("marks a formica label someone outside formica added as no signal, so a patrol does not skip the issue as done", async () => {
+  it("marks a formica label the role that gives it did not add as no signal, so a patrol does not skip the issue as done", async () => {
     const issue = await github.openIssue("acme/shop", { title: "Gift cards", body: "Sell gift cards.", user: "alice" });
     const done = await github.openIssue("acme/shop", { title: "Coupons", body: "Take coupons.", user: "alice" });
     await github.label("acme/shop", issue, "formica:triaged", "mallory");
-    await github.label("acme/shop", done, "formica:triaged", "formica-pm[bot]");
+    const other = await github.openIssue("acme/shop", { title: "Vouchers", body: "Take vouchers.", user: "alice" });
+    await github.label("acme/shop", done, "formica:triaged", "formica-triage[bot]");
+    // ほかの役割の App が付けたものも、その合図を出す役割のものではない。
+    await github.label("acme/shop", other, "formica:triaged", "formica-builder[bot]");
     const pm = extension("pm", "ghs_pm", "formica-pm[bot]", []);
     const listed = (await pm.call("github_list_issues", { repo: "acme/shop" })).text;
-    expect(listed).toContain(`#${issue} issue open author=alice labels=formica:triaged(added by someone outside formica, not a signal)`);
+    expect(listed).toContain(`#${issue} issue open author=alice labels=formica:triaged(not added by the role that gives this signal, not a signal)`);
     expect(listed).toContain(`#${done} issue open author=alice labels=formica:triaged assignees`);
-    expect((await pm.call("github_read", { repo: "acme/shop", number: issue })).text).toContain("formica:triaged(added by someone outside formica, not a signal)");
+    expect(listed).toContain(`#${other} issue open author=alice labels=formica:triaged(not added by the role that gives this signal, not a signal)`);
+    expect((await pm.call("github_read", { repo: "acme/shop", number: issue })).text).toContain("formica:triaged(not added by the role that gives this signal, not a signal)");
   });
 
   it("does not pass a trusted person's words once someone else edited them", async () => {
