@@ -215,9 +215,23 @@ export function unsupportedExtensions(role: Role, selected: readonly string[] | 
  * Agent の YAML の宣言のうち、黙って捨てられるもの。MCP のサーバーは mcp の extension を、LSP のサーバーは builder の lsp の
  * extension を選んだときだけ使う。harness はこれがあれば起動しない。
  */
-export function droppedDeclarations(agent: { readonly role: Role; readonly extensions?: readonly string[]; readonly mcp?: readonly unknown[]; readonly lsp?: readonly unknown[] }): string[] {
+export function droppedDeclarations(agent: {
+  readonly role: Role;
+  readonly extensions?: readonly string[];
+  readonly mcp?: readonly unknown[];
+  readonly lsp?: readonly unknown[];
+  readonly extensionSettings?: ExtensionSettings;
+}): string[] {
   const chosen = (name: string) => agent.extensions === undefined || agent.extensions.includes(name);
   const dropped: string[] = [];
+  // extension の中の設定も、その extension が役割に入るときだけ効く。prune と rules と steady はどの役割にも入り、todo は役割の
+  // コードか YAML で入る。ralph は builder の作業の session にしか無い。
+  const present = (name: string) =>
+    name === "steady" ||
+    (chosen(name) && (EVERY_ROLE_EXTENSIONS.includes(name) || ROLE_EXTENSIONS[agent.role].includes(name) || ((ADDABLE_EXTENSIONS as readonly string[]).includes(name) && agent.extensions?.includes(name) === true)));
+  for (const name of Object.keys(agent.extensionSettings ?? {})) {
+    if (!present(name)) dropped.push(`${name} settings, but the ${agent.role} role runs without the ${name} extension`);
+  }
   if ((agent.mcp ?? []).length > 0 && !chosen("mcp")) dropped.push("mcp servers without the mcp extension");
   if ((agent.lsp ?? []).length > 0 && (agent.role !== "builder" || !chosen("lsp"))) dropped.push(agent.role === "builder" ? "lsp servers without the lsp extension" : `lsp servers on the ${agent.role} role, which has no lsp extension`);
   return dropped;

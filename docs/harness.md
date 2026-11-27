@@ -31,7 +31,7 @@ Oh My Pi は Pi のコーディングエージェントを fork した MIT ラ�
 | skills | system prompt に入れる skill。名前だけならイメージの skills/ の skill、configMap なら Agent と同じ namespace の ConfigMap の SKILL.md | builder と meta に karpathy-guidelines。空の list を書けば skill を入れない |
 | maxTurns | 会話ごとの turn の上限 | 会話ごとの既定。builder の一件の run は 120、meta の作業は 200 |
 | harness | Pi Durable の Harness の設定。retries、compactionReserveTokens、cacheRetention | 試し直しは 3 回、要約で残す token は 8192、prompt cache は long |
-| extensionSettings | extension の中の設定。prune の protectedChars と batchChars、steady の maxResultChars と repeatLimit と errorStreakLimit、todo の nudgeLimit、ralph の maxContinues | prune は 160000 と 20000、steady は 40000 と 3 と 4、todo は 3、ralph は Outer の設定の版、無ければ 6 |
+| extensionSettings | extension の中の設定。prune の protectedChars と batchChars、steady の maxResultChars と repeatLimit と errorStreakLimit、todo の nudgeLimit、ralph の maxContinues | prune は 160000 と 20000、steady は 40000 と 3 と 4、todo は 3、ralph は 6。その extension が入らない役割に書いた設定は、黙って捨てずに起動で断る |
 | contextWindow | context の大きさ | 200000 token |
 | lsp、mcp | sandbox の LSP サーバーと MCP サーバー。MCP は mcp の extension を、LSP は builder の lsp の extension を選んだときだけ使うので、使われない宣言を書いた YAML では起動しない | 入れない |
 | sandbox | 重い sandbox の雛形と、眠らせるまでの時間 | builder、judge、Meta の作業の session は node の雛形で重い sandbox を取り、ほかの役割は取らない |

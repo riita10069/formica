@@ -181,6 +181,12 @@ describe("roles", () => {
     expect(droppedDeclarations({ role: "planner", lsp: server })).toEqual(["lsp servers on the planner role, which has no lsp extension"]);
     expect(droppedDeclarations({ role: "builder", extensions: ["coding"], lsp: server })).toEqual(["lsp servers without the lsp extension"]);
     expect(droppedDeclarations({ role: "builder", extensions: ["coding", "lsp"], lsp: server })).toEqual([]);
+    // extension の中の設定も、その extension が入らない役割に書けば起動しない。
+    expect(droppedDeclarations({ role: "judge", extensionSettings: { ralph: { maxContinues: 10 } } })).toEqual(["ralph settings, but the judge role runs without the ralph extension"]);
+    expect(droppedDeclarations({ role: "builder", extensions: ["coding", "ralph"], extensionSettings: { todo: { nudgeLimit: 2 } } })).toEqual(["todo settings, but the builder role runs without the todo extension"]);
+    expect(droppedDeclarations({ role: "planner", extensionSettings: { todo: { nudgeLimit: 2 } } })).toEqual(["todo settings, but the planner role runs without the todo extension"]);
+    expect(droppedDeclarations({ role: "planner", extensions: ["todo"], extensionSettings: { todo: { nudgeLimit: 2 }, steady: { repeatLimit: 5 } } })).toEqual([]);
+    expect(droppedDeclarations({ role: "builder", extensionSettings: { ralph: { maxContinues: 10 }, prune: { batchChars: 10 } } })).toEqual([]);
   });
 
   it("list in ROLE_EXTENSIONS the selectable extensions each role's code builds", () => {
