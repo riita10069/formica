@@ -1,5 +1,5 @@
 # formica のリポジトリの CI。ruleset が必須にする check の status を出す。中身は make check と同じ tools/check.sh の段で、道具は nix の
-# devShell にある。段を五つの job に分けて同時に流し、一番遅い job の長さで終わらせる。落ちた job だけを gh run rerun --failed で流し直せる。
+# devShell にある。段を七つの job に分けて同時に流し、一番遅い job の長さで終わらせる。落ちた job だけを gh run rerun --failed で流し直せる。
 # Actions の分の時間を使うので、人間が repository の変数 FORMICA_CI を true にするまでは中身を流さない。job を if で飛ばすと
 # skipped になり、ruleset の必須の check は skipped を通ったと数えるので、job は必ず動かし、変数が無ければ失敗で終える。
 name: check
@@ -32,18 +32,21 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # shell は flake の devShells の名前で、その job が使う道具だけを入れる。全部を入れた default は 6 GB ほどあり、
+        # 取り寄せるだけで三十秒を越える。単体の試験は二つに分け、一番遅い job を短くする。
         include:
-          - { group: typescript, steps: "lint tsc unit" }
-          - { group: postgres, steps: "conformance e2e inspect" }
-          - { group: operator, steps: "operator" }
-          - { group: temporal, steps: "temporal" }
-          - { group: infra, steps: "manifests terraform cue rego hadolint promptfoo" }
+          - { group: lint, shell: node, steps: "lint tsc" }
+          - { group: unit-1, shell: ts, steps: "unit", shard: "1/2" }
+          - { group: unit-2, shell: ts, steps: "unit", shard: "2/2" }
+          - { group: postgres, shell: ts, steps: "conformance e2e inspect" }
+          - { group: operator, shell: go, steps: "operator" }
+          - { group: temporal, shell: go, steps: "temporal" }
+          - { group: infra, shell: infra, steps: "manifests terraform cue rego hadolint promptfoo" }
     name: check (${{ matrix.group }})
     steps:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
       - uses: DeterminateSystems/nix-installer-action@786fff0690178f1234e4e1fe9b536e94f5433196 # v20
-      # pnpm の store と Go の module と build の cache を lockfile ごとに残す。Temporal の server の依存は大きく、cache が無いと
-      # 取り寄せとビルドだけで十分を越える。
+      # pnpm の store、Go の module と build、golangci-lint、npx の promptfoo、uv の Python と inspect-ai を lockfile ごとに残す。
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -51,14 +54,18 @@ jobs:
             ~/go/pkg/mod
             ~/.cache/go-build
             ~/.cache/golangci-lint
-          key: ${{ matrix.group }}-${{ hashFiles('pnpm-lock.yaml', 'operator/go.sum', 'temporal-server/go.sum') }}
+            ~/.npm
+            ~/.cache/uv
+          key: ${{ matrix.group }}-${{ hashFiles('pnpm-lock.yaml', 'operator/go.sum', 'temporal-server/go.sum', 'flake.lock') }}
           restore-keys: ${{ matrix.group }}-
       # devShell は GOPROXY=direct にしてある。社内の網では proxy.golang.org に届かないためで、GitHub の runner では module を
       # 一つずつ git で取るより proxy から取るほうがずっと速い。tflint は ruleset を GitHub の release から取り、token が無いと
-      # 共有の runner の IP の rate limit に当たる。
-      - run: nix develop -c env GOPROXY=https://proxy.golang.org,direct tools/check.sh ${{ matrix.steps }}
+      # 共有の runner の IP の rate limit に当たる。sandbox のブラウザの試験は、runner に入っている Chrome を使う。
+      - run: nix develop .#${{ matrix.shell }} -c env GOPROXY=https://proxy.golang.org,direct tools/check.sh ${{ matrix.steps }}
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          FORMICA_SHARD: ${{ matrix.shard }}
+          FORMICA_CHROMIUM: /usr/bin/google-chrome
 
   # ruleset が必須にする status の名前は check。どの job も通ったときだけ通る。
   check:
