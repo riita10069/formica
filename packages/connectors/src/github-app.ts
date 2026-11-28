@@ -11,6 +11,11 @@ export interface GitHubAppOptions {
   readonly privateKey: string;
   /** installation の ID。省けば App の installation が一つだけのときにそれを使う。 */
   readonly installationId?: string;
+  /**
+   * installation の token が届くリポジトリの名前。owner を付けない。App が owner のすべてのリポジトリに入れられていても、
+   * token はここに書いたリポジトリにしか届かない。省けば installation のすべてのリポジトリに届く。
+   */
+  readonly repositories?: readonly string[];
   readonly fetch?: typeof fetch;
   readonly now?: () => number;
 }
@@ -37,14 +42,15 @@ export function gitHubAppToken(options: GitHubAppOptions): () => Promise<string>
   let pending: Promise<string> | undefined;
   let installation = options.installationId;
 
-  const asApp = async (method: string, path: string) => {
+  const asApp = async (method: string, path: string, body?: unknown) => {
     const response = await call(`${api}${path}`, {
       method,
-      headers: { accept: "application/vnd.github+json", authorization: `Bearer ${appJwt(options.appId, options.privateKey, now())}`, "x-github-api-version": "2022-11-28" },
+      headers: { accept: "application/vnd.github+json", authorization: `Bearer ${appJwt(options.appId, options.privateKey, now())}`, "x-github-api-version": "2022-11-28", ...(body === undefined ? {} : { "content-type": "application/json" }) },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     if (!response.ok) throw new Error(`GitHub App ${options.appId}: ${method} ${path} returned ${response.status}`);
-    const body: unknown = await response.json();
-    return body;
+    const answer: unknown = await response.json();
+    return answer;
   };
 
   const refresh = async () => {
@@ -53,7 +59,8 @@ export function gitHubAppToken(options: GitHubAppOptions): () => Promise<string>
       if (all.length !== 1) throw new Error(`GitHub App ${options.appId} has ${all.length} installations; set its installation id`);
       installation = String(all[0]!.id);
     }
-    const issued = (await asApp("POST", `/app/installations/${installation}/access_tokens`)) as { token: string; expires_at: string };
+    const scope = options.repositories !== undefined && options.repositories.length > 0 ? { repositories: options.repositories } : undefined;
+    const issued = (await asApp("POST", `/app/installations/${installation}/access_tokens`, scope)) as { token: string; expires_at: string };
     cached = { token: issued.token, expiresAt: Date.parse(issued.expires_at) };
     return issued.token;
   };

@@ -62,6 +62,8 @@ export function startCredentialProxy(options: {
   readonly host?: string;
   /** 役割の ServiceAccount のある namespace。 */
   readonly namespace?: string;
+  /** GitHub App の installation の token が届くリポジトリの名前。App が owner のすべてのリポジトリに入っていても、ここに絞る。 */
+  readonly repositories?: readonly string[];
   readonly fetch?: typeof fetch;
   readonly log?: (message: string, fields?: Record<string, unknown>) => void;
 }): Promise<Server> {
@@ -73,7 +75,7 @@ export function startCredentialProxy(options: {
     const key = await secrets.get("github-app-private-key").catch(() => "");
     if (key === "") return () => secrets.get("github-token");
     const installation = (await secrets.get("github-installation-id").catch(() => "")).trim();
-    return gitHubAppToken({ apiUrl: options.upstreams.github ?? "https://api.github.com", appId: (await secrets.get("github-app-id")).trim(), privateKey: key, ...(installation === "" ? {} : { installationId: installation }) });
+    return gitHubAppToken({ apiUrl: options.upstreams.github ?? "https://api.github.com", appId: (await secrets.get("github-app-id")).trim(), privateKey: key, ...(installation === "" ? {} : { installationId: installation }), ...(options.repositories === undefined ? {} : { repositories: options.repositories }) });
   };
   // installation の token は役割ごとに一つの出し手で持ち、切れる前に取り直す。
   const githubToken = async (role: string): Promise<string> => {

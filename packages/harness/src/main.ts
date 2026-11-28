@@ -202,6 +202,7 @@ async function main(): Promise<void> {
       port: serve.port,
       host: serve.bindHost,
       ...(env("FORMICA_ROLE_NAMESPACE") === undefined ? {} : { namespace: env("FORMICA_ROLE_NAMESPACE")! }),
+      ...(env("FORMICA_GITHUB_REPOSITORIES") === undefined ? {} : { repositories: env("FORMICA_GITHUB_REPOSITORIES")!.split(",").map((r) => r.trim()).filter((r) => r !== "") }),
       log,
     });
     log("credential proxy started", { upstreams: Object.keys(upstreams) });

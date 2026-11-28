@@ -57,6 +57,14 @@ describe("render", () => {
     expect(() => (useRealGitHub as (o: string, t: Table, a: string) => void)(out, table, "Not A Slug")).toThrow(/slug/);
   });
 
+  it("limits the App's installation token to the repositories the instance names", () => {
+    const out = mkdtempSync(join(tmpdir(), "render-"));
+    (render as (d: string, t: Table, o: string) => number)(here("../../deploy"), table, out);
+    (useRealGitHub as (o: string, t: Table, a: string, r: string[]) => void)(out, table, "formica", ["slidev-spot", "formica"]);
+    expect(readFileSync(join(out, "credential-proxy/proxy.yaml"), "utf8")).toContain('- { name: FORMICA_GITHUB_REPOSITORIES, value: "slidev-spot,formica" }');
+    expect(() => (useRealGitHub as (o: string, t: Table, a: string, r: string[]) => void)(out, table, "formica", ["riita10069/slidev-spot"])).toThrow(/without the owner/);
+  });
+
   it("fills every placeholder in deploy from the Terraform outputs and the instance settings", () => {
     const out = mkdtempSync(join(tmpdir(), "render-"));
     (render as (d: string, t: Table, o: string) => number)(here("../../deploy"), table, out);
