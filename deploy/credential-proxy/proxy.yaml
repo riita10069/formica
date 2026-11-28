@@ -1,0 +1,162 @@
+# 役割の GitHub App と Slack の bot に代わりに名乗る認証の proxy。役割の Pod は App の秘密鍵も installation の token も Slack の
+# token も持たず、proxy 専用の audience の ServiceAccount token で proxy に名乗るだけにする。Managed Agents の、harness に認証情報を
+# 知らせない形に合わせた。役割の秘密は、この Pod にだけ役割ごとのディレクトリでつなぐ。
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: formica-credentials
+  namespace: formica
+automountServiceAccountToken: true
+---
+# TokenReview を使うための権限だけを持つ。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: formica-credentials-auth-delegator
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:auth-delegator
+subjects:
+  - kind: ServiceAccount
+    name: formica-credentials
+    namespace: formica
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: formica-credentials
+  namespace: formica
+  labels:
+    app.kubernetes.io/name: formica-credentials
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: formica-credentials
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: formica-credentials
+    spec:
+      serviceAccountName: formica-credentials
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        # 秘密のファイルは root の持ち物で 0400 なので、group で読めるようにする。
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: proxy
+          image: ${IMAGE_HARNESS}
+          args: ["credential-proxy"]
+          env:
+            - { name: FORMICA_BIND_HOST, value: "0.0.0.0" }
+            - { name: FORMICA_PORT, value: "8080" }
+            - { name: FORMICA_SECRETS_DIR, value: /var/run/formica/secrets }
+            - { name: FORMICA_ROLE_NAMESPACE, value: formica }
+            # proxy が代わりに名乗る先。mock でも本物でも、ここだけが違う。
+            - { name: FORMICA_GITHUB_URL, value: "http://mock-github.formica-mocks.svc:8080" }
+            - { name: FORMICA_GIT_URL, value: "http://mock-github.formica-mocks.svc:8080" }
+            - { name: FORMICA_SLACK_URL, value: "http://mock-slack.formica-mocks.svc:8080/api" }
+            - { name: HOME, value: /tmp }
+          ports:
+            - containerPort: 8080
+          readinessProbe:
+            httpGet: { path: /healthz, port: 8080 }
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - { name: triage, mountPath: /var/run/formica/secrets/triage, readOnly: true }
+            - { name: pm, mountPath: /var/run/formica/secrets/pm, readOnly: true }
+            - { name: planner, mountPath: /var/run/formica/secrets/planner, readOnly: true }
+            - { name: qa, mountPath: /var/run/formica/secrets/qa, readOnly: true }
+            - { name: builder, mountPath: /var/run/formica/secrets/builder, readOnly: true }
+            - { name: judge, mountPath: /var/run/formica/secrets/judge, readOnly: true }
+            - { name: outer, mountPath: /var/run/formica/secrets/outer, readOnly: true }
+            - { name: meta, mountPath: /var/run/formica/secrets/meta, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: triage
+          projected:
+            defaultMode: 0400
+            sources:
+                - secret: { name: formica-github-triage }
+                - secret: { name: formica-slack, items: [{ key: slack-bot-token, path: slack-bot-token }] }
+        - name: pm
+          projected:
+            defaultMode: 0400
+            sources:
+                - secret: { name: formica-github-pm }
+                - secret: { name: formica-slack, items: [{ key: slack-bot-token, path: slack-bot-token }] }
+        - name: planner
+          projected:
+            defaultMode: 0400
+            sources:
+                - secret: { name: formica-github-planner }
+        - name: qa
+          projected:
+            defaultMode: 0400
+            sources:
+                - secret: { name: formica-github-qa }
+        - name: builder
+          projected:
+            defaultMode: 0400
+            sources:
+                - secret: { name: formica-github-builder }
+        - name: judge
+          projected:
+            defaultMode: 0400
+            sources:
+                - secret: { name: formica-github-judge }
+        - name: outer
+          projected:
+            defaultMode: 0400
+            sources:
+                - secret: { name: formica-github-outer }
+        - name: meta
+          projected:
+            defaultMode: 0400
+            sources:
+                - secret: { name: formica-github-meta }
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: formica-credentials
+  namespace: formica
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: formica-credentials
+  ports:
+    - port: 8080
+      targetPort: 8080
+---
+# proxy に届くのは役割の harness だけ。sandbox、connector、dispatcher は届かない。
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: formica-credentials
+  namespace: formica
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: formica-credentials
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: harness
+      ports:
+        - { protocol: TCP, port: 8080 }
