@@ -230,7 +230,8 @@ async function main(): Promise<void> {
     await connection.close();
     return;
   }
-  // formica を別の Project に当てるための三つの command。instance のリポジトリは formica を clone も fork もせず、この版のイメージを使う。
+  // formica を別の Project に当てるための command。formica は clone も fork もせず、この版のイメージを使う。init は運用者の手元の instance の
+  // ディレクトリと、固定層を持つ製品のリポジトリの .formica を書き出す。
   if (argv[0] === "init" || argv[0] === "refresh-scripts" || argv[0] === "render" || argv[0] === "validate-fixed-layer") {
     const flags = new Map<string, string>();
     const positional: string[] = [];
@@ -240,10 +241,13 @@ async function main(): Promise<void> {
       else positional.push(arg);
     }
     if (argv[0] === "init") {
-      // init <書き出す先> --products owner/repo,... --formica-repo owner/repo --org <instance の organization> [--version <ref>] [--registry <置き場>] [--region] [--name]
+      // init <instance のディレクトリ> --products owner/repo,... --formica-repo owner/repo --org <製品の owner> [--product-dir <製品の checkout>]
+      //      [--code-owner <@user か @org/team>] [--version <ref>] [--registry <置き場>] [--region] [--name]
       const { initInstance } = await import("./instance-init.ts");
       const written = initInstance({
         out: positional[0] ?? "/out",
+        ...(flags.has("product-dir") ? { productDir: flags.get("product-dir")! } : {}),
+        ...(flags.has("code-owner") ? { codeOwner: flags.get("code-owner")! } : {}),
         products: (flags.get("products") ?? "").split(",").map((p) => p.trim()).filter((p) => p !== ""),
         formicaRepo: flags.get("formica-repo") ?? "riita10069/formica",
         org: flags.get("org") ?? "",
@@ -256,7 +260,7 @@ async function main(): Promise<void> {
       return;
     }
     if (argv[0] === "refresh-scripts") {
-      // refresh-scripts <instance のリポジトリ>。版を上げるときに、導入の script をこの版のものに書き直す。
+      // refresh-scripts <instance のディレクトリ>。版を上げるときに、導入の script をこの版のものに書き直す。
       const { refreshScripts } = await import("./instance-init.ts");
       process.stdout.write(`${refreshScripts({ out: positional[0] ?? "/out" }).join("\n")}\n`);
       return;

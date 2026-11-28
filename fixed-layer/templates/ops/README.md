@@ -10,7 +10,10 @@ deploy/instance.json   formica の manifest に渡す instance の設定。pools
 scripts/               cluster.sh、kube-tunnel.sh、mirror-images.sh、deploy.sh、dev-secrets.mjs。その版のイメージから写したもの
 sandbox/Dockerfile     製品ごとの sandbox のイメージ。formica の sandbox のイメージを土台にし、DB やブラウザを足す
 benchmark/             採用を決めるベンチマークの case、製品の雛形、採点の scenario
+.formica-version       cluster に入れる formica の版と、release のイメージの置き場。deploy.sh と mirror-images.sh が読む
 ```
+
+固定層を持つ製品のリポジトリにも `.formica-version` があり、そちらは固定層の CI が確かめに使う版です。版を上げるときは両方を書き換えます。
 
 `benchmark/scenarios/` は holdout です。builder が読めるリポジトリには置かず、固定層の bucket の policy が採点する Job のほかには読ませません。ベンチマークを変えたら、`terraform -chdir=infra/benchmark apply` で置き直します。
 
