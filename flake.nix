@@ -46,6 +46,8 @@
           kubernetes-helm
           # sandbox の browser の試験で動かす。sandbox のイメージは Playwright の版に合う Chromium を入れる。
           chromium
+          # Inspect AI の段で、固定の版の Python と inspect-ai を立てる。
+          uv
           # session の workflow の試験で、手元に Temporal の dev server を立てる。
           temporal-cli
         ];
