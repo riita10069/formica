@@ -5,6 +5,12 @@
 //   node tools/github-apps/apps.mjs convert <name> <役割> <code>                 GitHub が返した code を App の鍵に替え、Secrets Manager に置く
 //   node tools/github-apps/apps.mjs page-one <name> <owner/repo> <webhook の URL> すべての役割で一つの App を作る page を書き出す
 //   node tools/github-apps/apps.mjs convert-one <name> <code>                    一つの App の鍵を、すべての役割の秘密に置く
+//   node tools/github-apps/apps.mjs adopt <name> <app-id> <秘密鍵の pem> <webhook の URL>
+//                                                                                 もう作ってある App を使う。鍵をすべての役割の秘密に置き、
+//                                                                                 App の webhook の URL と秘密を formica のものに替える
+//
+// 公開の webhook の口は、URL の ?key= を ${name}/webhooks の url-key と比べる authorizer を通す。page と page-one は url-key を
+// 用意して App の webhook の URL に付け、adopt は App の webhook の設定を GitHub の API で書き換える。
 //
 // 一つの App にすると、GitHub の上ではどの役割も同じ App として書く。役割の区別は、認証の proxy が名乗った役割ごとに、書いて
 // よい合図のラベル、印のコメント、レビュー、status、push の branch を確かめて守る。
@@ -15,8 +21,9 @@
 // 権限は docs/trust.md と docs/getting-started.md の表に合わせる。webhook は triage の App にだけ付け、同じ出来事を二度受けない。
 /* global fetch */
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { createSign, randomBytes } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 const READ = { metadata: "read", contents: "read", issues: "read", pull_requests: "read", checks: "read", statuses: "read" };
@@ -97,16 +104,38 @@ function aws(args, input) {
   return execFileSync("aws", ["--region", process.env.AWS_REGION ?? "ap-northeast-1", ...args], { input, encoding: "utf8", stdio: [input === undefined ? "ignore" : "pipe", "pipe", "inherit"] });
 }
 
+function current(secretId) {
+  try {
+    return JSON.parse(aws(["secretsmanager", "get-secret-value", "--secret-id", secretId, "--query", "SecretString", "--output", "text"]));
+  } catch {
+    return {};
+  }
+}
+
+/** 公開の webhook の口の authorizer が比べる url-key と、GitHub の webhook の秘密。無ければ乱数で作って置く。 */
+function webhookKeys(name) {
+  const known = current(`${name}/webhooks`);
+  const keys = {
+    "url-key": typeof known["url-key"] === "string" && known["url-key"].length >= 32 ? known["url-key"] : randomBytes(32).toString("base64url"),
+    github: typeof known.github === "string" && known.github !== "" ? known.github : randomBytes(32).toString("hex"),
+  };
+  if (keys["url-key"] !== known["url-key"] || keys.github !== known.github) put(`${name}/webhooks`, keys);
+  return keys;
+}
+
+const withKey = (webhook, key) => `${webhook}${webhook.includes("?") ? "&" : "?"}key=${encodeURIComponent(key)}`;
+
 function put(secretId, values) {
-  const current = (() => {
-    try {
-      return JSON.parse(aws(["secretsmanager", "get-secret-value", "--secret-id", secretId, "--query", "SecretString", "--output", "text"]));
-    } catch {
-      return {};
-    }
-  })();
-  // 値は引数に載せず、標準入力から読ませる。
-  aws(["secretsmanager", "put-secret-value", "--secret-id", secretId, "--secret-string", "file:///dev/stdin"], JSON.stringify({ ...current, ...values }));
+  // 値は引数に載せない。node が子の標準入力に渡すのは socket なので、aws は file:///dev/stdin を開けない。持ち主だけが読める
+  // 一時の directory に書いて渡し、すぐ消す。
+  const dir = mkdtempSync(join(tmpdir(), "formica-secret-"));
+  const file = join(dir, "value.json");
+  try {
+    writeFileSync(file, JSON.stringify({ ...current(secretId), ...values }), { mode: 0o600 });
+    aws(["secretsmanager", "put-secret-value", "--secret-id", secretId, "--secret-string", `file://${file}`]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 async function exchange(code) {
@@ -145,10 +174,37 @@ async function convert(name, role, code) {
   process.stdout.write(`${app.slug} (id ${app.id}) is stored in ${name}/github-${role}. Install it: https://github.com/apps/${app.slug}/installations/new\n`);
 }
 
+function appJwt(appId, pem) {
+  const now = Math.floor(Date.now() / 1000);
+  const part = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  const unsigned = `${part({ alg: "RS256", typ: "JWT" })}.${part({ iat: now - 60, exp: now + 540, iss: String(appId) })}`;
+  return `${unsigned}.${createSign("RSA-SHA256").update(unsigned).sign(pem).toString("base64url")}`;
+}
+
+/** もう作ってある App を formica に使う。App を作り直さず、鍵を置き、webhook の行き先と秘密を formica のものにする。 */
+async function adopt(name, appId, pemFile, webhook) {
+  if (!/^\d+$/.test(appId ?? "")) throw new Error("the App ID is the number on the App's settings page");
+  const pem = readFileSync(pemFile, "utf8");
+  const headers = { accept: "application/vnd.github+json", authorization: `Bearer ${appJwt(appId, pem)}`, "x-github-api-version": "2022-11-28" };
+  const app = await fetch("https://api.github.com/app", { headers });
+  if (!app.ok) throw new Error(`GitHub refused the App ID and key (${app.status}); use the private key generated on that App's page`);
+  const { slug } = await app.json();
+  for (const role of Object.keys(APPS)) put(`${name}/github-${role}`, { "app-id": appId, "app-private-key": pem });
+  const keys = webhookKeys(name);
+  const hook = await fetch("https://api.github.com/app/hook/config", {
+    method: "PATCH",
+    headers: { ...headers, "content-type": "application/json" },
+    body: JSON.stringify({ url: withKey(webhook, keys["url-key"]), content_type: "json", secret: keys.github, insecure_ssl: "0" }),
+  });
+  if (!hook.ok) throw new Error(`GitHub refused the webhook settings (${hook.status})`);
+  process.stdout.write(`${slug} (id ${appId}) is stored for every role, and its webhook now goes to ${webhook} with the key. Install it: https://github.com/apps/${slug}/installations/new\nlogin: ${slug}[bot]\n`);
+}
+
 const [verb, ...rest] = process.argv.slice(2);
-if (verb === "page") process.stdout.write(`${page(rest[0], rest[1], rest[2])}\n`);
+if (verb === "page") process.stdout.write(`${page(rest[0], rest[1], withKey(rest[2], webhookKeys(rest[0])["url-key"]))}\n`);
 else if (verb === "convert") await convert(rest[0], rest[1], rest[2]);
-else if (verb === "page-one") process.stdout.write(`${pageOne(rest[0], rest[1], rest[2])}\n`);
+else if (verb === "page-one") process.stdout.write(`${pageOne(rest[0], rest[1], withKey(rest[2], webhookKeys(rest[0])["url-key"]))}\n`);
+else if (verb === "adopt") await adopt(rest[0], rest[1], rest[2], rest[3]);
 else if (verb === "convert-one") await convertOne(rest[0], rest[1]);
 else if (verb === "store-kept") await storeKept(rest[0], rest[1]);
-else if (verb !== undefined) throw new Error("usage: apps.mjs page|page-one <name> <owner/repo> <webhook url> | convert <name> <role> <code> | convert-one <name> <code>");
+else if (verb !== undefined) throw new Error("usage: apps.mjs page|page-one <name> <owner/repo> <webhook url> | convert <name> <role> <code> | convert-one <name> <code> | adopt <name> <app-id> <pem> <webhook url>");
