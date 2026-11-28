@@ -176,6 +176,24 @@ spec:
   writeFileSync(kustomization, readFileSync(kustomization, "utf8").replace(/^resources:\n/m, "resources:\n  - github-proxy/proxy.yaml\n"));
 }
 
+/** 止めてよい役割。仕事の流れの中心の役割を止めると Inner Loop が回らないので、改善のループの役割だけに限る。 */
+export const OPTIONAL_ROLES = ["meta", "outer"];
+
+/**
+ * instance の disabledRoles に書いた役割の Agent を manifest から外す。operator は Agent の無い役割の Deployment も ScaledObject も
+ * 作らないので、その役割は動かない。Harness Improvement Loop を止めて、人が formica の動きを見ながら直すときに使う。
+ */
+export function disableRoles(outDir, roles) {
+  const list = roles ?? [];
+  for (const role of list) if (!OPTIONAL_ROLES.includes(role)) throw new Error(`disabledRoles may name only ${OPTIONAL_ROLES.join(" and ")}, not ${role}`);
+  if (list.length === 0) return [];
+  const path = join(outDir, "agents/agents.yaml");
+  const docs = readFileSync(path, "utf8").split(/\n---\n/);
+  const kept = docs.filter((doc) => !list.some((role) => new RegExp(`^kind: Agent$[\\s\\S]*^ {2}role: ${role}$`, "m").test(doc)));
+  writeFileSync(path, kept.join("\n---\n"));
+  return list;
+}
+
 // 同じファイルを symlink 越しに呼んでも動くよう、実際の path で比べる。
 if (process.argv[1] !== undefined && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   const [outputsPath, instancePath, outDir] = process.argv.slice(2);
@@ -186,5 +204,7 @@ if (process.argv[1] !== undefined && realpathSync(process.argv[1]) === realpathS
   const pools = addPools(outDir, instance.pools);
   if (pools.length > 0) process.stdout.write(`${pools.length} pool manifests\n`);
   if (instance.github === "real") useRealGitHub(outDir, table);
+  const disabled = disableRoles(outDir, instance.disabledRoles);
+  if (disabled.length > 0) process.stdout.write(`disabled ${disabled.join(", ")}\n`);
   else if (instance.github !== undefined && instance.github !== "mock") throw new Error(`github must be mock or real, not ${instance.github}`);
 }

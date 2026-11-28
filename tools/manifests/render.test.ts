@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 // @ts-expect-error 素の JavaScript の道具で、型の宣言を持たない。
-import { addPools, render, substitute, useRealGitHub, values } from "./render.mjs";
+import { addPools, disableRoles, render, substitute, useRealGitHub, values } from "./render.mjs";
 
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 const outputs = JSON.parse(readFileSync(here("./terraform-output.example.json"), "utf8")) as Record<string, unknown>;
@@ -13,6 +13,17 @@ type Table = Record<string, string>;
 const table = (values as (o: unknown, i: unknown) => Table)(outputs, instance);
 
 describe("render", () => {
+  it("leaves out the Agent of an improvement loop the instance turns off, and refuses to turn off a role the Inner Loop needs", () => {
+    const out = mkdtempSync(join(tmpdir(), "render-"));
+    (render as (d: string, t: Table, o: string) => number)(here("../../deploy"), table, out);
+    (disableRoles as (o: string, r: string[]) => string[])(out, ["meta"]);
+    const agents = readFileSync(join(out, "agents/agents.yaml"), "utf8");
+    expect(agents).not.toMatch(/^ {2}role: meta$/m);
+    expect(agents).toMatch(/^ {2}role: outer$/m);
+    expect(agents).toMatch(/^ {2}role: builder$/m);
+    expect(() => (disableRoles as (o: string, r: string[]) => string[])(out, ["judge"])).toThrow(/meta and outer/);
+  });
+
   it("points the credential proxy at the real GitHub through the GitHub-only egress proxy when the instance asks for it, and leaves the mock otherwise", () => {
     const out = mkdtempSync(join(tmpdir(), "render-"));
     (render as (d: string, t: Table, o: string) => number)(here("../../deploy"), table, out);
