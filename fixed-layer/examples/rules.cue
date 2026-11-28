@@ -1,4 +1,4 @@
-// 固定層の規則の例。instance のリポジトリでは、人間がこのファイルを書き換えて apply する。
+// 固定層の規則の例。固定層を持つ製品のリポジトリの .formica で、人間がこのファイルを書き換え、CI が apply する。
 package formica
 
 rules: {

@@ -1,4 +1,4 @@
-// formica の信頼ポリシーと権限の schema。instance のリポジトリの trust.cedar はこの schema で検証してから使う。
+// formica の信頼ポリシーと権限の schema。製品のリポジトリの .formica の trust.cedar はこの schema で検証してから使う。
 // harness は beforeTool の hook で、すべてのツール呼び出しの前に call_tool を評価する。
 namespace Formica {
   // allowlist は人ごとに与える。チャンネルやリポジトリの単位では与えない。

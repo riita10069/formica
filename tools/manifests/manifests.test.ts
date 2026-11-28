@@ -57,15 +57,16 @@ describe("the deploy manifests", () => {
   });
 
   // operator/internal/controller/agent_controller.go の secretNamesOf と同じ既定。operator の試験が同じ値を確かめる。
+  // GitHub の App と Slack の bot の秘密は、役割の Pod にはつながず、認証の proxy だけが持つ。
   const defaultSecrets: Record<string, string[]> = {
-    triage: ["formica-database", "formica-slack", "formica-github-triage"],
-    pm: ["formica-database", "formica-slack", "formica-github-pm"],
-    qa: ["formica-database", "formica-github-qa"],
-    planner: ["formica-database", "formica-github-planner"],
-    builder: ["formica-database-builder", "formica-github-builder"],
-    judge: ["formica-database", "formica-github-judge"],
-    outer: ["formica-database-outer", "formica-github-outer"],
-    meta: ["formica-database", "formica-github-meta"],
+    triage: ["formica-database"],
+    pm: ["formica-database"],
+    qa: ["formica-database"],
+    planner: ["formica-database"],
+    builder: ["formica-database-builder"],
+    judge: ["formica-database"],
+    outer: ["formica-database-outer"],
+    meta: ["formica-database"],
   };
 
   it("let every role but triage scale to zero when it has no work, as the operator's defaults do", () => {
@@ -87,11 +88,11 @@ describe("the deploy manifests", () => {
       spec.secretNames ??= defaultSecrets[spec.role];
       expect(env.FORMICA_CONFIGS_SCHEMA, spec.role).toBe("formica_configs");
       if (spec.role === "outer") {
-        expect(spec.secretNames).toEqual(["formica-database-outer", "formica-github-outer"]);
+        expect(spec.secretNames).toEqual(["formica-database-outer"]);
         expect(env.FORMICA_CONFIGS_READERS).toBe("formica_app,formica_builder");
       } else if (spec.role === "builder") {
         // builder は Meta が自動で merge できるコードを動かすので、builder の session の行だけを書ける利用者でつなぐ。
-        expect(spec.secretNames).toEqual(["formica-database-builder", "formica-github-builder"]);
+        expect(spec.secretNames).toEqual(["formica-database-builder"]);
         expect(env.FORMICA_MIGRATE).toBe("false");
       } else if (spec.role === "judge" || spec.role === "qa") {
         // 固定層の evaluator のイメージは harness と commit が違うので、本番の schema の形も権限も入れない。
@@ -466,15 +467,29 @@ describe("the deploy manifests", () => {
     expect((find("ConfigMap", "formica-evaluation") as { data: Record<string, string> }).data.FORMICA_REPO).toBe("${FORMICA_REPO}");
   });
 
-  it("give each role only its own GitHub App's token, named after its own login", () => {
+  it("keep every role's GitHub App and Slack secrets in the credential proxy, one directory per role, and never in a role's pod", () => {
+    const proxy = find("Deployment", "formica-credentials", "formica") as { spec: { template: { spec: { volumes: { name: string; projected?: { sources: { secret: { name: string } }[] } }[]; containers: { volumeMounts: { name: string; mountPath: string }[] }[] } } } };
+    const volumes = proxy.spec.template.spec.volumes;
+    const mounts = proxy.spec.template.spec.containers[0]!.volumeMounts;
     for (const agent of all.filter((d) => d.kind === "Agent")) {
       const spec = agent.spec as { role: string; secretNames?: string[] };
-      const github = (spec.secretNames ?? defaultSecrets[spec.role] ?? []).filter((n) => n.startsWith("formica-github"));
-      expect(github, spec.role).toEqual([`formica-github-${spec.role}`]);
+      // 役割の Pod には、GitHub と Slack の秘密をつながない。
+      expect((spec.secretNames ?? defaultSecrets[spec.role] ?? []).filter((n) => n.startsWith("formica-github") || n === "formica-slack"), spec.role).toEqual([]);
       expect(roleEnv(spec.role).FORMICA_GITHUB_LOGIN, spec.role).toBe(`\${NAME}-${spec.role}[bot]`);
-      const secret = find("ExternalSecret", `formica-github-${spec.role}`, "formica") as { spec: { data: { remoteRef: { key: string } }[] } } | undefined;
-      expect(secret?.spec.data.map((d) => d.remoteRef.key), spec.role).toEqual([`\${NAME}/github-${spec.role}`]);
+      expect(roleEnv(spec.role).FORMICA_GITHUB_URL, spec.role).toBe("http://formica-credentials.formica.svc:8080/github");
+      // proxy は役割の秘密を、その役割の名前のディレクトリにだけ置く。役割の名乗りでほかの役割の App を使えない。
+      expect(volumes.find((v) => v.name === spec.role)?.projected?.sources.map((x) => x.secret.name)[0], spec.role).toBe(`formica-github-${spec.role}`);
+      expect(mounts.find((m) => m.name === spec.role)?.mountPath, spec.role).toBe(`/var/run/formica/secrets/${spec.role}`);
+      const secret = find("ExternalSecret", `formica-github-${spec.role}`, "formica") as { spec: { data?: unknown[]; dataFrom: { extract: { key: string } }[] } } | undefined;
+      expect(secret?.spec.data, spec.role).toBeUndefined();
+      expect(secret?.spec.dataFrom.map((d) => d.extract.key), spec.role).toEqual([`\${NAME}/github-${spec.role}`]);
     }
+    // Slack の bot の token を持つのは、Slack に書く triage と PM のディレクトリだけ。
+    const slack = volumes.filter((v) => (v.projected?.sources ?? []).some((x) => x.secret.name === "formica-slack")).map((v) => v.name);
+    expect(slack.sort()).toEqual(["pm", "triage"]);
+    // proxy に届くのは役割の harness だけ。
+    const policy = find("NetworkPolicy", "formica-credentials", "formica") as { spec: { ingress: { from: { podSelector: { matchLabels: Record<string, string> } }[] }[] } };
+    expect(policy.spec.ingress[0]!.from).toEqual([{ podSelector: { matchLabels: { "app.kubernetes.io/component": "harness" } } }]);
     // 採点する Job の App のトークンは、採点する Job の Secret にだけある。
     const users = all.filter((d) => JSON.stringify(d).includes("github-scorer"));
     expect(users.map((d) => `${d.kind}/${d.metadata?.namespace}/${d.metadata?.name}`)).toEqual(["ExternalSecret/formica-evaluation/formica-database"]);

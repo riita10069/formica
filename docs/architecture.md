@@ -11,7 +11,7 @@ harness を sandbox の中に入れないことが、formica の構成の出発�
 | 重い sandbox | Agent Sandbox の Sandbox Pod。runtimeClassName に isolated-sandbox を指定し、EKS の Nitro Sandbox で Pod ごとに専用カーネルの microVM に閉じ込める。harness は Pod の中の sandboxd を通して操作する。sandboxd は pi-env の daemon で、harness は Kubernetes の exec でその標準入出力につなぐので、Pod は待ち受けのポートを開けない |
 | 軽い sandbox | harness のプロセスの中で動く just-bash。ファイルシステムはメモリ上にあり、Pod を立てない |
 | provision | 本物の toolchain が要ったときだけ、SandboxWarmPool から SandboxClaim で取る。builder と judge と Meta の作業の session は、ビルドとテストを必ず流すので初めから取る。ほかの役割は、Agent の YAML に sandbox を書き、instance が FORMICA_SANDBOX と sandbox の namespace の RoleBinding を渡したときだけ、provision を呼んで取る。sandbox を書いた Agent には operator が Kubernetes のトークンと sandbox の上限と長い猶予を付け、書かずに FORMICA_SANDBOX だけを渡された役割は起動しない。今の deploy で渡しているのは builder と judge と Meta だけで、渡していない役割の YAML に provision と browser を書くと harness は起動しない |
-| 認証情報 | Secrets Manager と EKS Pod Identity。sandbox の Pod には何も渡さない |
+| 認証情報 | Secrets Manager と EKS Pod Identity。GitHub の App と Slack の bot と MCP の鍵は proxy だけが持ち、役割の harness は proxy 専用の audience の ServiceAccount token で proxy に名乗るだけにする。Managed Agents の、harness に認証情報を知らせない形に合わせる。sandbox の Pod には何も渡さない |
 
 Pi Durable は 2026-11-24 時点で実験的なパッケージで、README には "The API changes without notice between releases." とあります。formica は session、harness、sandbox のインターフェースを自分で定義し、Pi Durable はその最初の実装として使います。Pi Durable の storage は一度に一つのプロセスしか書けず、プロセスをまたぐロックもありません。Aurora の上に自作する storage は、この制約を session ごとの lease で守ります。自作の storage は、Pi Durable に付いている conformance suite で確かめます。
 
@@ -49,7 +49,7 @@ AWS の製品は、EKS を動かす基盤そのものか、formica の側に差�
 | 外部サービス | CloudWatch 以外は mock | 本物への接続 |
 | 信頼ポリシーの言語 | Cedar | Rego |
 | 採用条件の言語 | Rego と OPA | |
-| 固定層の置き場 | private な instance のリポジトリ。formica には schema と雛形と例だけを置く | formica のリポジトリ |
+| 固定層の置き場 | formica が開発する製品のリポジトリの .formica。CODEOWNERS と ruleset で人に縛り、CI が main から S3 に置く。採点のベンチマークと基盤の設定は、どの git にも置かない運用者の手元の instance のディレクトリに置く。formica には schema と雛形と例だけを置く | 別の instance のリポジトリ。リポジトリが一つ増え、OSS の製品では固定層を見せられない。ベンチマークまで製品のリポジトリに置く形は、builder に採点の scenario を見せる |
 | formica のリポジトリ | private | public |
 | エージェントの定義 | formica の CRD。Agent を YAML で書き、operator が Pi Durable の harness の Deployment を作る | コードの中の設定 |
 | harness の道具 | Oh My Pi の水準の道具を Pi Durable の extension として作り直す | Oh My Pi を sandbox の中で動かす |

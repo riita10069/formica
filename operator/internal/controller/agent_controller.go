@@ -169,11 +169,8 @@ func secretNamesOf(agent *formicav1alpha1.Agent) []string {
 	case "outer":
 		database = "formica-database-outer"
 	}
-	names := []string{database}
-	if agent.Spec.Role == "triage" || agent.Spec.Role == "pm" {
-		names = append(names, "formica-slack")
-	}
-	return append(names, "formica-github-"+agent.Spec.Role)
+	// GitHub の App と Slack の bot の秘密は、役割の Pod にはつながない。認証の proxy だけが持ち、役割は proxy に名乗る。
+	return []string{database}
 }
 
 // DefaultImages は、Agent が image を書かなかったときのイメージ。holdout を読む qa と judge は、固定層から作る evaluator の
@@ -744,6 +741,11 @@ func mutateDeployment(deployment *appsv1.Deployment, agent *formicav1alpha1.Agen
 		}}})
 		mounts = append(mounts, corev1.VolumeMount{Name: "mcp-token", MountPath: "/var/run/secrets/formica", ReadOnly: true})
 	}
+	// GitHub と Slack には、認証の proxy 専用の audience の token で名乗る。App の鍵と token は proxy だけが持つ。
+	volumes = append(volumes, corev1.Volume{Name: "credentials-token", VolumeSource: corev1.VolumeSource{Projected: &corev1.ProjectedVolumeSource{
+		Sources: []corev1.VolumeProjection{{ServiceAccountToken: &corev1.ServiceAccountTokenProjection{Audience: "formica-credentials", ExpirationSeconds: ptr.To[int64](3600), Path: "token"}}},
+	}}})
+	mounts = append(mounts, corev1.VolumeMount{Name: "credentials-token", MountPath: "/var/run/secrets/formica-credentials", ReadOnly: true})
 	if slices.Contains(rolesUsingWeb, agent.Spec.Role) {
 		// AgentCore を呼ぶ権限は web の proxy だけが持つ。役割はこの token で proxy に名乗るだけで、AWS の権限は持たない。
 		volumes = append(volumes, corev1.Volume{Name: "web-token", VolumeSource: corev1.VolumeSource{Projected: &corev1.ProjectedVolumeSource{

@@ -22,36 +22,29 @@
       };
     in
     {
-      devShells.${system}.default = pkgs.mkShell {
-        packages = with pkgs; [
-          nodejs_24
-          pnpm
-          go
-          golangci-lint
-          kubeconform
-          terraform
-          tflint
-          open-policy-agent
-          cue
-          postgresql_17
-          kubernetes
-          etcd
-          nats-server
-          hadolint
-          git
-          jq
-          # 手元から EKS の private の API に、Session Manager の踏み台を通してつなぐ。
-          ssm-session-manager-plugin
-          awscli2
-          kubernetes-helm
-          # sandbox の browser の試験で動かす。sandbox のイメージは Playwright の版に合う Chromium を入れる。
-          chromium
-          # Inspect AI の段で、固定の版の Python と inspect-ai を立てる。
-          uv
-          # session の workflow の試験で、手元に Temporal の dev server を立てる。
-          temporal-cli
-        ];
-        GOPROXY = "direct";
+      # CI の job ごとに要る道具だけを入れた shell を分ける。全部を入れた default は 6 GB ほどあり、どの job でも取り寄せると
+      # それだけで三十秒を越える。手元では default を使う。
+      devShells.${system} = let
+        nodeTools = with pkgs; [ nodejs_24 pnpm git jq ];
+        # TypeScript の単体と PostgreSQL の試験。mock の bus と Temporal の dev server も試験の中で起こす。Inspect AI の段は uv で
+        # 固定の版の Python と inspect-ai を立てる。sandbox のブラウザの試験は Chromium を使い、その依存だけで 3 GB ほどあるので、
+        # ts の shell には入れない。CI は runner に入っている Chrome を FORMICA_CHROMIUM で渡す。
+        # 採否と固定層の試験は opa と cue を呼ぶ。
+        tsTools = with pkgs; [ postgresql_17 nats-server temporal-cli uv open-policy-agent cue ];
+        # operator と Temporal の server の Go の試験。envtest は kube-apiserver と etcd を手元で立てる。
+        goTools = with pkgs; [ go golangci-lint kubernetes etcd git ];
+        # manifest、Terraform、固定層の CUE と Rego、Dockerfile、Promptfoo。
+        infraTools = (with pkgs; [ kubeconform tflint open-policy-agent cue hadolint ]) ++ [ terraform ];
+        # 手元から EKS の private の API に、Session Manager の踏み台を通してつなぐ。
+        opsTools = with pkgs; [ ssm-session-manager-plugin awscli2 kubernetes-helm ];
+        # stdenv の C の compiler は試験で使わないので入れない。Go は cgo を使わずにビルドする。
+        shell = packages: pkgs.mkShellNoCC { inherit packages; GOPROXY = "direct"; CGO_ENABLED = "0"; };
+      in {
+        default = pkgs.mkShell { packages = nodeTools ++ tsTools ++ [ pkgs.chromium ] ++ goTools ++ infraTools ++ opsTools; GOPROXY = "direct"; };
+        node = shell nodeTools;
+        ts = shell (nodeTools ++ tsTools);
+        go = shell goTools;
+        infra = shell (nodeTools ++ infraTools);
       };
     };
 }

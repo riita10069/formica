@@ -126,7 +126,7 @@ describe("the rules that keep the fixed layer for humans", () => {
     const all = /^steps=\(([^)]*)\)$/m.exec(read("tools/check.sh"))?.[1]?.split(" ") ?? [];
     const run = [...workflow.matchAll(/steps: "([^"]+)"/g)].flatMap((m) => m[1]!.split(" "));
     expect(all.length).toBeGreaterThan(10);
-    expect([...run].sort()).toEqual([...all].sort());
+    expect([...new Set(run)].sort()).toEqual([...all].sort());
     // mock の GitHub も、同じ条件で merge する。
     const mocks = read("deploy/mocks/mocks.yaml");
     expect(mocks).toContain('FORMICA_MOCK_REQUIRED_APPROVERS, value: "*=${NAME}-judge[bot],${FORMICA_REPO}="');

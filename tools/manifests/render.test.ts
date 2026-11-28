@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 // @ts-expect-error 素の JavaScript の道具で、型の宣言を持たない。
-import { addPools, render, substitute, values } from "./render.mjs";
+import { addPools, disableRoles, render, substitute, useRealGitHub, values } from "./render.mjs";
 
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 const outputs = JSON.parse(readFileSync(here("./terraform-output.example.json"), "utf8")) as Record<string, unknown>;
@@ -13,6 +13,50 @@ type Table = Record<string, string>;
 const table = (values as (o: unknown, i: unknown) => Table)(outputs, instance);
 
 describe("render", () => {
+  it("leaves out the Agent of an improvement loop the instance turns off, and refuses to turn off a role the Inner Loop needs", () => {
+    const out = mkdtempSync(join(tmpdir(), "render-"));
+    (render as (d: string, t: Table, o: string) => number)(here("../../deploy"), table, out);
+    (disableRoles as (o: string, r: string[]) => string[])(out, ["meta"]);
+    const agents = readFileSync(join(out, "agents/agents.yaml"), "utf8");
+    expect(agents).not.toMatch(/^ {2}role: meta$/m);
+    expect(agents).toMatch(/^ {2}role: outer$/m);
+    expect(agents).toMatch(/^ {2}role: builder$/m);
+    expect(() => (disableRoles as (o: string, r: string[]) => string[])(out, ["judge"])).toThrow(/meta and outer/);
+  });
+
+  it("points the credential proxy at the real GitHub through the GitHub-only egress proxy when the instance asks for it, and leaves the mock otherwise", () => {
+    const out = mkdtempSync(join(tmpdir(), "render-"));
+    (render as (d: string, t: Table, o: string) => number)(here("../../deploy"), table, out);
+    expect(readFileSync(join(out, "kustomization.yaml"), "utf8")).not.toContain("github-proxy");
+    (useRealGitHub as (o: string, t: Table) => void)(out, table);
+    const credentials = readFileSync(join(out, "credential-proxy/proxy.yaml"), "utf8");
+    expect(credentials).not.toContain("mock-github");
+    expect(credentials).toContain('FORMICA_GITHUB_URL, value: "https://api.github.com"');
+    expect(credentials).toContain('FORMICA_GIT_URL, value: "https://github.com"');
+    expect(credentials).toContain('HTTPS_PROXY, value: "http://formica-github-proxy.formica-github-proxy.svc:3128"');
+    // AWS の API と cluster の中は egress の proxy を通さない。
+    expect(credentials).toMatch(/NO_PROXY, value: "\.amazonaws\.com,.*\.svc,/);
+    expect(credentials).toContain("name: formica-credentials-egress");
+    // 役割の harness は、本物でも認証の proxy に名乗るだけ。
+    expect(readFileSync(join(out, "agents/role-defaults.yaml"), "utf8")).not.toContain("api.github.com");
+    expect(readFileSync(join(out, "kustomization.yaml"), "utf8")).toContain("  - github-proxy/proxy.yaml");
+    const proxy = readFileSync(here("../../deploy/github-proxy/proxy.yaml"), "utf8");
+    expect(proxy).toContain("acl github dstdomain api.github.com github.com uploads.github.com");
+    expect(proxy).toContain("app.kubernetes.io/name: formica-credentials");
+    expect(proxy).toContain("http_access deny all");
+  });
+
+  it("names every role's login after the one App the instance uses for all roles", () => {
+    const out = mkdtempSync(join(tmpdir(), "render-"));
+    (render as (d: string, t: Table, o: string) => number)(here("../../deploy"), table, out);
+    (useRealGitHub as (o: string, t: Table, a: string) => void)(out, table, "formica");
+    const defaults = readFileSync(join(out, "agents/role-defaults.yaml"), "utf8");
+    expect(defaults).not.toMatch(/formica-(triage|pm|builder|judge)\[bot\]/);
+    expect(defaults).toContain('FORMICA_GITHUB_LOGIN: "formica[bot]"');
+    expect(defaults).toContain("builder=formica[bot],judge=formica[bot]");
+    expect(() => (useRealGitHub as (o: string, t: Table, a: string) => void)(out, table, "Not A Slug")).toThrow(/slug/);
+  });
+
   it("fills every placeholder in deploy from the Terraform outputs and the instance settings", () => {
     const out = mkdtempSync(join(tmpdir(), "render-"));
     (render as (d: string, t: Table, o: string) => number)(here("../../deploy"), table, out);

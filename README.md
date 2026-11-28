@@ -102,7 +102,7 @@ Under the hood each role is a long-lived Pi Durable (`@earendil-works/pi-durable
 | **Outer Loop** | prompts, skills and tool config of planner and builder | the new version wins a benchmark scored with fixed-layer scenarios |
 | **Harness Improvement Loop** (Meta) | formica's own code, through a weekly PR | a scoring Job replays a real week, and the Rego adoption policy plus `formica/scorer` let it through |
 
-None of the loops can write the **fixed layer**. It lives in a separate instance repository, is validated by CI, is applied to S3 by a dedicated role, and is read-only to every agent.
+None of the loops can write the **fixed layer**. It lives in `.formica/` of the product repository, behind CODEOWNERS and a branch ruleset. CI validates it and a dedicated role applies it to S3 once it reaches main. Agents read only the S3 copy, so editing `.formica/` in a pull request changes nothing they are scored by, and judge sends any such pull request to a human. The benchmark scenarios that score new versions never go into a repository builder can read: the operator keeps them locally and applies them separately.
 
 | The fixed layer holds | Written in |
 |---|---|
@@ -162,24 +162,26 @@ spec:
 
 ## 🚀 Getting started
 
-You do not clone or fork formica. Each release ships images and a Terraform module. You keep a single private **instance repository** that holds your fixed layer and your infrastructure root. The full guide (in Japanese) is [`docs/getting-started.md`](docs/getting-started.md).
+You do not clone or fork formica, and you do not create a repository for it. Each release ships images and a Terraform module. The fixed layer goes into `.formica/` of your product repository. Everything that should not be published (your AWS setup, Terraform variables, the scoring benchmark) lives in a local **instance directory** that is not in any git repository; Terraform state lives in S3. The full guide (in Japanese) is [`docs/getting-started.md`](docs/getting-started.md).
 
 ```bash
-# 1. scaffold an instance repository from a release image
-gh repo create acme/formica-instance --private --clone && cd formica-instance
-sudo finch run --rm -u "$(id -u)" -v "$PWD:/out" ghcr.io/riita10069/formica/harness:<version> \
-  init /out --products acme/web --formica-repo riita10069/formica --org acme --version <version> --registry ghcr.io/riita10069/formica
+# 1. write the instance directory and the product's fixed layer from a release image
+mkdir ~/formica-acme && cd ~/formica-acme
+sudo finch run --rm -u "$(id -u)" -v "$PWD:/out" -v ~/src/acme/web:/product ghcr.io/riita10069/formica/harness:<version> \
+  init /out --product-dir /product --products acme/web --formica-repo riita10069/formica --org acme \
+  --code-owner @acme/formica-maintainers --version <version> --registry ghcr.io/riita10069/formica
 
-# 2. write your fixed layer (.formica/: tenets, vision, rules.cue, rigs, playbooks, benchmark), then validate it
-sudo finch run --rm -u "$(id -u)" -v "$PWD/.formica:/work" ghcr.io/riita10069/formica/harness:<version> \
-  validate-fixed-layer /work --formica-repo riita10069/formica
+# 2. write the fixed layer (.formica/ in the product repository: tenets, vision, rules.cue, rigs, playbooks)
+#    and the benchmark (benchmark/ here), then validate both
+sudo finch run --rm -u "$(id -u)" -v ~/src/acme/web/.formica:/work -v "$PWD:/instance" ghcr.io/riita10069/formica/harness:<version> \
+  validate-fixed-layer /work --formica-repo riita10069/formica --benchmark /instance
 
-# 3. build the AWS foundation with Terraform
+# 3. build the AWS foundation with Terraform; state goes to the S3 bucket bootstrap creates
 terraform -chdir=infra/bootstrap init && terraform -chdir=infra/bootstrap apply
 terraform -chdir=infra init -backend-config=backend.tfbackend && terraform -chdir=infra apply
 ```
 
-After that, mirror the release images into your ECR, build your product's sandbox image, and deploy. Each step is covered in the guide.
+After that, mirror the release images into your ECR, build your product's sandbox image, deploy, merge the fixed layer into the product repository's main so its CI applies it, and apply the benchmark from the instance directory. Each step is covered in the guide.
 
 ## 🧪 Developing formica
 

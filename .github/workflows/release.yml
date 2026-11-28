@@ -1,5 +1,5 @@
 # formica の版を配る。人間が v で始まる tag を push したときだけ流れ、harness、sandbox、operator のイメージを GHCR に置く。
-# instance のリポジトリは formica を clone も fork もせず、この版のイメージと、同じ tag の Terraform の module を使う。
+# formica を当てる側は formica を clone も fork もせず、この版のイメージと、同じ tag の Terraform の module を使う。
 name: release
 on:
   push:

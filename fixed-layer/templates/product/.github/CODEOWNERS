@@ -1,0 +1,7 @@
+# formica の固定層。どのループも書き換えられない。変更は人間の Code Owner だけが承認する。CODEOWNERS は後ろの行が勝つので、製品の行の後ろに置く。
+/.formica/ <code-owner>
+# 固定層の CI と、push の trigger になる版も固定層と同じ扱いにする。CI の Terraform の module の ref を差し替えた PR と、版を上げる
+# PR を Code Owner でない人が merge すると、固定層の apply role がその人の選んだ中身を固定層の bucket に書く。
+/.formica-version <code-owner>
+/.github/workflows/formica-fixed-layer.yml <code-owner>
+/.github/CODEOWNERS <code-owner>

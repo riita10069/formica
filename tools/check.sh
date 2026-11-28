@@ -9,7 +9,8 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 cd "${root}"
 
 # 段の多くは node の道具を使う。CI の job は段を分けて流すので、どの段からでも依存がそろうよう先に入れる。lockfile は変えない。
-pnpm install --frozen-lockfile --prefer-offline --reporter=silent
+# Go の段だけを流す CI の job の shell には node が無いので、そのときは入れない。
+if command -v pnpm >/dev/null; then pnpm install --frozen-lockfile --prefer-offline --reporter=silent; fi
 
 out=$(mktemp -d)
 assets=$(mktemp -d)
@@ -27,7 +28,8 @@ check_tsc() {
 
 # vitest unit
 check_unit() {
-  pnpm exec vitest run --project unit
+  # FORMICA_SHARD に 1/2 のように書けば、単体の試験をその分だけ流す。CI は単体の試験を二つの job に分ける。
+  pnpm exec vitest run --project unit ${FORMICA_SHARD:+--shard=${FORMICA_SHARD}}
 }
 
 # Pi Durable の storage conformance と PostgreSQL のテスト
@@ -99,7 +101,7 @@ check_rego() {
 
 # Dockerfile の hadolint
 check_hadolint() {
-  hadolint images/*/Dockerfile fixed-layer/templates/instance/sandbox/Dockerfile
+  hadolint images/*/Dockerfile fixed-layer/templates/ops/sandbox/Dockerfile
 }
 
 # Promptfoo の評価を偽物の provider で流す

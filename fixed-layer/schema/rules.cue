@@ -1,4 +1,4 @@
-// formica の固定層の規則の schema。人間が instance のリポジトリで rules.cue を書き、CI と terraform apply で
+// formica の固定層の規則の schema。人間が固定層を持つ製品のリポジトリの .formica で rules.cue を書き、CI と terraform apply で
 // この schema に照らして検証し、JSON に書き出す。harness はその JSON を、どのループからも書けない場所から読む。
 package formica
 

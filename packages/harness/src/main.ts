@@ -2,6 +2,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { amazonBedrockProvider } from "@earendil-works/pi-ai/providers/amazon-bedrock";
@@ -31,6 +32,7 @@ import { decideMeta, decideOuter, regressionsRunBy, reportScorerStatus, runScore
 import { startFormica } from "./runtime.ts";
 import { createMcpExtension } from "./extensions/mcp.ts";
 import { droppedDeclarations, unsupportedExtensions } from "./roles/common.ts";
+import { CREDENTIAL_PROXY_AUDIENCE, startCredentialProxy } from "./credential-proxy.ts";
 import { proxyFetch, startMcpProxy, TokenReviewVerifier, type ProxiedServer } from "./mcp-proxy.ts";
 import { startWebProxy, WEB_PROXY_AUDIENCE, WebProxyClient } from "./web-proxy.ts";
 import { MockGitHub, MockOutlook, MockSentry, MockSlack } from "@formica/mocks";
@@ -166,6 +168,16 @@ function sandboxProvider(config: ProcessConfig): Promise<SandboxProvider> {
   );
 }
 
+/**
+ * 役割が GitHub と Slack に名乗る token。認証の proxy を通すときは、proxy 専用の audience の projected ServiceAccount token を
+ * その都度読む。kubelet が入れ替えるので、読んだ値を持ち続けない。proxy を通さない手元の起動だけ、Secret の token を使う。
+ */
+function roleCredential(secrets: FileSecretSource, name: string): () => Promise<string> {
+  const file = process.env.FORMICA_CREDENTIAL_TOKEN_FILE;
+  if (file !== undefined && file !== "") return () => Promise.resolve(readFileSync(file, "utf8").trim());
+  return () => secrets.get(name);
+}
+
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
   // mock と MCP の proxy は session も store も使わないので、データベースの設定を求めずに起動する。
@@ -176,6 +188,23 @@ async function main(): Promise<void> {
     const servers = JSON.parse(readFileSync(process.env.FORMICA_MCP_PROXY_FILE ?? "/etc/formica/mcp-proxy.json", "utf8")) as ProxiedServer[];
     await startMcpProxy({ servers, secrets: serveSecrets, verifier: new TokenReviewVerifier(), port: serve.port, host: serve.bindHost, log });
     log("mcp proxy started", { servers: servers.map((s) => s.name) });
+    return;
+  }
+  if (argv[0] === "credential-proxy") {
+    // 役割の GitHub App と Slack の bot の秘密を持ち、役割の代わりに名乗る。役割ごとの秘密は FORMICA_SECRETS_DIR/<役割>/ にある。
+    const serve = parseServeConfig(process.env);
+    const env = (name: string) => (process.env[name] === undefined || process.env[name] === "" ? undefined : process.env[name]);
+    const upstreams = { ...(env("FORMICA_GITHUB_URL") === undefined ? {} : { github: env("FORMICA_GITHUB_URL")! }), ...(env("FORMICA_GIT_URL") === undefined ? {} : { git: env("FORMICA_GIT_URL")! }), ...(env("FORMICA_SLACK_URL") === undefined ? {} : { slack: env("FORMICA_SLACK_URL")! }) };
+    await startCredentialProxy({
+      upstreams,
+      secrets: (role) => new FileSecretSource(join(serve.secretsDir, role)),
+      verifier: new TokenReviewVerifier(undefined, CREDENTIAL_PROXY_AUDIENCE),
+      port: serve.port,
+      host: serve.bindHost,
+      ...(env("FORMICA_ROLE_NAMESPACE") === undefined ? {} : { namespace: env("FORMICA_ROLE_NAMESPACE")! }),
+      log,
+    });
+    log("credential proxy started", { upstreams: Object.keys(upstreams) });
     return;
   }
   if (argv[0] === "web-proxy") {
@@ -230,7 +259,8 @@ async function main(): Promise<void> {
     await connection.close();
     return;
   }
-  // formica を別の Project に当てるための三つの command。instance のリポジトリは formica を clone も fork もせず、この版のイメージを使う。
+  // formica を別の Project に当てるための command。formica は clone も fork もせず、この版のイメージを使う。init は運用者の手元の instance の
+  // ディレクトリと、固定層を持つ製品のリポジトリの .formica を書き出す。
   if (argv[0] === "init" || argv[0] === "refresh-scripts" || argv[0] === "render" || argv[0] === "validate-fixed-layer") {
     const flags = new Map<string, string>();
     const positional: string[] = [];
@@ -240,10 +270,13 @@ async function main(): Promise<void> {
       else positional.push(arg);
     }
     if (argv[0] === "init") {
-      // init <書き出す先> --products owner/repo,... --formica-repo owner/repo --org <instance の organization> [--version <ref>] [--registry <置き場>] [--region] [--name]
+      // init <instance のディレクトリ> --products owner/repo,... --formica-repo owner/repo --org <製品の owner> [--product-dir <製品の checkout>]
+      //      [--code-owner <@user か @org/team>] [--version <ref>] [--registry <置き場>] [--region] [--name]
       const { initInstance } = await import("./instance-init.ts");
       const written = initInstance({
         out: positional[0] ?? "/out",
+        ...(flags.has("product-dir") ? { productDir: flags.get("product-dir")! } : {}),
+        ...(flags.has("code-owner") ? { codeOwner: flags.get("code-owner")! } : {}),
         products: (flags.get("products") ?? "").split(",").map((p) => p.trim()).filter((p) => p !== ""),
         formicaRepo: flags.get("formica-repo") ?? "riita10069/formica",
         org: flags.get("org") ?? "",
@@ -256,7 +289,7 @@ async function main(): Promise<void> {
       return;
     }
     if (argv[0] === "refresh-scripts") {
-      // refresh-scripts <instance のリポジトリ>。版を上げるときに、導入の script をこの版のものに書き直す。
+      // refresh-scripts <instance のディレクトリ>。版を上げるときに、導入の script をこの版のものに書き直す。
       const { refreshScripts } = await import("./instance-init.ts");
       process.stdout.write(`${refreshScripts({ out: positional[0] ?? "/out" }).join("\n")}\n`);
       return;
@@ -268,14 +301,20 @@ async function main(): Promise<void> {
       process.exit(result.status ?? 1);
     }
     const { validateFixedLayer } = await import("./validate-fixed.ts");
-    const problems = await validateFixedLayer(positional[0] ?? "/work", { formicaRepo: flags.get("formica-repo") ?? "riita10069/formica" });
+    // --benchmark は、採点のベンチマークを持つ運用者の手元の instance のディレクトリ。渡したときだけベンチマークも確かめる。
+    const problems = await validateFixedLayer(positional[0] ?? "/work", { formicaRepo: flags.get("formica-repo") ?? "riita10069/formica", ...(flags.has("benchmark") ? { benchmark: flags.get("benchmark")! } : {}) });
     for (const problem of problems) process.stderr.write(`${problem}\n`);
     process.exit(problems.length === 0 ? 0 : 1);
   }
   if (argv[0] === "check-fixed-layer") {
-    // instance の CI が、S3 に置く前の .formica を確かめる。データベースも AWS も使わない。
+    // S3 に置く前の固定層を確かめる。データベースも AWS も使わない。--benchmark に運用者の手元の instance のディレクトリを渡せば、
+    // 採点のベンチマークも確かめ、渡さなければ確かめない。
     const formicaRepo = flag(argv, "formica-repo");
-    const problems = await checkFixedLayer(new DirectoryObjectStore(argv[1] ?? ".formica"), formicaRepo === undefined ? {} : { formicaRepo });
+    const benchmarkDir = flag(argv, "benchmark");
+    const problems = await checkFixedLayer(new DirectoryObjectStore(argv[1] ?? ".formica"), {
+      ...(formicaRepo === undefined ? {} : { formicaRepo }),
+      benchmark: benchmarkDir === undefined ? "skip" : new DirectoryObjectStore(benchmarkDir),
+    });
     for (const problem of problems) console.error(problem);
     if (problems.length > 0) process.exit(1);
     console.log("the fixed layer is ready");
@@ -742,13 +781,13 @@ async function main(): Promise<void> {
           identities: {
             [agent.role]: {
               login: config.githubLogin,
-              github: new GitHubClient({ baseUrl: github.apiUrl, token: () => secrets.get("github-token") }),
-              git: { baseUrl: github.gitUrl, token: () => secrets.get("github-token") },
+              github: new GitHubClient({ baseUrl: github.apiUrl, token: roleCredential(secrets, "github-token") }),
+              git: { baseUrl: github.gitUrl, token: roleCredential(secrets, "github-token") },
             },
           },
         }),
     logins: config.githubLogins,
-    ...(config.slackUrl === undefined ? {} : { slack: new SlackClient({ baseUrl: config.slackUrl, token: () => secrets.get("slack-bot-token") }) }),
+    ...(config.slackUrl === undefined ? {} : { slack: new SlackClient({ baseUrl: config.slackUrl, token: roleCredential(secrets, "slack-bot-token") }) }),
     ...(agent.role === "triage" ? { bus: (await bus(config))! } : {}),
     ...(agent.lsp === undefined ? {} : { lsp: agent.lsp }),
     ...(agent.extensions === undefined ? {} : { selectedExtensions: agent.extensions }),

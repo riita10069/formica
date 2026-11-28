@@ -1,6 +1,7 @@
 # formica のイメージの置き場。tag は書き換えられないようにして、rolling update が同じ名前の別のイメージを掴まないようにする。
+# 製品ごとの sandbox のイメージは pools/<名前> に置き、deploy/instance.json の pools から使う。
 resource "aws_ecr_repository" "this" {
-  for_each             = toset(["harness", "sandbox", "operator", "temporal-server"])
+  for_each             = toset(concat(["harness", "sandbox", "operator", "temporal-server"], [for pool in var.sandbox_pools : "pools/${pool}"]))
   name                 = "${var.name}/${each.value}"
   image_tag_mutability = "IMMUTABLE"
 
@@ -36,7 +37,7 @@ resource "aws_ecr_repository_policy" "this" {
 }
 
 # judge と QA と評価の採点のイメージは固定層に属する。書き込めるのは固定層の apply role だけ。
-# instance のリポジトリで人間が決めた commit の harness を、この置き場に evaluator として置く。
+# 運用者が決めた commit の harness を、この置き場に evaluator として置く。
 resource "aws_ecr_repository" "fixed" {
   for_each             = toset(["evaluator"])
   name                 = "${var.name}/fixed/${each.value}"

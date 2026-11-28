@@ -8,11 +8,12 @@ import { checkFixedLayer } from "./fixed-check.ts";
 const run = (command: string, args: readonly string[]) => spawnSync(command, args, { encoding: "utf8" });
 
 /**
- * instance のリポジトリの .formica を、formica のイメージに入ったその版の schema と道具で確かめる。rules.cue を確かめて rules.json に
+ * 製品のリポジトリの .formica を、formica のイメージに入ったその版の schema と道具で確かめる。rules.cue を確かめて rules.json に
  * 書き出し、rig を CUE の schema に照らし、採用条件の Rego の試験を流し、harness が開くときに拒むものを探し、tenets.md が formica の
- * 信条と同じかを見る。見つけた問題を返す。
+ * 信条と同じかを見る。見つけた問題を返す。採点のベンチマークは運用者の手元の instance のディレクトリにあるので、benchmark にその
+ * ディレクトリを渡したときだけ一緒に確かめる。製品のリポジトリの CI は渡さない。
  */
-export function validateFixedLayer(dir: string, options: { readonly formicaRepo: string; readonly root?: string }): Promise<string[]> {
+export function validateFixedLayer(dir: string, options: { readonly formicaRepo: string; readonly root?: string; readonly benchmark?: string }): Promise<string[]> {
   const root = options.root ?? fileURLToPath(new URL("../../../", import.meta.url));
   const schema = join(root, "fixed-layer/schema");
   const problems: string[] = [];
@@ -36,5 +37,6 @@ export function validateFixedLayer(dir: string, options: { readonly formicaRepo:
   if (existsSync(tenets) && (!existsSync(join(dir, "tenets.md")) || readFileSync(tenets, "utf8") !== readFileSync(join(dir, "tenets.md"), "utf8"))) {
     problems.push("tenets.md differs from formica's tenets of this version; copy them from the formica image");
   }
-  return checkFixedLayer(new DirectoryObjectStore(dir), { formicaRepo: options.formicaRepo }).then((found) => [...problems, ...found]);
+  const benchmark = options.benchmark === undefined ? ("skip" as const) : new DirectoryObjectStore(options.benchmark);
+  return checkFixedLayer(new DirectoryObjectStore(dir), { formicaRepo: options.formicaRepo, benchmark }).then((found) => [...problems, ...found]);
 }

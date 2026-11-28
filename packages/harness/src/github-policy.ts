@@ -1,0 +1,150 @@
+import type { Role } from "@formica/core";
+
+/**
+ * 認証の proxy が、役割の代わりに GitHub に書く前に確かめる決まり。formica は一つの GitHub App で動かせ、そのときは GitHub の上で
+ * どの役割も同じ App として書く。役割は合図のラベルと印のコメントを、書き手の login で見分けていたので、App が一つでも
+ * その見分けが崩れないよう、合図を出せるのはその合図の持ち主の役割だけにする。役割の process は鍵を持たないので、process の中の
+ * 確かめを迂回しても、この決まりは迂回できない。
+ */
+
+/** formica の合図のラベルと、それを付けてよい役割。extensions/github.ts の SIGNAL_OWNERS と同じ。 */
+export const LABEL_OWNERS: Readonly<Record<string, readonly Role[]>> = {
+  "formica:triaged": ["triage"],
+  "formica:ready": ["pm"],
+  "formica:planned": ["planner"],
+  "formica:scenarios": ["qa"],
+  "formica:blocked": ["pm"],
+  "formica:gave-up": ["pm"],
+  "formica:low-confidence": ["planner"],
+  // triage が formica 自身の不具合の Issue に付ける。合図ではない。
+  "formica:bug": ["triage"],
+};
+
+/** 外すときに持ち主のほかに許す役割。PM は spec を直したら planner の low-confidence を外す。 */
+const REMOVERS: Readonly<Record<string, readonly Role[]>> = {
+  "formica:low-confidence": ["pm"],
+};
+
+/** 印のコメントと、それを書いてよい役割。 */
+export const MARK_OWNERS: Readonly<Record<string, readonly Role[]>> = {
+  spec: ["pm"],
+  "waiting-harness": ["pm"],
+  plan: ["planner"],
+  scenarios: ["qa"],
+  pushed: ["builder"],
+  workpad: ["builder"],
+  verified: ["builder"],
+  incidents: ["triage"],
+  "harness-improved": ["outer", "meta"],
+  "changes-requested": ["judge"],
+  "needs-human": ["judge"],
+  "needs-codeowners": ["judge"],
+  "judge-limit": ["judge"],
+  critique: ["judge"],
+  "critique-end": ["judge"],
+};
+
+const MARK = /<!--\s*formica:([a-z-]+)/g;
+
+/** 本文の印のうち、この役割が書いてはいけないもの。知らない印も書かせない。 */
+export function forbiddenMarks(role: Role, text: string): string[] {
+  return [...text.matchAll(MARK)].map((m) => m[1]!).filter((mark) => !(MARK_OWNERS[mark] ?? []).includes(role));
+}
+
+function labelsOf(body: string): string[] {
+  try {
+    const parsed = JSON.parse(body) as unknown;
+    if (Array.isArray(parsed)) return parsed.filter((l): l is string => typeof l === "string");
+    const labels = (parsed as { labels?: unknown }).labels;
+    if (!Array.isArray(labels)) return [];
+    return labels.map((l) => (typeof l === "string" ? l : typeof (l as { name?: unknown }).name === "string" ? (l as { name: string }).name : "")).filter((l) => l !== "");
+  } catch {
+    return [];
+  }
+}
+
+const label = (role: Role, name: string, removing = false) => {
+  const key = name.toLowerCase();
+  const owners = LABEL_OWNERS[key];
+  if (owners === undefined) return key.startsWith("formica:") ? `${name} is not a label formica gives` : undefined;
+  if (owners.includes(role) || (removing && (REMOVERS[key] ?? []).includes(role))) return undefined;
+  return `only ${owners.join(" or ")} gives ${name}`;
+};
+
+/**
+ * REST と GraphQL の書き込みが、名乗った役割に許されているか。許されなければ断る理由を返す。読み取りは確かめない。
+ * path は /repos/<owner>/<repo>/... の形で、proxy の /github を外したもの。
+ */
+export function githubWriteRefusal(role: Role, method: string, path: string, body: string): string | undefined {
+  const verb = method.toUpperCase();
+  if (verb === "GET" || verb === "HEAD") return undefined;
+  const marks = forbiddenMarks(role, body);
+  if (marks.length > 0) return `the ${role} role may not write the mark ${marks.join(", ")}`;
+  const p = path.split("?")[0]!;
+  if (p === "/graphql") {
+    // 読み取りの query はどの役割にも許す。書き込みの mutation は、builder が自分の PR に付ける auto-merge だけ。
+    const query = (() => {
+      try {
+        const query = (JSON.parse(body) as { query?: unknown }).query;
+        return typeof query === "string" ? query : "";
+      } catch {
+        return "";
+      }
+    })();
+    if (!/^\s*mutation\b/.test(query)) return /\bmutation\b/.test(query) ? "a GraphQL mutation must be the whole request" : undefined;
+    const names = [...query.matchAll(/\b([a-zA-Z]+)\s*\(\s*input\s*:/g)].map((m) => m[1]);
+    if (names.length === 1 && names[0] === "enablePullRequestAutoMerge" && (role === "builder" || role === "meta")) return undefined;
+    return `the ${role} role may not run that GraphQL mutation`;
+  }
+  const labels = /^\/repos\/[^/]+\/[^/]+\/issues\/\d+\/labels(?:\/(.+))?$/.exec(p);
+  if (labels !== null) {
+    const names = labels[1] !== undefined ? [decodeURIComponent(labels[1])] : labelsOf(body);
+    // 全部を置き換える PUT と、全部を外す DELETE は、ほかの役割の合図も消すので、どの役割にも許さない。
+    if (labels[1] === undefined && verb !== "POST") return "replacing or clearing every label would remove other roles' signals";
+    for (const name of names) {
+      const refused = label(role, name, verb === "DELETE");
+      if (refused !== undefined) return refused;
+    }
+    return undefined;
+  }
+  // Issue を作るときと書き換えるときのラベルも、同じ決まりで見る。
+  if (/^\/repos\/[^/]+\/[^/]+\/issues(?:\/\d+)?$/.test(p)) {
+    // 書き換えで labels を渡すと全部を置き換え、ほかの役割の合図を消すので、どの役割にも許さない。
+    if (verb === "PATCH" && /"labels"\s*:/.test(body)) return "replacing every label would remove other roles' signals";
+    for (const name of labelsOf(body)) {
+      const refused = label(role, name);
+      if (refused !== undefined) return refused;
+    }
+    return undefined;
+  }
+  if (/^\/repos\/[^/]+\/[^/]+\/pulls\/\d+\/reviews(?:\/\d+(?:\/events)?)?$/.test(p)) return role === "judge" ? undefined : "only judge reviews pull requests";
+  if (/^\/repos\/[^/]+\/[^/]+\/statuses\/[0-9a-f]{7,40}$/.test(p)) return role === "judge" ? undefined : "only judge writes commit statuses";
+  if (/^\/repos\/[^/]+\/[^/]+\/pulls$/.test(p)) return role === "builder" || role === "meta" ? undefined : "only builder opens pull requests";
+  if (/^\/repos\/[^/]+\/[^/]+\/pulls\/\d+\/merge$/.test(p)) return "pull requests are merged by the ruleset, not by a role";
+  if (/^\/repos\/[^/]+\/[^/]+\/git\/refs/.test(p) || /^\/repos\/[^/]+\/[^/]+\/contents\//.test(p)) return "branches change only through git push";
+  return undefined;
+}
+
+/** git の receive-pack の要求が書き換える ref。pkt-line の頭の命令だけを読む。 */
+export function pushedRefs(body: Buffer): string[] {
+  const refs: string[] = [];
+  let at = 0;
+  while (at + 4 <= body.length) {
+    const size = Number.parseInt(body.subarray(at, at + 4).toString("ascii"), 16);
+    if (!Number.isFinite(size) || size === 0) break;
+    const line = body.subarray(at + 4, at + size).toString("utf8").split("\0")[0]!.trim();
+    const ref = line.split(" ")[2];
+    if (ref !== undefined) refs.push(ref);
+    at += size;
+  }
+  return refs;
+}
+
+/** git の push が許されているか。push できるのは builder と Meta だけで、formica/ の branch だけ。 */
+export function pushRefusal(role: Role, body: Buffer): string | undefined {
+  if (role !== "builder" && role !== "meta") return `the ${role} role does not push`;
+  const refs = pushedRefs(body);
+  if (refs.length === 0) return "the push names no branch";
+  const outside = refs.find((ref) => !/^refs\/heads\/formica\/[A-Za-z0-9._/-]+$/.test(ref) || ref.includes(".."));
+  return outside === undefined ? undefined : `${role} pushes only formica/ branches, not ${outside}`;
+}

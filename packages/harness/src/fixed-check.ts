@@ -7,11 +7,14 @@ import { productTenetsKey } from "./extensions/tenets.ts";
 import { FIXED_PROMPT_ROLES, playbookKey } from "./roles/common.ts";
 
 /**
- * 固定層が harness の読める形かを確かめ、見つけた誤りを返す。instance の CI が、S3 に置く前に .formica に向けて流す。
- * harness が開くときや仕事を始めるときに拒むもの (規則、信頼ポリシー、固定層の prompt、allowlist のリポジトリの rig と tenets) は、
- * ここで先に見つける。
+ * 固定層が harness の読める形かを確かめ、見つけた誤りを返す。固定層を持つ製品のリポジトリの CI が、S3 に置く前に .formica に向けて
+ * 流す。harness が開くときや仕事を始めるときに拒むもの (規則、信頼ポリシー、固定層の prompt、allowlist のリポジトリの rig と
+ * tenets) は、ここで先に見つける。
+ *
+ * 採点のベンチマークは builder に読ませないので、製品のリポジトリには無く、運用者の手元の instance のディレクトリにある。benchmark に
+ * その置き場を渡せばベンチマークも確かめ、skip を渡せば確かめない。省けば固定層そのものから読む。
  */
-export async function checkFixedLayer(fixed: ObjectStore, options: { readonly formicaRepo?: string } = {}): Promise<string[]> {
+export async function checkFixedLayer(fixed: ObjectStore, options: { readonly formicaRepo?: string; readonly benchmark?: ObjectStore | "skip" } = {}): Promise<string[]> {
   const problems: string[] = [];
   const text = async (key: string) => textOf(await fixed.get(key));
   const required = async (key: string) => {
@@ -75,7 +78,9 @@ export async function checkFixedLayer(fixed: ObjectStore, options: { readonly fo
   }
   // Outer の評価は benchmark の case を流し、回帰 scenario も case のあるリポジトリの main でだけ流す。case が allowlist の外の
   // リポジトリを名指すか、製品に case が一つも無ければ、回帰 scenario が数に入らず、Outer はどの候補も採らない。
-  const cases = await text("benchmark/cases.json");
+  if (options.benchmark === "skip") return problems;
+  const bench = options.benchmark ?? fixed;
+  const cases = textOf(await bench.get("benchmark/cases.json"));
   const products = (rules?.allowlist.repos ?? []).filter((repo) => repo !== options.formicaRepo);
   if (cases === undefined && products.length > 0) problems.push("benchmark/cases.json is missing; Outer Loop cannot count any product's regression scenarios without cases");
   if (cases !== undefined) {
@@ -86,9 +91,9 @@ export async function checkFixedLayer(fixed: ObjectStore, options: { readonly fo
       }
       for (const c of listed) {
         if (rules !== undefined && !rules.allowlist.repos.includes(c.repo)) problems.push(`benchmark/cases.json: the case of ${c.repo} names a repository that is not in the allowlist`);
-        if ((await fixed.list(`${c.fixture}/`)).length === 0) problems.push(`benchmark/cases.json: the fixture ${c.fixture} of ${c.repo} is empty`);
+        if ((await bench.list(`${c.fixture}/`)).length === 0) problems.push(`benchmark/cases.json: the fixture ${c.fixture} of ${c.repo} is empty`);
         if (!CASE_SCENARIOS.test(c.scenarios)) problems.push(`benchmark/cases.json: the scenarios of ${c.repo} must be one directory under benchmark/scenarios/, not ${c.scenarios}`);
-        else if ((await fixed.list(`${c.scenarios}/`)).length === 0) problems.push(`benchmark/cases.json: the scenarios ${c.scenarios} of ${c.repo} are empty`);
+        else if ((await bench.list(`${c.scenarios}/`)).length === 0) problems.push(`benchmark/cases.json: the scenarios ${c.scenarios} of ${c.repo} are empty`);
       }
     } catch (error) {
       problems.push(`benchmark/cases.json: ${(error as Error).message}`);

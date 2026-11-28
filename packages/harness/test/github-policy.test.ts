@@ -1,0 +1,59 @@
+import { describe, expect, it } from "vitest";
+import { forbiddenMarks, githubWriteRefusal, pushedRefs, pushRefusal } from "../src/github-policy.ts";
+
+const pkt = (line: string) => `${(line.length + 4).toString(16).padStart(4, "0")}${line}`;
+const push = (...refs: string[]) => Buffer.from(`${refs.map((ref) => pkt(`${"0".repeat(40)} ${"b".repeat(40)} ${ref}\0report-status`)).join("")}0000PACK`);
+
+describe("what each role may write to GitHub when every role shares one App", () => {
+  it("lets only the owner of a signal label give it, and the PM take back the planner's low confidence", () => {
+    const labels = "/repos/acme/web/issues/3/labels";
+    expect(githubWriteRefusal("pm", "POST", labels, JSON.stringify({ labels: ["formica:ready"] }))).toBeUndefined();
+    expect(githubWriteRefusal("builder", "POST", labels, JSON.stringify({ labels: ["formica:ready"] }))).toMatch(/only pm/);
+    expect(githubWriteRefusal("builder", "POST", labels, JSON.stringify(["formica:triaged"]))).toMatch(/only triage/);
+    expect(githubWriteRefusal("builder", "DELETE", `${labels}/formica%3Aready`, "")).toMatch(/only pm/);
+    expect(githubWriteRefusal("pm", "DELETE", `${labels}/formica:low-confidence`, "")).toBeUndefined();
+    expect(githubWriteRefusal("pm", "POST", labels, JSON.stringify({ labels: ["formica:low-confidence"] }))).toMatch(/only planner/);
+    // 名前の決まっていない formica: のラベルも、ほかのラベルを全部消す置き換えも通さない。製品のラベルは誰でも付けられる。
+    expect(githubWriteRefusal("qa", "POST", labels, JSON.stringify({ labels: ["formica:approved"] }))).toMatch(/not a label/);
+    expect(githubWriteRefusal("pm", "PUT", labels, JSON.stringify({ labels: ["formica:ready"] }))).toMatch(/remove other roles/);
+    expect(githubWriteRefusal("pm", "DELETE", labels, "")).toMatch(/remove other roles/);
+    expect(githubWriteRefusal("builder", "POST", labels, JSON.stringify({ labels: ["bug"] }))).toBeUndefined();
+    expect(githubWriteRefusal("builder", "PATCH", "/repos/acme/web/issues/3", JSON.stringify({ labels: [] }))).toMatch(/remove other roles/);
+    expect(githubWriteRefusal("builder", "POST", "/repos/acme/web/issues", JSON.stringify({ title: "x", labels: ["formica:triaged"] }))).toMatch(/only triage/);
+  });
+
+  it("lets only the owner of a mark write a comment, issue, review or pull request carrying it", () => {
+    const comment = "/repos/acme/web/issues/3/comments";
+    expect(githubWriteRefusal("pm", "POST", comment, JSON.stringify({ body: "<!-- formica:spec -->\n## Spec" }))).toBeUndefined();
+    expect(githubWriteRefusal("builder", "POST", comment, JSON.stringify({ body: "<!-- formica:spec -->\n## Spec" }))).toMatch(/mark spec/);
+    expect(githubWriteRefusal("builder", "POST", comment, JSON.stringify({ body: "done <!--formica:plan" }))).toMatch(/mark plan/);
+    expect(githubWriteRefusal("builder", "POST", comment, JSON.stringify({ body: "<!-- formica:pushed -->\nPushed" }))).toBeUndefined();
+    expect(githubWriteRefusal("builder", "POST", "/repos/acme/web/pulls", JSON.stringify({ title: "x", body: "<!-- formica:needs-human -->" }))).toMatch(/needs-human/);
+    expect(forbiddenMarks("qa", "<!-- formica:made-up -->")).toEqual(["made-up"]);
+  });
+
+  it("keeps reviews and statuses for judge, pull requests and auto-merge for builder, and branch changes for git push", () => {
+    expect(githubWriteRefusal("judge", "POST", "/repos/acme/web/pulls/9/reviews", JSON.stringify({ event: "APPROVE" }))).toBeUndefined();
+    expect(githubWriteRefusal("builder", "POST", "/repos/acme/web/pulls/9/reviews", JSON.stringify({ event: "APPROVE" }))).toMatch(/only judge/);
+    expect(githubWriteRefusal("builder", "POST", `/repos/acme/web/statuses/${"a".repeat(40)}`, JSON.stringify({ state: "success", context: "formica/judge" }))).toMatch(/only judge/);
+    expect(githubWriteRefusal("builder", "POST", "/repos/acme/web/pulls", JSON.stringify({ title: "x", head: "formica/issue-3" }))).toBeUndefined();
+    expect(githubWriteRefusal("pm", "POST", "/repos/acme/web/pulls", JSON.stringify({ title: "x" }))).toMatch(/only builder/);
+    expect(githubWriteRefusal("judge", "PUT", "/repos/acme/web/pulls/9/merge", "{}")).toMatch(/ruleset/);
+    expect(githubWriteRefusal("builder", "PATCH", "/repos/acme/web/git/refs/heads/main", "{}")).toMatch(/git push/);
+    const auto = JSON.stringify({ query: "mutation($id: ID!) { enablePullRequestAutoMerge(input: { pullRequestId: $id, mergeMethod: SQUASH }) { pullRequest { number } } }" });
+    expect(githubWriteRefusal("builder", "POST", "/graphql", auto)).toBeUndefined();
+    expect(githubWriteRefusal("pm", "POST", "/graphql", auto)).toMatch(/mutation/);
+    expect(githubWriteRefusal("judge", "POST", "/graphql", JSON.stringify({ query: "query { viewer { login } }" }))).toBeUndefined();
+    expect(githubWriteRefusal("builder", "POST", "/graphql", JSON.stringify({ query: "mutation { mergePullRequest(input: { pullRequestId: \"x\" }) { clientMutationId } }" }))).toMatch(/mutation/);
+    expect(githubWriteRefusal("builder", "GET", "/repos/acme/web/issues", "")).toBeUndefined();
+  });
+
+  it("lets only builder push, and only to formica/ branches", () => {
+    expect(pushedRefs(push("refs/heads/formica/issue-3", "refs/heads/formica/issue-4"))).toEqual(["refs/heads/formica/issue-3", "refs/heads/formica/issue-4"]);
+    expect(pushRefusal("builder", push("refs/heads/formica/issue-3"))).toBeUndefined();
+    expect(pushRefusal("builder", push("refs/heads/formica/issue-3", "refs/heads/main"))).toMatch(/refs\/heads\/main/);
+    expect(pushRefusal("builder", push("refs/tags/v1"))).toMatch(/refs\/tags\/v1/);
+    expect(pushRefusal("pm", push("refs/heads/formica/issue-3"))).toMatch(/does not push/);
+    expect(pushRefusal("builder", Buffer.from("0000"))).toMatch(/no branch/);
+  });
+});
