@@ -8,6 +8,9 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "${root}"
 
+# 段の多くは node の道具を使う。CI の job は段を分けて流すので、どの段からでも依存がそろうよう先に入れる。lockfile は変えない。
+pnpm install --frozen-lockfile --prefer-offline --reporter=silent
+
 out=$(mktemp -d)
 assets=$(mktemp -d)
 trap 'rm -rf "${assets}" "${out}"' EXIT
