@@ -549,6 +549,8 @@ export const GITHUB_WRITES: Readonly<Record<string, GitHubOutput>> = {
   removeLabel: "github_label",
   addAssignees: "github_assign",
   removeAssignees: "github_assign",
+  holdIssue: "github_assign",
+  releaseIssue: "github_assign",
   createReview: "github_review",
   createStatus: "github_review",
 };

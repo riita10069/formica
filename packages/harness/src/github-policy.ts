@@ -16,13 +16,17 @@ export const LABEL_OWNERS: Readonly<Record<string, readonly Role[]>> = {
   "formica:blocked": ["pm"],
   "formica:gave-up": ["pm"],
   "formica:low-confidence": ["planner"],
+  // builder が Issue を持つ印。GitHub は App の bot を Issue に割り当てられないので、割り当ての代わりにこれで持つ。
+  "formica:held": ["builder"],
   // triage が formica 自身の不具合の Issue に付ける。合図ではない。
   "formica:bug": ["triage"],
 };
 
-/** 外すときに持ち主のほかに許す役割。PM は spec を直したら planner の low-confidence を外す。 */
+/** 外すときに持ち主のほかに許す役割。PM は spec を直したら planner の low-confidence を外し、動かない Issue の held を外す。 */
 const REMOVERS: Readonly<Record<string, readonly Role[]>> = {
   "formica:low-confidence": ["pm"],
+  // PM は動かない Issue から builder を降ろす。
+  "formica:held": ["pm"],
 };
 
 /** 印のコメントと、それを書いてよい役割。 */

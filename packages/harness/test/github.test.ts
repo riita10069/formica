@@ -9,7 +9,7 @@ import { loadPolicyFiles, TrustPolicy } from "@formica/policy";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { exampleRules } from "../../core/test/rules.ts";
 import { TOOL_CATALOG } from "../src/catalog.ts";
-import { claimIssue, createGitHubExtension, exposureOfAuthor, LABELS, MARKS, pushedByBuilder, signaledBy } from "../src/extensions/github.ts";
+import { claimIssue, createGitHubExtension, heldByBuilder, exposureOfAuthor, LABELS, MARKS, pushedByBuilder, signaledBy } from "../src/extensions/github.ts";
 
 const port = (server: Server) => (server.address() as { port: number }).port;
 let github: MockGitHub;
@@ -117,10 +117,12 @@ describe("the GitHub tools every role reads the project with", () => {
     expect((await pm.call("github_comment", { repo: "acme/shop", number: issue, body: "<!-- formica:spec -->\nAcceptance: Given..." })).text).toContain("may not carry");
     const builder = extension("builder", "ghs_builder", "formica-builder[bot]", ["comment", "assign"]);
     expect((await builder.call("github_assign_self", { repo: "acme/shop", number: issue })).text).toContain("Took");
-    const other = extension("builder", "ghs_pm", "formica-pm[bot]", ["assign"]);
-    expect((await other.call("github_assign_self", { repo: "acme/shop", number: issue })).text).toContain("Someone else already took");
+    // 同じ App の別の builder は、もう持たれている Issue を横から取らない。
+    expect((await builder.call("github_assign_self", { repo: "acme/shop", number: issue })).text).toContain("Someone else already took");
+    expect(github.issues("acme/shop").find((i) => i.number === issue)?.labels.map((l) => l.name)).toEqual([LABELS.gaveUp, LABELS.held]);
+    expect(github.issues("acme/shop").find((i) => i.number === issue)?.labelEvents?.filter((e) => e.label === LABELS.gaveUp).at(-1)).toMatchObject({ actor: "formica-pm[bot]" });
+    expect((await builder.call("github_assign_self", { repo: "acme/shop", number: issue, release: true })).text).toContain("Released");
     expect(github.issues("acme/shop").find((i) => i.number === issue)?.labels.map((l) => l.name)).toEqual([LABELS.gaveUp]);
-    expect(github.issues("acme/shop").find((i) => i.number === issue)?.labelEvents?.at(-1)).toMatchObject({ label: LABELS.gaveUp, actor: "formica-pm[bot]" });
   });
 
   it("counts a signal label only when the role meant to give it set it", async () => {
@@ -134,26 +136,26 @@ describe("the GitHub tools every role reads the project with", () => {
     expect(await signaledBy(client, "acme/shop", issue, LABELS.ready, undefined)).toBe(false);
   });
 
-  it("lets the builder take an issue only when nobody else holds it, and lets go when someone took it at the same time", async () => {
+  it("lets the builder hold an issue with a label, since GitHub never assigns an App's bot", async () => {
     const issue = await github.openIssue("acme/shop", { title: "Coupons", body: "Accept coupons.", user: "alice" });
     const builder = new GitHubClient({ baseUrl: base, token: () => Promise.resolve("ghs_builder") });
     const pm = new GitHubClient({ baseUrl: base, token: () => Promise.resolve("ghs_pm") });
+    const self = "formica-builder[bot]";
+    // GitHub は bot を割り当てず、黙って捨てるか 403 を返す。割り当てで持とうとしても持てない。
+    await expect(builder.addAssignees("acme/shop", issue, [self])).rejects.toThrow();
+    // 人が割り当てられていれば、その人が持っている。
     await pm.addAssignees("acme/shop", issue, ["alice"]);
-    expect(await claimIssue(builder, "acme/shop", issue, "formica-builder[bot]")).toEqual({ took: false, message: `Someone else already took #${issue}.` });
+    expect(await claimIssue(builder, "acme/shop", issue, self)).toEqual({ took: false, message: `Someone else already took #${issue}.` });
     await pm.removeAssignees("acme/shop", issue, ["alice"]);
-    // 読んでから名乗るまでの間に、ほかの誰かが名乗った。
-    const racing = {
-      getIssue: (repo: string, n: number) => builder.getIssue(repo, n),
-      addAssignees: async (repo: string, n: number, who: string[]) => {
-        await pm.addAssignees(repo, n, ["alice"]);
-        return builder.addAssignees(repo, n, who);
-      },
-      removeAssignees: (repo: string, n: number, who: string[]) => builder.removeAssignees(repo, n, who),
-    };
-    expect((await claimIssue(racing, "acme/shop", issue, "formica-builder[bot]")).took).toBe(false);
-    expect((await builder.getIssue("acme/shop", issue)).assignees?.map((a) => a.login)).toEqual(["alice"]);
-    await pm.removeAssignees("acme/shop", issue, ["alice"]);
-    expect((await claimIssue(builder, "acme/shop", issue, "formica-builder[bot]")).took).toBe(true);
+    // builder の App のほかの人が付けた印は、持つ印に数えず、付け直して持つ。
+    await github.label("acme/shop", issue, LABELS.held, "mallory");
+    expect(await heldByBuilder(builder, "acme/shop", issue, [LABELS.held], self)).toBe(false);
+    expect((await claimIssue(builder, "acme/shop", issue, self)).took).toBe(true);
+    expect(await heldByBuilder(builder, "acme/shop", issue, [LABELS.held], self)).toBe(true);
+    // 受け持ったことの無い builder の Pod は取らず、受け持った builder は取り直せる。
+    expect((await claimIssue(builder, "acme/shop", issue, self)).took).toBe(false);
+    expect(await claimIssue(builder, "acme/shop", issue, self, true)).toEqual({ took: true, message: `Took #${issue} again.` });
+    expect(await heldByBuilder(builder, "acme/shop", issue, [], self)).toBe(false);
   });
 
   it("names only formica's signal labels, since anyone who can write may invent a label", async () => {

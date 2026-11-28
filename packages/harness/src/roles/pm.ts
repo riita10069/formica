@@ -7,7 +7,7 @@ import { type FixedLayerRules, isStopped, textOf } from "@formica/core";
 import { DESK_TIMEOUT_MS } from "../desk.ts";
 import { createPatrol } from "../colleague.ts";
 import { createContextExtension } from "../extensions/context.ts";
-import { carriesMark, commentOnce, exposureOfAuthor, LABELS, latestMarked, MARKS, pushedByBuilder, signal, signaledBy } from "../extensions/github.ts";
+import { carriesMark, commentOnce, exposureOfAuthor, heldByBuilder, LABELS, latestMarked, MARKS, pushedByBuilder, signal, signaledBy } from "../extensions/github.ts";
 import { withRetries } from "../phases.ts";
 import type { RoleRuntime } from "../worker.ts";
 import { waitsForBetterSpec } from "./planner.ts";
@@ -261,10 +261,11 @@ export async function judgeHolds(
  * Issue から ready の合図を外し、WIP の枠を空ける。spec は残すので、あとで ready に戻せる。builder が持っている Issue は外さない。
  * builder は持った Issue を ready を見ずに作り続けるので、外すと枠だけが空き、WIP の上限を越えて別の Issue が動く。
  */
-export async function takeOutOfReady(github: Pick<GitHubClient, "getIssue" | "removeLabel">, repo: string, number: number, builder: string | undefined): Promise<"taken" | "not-ready" | "held"> {
+export async function takeOutOfReady(github: Pick<GitHubClient, "getIssue" | "removeLabel" | "labelers">, repo: string, number: number, builder: string | undefined): Promise<"taken" | "not-ready" | "held"> {
   const issue = await github.getIssue(repo, number);
-  if (!issue.labels.some((l) => l.name === LABELS.ready)) return "not-ready";
-  if (builder !== undefined && (issue.assignees ?? []).some((a) => a.login === builder)) return "held";
+  const labels = issue.labels.map((l) => l.name);
+  if (!labels.includes(LABELS.ready)) return "not-ready";
+  if (await heldByBuilder(github, repo, number, labels, builder)) return "held";
   await github.removeLabel(repo, number, LABELS.ready);
   return "taken";
 }
@@ -540,7 +541,7 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
           // 見られないので、気づくのを任せない。
           if ((await api.snapshot(PmDoc, ctx))?.specBodies?.[key] !== undefined) await restoreSpec(args.repo, args.number, api, ctx);
           const issue = await identity.github.getIssue(args.repo, args.number);
-          const held = builder !== undefined && issue.state === "open" && (issue.assignees ?? []).some((a) => a.login === builder);
+          const held = issue.state === "open" && (await heldByBuilder(identity.github, args.repo, args.number, issue.labels.map((l) => l.name), builder));
           const owner = args.repo.split("/")[0]!;
           // builder の App が出した PR だけを見る。同じ branch から協力者が開いた PR の head は builder の進みではない。
           const pr = held ? (await identity.github.listPullRequests(args.repo, `${owner}:formica/issue-${args.number}`)).find((p) => p.user?.login === builder) : undefined;
@@ -574,8 +575,8 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
             return { output: text(held ? `Noted the state of ${key}; look again later.` : `${key} is not held by the builder.`) };
           }
           if (moved === "fresh" || seen === undefined || builder === undefined) return { output: text(`${key} last moved ${(((now - (seen?.at ?? now)) / 3_600_000)).toFixed(1)} hours ago.`) };
-          // 担当を外すと、役割の外の worker がその Issue の builder の作業を止める。
-          await identity.github.removeAssignees(args.repo, args.number, [builder]);
+          // 持つ印を外すと、役割の外の worker がその Issue の builder の作業を止める。
+          await identity.github.releaseIssue(args.repo, args.number, LABELS.held);
           await commentOnce(identity.github, args.repo, args.number, `The builder's work on this issue did not move for ${Math.round(staleMs / 3_600_000)} hours, so the PM took the builder off it. Split it or label it ready again.`, `stale:${key}:${seen.at}`, identity.login);
           await note(undefined);
           return { output: text(`Took the builder off ${key}.`) };

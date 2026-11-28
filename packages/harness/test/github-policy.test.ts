@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { forbiddenMarks, githubWriteRefusal, pushedRefs, pushRefusal } from "../src/github-policy.ts";
+import { SIGNAL_OWNERS } from "../src/extensions/github.ts";
+import { forbiddenMarks, githubWriteRefusal, LABEL_OWNERS, pushedRefs, pushRefusal } from "../src/github-policy.ts";
 
 const pkt = (line: string) => `${(line.length + 4).toString(16).padStart(4, "0")}${line}`;
 const push = (...refs: string[]) => Buffer.from(`${refs.map((ref) => pkt(`${"0".repeat(40)} ${"b".repeat(40)} ${ref}\0report-status`)).join("")}0000PACK`);
@@ -20,6 +21,19 @@ describe("what each role may write to GitHub when every role shares one App", ()
     expect(githubWriteRefusal("builder", "POST", labels, JSON.stringify({ labels: ["bug"] }))).toBeUndefined();
     expect(githubWriteRefusal("builder", "PATCH", "/repos/acme/web/issues/3", JSON.stringify({ labels: [] }))).toMatch(/remove other roles/);
     expect(githubWriteRefusal("builder", "POST", "/repos/acme/web/issues", JSON.stringify({ title: "x", labels: ["formica:triaged"] }))).toMatch(/only triage/);
+  });
+
+  it("lets only the builder hold an issue with formica:held, and the PM take the builder off it", () => {
+    const labels = "/repos/acme/web/issues/3/labels";
+    expect(githubWriteRefusal("builder", "POST", labels, JSON.stringify({ labels: ["formica:held"] }))).toBeUndefined();
+    expect(githubWriteRefusal("builder", "DELETE", `${labels}/formica%3Aheld`, "")).toBeUndefined();
+    expect(githubWriteRefusal("pm", "DELETE", `${labels}/formica%3Aheld`, "")).toBeUndefined();
+    expect(githubWriteRefusal("pm", "POST", labels, JSON.stringify({ labels: ["formica:held"] }))).toMatch(/only builder/);
+    expect(githubWriteRefusal("judge", "DELETE", `${labels}/formica%3Aheld`, "")).toMatch(/only builder/);
+  });
+
+  it("knows every signal label the roles give, with the same owner", () => {
+    for (const [label, owner] of Object.entries(SIGNAL_OWNERS)) expect(LABEL_OWNERS[label], label).toEqual([owner]);
   });
 
   it("lets only the owner of a mark write a comment, issue, review or pull request carrying it", () => {

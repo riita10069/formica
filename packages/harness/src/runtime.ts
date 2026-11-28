@@ -25,7 +25,7 @@ import { Inbox } from "./inbox.ts";
 import { readSession } from "./loops/costs.ts";
 import type { Evaluations } from "./loops/evaluation.ts";
 import { COLLEAGUE_ROLES, colleagueSession } from "./colleague.ts";
-import { LABELS } from "./extensions/github.ts";
+import { heldByBuilder, LABELS } from "./extensions/github.ts";
 import { digestSession } from "./loops/inner-log.ts";
 import type { RoleLogins } from "./notices.ts";
 import { BuilderDoc } from "./roles/builder-doc.ts";
@@ -201,7 +201,7 @@ export async function startFormica(options: FormicaOptions): Promise<Formica> {
         const labels = issue.labels.map((l) => l.name).filter((l) => formica.has(l));
         if (issue.pull_request !== undefined || labels.length === 0) continue;
         const key = `${repo}#${issue.number}`;
-        const status = issue.state === "closed" ? "closed" : labels.includes(LABELS.gaveUp) ? "gave-up" : labels.includes(LABELS.blocked) ? "waiting-harness" : (issue.assignees ?? []).length > 0 ? "in-progress" : (labels.at(-1) ?? "open");
+        const status = issue.state === "closed" ? "closed" : labels.includes(LABELS.gaveUp) ? "gave-up" : labels.includes(LABELS.blocked) ? "waiting-harness" : labels.includes(LABELS.held) || (issue.assignees ?? []).length > 0 ? "in-progress" : (labels.at(-1) ?? "open");
         results.push({ key, status, attempts: tried[key]?.tasks.length ?? 0, note: `labels ${labels.join(", ")}` });
       }
     }
@@ -397,7 +397,7 @@ export function releasedDesk(identity: NonNullable<RoleDeps["identity"]>, repos:
     if (desk === undefined) return undefined;
     const issue = await identity.github.getIssue(desk.repo, desk.issue);
     if (issue.state === "closed") return `${desk.repo}#${desk.issue} was closed`;
-    if (!(issue.assignees ?? []).some((a) => a.login === identity.login)) return `${desk.repo}#${desk.issue} is no longer assigned to the builder`;
+    if (!(await heldByBuilder(identity.github, desk.repo, desk.issue, issue.labels.map((l) => l.name), identity.login))) return `${desk.repo}#${desk.issue} is no longer held by the builder`;
     return undefined;
   };
 }
