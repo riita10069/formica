@@ -140,6 +140,11 @@ async function runWeek(path: string, sneak?: string, move?: string, stopOnPublis
       clock.advance(60_000);
       await settle();
     }
+    // 遅い runner では、mock の CI と採点の待ちがまだ終わっていないことがある。採否が書かれるまで、一分ずつ進めて待つ。
+    for (let i = 0; i < 30 && ((await opened.harness.snapshot(MetaDoc, context))?.decisions.length ?? 0) === 0; i++) {
+      clock.advance(60_000);
+      await settle();
+    }
     // GitHub に残ったのは、Meta の App が書いたものだけ。merge するのは、採点する Job の status がそろったときの GitHub。
     const written = github.recorded.map((r) => (r.action === "issue.comment" ? `comment: ${String(r.detail.body).split("\n")[1] ?? ""}` : r.action));
     return { written, order, toPm, doc: await opened.harness.snapshot(MetaDoc, context), leftover: provider.claims.filter((k) => k === "meta").length };
