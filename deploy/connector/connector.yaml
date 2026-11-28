@@ -1,0 +1,124 @@
+# connector。webhook をクラスタの中で受け、Slack には Socket Mode で、Outlook には delta query で formica から外へつなぐ。
+# 本物の GitHub と Sentry の webhook はインターネットからは来ない。公開の口は Terraform の enable_public_webhooks を
+# true にしたときだけ API Gateway と Lambda に作られ、既定では作らない。
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: formica-connector
+  namespace: formica
+data:
+  connector.json: |
+    { "selfSlack": ["UFORMICA"], "dropTypes": [] }
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: formica-connector
+  namespace: formica
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: formica-connector
+  namespace: formica
+  labels:
+    app.kubernetes.io/name: formica-connector
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: formica-connector
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: formica-connector
+    spec:
+      serviceAccountName: formica-connector
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        # 秘密のファイルは root の持ち物で 0400 なので、group で読めるようにする。
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: connector
+          image: ${IMAGE_HARNESS}
+          args: ["connector"]
+          env:
+            - { name: FORMICA_BIND_HOST, value: "0.0.0.0" }
+            - { name: FORMICA_PORT, value: "8080" }
+            - { name: FORMICA_OBJECTS, value: "s3://${OBJECTS_BUCKET}" }
+            - { name: FORMICA_FIXED, value: "s3://${FIXED_BUCKET}" }
+            - { name: FORMICA_BUS, value: eventbridge }
+            - { name: FORMICA_EVENT_BUS, value: "${EVENT_BUS}" }
+            - { name: FORMICA_INBOX_QUEUE_URL, value: "${INBOX_QUEUE_URL}" }
+            - { name: FORMICA_SLACK_URL, value: "http://mock-slack.formica-mocks.svc:8080/api" }
+            - { name: FORMICA_OUTLOOK_URL, value: "http://mock-outlook.formica-mocks.svc:8080" }
+            - { name: FORMICA_ALARM_QUEUE_URL, value: "${ALARM_QUEUE_URL}" }
+            - { name: FORMICA_SECRETS_DIR, value: /var/run/formica/secrets }
+            - { name: FORMICA_CONNECTOR_RULES_FILE, value: /etc/formica/connector.json }
+            - { name: DATABASE_URL_FILE, value: /var/run/formica/secrets/database-url }
+            - { name: HOME, value: /tmp }
+          ports:
+            - containerPort: 8080
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { memory: 512Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - { name: config, mountPath: /etc/formica, readOnly: true }
+            - { name: secrets, mountPath: /var/run/formica/secrets, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: config
+          configMap:
+            name: formica-connector
+        - name: secrets
+          projected:
+            defaultMode: 0400
+            sources:
+              - secret: { name: formica-database }
+              - secret: { name: formica-webhooks }
+              - secret: { name: formica-slack }
+              - secret: { name: formica-outlook }
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: formica-connector
+  namespace: formica
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: formica-connector
+  ports:
+    - port: 8080
+      targetPort: 8080
+---
+# webhook の受け口に届くのは mock だけ。署名の無い要求は受け口が捨てる。
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: formica-connector
+  namespace: formica
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: formica-connector
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: formica-mocks
+      ports:
+        - { protocol: TCP, port: 8080 }

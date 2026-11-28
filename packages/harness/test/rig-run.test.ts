@@ -1,0 +1,144 @@
+import { createServer, type AddressInfo } from "node:net";
+import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
+import { parseRigManifest, type RigManifest } from "@formica/core";
+import { LocalDaemonProvider, SandboxRouter } from "@formica/sandbox";
+import { afterEach, describe, expect, it } from "vitest";
+import { sh } from "../src/checks.ts";
+import { ensureProduct, launchProduct, runDir, runPlaybook, runProbe, runRigChecks, verifyRig } from "../src/rig-run.ts";
+
+const routers: SandboxRouter[] = [];
+afterEach(async () => {
+  for (const r of routers.splice(0)) await r.close(context);
+});
+
+// 製品は小さな HTTP の API で、周りの部品の DB の代わりに、起動した回数を数えるだけの process を置く。
+// 版は起動したときに一度だけ読む。起動し直さなければ、新しい版は答えに出ない。
+const SERVER = `const version = require("fs").readFileSync("version.txt", "utf8").trim(); require("http").createServer((q, r) => { let b = ""; q.on("data", (c) => (b += c)); q.on("end", () => r.end(process.env.GREETING + " " + q.method + " " + b + " " + version)); }).listen(Number(process.env.PORT));`;
+
+function rig(port: number, dir: string): RigManifest {
+  return parseRigManifest({
+    name: "api",
+    pool: "node",
+    setup: [],
+    env: { PORT: String(port), GREETING: "hello" },
+    checks: [{ name: "env", command: `test "$GREETING" = hello && test -f ${dir}/service-db.pid` }],
+    services: [{ name: "db", command: "echo started >> db-starts.txt; sleep 600", ready: "test -f db-starts.txt" }],
+    launch: { command: "node server.js", ready: `curl -s -m 2 http://127.0.0.1:${port}/ | grep -q hello`, timeoutSeconds: 20 },
+    probes: [{ name: "api", kind: "http", baseUrl: `http://127.0.0.1:${port}` }],
+    playbook: [{ name: "posts", probe: "api", args: ["/items", "POST", '{"name":"shoe"}'], expect: { status: 200, contains: 'hello POST {"name":"shoe"} v2' } }],
+  });
+}
+
+describe("rig run", () => {
+  it("starts the services once, restarts the product on the current code, and runs the end-to-end playbook with the rig's env", async () => {
+    const router = new SandboxRouter({ provider: new LocalDaemonProvider(), pool: "node", idleMs: 60_000 });
+    routers.push(router);
+    const { env } = await router.heavy(`rig-${Math.random().toString(36).slice(2)}`);
+    // 空いている port を OS に選ばせる。ほかの試験と同じ port を取り合うと、ready が別の process に答えられてしまう。
+    const port = await new Promise<number>((resolve) => {
+      const probe = createServer().listen(0, "127.0.0.1", () => {
+        const { port: free } = probe.address() as AddressInfo;
+        probe.close(() => resolve(free));
+      });
+    });
+    const r = rig(port, runDir(env));
+    try {
+      await sh(env, `cat > server.js <<'JS'\n${SERVER}\nJS\necho v1 > version.txt`, context);
+      // 確かめは周りの部品を起動してから、rig の env を付けて流す。
+      const checked = await runRigChecks(env, r, context);
+      expect(checked.map((c) => c.result.output)).toEqual([]);
+      const first = await runPlaybook(env, r, context);
+      expect(first[0]).toContain("v1");
+      // builder がコードを直したら、製品は起動し直して今のコードで動く。周りの部品は起動し直さない。
+      await sh(env, "echo v2 > version.txt", context);
+      expect(await runPlaybook(env, r, context)).toEqual([]);
+      // 前の製品は process group ごと止まる。周りの部品は起動し直さない。
+      const before = (await sh(env, `cat ${runDir(env)}/product.pid`, context)).output.trim();
+      await launchProduct(env, r, context);
+      const after = (await sh(env, `cat ${runDir(env)}/product.pid`, context)).output.trim();
+      expect(after).not.toBe(before);
+      expect((await sh(env, `kill -0 ${before} 2>/dev/null && echo alive || echo gone`, context)).output.trim()).toBe("gone");
+      expect((await sh(env, `pgrep -g ${before} >/dev/null && echo alive || echo gone`, context)).output.trim()).toBe("gone");
+      expect((await sh(env, "wc -l < db-starts.txt", context)).output.trim()).toBe("1");
+      // judge は一度起動したあとも、製品が止まっていれば起動し直す。sandbox を取り直すと、起動した印は残っても製品は動いていない。
+      const launched = new Set<string>();
+      await ensureProduct(env, r, launched, context);
+      const once = (await sh(env, `cat ${runDir(env)}/product.pid`, context)).output.trim();
+      await ensureProduct(env, r, launched, context);
+      expect((await sh(env, `cat ${runDir(env)}/product.pid`, context)).output.trim()).toBe(once);
+      await sh(env, `kill -TERM -- -${once} 2>/dev/null || kill ${once}; for i in $(seq 50); do kill -0 ${once} 2>/dev/null || break; sleep 0.1; done`, context);
+      await ensureProduct(env, r, launched, context);
+      const again = (await sh(env, `cat ${runDir(env)}/product.pid`, context)).output.trim();
+      expect(again).not.toBe(once);
+      expect((await sh(env, `kill -0 ${again} 2>/dev/null && echo alive || echo gone`, context)).output.trim()).toBe("alive");
+    } finally {
+      await sh(env, `for p in ${runDir(env)}/*.pid; do kill -TERM -- -$(cat $p) 2>/dev/null || kill $(cat $p) 2>/dev/null; done; true`, context);
+    }
+  }, 60_000);
+
+  it("stops a check that hangs at its timeout and a product whose ready never answers at the launch timeout", async () => {
+    const router = new SandboxRouter({ provider: new LocalDaemonProvider(), pool: "node", idleMs: 60_000 });
+    routers.push(router);
+    const { env } = await router.heavy(`rig-${Math.random().toString(36).slice(2)}`);
+    // TCP を受けたまま答えない製品。上限の無い curl はここで戻らない。
+    const hang = parseRigManifest({
+      name: "hang",
+      pool: "node",
+      setup: [],
+      checks: [{ name: "stuck", command: "sleep 30", timeoutSeconds: 1 }],
+      launch: { command: `node -e 'require("net").createServer(() => {}).listen(0, "127.0.0.1")'`, ready: "sleep 30", timeoutSeconds: 2 },
+      probes: [],
+    });
+    try {
+      const started = Date.now();
+      const failed = await runRigChecks(env, hang, context);
+      expect(failed.map((f) => f.result.exitCode)).toEqual([124]);
+      expect(failed[0]?.result.output).toContain("[stopped after 1 seconds]");
+      await expect(launchProduct(env, hang, context)).rejects.toThrow(/did not become ready/);
+      expect(Date.now() - started).toBeLessThan(15_000);
+    } finally {
+      await sh(env, `for p in ${runDir(env)}/*.pid; do kill -TERM -- -$(cat $p) 2>/dev/null || kill $(cat $p) 2>/dev/null; done; true`, context);
+    }
+  }, 30_000);
+
+  it("reports a product or a service that does not start as a failed check, with the reason, instead of throwing", async () => {
+    const router = new SandboxRouter({ provider: new LocalDaemonProvider(), pool: "node", idleMs: 60_000 });
+    routers.push(router);
+    const { env } = await router.heavy(`rig-${Math.random().toString(36).slice(2)}`);
+    const base = { name: "broken", pool: "node", setup: [], checks: [{ name: "t", command: "true" }], probes: [{ name: "p", kind: "exec", command: "true" }] };
+    const product = parseRigManifest({ ...base, launch: { command: "echo cannot bind port >&2; exit 1", ready: "false", timeoutSeconds: 1 }, playbook: [{ name: "s", probe: "p", expect: { exitCode: 0 } }] });
+    const launched = await verifyRig(env, product, context);
+    expect(launched.checks).toEqual([]);
+    expect(launched.playbook).toHaveLength(1);
+    expect(launched.playbook[0]).toMatch(/^\(launch\): the product did not start: .*cannot bind port/s);
+    const service = parseRigManifest({ ...base, services: [{ name: "db", command: "exit 1", ready: "false", timeoutSeconds: 1 }] });
+    const started = await verifyRig(env, service, context);
+    expect(started.checks.map((c) => c.name)).toEqual(["services"]);
+    expect(started.checks[0]?.result.output).toContain("service-db did not become ready");
+  }, 30_000);
+
+  it("stops an http probe against a product that takes the connection but never answers, at the probe's timeout", async () => {
+    const router = new SandboxRouter({ provider: new LocalDaemonProvider(), pool: "node", idleMs: 60_000 });
+    routers.push(router);
+    const { env } = await router.heavy(`rig-${Math.random().toString(36).slice(2)}`);
+    // TCP を受けたまま答えない製品。
+    const silent = createServer(() => undefined).listen(0, "127.0.0.1");
+    await new Promise((resolve) => silent.once("listening", resolve));
+    const { port } = silent.address() as AddressInfo;
+    try {
+      const started = Date.now();
+      const seen = await runProbe(env, { name: "api", kind: "http", baseUrl: `http://127.0.0.1:${port}`, timeoutSeconds: 1 }, ["/"], context);
+      expect(seen.exitCode).not.toBe(0);
+      expect(Date.now() - started).toBeLessThan(10_000);
+    } finally {
+      silent.close();
+    }
+  }, 30_000);
+
+  it("refuses services and env that are not well formed", () => {
+    const base = { name: "x", pool: "node", setup: [], checks: [{ name: "t", command: "true" }], probes: [] };
+    expect(() => parseRigManifest({ ...base, checks: [{ name: "t", command: "true", timeoutSeconds: 0 }] })).toThrow(/timeoutSeconds/);
+    expect(() => parseRigManifest({ ...base, env: { "bad-name": "x" } })).toThrow(/environment variable/);
+    expect(() => parseRigManifest({ ...base, services: [{ name: "db" }] })).toThrow(/needs a command/);
+  });
+});

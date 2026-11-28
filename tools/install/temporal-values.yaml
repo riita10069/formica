@@ -1,0 +1,124 @@
+# Temporal の Helm の chart に渡す値。${...} は tools/install/temporal.sh が Terraform の出力から差し込む。
+# server のイメージは formica の ClaimMapper を足したもの。永続化と検索の store は Aurora の別の database に置き、TLS で証明書を確かめる。
+# internal-frontend は Temporal の中の行き来だけに使う。admin-tools と UI は internal-frontend を通して admin になるので置かない。
+serviceAccount:
+  create: false
+  name: temporal
+server:
+  image:
+    repository: ${TEMPORAL_IMAGE}
+    tag: ${VERSION}
+  securityContext:
+    fsGroup: 1000
+    runAsUser: 1000
+  additionalVolumes:
+    - name: rds-ca
+      configMap: { name: formica-database-ca }
+    - name: permissions
+      configMap: { name: formica-temporal-permissions, optional: true }
+  additionalVolumeMounts:
+    - { name: rds-ca, mountPath: /etc/formica-ca, readOnly: true }
+    - { name: permissions, mountPath: /etc/formica-temporal, readOnly: true }
+  config:
+    logLevel: "warn,error"
+    authorization:
+      authorizer: default
+      claimMapper: default
+    persistence:
+      defaultStore: default
+      visibilityStore: visibility
+      numHistoryShards: 128
+      datastores:
+        default:
+          sql:
+            createDatabase: false
+            manageSchema: true
+            pluginName: postgres12
+            driverName: postgres12
+            databaseName: temporal
+            connectAddr: "${DATABASE_ENDPOINT}:5432"
+            connectProtocol: tcp
+            user: formica_temporal
+            existingSecret: temporal-database
+            secretKey: password
+            maxConns: 20
+            maxIdleConns: 5
+            tls:
+              enabled: true
+              caFile: /etc/formica-ca/rds-ca.pem
+              enableHostVerification: true
+              serverName: ${DATABASE_ENDPOINT}
+        visibility:
+          sql:
+            createDatabase: false
+            manageSchema: true
+            pluginName: postgres12
+            driverName: postgres12
+            databaseName: temporal_visibility
+            connectAddr: "${DATABASE_ENDPOINT}:5432"
+            connectProtocol: tcp
+            user: formica_temporal
+            existingSecret: temporal-database
+            secretKey: password
+            maxConns: 10
+            maxIdleConns: 2
+            tls:
+              enabled: true
+              caFile: /etc/formica-ca/rds-ca.pem
+              enableHostVerification: true
+              serverName: ${DATABASE_ENDPOINT}
+    namespaces:
+      create: true
+      namespace:
+        - { name: formica-triage, retention: 7d }
+        - { name: formica-pm, retention: 7d }
+        - { name: formica-qa, retention: 7d }
+        - { name: formica-planner, retention: 7d }
+        - { name: formica-builder, retention: 7d }
+        - { name: formica-judge, retention: 7d }
+        - { name: formica-outer, retention: 7d }
+        - { name: formica-meta, retention: 7d }
+  dynamicConfig:
+    # 作業の session はリポジトリごとに公平に配る。
+    matching.enableFairness:
+      - value: true
+    # 一つの namespace が frontend に送れる一秒あたりの要求の数。役割は自分の namespace の writer なので、workflow を大量に始めて
+    # Temporal と dispatcher を埋められる。formica の仕事の量には十分で、一つの役割の洪水がほかの役割を止めない数にする。
+    frontend.namespaceRPS:
+      - value: 100
+  # どの部品が落ちても session は動き続ける。Auto Mode は使われていない node を畳むので、一つずつの Pod では畳むたびに Temporal が
+  # 止まり、dispatcher と役割の worker の poll がつながらなくなる。どの部品も二つ動かし、畳むときも一つずつしか止めさせない。
+  replicaCount: 2
+  frontend:
+    podDisruptionBudget: { maxUnavailable: 1 }
+    additionalEnv:
+      # formica の ClaimMapper。Pod の token を TokenReview で確かめ、operator が Agent から作る対応で役割の namespace の権限を与える。
+      - { name: FORMICA_TEMPORAL_PERMISSIONS, value: /etc/formica-temporal/permissions.json }
+      - { name: FORMICA_TEMPORAL_AUDIENCE, value: formica-temporal }
+    resources:
+      requests: { cpu: 100m, memory: 256Mi }
+  internal-frontend:
+    enabled: true
+    podDisruptionBudget: { maxUnavailable: 1 }
+  history:
+    podDisruptionBudget: { maxUnavailable: 1 }
+    resources:
+      requests: { cpu: 100m, memory: 512Mi }
+  matching:
+    podDisruptionBudget: { maxUnavailable: 1 }
+    resources:
+      requests: { cpu: 100m, memory: 256Mi }
+  worker:
+    podDisruptionBudget: { maxUnavailable: 1 }
+    resources:
+      requests: { cpu: 50m, memory: 256Mi }
+admintools:
+  enabled: false
+  # schema を入れる Job は admin-tools の値を使う。Aurora の証明書を確かめる CA を載せる。
+  additionalVolumes:
+    - name: rds-ca
+      configMap: { name: formica-database-ca }
+  additionalVolumeMounts:
+    - { name: rds-ca, mountPath: /etc/formica-ca, readOnly: true }
+web:
+  enabled: false

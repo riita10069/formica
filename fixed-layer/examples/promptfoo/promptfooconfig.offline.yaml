@@ -1,0 +1,19 @@
+# formica のリポジトリで、モデルを呼ばずにこの設定の形を確かめるための設定。provider を既知の答えを返す偽物に替え、
+# prompt と tests はそのまま使う。偽物の答えは prompt の中身に左右されないので、prompt の良し悪しはこれでは分からない。
+# prompt が既知の合否と一致するかは、instance の CI が promptfooconfig.yaml を本物のモデルで流して確かめる。
+description: formica judge, triage and QA, offline
+prompts:
+  - id: file://prompts.mjs:judge
+    label: judge
+  - id: file://prompts.mjs:triage
+    label: triage
+  - id: file://prompts.mjs:qa
+    label: qa
+  - id: file://prompts.mjs:judgeColleague
+    label: judge-colleague
+  - id: file://prompts.mjs:qaColleague
+    label: qa-colleague
+providers:
+  - id: file://offline-provider.mjs
+    label: offline
+tests: file://tests.yaml

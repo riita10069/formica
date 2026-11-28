@@ -1,0 +1,17 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - setup-job.yaml
+configMapGenerator:
+  - name: formica-database-roles
+    namespace: formica-database
+    files:
+      - roles.sql
+      - setup.sql
+  # RDS の CA の束。https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem を写したもの。harness のイメージにも入れる。
+  - name: formica-database-ca
+    namespace: formica-database
+    files:
+      - rds-ca.pem
+generatorOptions:
+  disableNameSuffixHash: true

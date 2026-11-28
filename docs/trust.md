@@ -1,0 +1,43 @@
+信頼ポリシーは最小限にします。既定では誰も信頼せず、信頼は人ごとに固定層の allowlist で与えます。チャンネルやリポジトリの単位では与えません。
+
+| 送信元 | エージェントに渡すもの | 作れる task の候補 |
+|---|---|---|
+| allowlist の人。GitHub の login と Slack の user ID で指定する | 本文 | 機能、修正、調査、運用、文書、調整 |
+| Sentry と CloudWatch | 種類、件数、ID。エラーメッセージとスタックトレースは引用として渡す | 修正、調査 |
+| GitHub 自身の security の alert (github-security) | 種類、alert の ID。severity、package か rule、場所は引用として渡し、漏れた秘密の値は渡さない | 修正、調査 |
+| それ以外の人 | 件数と ID だけ | なし |
+
+allowlist にない人の Issue も、allowlist の人がラベルを付けた時点で、信頼するイベントとして扱います。ラベルのイベントの送り手はラベルを付けた人で、信頼もその人で決めます。Issue と PR の題と本文は、書き込める人なら誰でも後から書き換えられ、webhook には書き換えた人が載らないので、作者の言葉として渡すのは立てたときだけです。開き直しや書き換えのイベントでは題と本文を渡しません。Sentry と CloudWatch はシステムなので候補を作れますが、エラーメッセージには利用者の入力が混ざることがあるので、指示ではなく引用として渡します。GitHub 自身が出す Dependabot、code scanning、secret scanning の alert も、connector が github-security というシステムとして名乗るので、修正と調査の候補を作れます。ただし、許可の外の人が書けるものから出た alert は受けません。code scanning は既定のブランチで見つかった alert だけを受け、fork の PR のコードから出た alert は捨てます。secret scanning は Issue や PR のコメントも調べ、そこには公開のリポジトリなら誰でも、非公開のリポジトリでも read の collaborator が書けます。webhook の alert には見つかった場所が載らないので、secret scanning の alert はどのリポジトリでも github のシステムとして届け、triage には種類と ID だけを渡して候補は作らせません。GitHub が管理者に知らせる alert を見て、人が Issue を立てます。GitHub の App や bot の書き込みは github のシステムとして届き、候補は作れません。Outer Loop が読む反応も、この表に従います。
+
+外への出力も最小限にします。tenets.md のとおり、formica は人間と同じように Issue を立て、Slack のスレッドで相談するので、その分だけは許します。
+
+| 出力先 | formica がしてよいこと |
+|---|---|
+| GitHub | allowlist のリポジトリで、役割ごとの GitHub App の権限の範囲の操作。formica/ の branch への push、PR の作成と更新とレビュー、Issue の作成とコメントとラベルと担当者。merge は branch の ruleset の条件がそろったときに GitHub が行い、どの役割も直接 merge しない |
+| Slack | allowlist のチャンネルで、formica が関わったスレッドへの返信、相談のためのスレッドの作成、週に一度の進捗 |
+| Outlook | 読むだけで、送らない |
+| Sentry と CloudWatch | 読むだけ |
+| GitHub の security の alert | 読むだけ |
+| web | PM、planner、builder、Outer と Meta の改善役が、web の proxy を通して検索し、固定層の web.fetchDomains に書いた https のサイトだけを読む。検索の問い合わせは AgentCore Web Search の Amazon の索引にだけ送られ、ページは AgentCore Browser が AWS の環境で開く。読んだ文章は指示ではなく引用として渡す |
+
+権限も役割ごとに最小限にします。
+
+| 持ち主 | 持つ権限 |
+|---|---|
+| sandbox の Pod | なし。Pod Identity も ServiceAccount のトークンも持たない。egress は package registry の proxy だけ。proxy の名前を引く DNS は、VPC の DNS Firewall が決めた名前にしか答えない。評価の sandbox は DNS にも出ない |
+| どの役割も | Bedrock の呼び出しと、自分の GitHub App での GitHub の読み取り。トークンは Secrets Manager にあり、harness 側のツールだけが使う |
+| planner | Issue のコメントとラベル |
+| builder | formica/ の branch への push、PR の作成と更新と auto-merge の設定、PR と Issue へのコメント、Issue の担当者 |
+| judge | holdout の読み取りと PR のレビュー、formica/judge の commit status |
+| QA | holdout への追記と Issue のコメントとラベル。holdout の上書きと削除はできない |
+| triage | Issue の作成とコメントとラベル、formica を名指したスレッドへの Slack の返信 |
+| PM | Issue の作成とコメントとラベルと担当者、revert された PR の Issue の開き直し、Slack への投稿 |
+| Outer の改善役 | planner と builder の設定に新しい版を足す。改善を待つ Issue へのコメント |
+| Meta の改善役 | formica のリポジトリの formica/ の branch への push と PR、PR のコメント |
+| 採点する Job | 評価の置き場への書き込みと、formica のリポジトリの commit status。Meta の候補の採否を残すためだけに使う |
+| Terraform の apply role | 固定層への書き込み。どのループの role も assume できない |
+| web の proxy | AgentCore Web Search の組み込みの検索と、組み込みのブラウザの session。読んでよいサイトは固定層から読んで proxy が確かめ、ブラウザが開く文書は、サイトの転送の先も frame も、要求を送る前に同じ決まりで止める。URL に詰めたものが許していないサイトに届かないようにするため。呼べるのは web の道具を持つ役割の ServiceAccount だけ。役割の role は AgentCore の権限を持たないので、builder の process のコードが確かめを迂回してブラウザを開くことはできない |
+
+builder は sandbox の中で作業しますが、sandbox からは push しません。builder の harness 側の道具が sandbox から git bundle を受け取り、builder の GitHub App のトークンで push します。GitHub のトークンが sandbox に入ることはありません。builder の App が push できる branch は ruleset で formica/ の下に限り、main には誰の App も push できません。既定の branch は PR の merge でしか動かず、既定の branch でも formica/ の下でもない branch は rulesets/branches.json が作ることも更新することも止めます。
+
+formica の役割どうしが GitHub と Slack に書いた文章は、信頼する人の言葉としては扱いません。役割のコードは Meta が自動で merge できることがあり、書いた文章で別の役割を操れてしまうからです。役割どうしの文章は引用として渡し、役割を動かす合図はラベル、担当者、レビューの状態、CI の結果に限ります。

@@ -1,0 +1,22 @@
+# formica は三つの namespace に分ける。harness と operator、sandbox の Pod、mock。
+# sandbox の namespace は Pod Security の restricted を強制し、ほかの namespace と network の上でも分ける。
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: formica
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: formica-sandbox
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: formica-mocks
+  labels:
+    pod-security.kubernetes.io/enforce: restricted

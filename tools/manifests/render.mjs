@@ -1,0 +1,141 @@
+// deploy の manifest に、Terraform の出力と instance の設定から値を差し込む。
+// 使い方: node tools/manifests/render.mjs <terraform output -json の結果> <instance の設定> <出力ディレクトリ>
+// manifest の ${NAME} は、ここで決めた名前だけを受け付ける。知らない名前や、値の無い名前があれば何も書かずに止まる。
+import { cpSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
+
+export function values(outputs, instance) {
+  const out = (name) => {
+    const value = outputs[name]?.value;
+    if (value === undefined || value === null) throw new Error(`terraform output ${name} is missing`);
+    return value;
+  };
+  const images = out("images");
+  const tag = (name) => {
+    const t = instance.tags?.[name];
+    // tag は書き換えられないので、同じ名前で別のイメージを掴まない。latest は使わない。
+    if (typeof t !== "string" || !/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/.test(t) || t === "latest") throw new Error(`instance tag ${name} must be a fixed tag`);
+    return `${images[name]}:${t}`;
+  };
+  if (typeof instance.formicaRepo !== "string" || !/^[\w.-]+\/[\w.-]+$/.test(instance.formicaRepo)) throw new Error("instance formicaRepo must be owner/repo");
+  return {
+    OBJECTS_BUCKET: out("buckets").objects,
+    FIXED_BUCKET: out("buckets").fixed,
+    HOLDOUT_BUCKET: out("buckets").holdout,
+    EVENT_BUS: out("event_bus").bus,
+    INBOX_QUEUE_URL: out("event_bus").inbox_queue,
+    ALARM_QUEUE_URL: out("event_bus").alarm_queue,
+    REPLAY_ARCHIVE_ARN: out("event_bus").archive,
+    REPLAY_BUS_ARN: out("event_bus").bus_arn,
+    REPLAY_RULE_ARN: out("event_bus").replay_rule,
+    SCORER_REPLAY_RULE_ARN: out("event_bus").scorer_rule,
+    SCORER_REPLAY_QUEUE_URL: out("event_bus").scorer_queue,
+    REPLAY_QUEUE_URL: out("event_bus").replay_queue,
+    AWS_REGION: out("region"),
+    VPC_CIDR: out("vpc_cidr"),
+    KUBE_API_IP: out("kubernetes_api_service_ip"),
+    KUBE_DNS_IP: out("kubernetes_dns_service_ip"),
+    CLUSTER_NAME: out("cluster_name"),
+    AGENT_ROLE_ARNS: JSON.stringify(out("agent_role_arns")),
+    NAME: out("name"),
+    USAGE_BUCKET: out("usage").bucket,
+    USAGE_PREFIX: out("usage").prefix,
+    RUNNER_ROLE_NAME: out("usage").runner_role,
+    DATABASE_ENDPOINT: out("database_endpoint"),
+    DATABASE_ADMIN_SECRET: out("database_admin_secret"),
+    DATABASE_ADMIN_READER_ROLE: out("database_admin_reader_role"),
+    FORMICA_REPO: instance.formicaRepo,
+    IMAGE_HARNESS: tag("harness"),
+    IMAGE_SANDBOX: tag("sandbox"),
+    IMAGE_OPERATOR: tag("operator"),
+    IMAGE_EVALUATOR: tag("evaluator"),
+  };
+}
+
+export function substitute(text, table, where) {
+  return text.replace(/\$\{([A-Z0-9_]+)\}/g, (_m, name) => {
+    const value = table[name];
+    if (typeof value !== "string" || value === "") throw new Error(`${where}: unknown or empty \${${name}}`);
+    return value;
+  });
+}
+
+function files(dir) {
+  return readdirSync(dir).flatMap((name) => {
+    const path = join(dir, name);
+    return statSync(path).isDirectory() ? files(path) : [path];
+  });
+}
+
+export function render(deploy, table, outDir) {
+  const rendered = files(deploy).map((path) => {
+    const rel = relative(deploy, path);
+    return { rel, text: path.endsWith(".yaml") ? substitute(readFileSync(path, "utf8"), table, rel) : undefined, path };
+  });
+  for (const { rel, text, path } of rendered) {
+    const target = join(outDir, rel);
+    mkdirSync(dirname(target), { recursive: true });
+    if (text === undefined) cpSync(path, target);
+    else writeFileSync(target, text);
+  }
+  return rendered.length;
+}
+
+/** sandbox の雛形を置く manifest。builder、judge、採点、評価、Meta の sandbox の namespace ごとに一つある。 */
+export const SANDBOX_MANIFESTS = ["sandbox/template.yaml", "judge-sandbox/sandbox.yaml", "scorer-sandbox/sandbox.yaml", "evaluation-sandbox/sandbox.yaml", "meta-sandbox/sandbox.yaml"];
+
+/**
+ * instance の pools に書いた製品ごとの sandbox の雛形を足す。どの namespace でも formica の node の雛形を写し、名前とイメージだけを
+ * 替える。runtimeClass、node の選び方、権限の無い ServiceAccount、registry の proxy だけに出る設定は、formica の雛形のまま引き継ぐ。
+ * rig の pool は、この名前を選ぶ。イメージは formica の sandbox のイメージから作り、sandboxd を持たせる。
+ */
+export function addPools(outDir, pools) {
+  const entries = Object.entries(pools ?? {});
+  if (entries.length === 0) return [];
+  const written = [];
+  for (const [pool, image] of entries) {
+    if (!/^[a-z][a-z0-9-]{0,40}$/.test(pool) || pool === "node") throw new Error(`pool ${pool} must be a lowercase name other than node`);
+    if (typeof image !== "string" || !/^[\w./:-]+(@sha256:[0-9a-f]{64}|:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})$/.test(image) || image.endsWith(":latest")) throw new Error(`pool ${pool} needs an image with a fixed tag or digest`);
+  }
+  for (const manifest of SANDBOX_MANIFESTS) {
+    const path = join(outDir, manifest);
+    const docs = readFileSync(path, "utf8").split(/\n---\n/);
+    const template = docs.find((d) => /^kind: SandboxTemplate$/m.test(d) && /^ {2}name: node-toolchain$/m.test(d));
+    const warm = docs.find((d) => /^kind: SandboxWarmPool$/m.test(d) && /^ {2}name: node$/m.test(d));
+    if (template === undefined || warm === undefined) throw new Error(`${manifest} has no node-toolchain template and node warm pool to copy`);
+    const out = [];
+    for (const [pool, image] of entries) {
+      const lines = template.replace(/^ {2}name: node-toolchain$/m, `  name: ${pool}-toolchain`).split("\n");
+      // sandbox の container のイメージだけを替える。
+      const at = lines.findIndex((l) => /^\s+- name: sandbox$/.test(l));
+      const img = lines.findIndex((l, i) => i > at && /^\s+image: /.test(l));
+      if (at < 0 || img < 0) throw new Error(`${manifest} has no sandbox container to copy`);
+      lines[img] = lines[img].replace(/image: .*/, `image: ${image}`);
+      out.push(lines.join("\n"), warm.replace(/^ {2}name: node$/m, `  name: ${pool}`).replace(/^ {4}name: node-toolchain$/m, `    name: ${pool}-toolchain`));
+    }
+    const target = join(dirname(path), "pools.yaml");
+    writeFileSync(target, `# instance の pools から render.mjs が書き出した、製品ごとの sandbox の雛形。\n${out.join("\n---\n")}\n`);
+    written.push(relative(outDir, target));
+  }
+  // sandbox の claim の admission は、名指した pool からしか取らせない。足した pool の名前も許す。
+  const admission = join(outDir, "sandbox/admission.yaml");
+  const allowed = ["node", ...entries.map(([pool]) => pool)].map((p) => `'${p}'`).join(", ");
+  const policy = readFileSync(admission, "utf8");
+  if (!policy.includes("object.spec.warmPoolRef.name == 'node'")) throw new Error("sandbox/admission.yaml no longer names the node warm pool; update addPools");
+  writeFileSync(admission, policy.replace("object.spec.warmPoolRef.name == 'node'", `object.spec.warmPoolRef.name in [${allowed}]`));
+  const kustomization = join(outDir, "kustomization.yaml");
+  writeFileSync(kustomization, readFileSync(kustomization, "utf8").replace(/^resources:\n/m, `resources:\n${written.map((w) => `  - ${w}`).join("\n")}\n`));
+  return written;
+}
+
+// 同じファイルを symlink 越しに呼んでも動くよう、実際の path で比べる。
+if (process.argv[1] !== undefined && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
+  const [outputsPath, instancePath, outDir] = process.argv.slice(2);
+  const instance = JSON.parse(readFileSync(instancePath, "utf8"));
+  const table = values(JSON.parse(readFileSync(outputsPath, "utf8")), instance);
+  const deploy = join(dirname(fileURLToPath(import.meta.url)), "../../deploy");
+  process.stdout.write(`${render(deploy, table, outDir)} files\n`);
+  const pools = addPools(outDir, instance.pools);
+  if (pools.length > 0) process.stdout.write(`${pools.length} pool manifests\n`);
+}

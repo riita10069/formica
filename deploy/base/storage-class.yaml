@@ -1,0 +1,14 @@
+# sandbox の作業領域の volume の置き場。SandboxTemplate の volumeClaimTemplates が名指す。EKS は既定の StorageClass を
+# 作らないので、ここで作る。Pod が node に乗ってから同じ zone に作り、暗号化する。block storage は EKS Auto Mode が受け持つので、
+# Auto Mode の EBS の driver を使う。
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: gp3
+provisioner: ebs.csi.eks.amazonaws.com
+parameters:
+  type: gp3
+  encrypted: "true"
+volumeBindingMode: WaitForFirstConsumer
+reclaimPolicy: Delete
+allowVolumeExpansion: true

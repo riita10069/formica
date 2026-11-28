@@ -1,0 +1,1 @@
+{ "steps": [{ "pattern": "^searching for \"(.*)\" shows \"(.*)\"$", "probe": "search", "args": ["$1"], "expect": { "contains": "$2" } }] }

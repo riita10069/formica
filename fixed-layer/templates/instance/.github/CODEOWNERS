@@ -1,0 +1,11 @@
+# 固定層はどのループも書き換えられない。変更は人間の Code Owner だけが承認する。
+/.formica/ @<owner>/formica-maintainers
+/.github/ @<owner>/formica-maintainers
+# 固定層の CI が apply に使う Terraform の root と、push の trigger になる版も固定層と同じ扱いにする。root の source を差し替えた
+# PR と版を上げる PR を Code Owner でない人が merge すると、固定層の apply role がその人の選んだ中身を固定層の bucket に書く。
+/infra/ @<owner>/formica-maintainers
+/.formica-version @<owner>/formica-maintainers
+# 製品の tenets は、固定層の管理者か製品の持ち主のどちらかが承認する。一つの行に並べた owner は、誰か一人の承認で足りる。
+# 両方の承認を求めるには、GitHub の CODEOWNERS の外で、二つの team の承認を数える check が要る。formica の tenets は管理者だけが承認する。
+/.formica/tenets.md @<owner>/formica-maintainers
+/.formica/tenets/ @<owner>/formica-maintainers @<owner>/product-owners

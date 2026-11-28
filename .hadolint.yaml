@@ -1,0 +1,4 @@
+# Debian の package の版を固定すると、セキュリティの更新で古い版が消えたときにビルドが壊れる。base image の版で固定する。
+ignored:
+  - DL3008
+failure-threshold: warning

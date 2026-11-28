@@ -1,0 +1,296 @@
+# ベンチマークと再生の Job。一回の評価は、流す Job と採点する Job の二つで、どちらもこの namespace にだけ作れる。
+# 流す Job は今の harness のイメージか提案した commit の formica を、holdout を読めない formica-evaluation-runner で動かす。
+# 採点する Job は固定層のイメージを、holdout を読める formica-evaluation-scorer で動かし、judge と QA を受け持って点を数える。
+# Outer と Meta の改善役ができるのは、この namespace で Job を作って状態を読むことだけ。Job の形は下の admission の policy が確かめる。
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: formica-evaluation
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: formica-evaluation-runner
+  namespace: formica-evaluation
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: formica-evaluation-scorer
+  namespace: formica-evaluation
+---
+# 評価の Job の設定。秘密は入れない。agent.json はモデルの選び方だけを持つ。
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: formica-evaluation
+  namespace: formica-evaluation
+data:
+  FORMICA_OBJECTS: "s3://${OBJECTS_BUCKET}"
+  FORMICA_FIXED: "s3://${FIXED_BUCKET}"
+  FORMICA_HOLDOUT: "s3://${HOLDOUT_BUCKET}"
+  FORMICA_BUS: eventbridge
+  FORMICA_EVENT_BUS: "${EVENT_BUS}"
+  FORMICA_INBOX_QUEUE_URL: "${INBOX_QUEUE_URL}"
+  FORMICA_REPLAY_ARCHIVE_ARN: "${REPLAY_ARCHIVE_ARN}"
+  FORMICA_REPLAY_BUS_ARN: "${REPLAY_BUS_ARN}"
+  FORMICA_REPLAY_RULE_ARN: "${REPLAY_RULE_ARN}"
+  # 採点する Job は、自分の rule と queue で再生を読む。流す Job の役割はこの queue を読めない。
+  FORMICA_SCORER_REPLAY_RULE_ARN: "${SCORER_REPLAY_RULE_ARN}"
+  FORMICA_SCORER_REPLAY_QUEUE_URL: "${SCORER_REPLAY_QUEUE_URL}"
+  FORMICA_REPLAY_QUEUE_URL: "${REPLAY_QUEUE_URL}"
+  FORMICA_SANDBOX: agent-sandbox
+  FORMICA_SANDBOX_NAMESPACE: formica-evaluation-sandbox
+  # 採点する Job の judge は、流す Job とは別の namespace から sandbox を取る。
+  FORMICA_SCORER_SANDBOX_NAMESPACE: formica-scorer-sandbox
+  # 採点する Job が、評価される候補の使ったお金を Bedrock の呼び出しの記録から数える。流す Job の役割はこの置き場を読めない。
+  FORMICA_USAGE_BUCKET: "${USAGE_BUCKET}"
+  FORMICA_USAGE_PREFIX: "${USAGE_PREFIX}"
+  FORMICA_RUNNER_ROLE_NAME: "${RUNNER_ROLE_NAME}"
+  # 採点する Job が Meta の候補の採否の status を付ける先。
+  FORMICA_GITHUB_URL: http://mock-github.formica-mocks.svc:8080
+  FORMICA_REPO: "${FORMICA_REPO}"
+  FORMICA_SECRETS_DIR: /var/run/formica/secrets
+  DATABASE_URL_FILE: /var/run/formica/secrets/database-url
+  FORMICA_AGENT_FILE: /etc/formica/agent.json
+  HOME: /tmp
+  agent.json: |
+    {"role": "builder", "model": {"provider": "amazon-bedrock", "modelId": "global.anthropic.claude-opus-5-5"}}
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: formica-database
+  namespace: formica-evaluation
+spec:
+  refreshInterval: 1h
+  secretStoreRef: { kind: ClusterSecretStore, name: formica }
+  target: { name: formica-database }
+  data:
+    # 評価の Job は formica_evaluation の利用者でつなぐ。本番の schema には触れない。
+    - secretKey: database-url
+      remoteRef: { key: "${NAME}/database-evaluation", property: url }
+    # 採点する Job だけが持つ GitHub App のトークン。Meta の候補の採否を、formica のリポジトリの commit status として残す。
+    # この Secret は採点する Job にだけつながり、流す Job は候補の Secret を使う。
+    - secretKey: github-token
+      remoteRef: { key: "${NAME}/github-scorer", property: token }
+---
+# 流す Job の接続。formica_candidate は、採点する Job が許したその一回の schema の、judge と QA のほかの記録にしか触れない。
+# 流す Job では Meta が自動で merge できる builder のコードが動くので、今の版を流すときもこの利用者でつなぐ。
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: formica-database-candidate
+  namespace: formica-evaluation
+spec:
+  refreshInterval: 1h
+  secretStoreRef: { kind: ClusterSecretStore, name: formica }
+  target: { name: formica-database-candidate }
+  data:
+    - secretKey: database-url
+      remoteRef: { key: "${NAME}/database-candidate", property: url }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: formica-evaluation-launcher
+  namespace: formica-evaluation
+rules:
+  # delete は、止めた回や諦めた回の評価を消すため。結果を読まない評価に、候補がお金を使い続けないようにする。
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [get, list, create, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: formica-evaluation-launcher
+  namespace: formica-evaluation
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: formica-evaluation-launcher
+subjects:
+  - { kind: ServiceAccount, name: formica-outer, namespace: formica }
+  - { kind: ServiceAccount, name: formica-meta, namespace: formica }
+---
+# 評価の Job の形を固定する。ServiceAccount は二つのどちらかで、採点する Job は固定層のイメージだけ、流す Job は harness のイメージだけ。
+# 環境変数と volume は KubeJobRunner が付ける決まった形だけを許し、ほかの Secret や host の path は付けられない。
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: formica-evaluation-jobs
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [batch]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [jobs]
+  variables:
+    - name: pod
+      expression: object.spec.template.spec
+    - name: scorer
+      expression: variables.pod.serviceAccountName == 'formica-evaluation-scorer'
+  validations:
+    - expression: variables.pod.serviceAccountName in ['formica-evaluation-runner', 'formica-evaluation-scorer']
+      message: evaluation jobs run as the runner or the scorer only
+    # 採点する Pod だけが mock の GitHub に出られる。NetworkPolicy はこのラベルで分けるので、流す Job には名乗らせない。
+    - expression: >-
+        has(object.spec.template.metadata) && has(object.spec.template.metadata.labels) &&
+        'formica.dev/part' in object.spec.template.metadata.labels &&
+        object.spec.template.metadata.labels['formica.dev/part'] == (variables.scorer ? 'scorer' : 'runner')
+      message: only the scorer's pods carry the scorer label
+    - expression: "variables.pod.containers.size() == 1 && !has(variables.pod.initContainers) && !has(variables.pod.ephemeralContainers)"
+      message: evaluation jobs have exactly one container
+    # 評価をやめて Job を消したとき、採点する Job が後片付けを終えるまでの猶予を縮めさせない。
+    - expression: "has(variables.pod.terminationGracePeriodSeconds) && variables.pod.terminationGracePeriodSeconds == 120"
+      message: evaluation jobs keep the grace period the scorer needs to clean up
+    # イメージは instance が決めた tag と完全に一致するものだけ。同じリポジトリの古い tag の evaluator で採点させたり、
+    # 古い harness で今の版を流して比べる相手の点を下げたりできないようにする。
+    - expression: "variables.scorer ? variables.pod.containers[0].image == '${IMAGE_EVALUATOR}' : variables.pod.containers[0].image == '${IMAGE_HARNESS}'"
+      message: the scorer runs the fixed evaluator image and the runner runs the harness image
+    - expression: "!has(variables.pod.containers[0].env) && has(variables.pod.containers[0].envFrom) && variables.pod.containers[0].envFrom.all(e, has(e.configMapRef) && e.configMapRef.name == 'formica-evaluation')"
+      message: evaluation jobs take their settings from the formica-evaluation ConfigMap only
+    - expression: "!has(variables.pod.volumes) || variables.pod.volumes.all(v, has(v.emptyDir) || (has(v.configMap) && v.configMap.name == 'formica-evaluation') || (has(v.secret) && v.secret.secretName in ['formica-database', 'formica-database-candidate']))"
+      message: evaluation jobs mount the evaluation ConfigMap, the database Secret and scratch space only
+    # 流す Job は、今の版でも候補でも、採点する Job の judge と QA の記録を読めない利用者でつなぐ。採点する Job はその利用者を使わない。
+    - expression: >-
+        variables.pod.volumes.filter(v, has(v.secret)).all(v,
+        (v.secret.secretName == 'formica-database-candidate') == !variables.scorer)
+      message: the runner connects as the database user that cannot read the scorer's judge and QA, and the scorer does not
+    # 候補の Job の印は、ほかの評価と同じ時に流さないための目印になるので、引数と食い違わせない。
+    - expression: >-
+        has(object.metadata.labels) && 'formica.dev/candidate' in object.metadata.labels &&
+        object.metadata.labels['formica.dev/candidate'] ==
+        ((!variables.scorer && has(variables.pod.containers[0].args) && variables.pod.containers[0].args.size() > 0 && variables.pod.containers[0].args[0] == 'candidate') ? 'true' : 'false')
+      message: the candidate label matches what the job runs
+    - expression: "(!has(variables.pod.hostNetwork) || !variables.pod.hostNetwork) && (!has(variables.pod.hostPID) || !variables.pod.hostPID) && (!has(variables.pod.hostIPC) || !variables.pod.hostIPC)"
+      message: evaluation jobs never share the host's network or processes
+    - expression: "!has(variables.pod.containers[0].command)"
+      message: evaluation jobs run the image's own entrypoint
+    # lifecycle の hook と probe の exec も、引数の外でコマンドを動かせる。どれも付けさせない。
+    - expression: >-
+        !has(variables.pod.containers[0].lifecycle) && !has(variables.pod.containers[0].livenessProbe) &&
+        !has(variables.pod.containers[0].readinessProbe) && !has(variables.pod.containers[0].startupProbe) &&
+        !has(variables.pod.containers[0].workingDir) && !has(variables.pod.containers[0].ports)
+      message: evaluation jobs run no hooks or probes besides their entrypoint
+    - expression: "!has(variables.pod.nodeName) && !has(variables.pod.nodeSelector) && !has(variables.pod.tolerations) && !has(variables.pod.affinity)"
+      message: evaluation jobs leave scheduling to the cluster
+    # 採点する Job が受け付ける引数は、採点の一回を名指すものだけ。固定層のイメージで別の command を動かさせない。
+    - expression: >-
+        !variables.scorer || (has(variables.pod.containers[0].args) &&
+        variables.pod.containers[0].args.size() in [5, 7, 11, 13, 15, 21] &&
+        variables.pod.containers[0].args[0] == 'score' && variables.pod.containers[0].args[1] == '--run' &&
+        variables.pod.containers[0].args[2].matches('^[a-z0-9-]{1,40}$') && variables.pod.containers[0].args[3] == '--kind' &&
+        variables.pod.containers[0].args[4] in ['benchmark', 'replay'] &&
+        (variables.pod.containers[0].args.size() == 5 ||
+        (variables.pod.containers[0].args.size() == 7 && variables.pod.containers[0].args[4] == 'benchmark' &&
+        variables.pod.containers[0].args[5] == '--regression' && variables.pod.containers[0].args[6] == 'holdout/regression/') ||
+        (variables.pod.containers[0].args.size() == 13 && variables.pod.containers[0].args[4] == 'benchmark' && variables.pod.containers[0].args[5] == '--adopt' && variables.pod.containers[0].args[6] == 'outer' && variables.pod.containers[0].args[7] == '--against' && variables.pod.containers[0].args[8].matches('^[a-z0-9-]{1,40}$') && variables.pod.containers[0].args[9] == '--role' && variables.pod.containers[0].args[10] in ['planner', 'builder'] && variables.pod.containers[0].args[11] == '--version' && variables.pod.containers[0].args[12].matches('^[0-9]{1,9}$')) ||
+        (variables.pod.containers[0].args.size() == 15 && variables.pod.containers[0].args[4] == 'benchmark' &&
+        variables.pod.containers[0].args[5] == '--regression' && variables.pod.containers[0].args[6] == 'holdout/regression/' && variables.pod.containers[0].args[7] == '--adopt' && variables.pod.containers[0].args[8] == 'outer' && variables.pod.containers[0].args[9] == '--against' && variables.pod.containers[0].args[10].matches('^[a-z0-9-]{1,40}$') && variables.pod.containers[0].args[11] == '--role' && variables.pod.containers[0].args[12] in ['planner', 'builder'] && variables.pod.containers[0].args[13] == '--version' && variables.pod.containers[0].args[14].matches('^[0-9]{1,9}$')) ||
+        (variables.pod.containers[0].args.size() >= 11 && variables.pod.containers[0].args[4] == 'replay' &&
+        variables.pod.containers[0].args[5] == '--from' && variables.pod.containers[0].args[6].matches('^[0-9T:.Z-]{1,40}$') &&
+        variables.pod.containers[0].args[7] == '--to' && variables.pod.containers[0].args[8].matches('^[0-9T:.Z-]{1,40}$') &&
+        variables.pod.containers[0].args[9] == '--budget' && variables.pod.containers[0].args[10].matches('^[0-9]{1,9}(\\.[0-9]{1,6})?$') &&
+        (variables.pod.containers[0].args.size() == 11 ||
+        (variables.pod.containers[0].args[11] == '--adopt' && variables.pod.containers[0].args[12] == 'meta' &&
+        variables.pod.containers[0].args[13] == '--against' && variables.pod.containers[0].args[14].matches('^[a-z0-9-]{1,40}$') &&
+        variables.pod.containers[0].args[15] == '--bundle' && variables.pod.containers[0].args[16].matches('^bundles/meta(-[A-Za-z0-9._-]{1,120})?/[0-9a-f]{40}\\.bundle$') &&
+        variables.pod.containers[0].args[17] == '--sha' && variables.pod.containers[0].args[18].matches('^[0-9a-f]{40}$') &&
+        variables.pod.containers[0].args[19] == '--base' && variables.pod.containers[0].args[20].matches('^[0-9a-f]{40}$'))))))
+      message: the scorer only scores one evaluation run
+    # 流す Job の引数も、評価の一回を名指す決まった形だけ。流すソースの bundle は、Meta の session が置く bundles/meta の下の候補か、
+    # 今の版を候補の土台のソースで流すために Meta が取った bases/meta/<owner>/<repo>/ の下の formica の main だけを受ける。
+    - expression: >-
+        variables.scorer || (has(variables.pod.containers[0].args) && (
+        (variables.pod.containers[0].args.size() == 3 && variables.pod.containers[0].args[0] == 'benchmark' &&
+        variables.pod.containers[0].args[1] == '--run' && variables.pod.containers[0].args[2].matches('^[a-z0-9-]{1,40}$')) ||
+        (variables.pod.containers[0].args.size() == 9 && variables.pod.containers[0].args[0] == 'replay' &&
+        variables.pod.containers[0].args[1] == '--run' && variables.pod.containers[0].args[2].matches('^[a-z0-9-]{1,40}$') &&
+        variables.pod.containers[0].args[3] == '--from' && variables.pod.containers[0].args[4].matches('^[0-9T:.Z-]{1,40}$') &&
+        variables.pod.containers[0].args[5] == '--to' && variables.pod.containers[0].args[6].matches('^[0-9T:.Z-]{1,40}$') &&
+        variables.pod.containers[0].args[7] == '--budget' && variables.pod.containers[0].args[8].matches('^[0-9]{1,9}(\\.[0-9]{1,6})?$')) ||
+        (variables.pod.containers[0].args.size() == 15 && variables.pod.containers[0].args[0] == 'candidate' &&
+        variables.pod.containers[0].args[1] == '--bundle' && variables.pod.containers[0].args[2].matches('^(bundles/meta(-[A-Za-z0-9._-]{1,120})?|bases/meta/[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100})/[0-9a-f]{40}\\.bundle$') &&
+        variables.pod.containers[0].args[3] == '--sha' && variables.pod.containers[0].args[4].matches('^[0-9a-f]{40}$') &&
+        variables.pod.containers[0].args[5] == '--' && variables.pod.containers[0].args[6] == 'replay' &&
+        variables.pod.containers[0].args[7] == '--run' && variables.pod.containers[0].args[8].matches('^[a-z0-9-]{1,40}$') &&
+        variables.pod.containers[0].args[9] == '--from' && variables.pod.containers[0].args[10].matches('^[0-9T:.Z-]{1,40}$') &&
+        variables.pod.containers[0].args[11] == '--to' && variables.pod.containers[0].args[12].matches('^[0-9T:.Z-]{1,40}$') &&
+        variables.pod.containers[0].args[13] == '--budget' && variables.pod.containers[0].args[14].matches('^[0-9]{1,9}(\\.[0-9]{1,6})?$'))))
+      message: the runner only runs one evaluation run of a benchmark, a replay or a Meta candidate
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: formica-evaluation-jobs
+spec:
+  policyName: formica-evaluation-jobs
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: formica-evaluation
+---
+# 評価の namespace には、外から届く口を作らない。外へ出られるのも、DNS と、VPC の中の Aurora と AWS の API の endpoint と
+# Kubernetes の API だけにする。評価される候補のコードが、インターネットや本番の Pod に出ていけないようにする。
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: evaluation-isolation
+  namespace: formica-evaluation
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - to:
+        # EKS Auto Mode の DNS は Node の上で動き、kube-dns の Pod はない。VPC CNI の NetworkPolicy は宛先を変える前の Service の IP で決める。
+        - ipBlock: { cidr: "${KUBE_DNS_IP}/32" }
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    # Kubernetes の API。VPC CNI の NetworkPolicy は、kube-proxy が宛先を変える前の Service の IP で通すかを決めるので、VPC の
+    # CIDR を許すだけでは届かない。operator、sandbox を取る役割、TokenReview を使う proxy が使う。
+    - to:
+        - ipBlock: { cidr: "${KUBE_API_IP}/32" }
+      ports:
+        - { protocol: TCP, port: 443 }
+    - to:
+        - ipBlock: { cidr: "${VPC_CIDR}" }
+      ports:
+        - { protocol: TCP, port: 443 }
+        - { protocol: TCP, port: 5432 }
+    # EKS Pod Identity の agent。node の上で認証情報を渡す。
+    - to:
+        - ipBlock: { cidr: 169.254.170.23/32 }
+      ports:
+        - { protocol: TCP, port: 80 }
+---
+# 採点する Pod は、Meta の候補の採否を commit status として GitHub に書く。mock の GitHub にだけ出られるようにする。流す Pod は
+# このラベルを名乗れないので、候補のコードは status を書けない。
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: evaluation-scorer-github
+  namespace: formica-evaluation
+spec:
+  podSelector:
+    matchLabels:
+      formica.dev/part: scorer
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: formica-mocks
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: mock-github
+      ports:
+        - { protocol: TCP, port: 8080 }

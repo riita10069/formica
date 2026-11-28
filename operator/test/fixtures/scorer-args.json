@@ -1,0 +1,9 @@
+[
+  ["score", "--run", "outer-1-builder-baseli-00000000-00000000", "--kind", "benchmark"],
+  ["score", "--run", "outer-2-builder-baseli-00000000-00000000", "--kind", "benchmark", "--regression", "holdout/regression/"],
+  ["score", "--run", "outer-3-builder-2-00000000-00000000", "--kind", "benchmark", "--adopt", "outer", "--against", "outer-3-builder-2-00000000-00000000", "--role", "builder", "--version", "2"],
+  ["score", "--run", "outer-4-builder-2-00000000-00000000", "--kind", "benchmark", "--regression", "holdout/regression/", "--adopt", "outer", "--against", "outer-4-builder-2-00000000-00000000", "--role", "builder", "--version", "2"],
+  ["score", "--run", "meta-5-old-00000000-00000000", "--kind", "replay", "--from", "2026-11-17T00:00:00.000Z", "--to", "2026-11-24T00:00:00.000Z", "--budget", "30"],
+  ["score", "--run", "meta-6-old-00000000-00000000", "--kind", "replay", "--from", "2026-11-17T00:00:00.000Z", "--to", "2026-11-24T00:00:00.000Z", "--budget", "30"],
+  ["score", "--run", "meta-7-new-00000000-00000000", "--kind", "replay", "--from", "2026-11-17T00:00:00.000Z", "--to", "2026-11-24T00:00:00.000Z", "--budget", "30", "--adopt", "meta", "--against", "meta-7-new-00000000-00000000", "--bundle", "bundles/meta/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bundle", "--sha", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "--base", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]
+]

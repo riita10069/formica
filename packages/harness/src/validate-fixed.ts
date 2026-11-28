@@ -1,0 +1,40 @@
+import { spawnSync } from "node:child_process";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { DirectoryObjectStore } from "@formica/adapters";
+import { checkFixedLayer } from "./fixed-check.ts";
+
+const run = (command: string, args: readonly string[]) => spawnSync(command, args, { encoding: "utf8" });
+
+/**
+ * instance のリポジトリの .formica を、formica のイメージに入ったその版の schema と道具で確かめる。rules.cue を確かめて rules.json に
+ * 書き出し、rig を CUE の schema に照らし、採用条件の Rego の試験を流し、harness が開くときに拒むものを探し、tenets.md が formica の
+ * 信条と同じかを見る。見つけた問題を返す。
+ */
+export function validateFixedLayer(dir: string, options: { readonly formicaRepo: string; readonly root?: string }): Promise<string[]> {
+  const root = options.root ?? fileURLToPath(new URL("../../../", import.meta.url));
+  const schema = join(root, "fixed-layer/schema");
+  const problems: string[] = [];
+  const vet = run("cue", ["vet", "-c", join(schema, "rules.cue"), join(dir, "rules.cue")]);
+  if (vet.status !== 0) problems.push(`rules.cue: ${(vet.stderr || vet.stdout).trim()}`);
+  else {
+    const exported = run("cue", ["export", "-e", "rules", join(schema, "rules.cue"), join(dir, "rules.cue")]);
+    if (exported.status === 0) writeFileSync(join(dir, "rules.json"), exported.stdout);
+    else problems.push(`rules.cue: ${exported.stderr.trim()}`);
+  }
+  const rigs = join(dir, "rigs");
+  for (const file of existsSync(rigs) ? readdirSync(rigs).filter((f) => f.endsWith(".json")) : []) {
+    const checked = run("cue", ["vet", "-c", "-d", "#Rig", join(schema, "rig.cue"), join(rigs, file)]);
+    if (checked.status !== 0) problems.push(`rigs/${file}: ${(checked.stderr || checked.stdout).trim()}`);
+  }
+  if (existsSync(join(dir, "adoption"))) {
+    const tested = run("opa", ["test", join(dir, "adoption")]);
+    if (tested.status !== 0) problems.push(`adoption: ${(tested.stdout || tested.stderr).trim()}`);
+  }
+  const tenets = join(root, "docs/tenets.md");
+  if (existsSync(tenets) && (!existsSync(join(dir, "tenets.md")) || readFileSync(tenets, "utf8") !== readFileSync(join(dir, "tenets.md"), "utf8"))) {
+    problems.push("tenets.md differs from formica's tenets of this version; copy them from the formica image");
+  }
+  return checkFixedLayer(new DirectoryObjectStore(dir), { formicaRepo: options.formicaRepo }).then((found) => [...problems, ...found]);
+}

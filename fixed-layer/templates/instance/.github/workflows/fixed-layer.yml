@@ -1,0 +1,73 @@
+# 固定層の検証と反映。PR では検証だけを流し、main に入ったら apply role で固定層の S3 に置く。
+# formica のリポジトリは checkout しない。.formica-version に書いた版の formica のイメージで確かめ、Terraform はその版の module を
+# git の ref で読む。
+name: fixed-layer
+on:
+  pull_request:
+    paths: [".formica/**", ".formica-version", ".github/workflows/fixed-layer.yml"]
+  push:
+    branches: [main]
+    paths: [".formica/**", ".formica-version"]
+# OIDC の token は、それを使う job にだけ渡す。PR の run は PR の head のこのファイルで動くので、ここで守ることはできない。
+# 固定層を守るのは、README.md に書いた role の信頼の条件と、environment fixed-layer を main に限ること。
+permissions:
+  contents: read
+  packages: read
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+      packages: read
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+      - name: formica's version
+        id: formica
+        run: |
+          echo "version=$(sed -n 1p .formica-version)" >> "$GITHUB_OUTPUT"
+          echo "registry=$(sed -n 2p .formica-version)" >> "$GITHUB_OUTPUT"
+      - name: rules, rigs, adoption, trust policy, prompts and tenets
+        # harness が開くときに拒むものを、その版の schema と道具で先に見つける。rules.cue は rules.json に書き出す。
+        run: |
+          docker run --rm -u "$(id -u)" -v "$PWD/.formica:/work" \
+            "${{ steps.formica.outputs.registry }}/harness:${{ steps.formica.outputs.version }}" \
+            validate-fixed-layer /work --formica-repo "<formica-repo>"
+      # 本物のモデルで prompt を確かめる。Bedrock を呼ぶことだけを許した role を OIDC で引き受ける。固定層にも AWS のほかの
+      # 資源にも書けない role にする。
+      - uses: aws-actions/configure-aws-credentials@a03048d87541d1d9fcf2ecf528a4a65ba9bd7838 # v5.0.0
+        if: github.event_name == 'pull_request'
+        with:
+          role-to-assume: ${{ vars.PROMPT_EVAL_ROLE }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: prompts against a real model
+        if: github.event_name == 'pull_request'
+        run: cd .formica/promptfoo && npx promptfoo@0.121.0 eval -c promptfooconfig.yaml
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: fixed-layer
+          path: .formica
+  apply:
+    needs: validate
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    environment: fixed-layer
+    permissions:
+      contents: read
+      id-token: write
+      packages: read
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: fixed-layer
+          path: .formica
+      - uses: aws-actions/configure-aws-credentials@a03048d87541d1d9fcf2ecf528a4a65ba9bd7838 # v5.0.0
+        with:
+          role-to-assume: ${{ vars.FIXED_LAYER_CI_ROLE }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
+      - run: |
+          terraform -chdir=infra/fixed-layer init -input=false -backend-config="bucket=${{ vars.STATE_BUCKET }}" -backend-config="key=fixed-layer/terraform.tfstate" -backend-config="region=${{ vars.AWS_REGION }}" -backend-config="use_lockfile=true"
+          terraform -chdir=infra/fixed-layer apply -input=false -auto-approve \
+            -var fixed_bucket=${{ vars.FIXED_BUCKET }} -var apply_role_arn=${{ vars.FIXED_LAYER_APPLY_ROLE }}

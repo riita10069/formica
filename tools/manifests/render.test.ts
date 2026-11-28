@@ -1,0 +1,51 @@
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+// @ts-expect-error 素の JavaScript の道具で、型の宣言を持たない。
+import { addPools, render, substitute, values } from "./render.mjs";
+
+const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
+const outputs = JSON.parse(readFileSync(here("./terraform-output.example.json"), "utf8")) as Record<string, unknown>;
+const instance = JSON.parse(readFileSync(here("../../deploy/instance.example.json"), "utf8")) as Record<string, unknown>;
+type Table = Record<string, string>;
+const table = (values as (o: unknown, i: unknown) => Table)(outputs, instance);
+
+describe("render", () => {
+  it("fills every placeholder in deploy from the Terraform outputs and the instance settings", () => {
+    const out = mkdtempSync(join(tmpdir(), "render-"));
+    (render as (d: string, t: Table, o: string) => number)(here("../../deploy"), table, out);
+    const agents = readFileSync(join(out, "agents/agents.yaml"), "utf8");
+    expect(agents).not.toMatch(/\$\{[A-Z]/);
+    const defaults = readFileSync(join(out, "agents/role-defaults.yaml"), "utf8");
+    expect(defaults).not.toMatch(/\$\{[A-Z]/);
+    expect(defaults).toContain("s3://formica-objects-000000000000");
+    expect(agents).toContain("formica/fixed/evaluator:2026-11-24");
+    expect(readFileSync(join(out, "jobs/evaluation.yaml"), "utf8")).toContain("'000000000000.dkr.ecr.ap-northeast-1.amazonaws.com/formica/fixed/evaluator:2026-11-24'");
+  });
+
+  it("refuses unknown placeholders and moving tags", () => {
+    expect(() => (substitute as (t: string, v: Table, w: string) => string)("x: ${NOPE}", table, "x.yaml")).toThrow(/unknown or empty \$\{NOPE\}/);
+    expect(() => (values as (o: unknown, i: unknown) => Table)(outputs, { ...instance, tags: { harness: "latest", sandbox: "a", operator: "a", evaluator: "a" } })).toThrow(/fixed tag/);
+  });
+
+  it("adds the instance's product sandbox pools to every sandbox namespace, copying formica's template with only the image changed", () => {
+    const out = mkdtempSync(join(tmpdir(), "render-"));
+    (render as (d: string, t: Table, o: string) => number)(here("../../deploy"), table, out);
+    const written = (addPools as (o: string, p: unknown) => string[])(out, { web: "000000000000.dkr.ecr.ap-northeast-1.amazonaws.com/acme/web-sandbox:2026-11-25" });
+    expect(written).toHaveLength(5);
+    const pools = readFileSync(join(out, "judge-sandbox/pools.yaml"), "utf8");
+    expect(pools).toContain("name: web-toolchain");
+    expect(pools).toMatch(/kind: SandboxWarmPool\nmetadata:\n {2}name: web\n/);
+    expect(pools).toContain("image: 000000000000.dkr.ecr.ap-northeast-1.amazonaws.com/acme/web-sandbox:2026-11-25");
+    // 隔離と権限の設定は formica の雛形のまま。
+    expect(pools).toContain("runtimeClassName: isolated-sandbox");
+    expect(pools).toContain("automountServiceAccountToken: false");
+    expect(readFileSync(join(out, "kustomization.yaml"), "utf8")).toContain("  - judge-sandbox/pools.yaml");
+    // sandbox の claim の admission も、足した pool から取ることを許す。
+    expect(readFileSync(join(out, "sandbox/admission.yaml"), "utf8")).toContain("object.spec.warmPoolRef.name in ['node', 'web']");
+    expect(() => (addPools as (o: string, p: unknown) => string[])(out, { web: "acme/web:latest" })).toThrow(/fixed tag/);
+    expect(() => (addPools as (o: string, p: unknown) => string[])(out, { node: "acme/web:1" })).toThrow(/other than node/);
+  });
+});

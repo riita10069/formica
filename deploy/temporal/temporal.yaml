@@ -1,0 +1,156 @@
+# Temporal の server の周り。server 自体は tools/install/temporal.sh が Helm の chart で入れる。frontend は ClusterIP の Service で、
+# formica の namespace の Pod の token を ClaimMapper が確かめる。internal-frontend は Temporal の中だけで使い、ほかからは届かない。
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: temporal
+---
+# Temporal の server が名乗る ServiceAccount。frontend の ClaimMapper が TokenReview を呼ぶので、auth-delegator を持たせる。
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: temporal
+  namespace: temporal
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: formica-temporal-token-review
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:auth-delegator
+subjects:
+  - { kind: ServiceAccount, name: temporal, namespace: temporal }
+---
+# Agent から作る Temporal の権限の対応。operator は名前で絞った get と update だけを持ち、create は名前で絞れないので
+# 与えない。中身は operator が書くので、ここでは data を置かない。apply し直しても operator の書いた中身は消えない。
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: formica-temporal-permissions
+  namespace: temporal
+---
+# operator は Agent から作る権限の対応を、この namespace の ConfigMap にだけ書ける。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: formica-operator
+  namespace: temporal
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: formica-operator
+subjects:
+  - { kind: ServiceAccount, name: formica-operator, namespace: formica }
+---
+# Temporal の永続化と検索の database の利用者のパスワード。formica_temporal は formica の schema に触れない。
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: temporal-database
+  namespace: temporal
+spec:
+  refreshInterval: 1h
+  secretStoreRef: { kind: ClusterSecretStore, name: formica }
+  target: { name: temporal-database }
+  data:
+    - secretKey: password
+      # 利用者のパスワードをまとめた database-roles は formica の store から読めない。Temporal の分だけを別の秘密に置く。
+      remoteRef: { key: "${NAME}/temporal-database", property: password }
+---
+# 外からの入り口は frontend の 7233 だけで、formica の namespace の Pod からだけ届く。sandbox の Pod からは届かない。Temporal の
+# 中の行き来は namespace の中に閉じる。
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: temporal-ingress
+  namespace: temporal
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {}
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: formica
+      ports:
+        - { protocol: TCP, port: 7233 }
+---
+# Temporal の Pod が出られるのは、DNS、Aurora、Kubernetes の API (TokenReview)、namespace の中だけ。
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: temporal-egress
+  namespace: temporal
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        # EKS Auto Mode の DNS は Node の上で動き、kube-dns の Pod はない。VPC CNI の NetworkPolicy は宛先を変える前の Service の IP で決める。
+        - ipBlock: { cidr: "${KUBE_DNS_IP}/32" }
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - to:
+        - ipBlock: { cidr: "${VPC_CIDR}" }
+      ports:
+        - { protocol: TCP, port: 5432 }
+    - to:
+        - ipBlock: { cidr: "${KUBE_API_IP}/32" }
+      ports:
+        - { protocol: TCP, port: 443 }
+    - to:
+        - podSelector: {}
+---
+# 役割ごとの namespace に、formica の session を横断で探す検索の属性を登録する。internal-frontend は Temporal の namespace の中
+# からしか届かないので、この Job はそこで流す。何度流しても同じになる。作るのに失敗しても、namespace がまだできていないことが
+# あるので、どの namespace にもすべての属性があるかを確かめ直し、欠けていれば落ちて流し直す。欠けた namespace の workflow は
+# 属性を書くところで止まる。
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: formica-temporal-search-attributes
+  namespace: temporal
+spec:
+  backoffLimit: 20
+  template:
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: register
+          image: temporalio/admin-tools:1.32.2
+          command: ["sh", "-c"]
+          args:
+            - >-
+              set -u; missing=0;
+              for role in triage pm qa planner builder judge outer meta; do
+              for name in FormicaRole FormicaSession FormicaState FormicaRepo; do
+              temporal operator search-attribute create --address temporal-internal-frontend:7236 --namespace "formica-$role" --name "$name" --type Keyword >/dev/null 2>&1 || true;
+              done;
+              listed=$(temporal operator search-attribute list --address temporal-internal-frontend:7236 --namespace "formica-$role" 2>&1) || listed="";
+              for name in FormicaRole FormicaSession FormicaState FormicaRepo; do
+              echo "$listed" | grep -qw "$name" || { echo "formica-$role lacks $name"; missing=1; };
+              done; done;
+              exit $missing
+          env:
+            - { name: HOME, value: /tmp }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: tmp
+          emptyDir: {}

@@ -1,0 +1,79 @@
+{
+  "name": {
+    "value": "formica"
+  },
+  "database_admin_reader_role": {
+    "value": "arn:aws:iam::000000000000:role/formica-database-admin-secrets"
+  },
+  "usage": {
+    "value": {
+      "bucket": "formica-usage-000000000000",
+      "prefix": "AWSLogs/000000000000/BedrockModelInvocationLogs/ap-northeast-1/",
+      "runner_role": "formica-evaluation_runner"
+    }
+  },
+  "cluster_name": {
+    "value": "formica"
+  },
+  "region": {
+    "value": "ap-northeast-1"
+  },
+  "vpc_cidr": {
+    "value": "10.40.0.0/16"
+  },
+  "database_endpoint": {
+    "value": "formica.cluster-abcdefghijkl.ap-northeast-1.rds.amazonaws.com"
+  },
+  "database_admin_secret": {
+    "value": "arn:aws:secretsmanager:ap-northeast-1:000000000000:secret:rds!cluster-0000-abcdef"
+  },
+  "buckets": {
+    "value": {
+      "objects": "formica-objects-000000000000",
+      "fixed": "formica-fixed-000000000000",
+      "holdout": "formica-holdout-000000000000"
+    }
+  },
+  "event_bus": {
+    "value": {
+      "bus": "formica",
+      "archive": "arn:aws:events:ap-northeast-1:000000000000:archive/formica",
+      "inbox_queue": "https://sqs.ap-northeast-1.amazonaws.com/000000000000/formica-inbox",
+      "bus_arn": "arn:aws:events:ap-northeast-1:000000000000:event-bus/formica",
+      "replay_rule": "arn:aws:events:ap-northeast-1:000000000000:rule/formica/formica-replay",
+      "scorer_rule": "arn:aws:events:ap-northeast-1:000000000000:rule/formica/formica-replay-scorer",
+      "scorer_queue": "https://sqs.ap-northeast-1.amazonaws.com/000000000000/formica-replay-scorer",
+      "replay_queue": "https://sqs.ap-northeast-1.amazonaws.com/000000000000/formica-replay",
+      "alarm_queue": "https://sqs.ap-northeast-1.amazonaws.com/000000000000/formica-alarms"
+    }
+  },
+  "images": {
+    "value": {
+      "harness": "000000000000.dkr.ecr.ap-northeast-1.amazonaws.com/formica/harness",
+      "sandbox": "000000000000.dkr.ecr.ap-northeast-1.amazonaws.com/formica/sandbox",
+      "operator": "000000000000.dkr.ecr.ap-northeast-1.amazonaws.com/formica/operator",
+      "evaluator": "000000000000.dkr.ecr.ap-northeast-1.amazonaws.com/formica/fixed/evaluator"
+    }
+  },
+  "agent_role_arns": {
+    "value": {
+      "triage": "arn:aws:iam::111122223333:role/formica-triage",
+      "pm": "arn:aws:iam::111122223333:role/formica-pm",
+      "qa": "arn:aws:iam::111122223333:role/formica-qa",
+      "planner": "arn:aws:iam::111122223333:role/formica-planner",
+      "builder": "arn:aws:iam::111122223333:role/formica-builder",
+      "judge": "arn:aws:iam::111122223333:role/formica-judge",
+      "outer": "arn:aws:iam::111122223333:role/formica-outer",
+      "meta": "arn:aws:iam::111122223333:role/formica-meta"
+    }
+  },
+  "ack_capability": {
+    "value": "arn:aws:eks:ap-northeast-1:111122223333:capability/formica/ack/ack"
+  },
+  "kubernetes_api_service_ip": {
+    "value": "172.20.0.1"
+  },
+  "kubernetes_dns_service_ip": {
+    "value": "172.20.0.10"
+  }
+}

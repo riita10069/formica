@@ -1,0 +1,40 @@
+# sandbox の Pod には何も届かず、出られるのは DNS と package registry の proxy だけ。
+# harness は Kubernetes の API の exec で sandboxd につなぐので、Pod への ingress は要らない。
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sandbox-isolation
+  namespace: formica-sandbox
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: formica-sandbox
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - to:
+        # EKS Auto Mode の DNS は Node の上で動き、kube-dns の Pod はない。VPC CNI の NetworkPolicy は宛先を変える前の Service の IP で決める。
+        - ipBlock: { cidr: "${KUBE_DNS_IP}/32" }
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: formica-registry-proxy
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: formica-registry-proxy
+      ports:
+        - { protocol: TCP, port: 3128 }
+---
+# 既定ではどの Pod も外へ出られない。sandbox の label を外した Pod も、ここで止まる。
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-egress
+  namespace: formica-sandbox
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress: []

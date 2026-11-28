@@ -1,0 +1,189 @@
+# 本番の judge だけが使う重い sandbox。judge は builder の作った製品を probe で確かめるので、builder が judge の sandbox に
+# exec して製品や probe の結果を書き換えられないよう、builder の sandbox とは namespace を分ける。この namespace に触れられるのは
+# formica-judge だけ。本番の sandbox と同じ形で、tools/manifests/manifests.test.ts が Pod の形の一致を確かめる。
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: formica-judge-sandbox
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: formica-sandbox
+  namespace: formica-judge-sandbox
+automountServiceAccountToken: false
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
+metadata:
+  name: node-toolchain
+  namespace: formica-judge-sandbox
+spec:
+  service: false
+  networkPolicyManagement: Unmanaged
+  podTemplate:
+    metadata:
+      # 作業の途中の sandbox を、Auto Mode の Node の詰め直しで追い出させない。止まった sandbox は Pod を手放すので、Node は縮められる。
+      annotations:
+        karpenter.sh/do-not-disrupt: "true"
+      labels:
+        app.kubernetes.io/name: formica-sandbox
+    spec:
+      runtimeClassName: isolated-sandbox
+      # node は Auto Mode が出す。Nitro Sandbox を動かせる node への載せ方は RuntimeClass が決める。
+      serviceAccountName: formica-sandbox
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: sandbox
+          image: ${IMAGE_SANDBOX}
+          command:
+            - sleep
+            - infinity
+          workingDir: /workspace
+          env:
+            - name: HTTPS_PROXY
+              value: http://formica-registry-proxy.formica-registry-proxy.svc:3128
+            - name: HTTP_PROXY
+              value: http://formica-registry-proxy.formica-registry-proxy.svc:3128
+            - name: NO_PROXY
+              value: localhost,127.0.0.1
+          resources:
+            requests:
+              cpu: "1"
+              memory: 2Gi
+            limits:
+              memory: 4Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: workspace
+              mountPath: /workspace
+  volumeClaimTemplates:
+    - metadata:
+        name: workspace
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        storageClassName: gp3
+        resources:
+          requests:
+            storage: 20Gi
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxWarmPool
+metadata:
+  name: node
+  namespace: formica-judge-sandbox
+spec:
+  # 待機する sandbox は置かない。置くと sandbox の node が 0 まで縮まず、使わない間も Pod と volume が残る。
+  # claim は template から sandbox を作るので、待機が無くても取れる。
+  replicas: 0
+  sandboxTemplateRef:
+    name: node-toolchain
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sandbox-isolation
+  namespace: formica-judge-sandbox
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: formica-sandbox
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress: []
+  egress:
+    - to:
+        # EKS Auto Mode の DNS は Node の上で動き、kube-dns の Pod はない。VPC CNI の NetworkPolicy は宛先を変える前の Service の IP で決める。
+        - ipBlock: { cidr: "${KUBE_DNS_IP}/32" }
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # 本番の judge は rig の setup で製品の依存を入れるので、builder の sandbox と同じく registry の proxy にだけ出る。
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: formica-registry-proxy
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: formica-registry-proxy
+      ports:
+        - protocol: TCP
+          port: 3128
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: formica-sandbox-user
+  namespace: formica-judge-sandbox
+rules:
+  - apiGroups:
+      - extensions.agents.x-k8s.io
+    resources:
+      - sandboxclaims
+    verbs:
+      - get
+      - create
+      - delete
+  - apiGroups:
+      - agents.x-k8s.io
+    resources:
+      - sandboxes
+    verbs:
+      - get
+      - patch
+  - apiGroups:
+      - ""
+    resources:
+      - pods
+    verbs:
+      - get
+  - apiGroups:
+      - ""
+    resources:
+      - pods/exec
+    verbs:
+      # exec は websocket の GET でつなぐので、API サーバーは get と create の両方を確かめる。
+      - get
+      - create
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: formica-sandbox-user
+  namespace: formica-judge-sandbox
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: formica-sandbox-user
+subjects:
+  - kind: ServiceAccount
+    name: formica-judge
+    namespace: formica
+---
+# 既定ではどの Pod も外へ出られない。sandbox の label を外した Pod も、ここで止まる。
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-egress
+  namespace: formica-judge-sandbox
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress: []

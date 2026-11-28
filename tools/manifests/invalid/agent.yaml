@@ -1,0 +1,12 @@
+# 知らない欄を持つ Agent。kubeconform が拒むことを確かめるための、わざと壊した manifest。
+apiVersion: formica.dev/v1alpha1
+kind: Agent
+metadata:
+  name: broken
+  namespace: formica
+spec:
+  role: builder
+  image: formica/harness:dev
+  model: { provider: amazon-bedrock, modelId: x }
+  replicas: { min: 0, max: 1 }
+  privileged: true

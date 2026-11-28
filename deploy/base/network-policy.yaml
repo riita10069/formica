@@ -1,0 +1,79 @@
+# EKS Auto Mode の node は、この ConfigMap があると NetworkPolicy を確かめる。無いと、sandbox の egress を registry の proxy だけに
+# する規則も、formica の namespace の既定の拒否も効かない。
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: amazon-vpc-cni
+  namespace: kube-system
+data:
+  enable-network-policy-controller: "true"
+---
+# 既定では formica の namespace の Pod に何も届かない。必要な口だけを、送り元を名指しで開ける。
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: formica
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+# formica の namespace の Pod は、Aurora、AWS の API、mock、MCP の proxy にだけ出る。DNS も許す。harness、connector、operator の
+# どれも、インターネットには出られない。役割ごとの GitHub App のトークンを持つ harness も、トークンを外へ持ち出せない。
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-egress
+  namespace: formica
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        # EKS Auto Mode の DNS は Node の上で動き、kube-dns の Pod はない。VPC CNI の NetworkPolicy は宛先を変える前の Service の IP で決める。
+        - ipBlock: { cidr: "${KUBE_DNS_IP}/32" }
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: formica-mocks
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: formica-mcp-proxy
+      ports:
+        - { protocol: TCP, port: 8080 }
+    # web の proxy。AgentCore に届くのは proxy だけで、役割の harness は proxy を通してしか web を使えない。
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: formica-web
+      ports:
+        - { protocol: TCP, port: 8080 }
+    # 役割の worker と dispatcher は、Temporal の frontend にだけつなぐ。internal-frontend の 7236 には届かない。
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: temporal
+      ports:
+        - { protocol: TCP, port: 7233 }
+    # Kubernetes の API。VPC CNI の NetworkPolicy は、kube-proxy が宛先を変える前の Service の IP で通すかを決めるので、VPC の
+    # CIDR を許すだけでは届かない。operator、sandbox を取る役割、TokenReview を使う proxy が使う。
+    - to:
+        - ipBlock: { cidr: "${KUBE_API_IP}/32" }
+      ports:
+        - { protocol: TCP, port: 443 }
+    # Aurora と、VPC endpoint 越しの Bedrock、S3、EventBridge、SQS、Secrets Manager、EKS の API。どれも VPC の中にあり、
+    # インターネットには出ない。NAT gateway を使うのは package registry の proxy だけ。
+    - to:
+        - ipBlock: { cidr: "${VPC_CIDR}" }
+      ports:
+        - { protocol: TCP, port: 5432 }
+        - { protocol: TCP, port: 443 }
+    # EKS Pod Identity の agent。node の上で認証情報を渡す。
+    - to:
+        - ipBlock: { cidr: 169.254.170.23/32 }
+      ports:
+        - { protocol: TCP, port: 80 }

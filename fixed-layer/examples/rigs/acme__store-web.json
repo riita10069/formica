@@ -1,0 +1,101 @@
+{
+  "name": "store-web",
+  "pool": "node",
+  "setup": [],
+  "env": {
+    "PORT": "3000",
+    "PAYMENTS_PORT": "4100",
+    "PAYMENTS_URL": "http://127.0.0.1:4100"
+  },
+  "files": [
+    "README.md",
+    "twins/payments.mjs",
+    "integration/checkout.test.mjs",
+    "e2e/api-contract.sh",
+    "manual/checkout.md",
+    "manual/search-exploration.md",
+    "data/seed.json"
+  ],
+  "services": [
+    {
+      "name": "payments",
+      "command": "node \"$FORMICA_PLAYBOOK/twins/payments.mjs\"",
+      "ready": "curl -sf -m 2 \"$PAYMENTS_URL/healthz\"",
+      "timeoutSeconds": 20
+    }
+  ],
+  "checks": [
+    { "name": "unit", "level": "unit", "command": "node --test test/*.test.js", "timeoutSeconds": 120 },
+    { "name": "checkout-with-payments", "level": "integration", "command": "node --test \"$FORMICA_PLAYBOOK\"/integration/*.test.mjs", "timeoutSeconds": 300 }
+  ],
+  "launch": {
+    "command": "SEED_FILE=\"$FORMICA_PLAYBOOK/data/seed.json\" node server.js",
+    "ready": "curl -sf -m 2 http://127.0.0.1:3000/healthz",
+    "timeoutSeconds": 60
+  },
+  "probes": [
+    { "name": "api", "kind": "http", "baseUrl": "http://127.0.0.1:3000" },
+    { "name": "contract", "kind": "exec", "command": "sh \"$FORMICA_PLAYBOOK/e2e/api-contract.sh\" http://127.0.0.1:3000", "timeoutSeconds": 120 },
+    { "name": "web", "kind": "browser", "baseUrl": "http://127.0.0.1:3000", "timeoutSeconds": 120 },
+    { "name": "charges", "kind": "http", "baseUrl": "http://127.0.0.1:4100" }
+  ],
+  "playbook": [
+    { "name": "health", "probe": "api", "args": ["/healthz"], "expect": { "status": 200 } },
+    { "name": "api-contract", "probe": "contract", "expect": { "exitCode": 0, "contains": "PASS" } },
+    {
+      "name": "clerk-finds-shoes",
+      "probe": "web",
+      "args": ["/"],
+      "actions": [
+        { "action": "fill", "label": "Search", "value": "SHOE" },
+        { "action": "click", "text": "Find" },
+        { "action": "wait", "text": "result(s)" }
+      ],
+      "screenshot": "clerk-finds-shoes",
+      "expect": { "contains": "Trail Shoe", "noConsoleErrors": true }
+    },
+    {
+      "name": "shopper-orders",
+      "probe": "web",
+      "args": ["/"],
+      "actions": [
+        { "action": "fill", "label": "Search", "value": "rain" },
+        { "action": "click", "text": "Find" },
+        { "action": "click", "text": "Add Rain Jacket" },
+        { "action": "wait", "text": "Added Rain Jacket." },
+        { "action": "fill", "label": "Card number", "value": "4242 4242 4242 0000" },
+        { "action": "click", "text": "Place order" },
+        { "action": "wait", "text": "Thank you!" }
+      ],
+      "screenshot": "shopper-orders",
+      "expect": { "contains": "¥12,000 is placed", "noConsoleErrors": true }
+    },
+    {
+      "name": "declined-card-keeps-the-cart",
+      "probe": "web",
+      "args": ["/"],
+      "actions": [
+        { "action": "fill", "label": "Search", "value": "キャップ" },
+        { "action": "click", "text": "Find" },
+        { "action": "click", "text": "Add ランニング キャップ" },
+        { "action": "wait", "text": "Added" },
+        { "action": "fill", "label": "Card number", "value": "4000 0000 0000 0002" },
+        { "action": "click", "text": "Place order" },
+        { "action": "wait", "text": "the card was declined" }
+      ],
+      "screenshot": "declined-card",
+      "expect": { "contains": "ランニング キャップ × 1" }
+    },
+    { "name": "payments-were-charged", "probe": "charges", "args": ["/_twin/charges"], "expect": { "status": 200, "contains": "\"amount\":12000" } }
+  ],
+  "explore": [
+    {
+      "name": "first-visit",
+      "goal": "A shopper who has never seen the store can find a product and understand its price without help.",
+      "start": "/",
+      "lookFor": ["a label or button whose meaning is unclear", "a price without a yen sign or separators", "text cut off or overlapping"]
+    },
+    { "name": "search-edge-cases", "goal": "Search behaves for the inputs a real shopper tries.", "start": "/", "file": "manual/search-exploration.md", "screenshots": 2 },
+    { "name": "checkout", "goal": "An order goes through once, a declined card keeps the cart, and the totals stay right.", "start": "/", "file": "manual/checkout.md", "screenshots": 2 }
+  ]
+}

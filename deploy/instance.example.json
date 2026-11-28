@@ -1,0 +1,12 @@
+{
+  "formicaRepo": "acme/formica",
+  "tags": {
+    "harness": "0123456789abcdef0123456789abcdef01234567",
+    "sandbox": "2026-11-24",
+    "operator": "2026-11-24",
+    "evaluator": "2026-11-24"
+  },
+  "pools": {
+    "web": "000000000000.dkr.ecr.ap-northeast-1.amazonaws.com/acme/web-sandbox:2026-11-25"
+  }
+}

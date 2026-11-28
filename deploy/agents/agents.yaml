@@ -1,0 +1,245 @@
+# 役割ごとの Agent。operator がこれを読んで、役割ごとの Deployment と ServiceAccount を作る。
+# Pod Identity の関連付けは、operator が Agent ごとに ACK の PodIdentityAssociation で作り、役割ごとに IAM role を分ける。
+# judge と QA は固定層のイメージで動く。Meta が書き換える harness のイメージとは別で、置けるのは Terraform の apply role だけ。
+# ${...} の値は tools/manifests/render.mjs が Terraform の出力と instance の設定から差し込む。
+apiVersion: formica.dev/v1alpha1
+kind: Agent
+metadata:
+  name: triage
+  namespace: formica
+spec:
+  role: triage
+  image: ${IMAGE_HARNESS}
+  model:
+    provider: amazon-bedrock
+    modelId: global.anthropic.claude-opus-5-5
+  extensions:
+    - context
+    - prune
+  replicas:
+    min: 1
+    max: 2
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      memory: 1Gi
+---
+apiVersion: formica.dev/v1alpha1
+kind: Agent
+metadata:
+  name: pm
+  namespace: formica
+spec:
+  role: pm
+  image: ${IMAGE_HARNESS}
+  model:
+    provider: amazon-bedrock
+    modelId: global.anthropic.claude-opus-5-5
+  smallModel:
+    provider: amazon-bedrock
+    modelId: global.anthropic.claude-opus-5-5
+  extensions:
+    - web
+    - context
+    - prune
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      memory: 1Gi
+---
+apiVersion: formica.dev/v1alpha1
+kind: Agent
+metadata:
+  name: qa
+  namespace: formica
+spec:
+  role: qa
+  image: ${IMAGE_EVALUATOR}
+  model:
+    provider: amazon-bedrock
+    modelId: global.anthropic.claude-opus-5-5
+  smallModel:
+    provider: amazon-bedrock
+    modelId: global.anthropic.claude-opus-5-5
+  replicas:
+    min: 0
+    max: 4
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      memory: 1Gi
+---
+apiVersion: formica.dev/v1alpha1
+kind: Agent
+metadata:
+  name: planner
+  namespace: formica
+spec:
+  role: planner
+  image: ${IMAGE_HARNESS}
+  model:
+    provider: amazon-bedrock
+    modelId: global.anthropic.claude-opus-5-5
+  smallModel:
+    provider: amazon-bedrock
+    modelId: global.anthropic.claude-opus-5-5
+  extensions:
+    - web
+    - context
+    - prune
+  replicas:
+    min: 0
+    max: 8
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      memory: 1Gi
+---
+apiVersion: formica.dev/v1alpha1
+kind: Agent
+metadata:
+  name: builder
+  namespace: formica
+spec:
+  role: builder
+  image: ${IMAGE_HARNESS}
+  model:
+    provider: amazon-bedrock
+    modelId: global.anthropic.claude-opus-5-5
+  smallModel:
+    provider: amazon-bedrock
+    modelId: global.anthropic.claude-opus-5-5
+  extensions:
+    - web
+    - coding
+    - lsp
+    - subagent
+    - memory
+    - context
+    - review
+    - ralph
+    - provision
+    - prune
+    - rules
+    - todo
+    - browser
+  sandbox:
+    pool: node
+    idleSeconds: 600
+  lsp:
+    - language: typescript
+      command:
+        - typescript-language-server
+        - --stdio
+      fileExtensions:
+        - .ts
+        - .tsx
+        - .js
+  replicas:
+    min: 0
+    max: 16
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      memory: 1Gi
+---
+apiVersion: formica.dev/v1alpha1
+kind: Agent
+metadata:
+  name: judge
+  namespace: formica
+spec:
+  role: judge
+  image: ${IMAGE_EVALUATOR}
+  model:
+    provider: amazon-bedrock
+    modelId: global.anthropic.claude-opus-5-5
+  smallModel:
+    provider: amazon-bedrock
+    modelId: global.anthropic.claude-opus-5-5
+  sandbox:
+    pool: node
+    idleSeconds: 600
+  replicas:
+    min: 0
+    max: 8
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      memory: 1Gi
+---
+apiVersion: formica.dev/v1alpha1
+kind: Agent
+metadata:
+  name: outer
+  namespace: formica
+spec:
+  role: outer
+  image: ${IMAGE_HARNESS}
+  model:
+    provider: amazon-bedrock
+    modelId: global.anthropic.claude-opus-5-5
+  smallModel:
+    provider: amazon-bedrock
+    modelId: global.anthropic.claude-opus-5-5
+  extensions:
+    - web
+    - context
+    - prune
+  replicas:
+    min: 0
+    max: 1
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      memory: 1Gi
+---
+apiVersion: formica.dev/v1alpha1
+kind: Agent
+metadata:
+  name: meta
+  namespace: formica
+spec:
+  role: meta
+  image: ${IMAGE_HARNESS}
+  model:
+    provider: amazon-bedrock
+    modelId: global.anthropic.claude-opus-5-5
+  smallModel:
+    provider: amazon-bedrock
+    modelId: global.anthropic.claude-opus-5-5
+  extensions:
+    - web
+    - coding
+    - review
+    - context
+    - provision
+    - prune
+    - rules
+    - todo
+  sandbox:
+    pool: node
+    idleSeconds: 600
+  replicas:
+    min: 0
+    max: 1
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      memory: 1Gi

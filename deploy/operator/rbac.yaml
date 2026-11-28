@@ -1,0 +1,50 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: formica-operator
+  namespace: formica
+automountServiceAccountToken: true
+---
+# operator が作るのは formica の namespace の Deployment と ServiceAccount と ConfigMap だけなので、その namespace の権限だけを持つ。
+# クラスタ全体に書けると、任意の namespace に任意の ServiceAccount の Pod を作れ、ほかの部品の秘密に届く。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: formica-operator
+  namespace: formica
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: formica-operator
+subjects:
+  - kind: ServiceAccount
+    name: formica-operator
+    namespace: formica
+---
+# leader election に使う Lease。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: formica-operator-leader-election
+  namespace: formica
+rules:
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [get, list, watch, create, update, patch]
+  - apiGroups: [""]
+    resources: [events]
+    verbs: [create, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: formica-operator-leader-election
+  namespace: formica
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: formica-operator-leader-election
+subjects:
+  - kind: ServiceAccount
+    name: formica-operator
+    namespace: formica

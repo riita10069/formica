@@ -1,0 +1,59 @@
+// formica の信頼ポリシーと権限の schema。instance のリポジトリの trust.cedar はこの schema で検証してから使う。
+// harness は beforeTool の hook で、すべてのツール呼び出しの前に call_tool を評価する。
+namespace Formica {
+  // allowlist は人ごとに与える。チャンネルやリポジトリの単位では与えない。
+  entity Group;
+  entity Person in [Group] {
+    github?: String,
+    slack?: String,
+  };
+  // Sentry と CloudWatch のように、人ではなくシステムが起こしたイベントの送信元。
+  entity System;
+
+  // ツールを呼ぶのは役割。役割ごとに Deployment と IAM role も分かれている。
+  entity Role;
+  entity ToolGroup;
+  entity Tool in [ToolGroup] {
+    // sandbox か harness のどちらで動くか。
+    location: String,
+    // holdout の scenario を読むツール。builder、planner、PM には決して許さない。
+    readsHoldout: Bool,
+  };
+
+  entity CandidateKind;
+  entity Repo { allowlisted: Bool };
+  entity Channel { allowlisted: Bool };
+  entity Mailbox;
+
+  action call_tool appliesTo {
+    principal: Role,
+    resource: Tool,
+    context: { loop: String, stopped: Bool },
+  };
+  action create_candidate appliesTo {
+    principal: [Person, System],
+    resource: CandidateKind,
+  };
+  action github_push, github_create_pr, github_merge_pr, github_create_issue appliesTo {
+    principal: Role,
+    resource: Repo,
+  };
+  // 役割が GitHub の上で協働するための書き込み。ラベルと担当者で仕事を名乗り、judge はレビューで判定を返す。
+  action github_label, github_assign, github_review, github_reopen_issue appliesTo {
+    principal: Role,
+    resource: Repo,
+  };
+  action github_comment appliesTo {
+    principal: Role,
+    resource: Repo,
+  };
+  action slack_post appliesTo {
+    principal: Role,
+    resource: Channel,
+    context: { involvedThread: Bool, weeklyProgress: Bool, consultation: Bool },
+  };
+  action outlook_send appliesTo {
+    principal: Role,
+    resource: Mailbox,
+  };
+}

@@ -1,0 +1,1083 @@
+{
+  "events": [
+    {
+      "eventId": "1",
+      "eventTime": "2026-11-26T12:33:32.969744453Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_EXECUTION_STARTED",
+      "taskId": "1048587",
+      "workflowExecutionStartedEventAttributes": {
+        "workflowType": {
+          "name": "sessionWorkflow"
+        },
+        "taskQueue": {
+          "name": "formica-pm-control",
+          "kind": "TASK_QUEUE_KIND_NORMAL"
+        },
+        "input": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "eyJzZXNzaW9uSWQiOiJwbS1hY21lLXNob3AtMS0xIiwicm9sZSI6InBtIiwicGVuZGluZyI6ZmFsc2V9"
+            }
+          ]
+        },
+        "workflowTaskTimeout": "10s",
+        "originalExecutionRunId": "01a217d8-c929-7b56-8777-05f1a57401bb",
+        "identity": "2570056@dev-dsk-riita-2a-0a93d8df.ap-northeast-1.amazon.com",
+        "firstExecutionRunId": "01a217d8-c929-7b56-8777-05f1a57401bb",
+        "attempt": 1,
+        "firstWorkflowTaskBackoff": "0s",
+        "header": {},
+        "workflowId": "session:pm-acme-shop-1-1"
+      }
+    },
+    {
+      "eventId": "2",
+      "eventTime": "2026-11-26T12:33:32.969858926Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "taskId": "1048588",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "formica-pm-control",
+          "kind": "TASK_QUEUE_KIND_NORMAL"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "3",
+      "eventTime": "2026-11-26T12:33:34.404926913Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "taskId": "1048593",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "2",
+        "identity": "2570056@dev-dsk-riita-2a-0a93d8df.ap-northeast-1.amazon.com",
+        "requestId": "f5b918c6-e675-4d00-9547-d27c60c00358",
+        "historySizeBytes": "395",
+        "workerVersion": {
+          "buildId": "@temporalio/worker@1.27.0+dcffdba8ca6873955ee2508a66b504dca3ddbfdee2b18a7a5e492bec2d802a95"
+        }
+      }
+    },
+    {
+      "eventId": "4",
+      "eventTime": "2026-11-26T12:33:34.473921831Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+      "taskId": "1048597",
+      "workflowTaskCompletedEventAttributes": {
+        "scheduledEventId": "2",
+        "startedEventId": "3",
+        "identity": "2570056@dev-dsk-riita-2a-0a93d8df.ap-northeast-1.amazon.com",
+        "workerVersion": {
+          "buildId": "@temporalio/worker@1.27.0+dcffdba8ca6873955ee2508a66b504dca3ddbfdee2b18a7a5e492bec2d802a95"
+        },
+        "sdkMetadata": {
+          "coreUsedFlags": [
+            1,
+            4,
+            3,
+            2
+          ],
+          "sdkName": "temporal-typescript",
+          "sdkVersion": "1.27.0"
+        },
+        "meteringMetadata": {}
+      }
+    },
+    {
+      "eventId": "5",
+      "eventTime": "2026-11-26T12:33:34.474136587Z",
+      "eventType": "EVENT_TYPE_MARKER_RECORDED",
+      "taskId": "1048598",
+      "markerRecordedEventAttributes": {
+        "markerName": "core_patch",
+        "details": {
+          "patch-data": {
+            "payloads": [
+              {
+                "metadata": {
+                  "encoding": "anNvbi9wbGFpbg=="
+                },
+                "data": "eyJpZCI6ImNvbnRpbnVlLWFzLW5ldy13aGlsZS13YWl0aW5nIiwiZGVwcmVjYXRlZCI6ZmFsc2V9"
+              }
+            ]
+          }
+        },
+        "workflowTaskCompletedEventId": "4"
+      }
+    },
+    {
+      "eventId": "6",
+      "eventTime": "2026-11-26T12:33:34.474770292Z",
+      "eventType": "EVENT_TYPE_UPSERT_WORKFLOW_SEARCH_ATTRIBUTES",
+      "taskId": "1048599",
+      "upsertWorkflowSearchAttributesEventAttributes": {
+        "workflowTaskCompletedEventId": "4",
+        "searchAttributes": {
+          "indexedFields": {
+            "TemporalChangeVersion": {
+              "metadata": {
+                "type": "S2V5d29yZExpc3Q=",
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "WyJjb250aW51ZS1hcy1uZXctd2hpbGUtd2FpdGluZyJd"
+            }
+          }
+        }
+      }
+    },
+    {
+      "eventId": "7",
+      "eventTime": "2026-11-26T12:33:34.474845222Z",
+      "eventType": "EVENT_TYPE_MARKER_RECORDED",
+      "taskId": "1048600",
+      "markerRecordedEventAttributes": {
+        "markerName": "core_patch",
+        "details": {
+          "patch-data": {
+            "payloads": [
+              {
+                "metadata": {
+                  "encoding": "anNvbi9wbGFpbg=="
+                },
+                "data": "eyJpZCI6InBhcmstd2hpbGUtcGF1c2VkIiwiZGVwcmVjYXRlZCI6ZmFsc2V9"
+              }
+            ]
+          }
+        },
+        "workflowTaskCompletedEventId": "4"
+      }
+    },
+    {
+      "eventId": "8",
+      "eventTime": "2026-11-26T12:33:34.475162017Z",
+      "eventType": "EVENT_TYPE_UPSERT_WORKFLOW_SEARCH_ATTRIBUTES",
+      "taskId": "1048601",
+      "upsertWorkflowSearchAttributesEventAttributes": {
+        "workflowTaskCompletedEventId": "4",
+        "searchAttributes": {
+          "indexedFields": {
+            "TemporalChangeVersion": {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg==",
+                "type": "S2V5d29yZExpc3Q="
+              },
+              "data": "WyJjb250aW51ZS1hcy1uZXctd2hpbGUtd2FpdGluZyIsInBhcmstd2hpbGUtcGF1c2VkIl0="
+            }
+          }
+        }
+      }
+    },
+    {
+      "eventId": "9",
+      "eventTime": "2026-11-26T12:33:34.475521561Z",
+      "eventType": "EVENT_TYPE_UPSERT_WORKFLOW_SEARCH_ATTRIBUTES",
+      "taskId": "1048602",
+      "upsertWorkflowSearchAttributesEventAttributes": {
+        "workflowTaskCompletedEventId": "4",
+        "searchAttributes": {
+          "indexedFields": {
+            "FormicaSession": {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg==",
+                "type": "S2V5d29yZA=="
+              },
+              "data": "WyJwbS1hY21lLXNob3AtMS0xIl0="
+            },
+            "FormicaRole": {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg==",
+                "type": "S2V5d29yZA=="
+              },
+              "data": "WyJwbSJd"
+            }
+          }
+        }
+      }
+    },
+    {
+      "eventId": "10",
+      "eventTime": "2026-11-26T12:33:34.475842436Z",
+      "eventType": "EVENT_TYPE_UPSERT_WORKFLOW_SEARCH_ATTRIBUTES",
+      "taskId": "1048603",
+      "upsertWorkflowSearchAttributesEventAttributes": {
+        "workflowTaskCompletedEventId": "4",
+        "searchAttributes": {
+          "indexedFields": {
+            "FormicaState": {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg==",
+                "type": "S2V5d29yZA=="
+              },
+              "data": "WyJ3YWl0aW5nIl0="
+            }
+          }
+        }
+      }
+    },
+    {
+      "eventId": "11",
+      "eventTime": "2026-11-26T12:33:35.907881833Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_EXECUTION_SIGNALED",
+      "taskId": "1048606",
+      "workflowExecutionSignaledEventAttributes": {
+        "signalName": "work",
+        "input": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "eyJyZXBvIjoiYWNtZS9zaG9wIn0="
+            }
+          ]
+        },
+        "identity": "2570056@dev-dsk-riita-2a-0a93d8df.ap-northeast-1.amazon.com",
+        "header": {},
+        "requestId": "5d2b25dd-1502-43b6-97d5-cd0bf8c921f3"
+      }
+    },
+    {
+      "eventId": "12",
+      "eventTime": "2026-11-26T12:33:35.907934845Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "taskId": "1048607",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "formica-pm-control",
+          "kind": "TASK_QUEUE_KIND_NORMAL"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "13",
+      "eventTime": "2026-11-26T12:33:35.909729483Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "taskId": "1048610",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "12",
+        "identity": "2570056@dev-dsk-riita-2a-0a93d8df.ap-northeast-1.amazon.com",
+        "requestId": "c38824ae-1a39-4640-9c65-3e1256949cd8",
+        "historySizeBytes": "1885",
+        "workerVersion": {
+          "buildId": "@temporalio/worker@1.27.0+dcffdba8ca6873955ee2508a66b504dca3ddbfdee2b18a7a5e492bec2d802a95"
+        }
+      }
+    },
+    {
+      "eventId": "14",
+      "eventTime": "2026-11-26T12:33:35.929796007Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+      "taskId": "1048614",
+      "workflowTaskCompletedEventAttributes": {
+        "scheduledEventId": "12",
+        "startedEventId": "13",
+        "identity": "2570056@dev-dsk-riita-2a-0a93d8df.ap-northeast-1.amazon.com",
+        "workerVersion": {
+          "buildId": "@temporalio/worker@1.27.0+dcffdba8ca6873955ee2508a66b504dca3ddbfdee2b18a7a5e492bec2d802a95"
+        },
+        "sdkMetadata": {
+          "langUsedFlags": [
+            2
+          ]
+        },
+        "meteringMetadata": {}
+      }
+    },
+    {
+      "eventId": "15",
+      "eventTime": "2026-11-26T12:33:35.930222814Z",
+      "eventType": "EVENT_TYPE_UPSERT_WORKFLOW_SEARCH_ATTRIBUTES",
+      "taskId": "1048615",
+      "upsertWorkflowSearchAttributesEventAttributes": {
+        "workflowTaskCompletedEventId": "14",
+        "searchAttributes": {
+          "indexedFields": {
+            "FormicaState": {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg==",
+                "type": "S2V5d29yZA=="
+              },
+              "data": "WyJxdWV1ZWQiXQ=="
+            }
+          }
+        }
+      }
+    },
+    {
+      "eventId": "16",
+      "eventTime": "2026-11-26T12:33:35.930293472Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
+      "taskId": "1048616",
+      "activityTaskScheduledEventAttributes": {
+        "activityId": "1",
+        "activityType": {
+          "name": "drive"
+        },
+        "taskQueue": {
+          "name": "formica-pm",
+          "kind": "TASK_QUEUE_KIND_NORMAL"
+        },
+        "header": {},
+        "input": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "eyJzZXNzaW9uSWQiOiJwbS1hY21lLXNob3AtMS0xIiwicm9sZSI6InBtIn0="
+            }
+          ]
+        },
+        "scheduleToCloseTimeout": "0s",
+        "scheduleToStartTimeout": "0s",
+        "startToCloseTimeout": "21600s",
+        "heartbeatTimeout": "90s",
+        "workflowTaskCompletedEventId": "14",
+        "retryPolicy": {
+          "initialInterval": "5s",
+          "backoffCoefficient": 2,
+          "maximumInterval": "300s"
+        },
+        "priority": {
+          "priorityKey": 3,
+          "fairnessKey": "pm"
+        }
+      }
+    },
+    {
+      "eventId": "17",
+      "eventTime": "2026-11-26T12:33:35.932726764Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
+      "taskId": "1048623",
+      "activityTaskStartedEventAttributes": {
+        "scheduledEventId": "16",
+        "identity": "2570056@dev-dsk-riita-2a-0a93d8df.ap-northeast-1.amazon.com",
+        "requestId": "a6af3f08-4bd0-4b80-b730-08d8b84d193f",
+        "attempt": 1,
+        "workerVersion": {
+          "buildId": "@temporalio/worker@1.27.0"
+        }
+      }
+    },
+    {
+      "eventId": "18",
+      "eventTime": "2026-11-26T12:33:35.943499722Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_COMPLETED",
+      "taskId": "1048624",
+      "activityTaskCompletedEventAttributes": {
+        "result": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "eyJvdXRjb21lIjoiaWRsZSJ9"
+            }
+          ]
+        },
+        "scheduledEventId": "16",
+        "startedEventId": "17",
+        "identity": "2570056@dev-dsk-riita-2a-0a93d8df.ap-northeast-1.amazon.com"
+      }
+    },
+    {
+      "eventId": "19",
+      "eventTime": "2026-11-26T12:33:35.943568506Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "taskId": "1048625",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "formica-pm-control",
+          "kind": "TASK_QUEUE_KIND_NORMAL"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "20",
+      "eventTime": "2026-11-26T12:33:35.945021922Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "taskId": "1048628",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "19",
+        "identity": "2570056@dev-dsk-riita-2a-0a93d8df.ap-northeast-1.amazon.com",
+        "requestId": "f03cfa8c-a168-4f93-a67a-fb69784721af",
+        "historySizeBytes": "2921",
+        "workerVersion": {
+          "buildId": "@temporalio/worker@1.27.0+dcffdba8ca6873955ee2508a66b504dca3ddbfdee2b18a7a5e492bec2d802a95"
+        }
+      }
+    },
+    {
+      "eventId": "21",
+      "eventTime": "2026-11-26T12:33:35.961690265Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+      "taskId": "1048632",
+      "workflowTaskCompletedEventAttributes": {
+        "scheduledEventId": "19",
+        "startedEventId": "20",
+        "identity": "2570056@dev-dsk-riita-2a-0a93d8df.ap-northeast-1.amazon.com",
+        "workerVersion": {
+          "buildId": "@temporalio/worker@1.27.0+dcffdba8ca6873955ee2508a66b504dca3ddbfdee2b18a7a5e492bec2d802a95"
+        },
+        "sdkMetadata": {},
+        "meteringMetadata": {}
+      }
+    },
+    {
+      "eventId": "22",
+      "eventTime": "2026-11-26T12:33:35.962125762Z",
+      "eventType": "EVENT_TYPE_UPSERT_WORKFLOW_SEARCH_ATTRIBUTES",
+      "taskId": "1048633",
+      "upsertWorkflowSearchAttributesEventAttributes": {
+        "workflowTaskCompletedEventId": "21",
+        "searchAttributes": {
+          "indexedFields": {
+            "FormicaState": {
+              "metadata": {
+                "type": "S2V5d29yZA==",
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "WyJ3YWl0aW5nIl0="
+            }
+          }
+        }
+      }
+    },
+    {
+      "eventId": "23",
+      "eventTime": "2026-11-26T12:33:37.415209789Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_EXECUTION_SIGNALED",
+      "taskId": "1048636",
+      "workflowExecutionSignaledEventAttributes": {
+        "signalName": "pause",
+        "input": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "ImEgbG9vayI="
+            }
+          ]
+        },
+        "identity": "2570056@dev-dsk-riita-2a-0a93d8df.ap-northeast-1.amazon.com",
+        "header": {},
+        "requestId": "55e6ac81-5737-429d-8dca-dcd26997981a"
+      }
+    },
+    {
+      "eventId": "24",
+      "eventTime": "2026-11-26T12:33:37.415221642Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "taskId": "1048637",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "formica-pm-control",
+          "kind": "TASK_QUEUE_KIND_NORMAL"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "25",
+      "eventTime": "2026-11-26T12:33:37.416921103Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "taskId": "1048640",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "24",
+        "identity": "2570056@dev-dsk-riita-2a-0a93d8df.ap-northeast-1.amazon.com",
+        "requestId": "5eae797e-7346-4e3f-b453-ebf76278e9ac",
+        "historySizeBytes": "3652",
+        "workerVersion": {
+          "buildId": "@temporalio/worker@1.27.0+dcffdba8ca6873955ee2508a66b504dca3ddbfdee2b18a7a5e492bec2d802a95"
+        }
+      }
+    },
+    {
+      "eventId": "26",
+      "eventTime": "2026-11-26T12:33:37.434636856Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+      "taskId": "1048645",
+      "workflowTaskCompletedEventAttributes": {
+        "scheduledEventId": "24",
+        "startedEventId": "25",
+        "identity": "2570056@dev-dsk-riita-2a-0a93d8df.ap-northeast-1.amazon.com",
+        "workerVersion": {
+          "buildId": "@temporalio/worker@1.27.0+dcffdba8ca6873955ee2508a66b504dca3ddbfdee2b18a7a5e492bec2d802a95"
+        },
+        "sdkMetadata": {},
+        "meteringMetadata": {}
+      }
+    },
+    {
+      "eventId": "27",
+      "eventTime": "2026-11-26T12:33:37.435066865Z",
+      "eventType": "EVENT_TYPE_UPSERT_WORKFLOW_SEARCH_ATTRIBUTES",
+      "taskId": "1048646",
+      "upsertWorkflowSearchAttributesEventAttributes": {
+        "workflowTaskCompletedEventId": "26",
+        "searchAttributes": {
+          "indexedFields": {
+            "FormicaState": {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg==",
+                "type": "S2V5d29yZA=="
+              },
+              "data": "WyJwYXVzZWQiXQ=="
+            }
+          }
+        }
+      }
+    },
+    {
+      "eventId": "28",
+      "eventTime": "2026-11-26T12:33:37.435106032Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
+      "taskId": "1048647",
+      "activityTaskScheduledEventAttributes": {
+        "activityId": "2",
+        "activityType": {
+          "name": "park"
+        },
+        "taskQueue": {
+          "name": "formica-pm-control",
+          "kind": "TASK_QUEUE_KIND_NORMAL"
+        },
+        "header": {},
+        "input": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "eyJzZXNzaW9uSWQiOiJwbS1hY21lLXNob3AtMS0xIiwicGFya2VkIjp0cnVlfQ=="
+            }
+          ]
+        },
+        "scheduleToCloseTimeout": "0s",
+        "scheduleToStartTimeout": "0s",
+        "startToCloseTimeout": "60s",
+        "heartbeatTimeout": "0s",
+        "workflowTaskCompletedEventId": "26",
+        "retryPolicy": {
+          "initialInterval": "1s",
+          "backoffCoefficient": 2,
+          "maximumInterval": "60s",
+          "maximumAttempts": 10
+        },
+        "useWorkflowBuildId": true
+      }
+    },
+    {
+      "eventId": "29",
+      "eventTime": "2026-11-26T12:33:37.435134962Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
+      "taskId": "1048651",
+      "activityTaskStartedEventAttributes": {
+        "scheduledEventId": "28",
+        "identity": "2570056@dev-dsk-riita-2a-0a93d8df.ap-northeast-1.amazon.com",
+        "requestId": "5cefb519-2f07-468f-80f8-e297a8bd1ece",
+        "attempt": 1,
+        "workerVersion": {
+          "buildId": "@temporalio/worker@1.27.0+dcffdba8ca6873955ee2508a66b504dca3ddbfdee2b18a7a5e492bec2d802a95"
+        }
+      }
+    },
+    {
+      "eventId": "30",
+      "eventTime": "2026-11-26T12:33:37.438333525Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_COMPLETED",
+      "taskId": "1048652",
+      "activityTaskCompletedEventAttributes": {
+        "result": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "YmluYXJ5L251bGw="
+              }
+            }
+          ]
+        },
+        "scheduledEventId": "28",
+        "startedEventId": "29",
+        "identity": "2570056@dev-dsk-riita-2a-0a93d8df.ap-northeast-1.amazon.com"
+      }
+    },
+    {
+      "eventId": "31",
+      "eventTime": "2026-11-26T12:33:37.438354838Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "taskId": "1048653",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "formica-pm-control",
+          "kind": "TASK_QUEUE_KIND_NORMAL"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "32",
+      "eventTime": "2026-11-26T12:33:37.439797500Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "taskId": "1048656",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "31",
+        "identity": "2570056@dev-dsk-riita-2a-0a93d8df.ap-northeast-1.amazon.com",
+        "requestId": "be2fdaff-48eb-4e13-8cec-0ed064acf826",
+        "historySizeBytes": "4730",
+        "workerVersion": {
+          "buildId": "@temporalio/worker@1.27.0+dcffdba8ca6873955ee2508a66b504dca3ddbfdee2b18a7a5e492bec2d802a95"
+        }
+      }
+    },
+    {
+      "eventId": "33",
+      "eventTime": "2026-11-26T12:33:37.456376460Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+      "taskId": "1048660",
+      "workflowTaskCompletedEventAttributes": {
+        "scheduledEventId": "31",
+        "startedEventId": "32",
+        "identity": "2570056@dev-dsk-riita-2a-0a93d8df.ap-northeast-1.amazon.com",
+        "workerVersion": {
+          "buildId": "@temporalio/worker@1.27.0+dcffdba8ca6873955ee2508a66b504dca3ddbfdee2b18a7a5e492bec2d802a95"
+        },
+        "sdkMetadata": {},
+        "meteringMetadata": {}
+      }
+    },
+    {
+      "eventId": "34",
+      "eventTime": "2026-11-26T12:33:38.920468467Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_EXECUTION_SIGNALED",
+      "taskId": "1048662",
+      "workflowExecutionSignaledEventAttributes": {
+        "signalName": "resume",
+        "input": {},
+        "identity": "2570056@dev-dsk-riita-2a-0a93d8df.ap-northeast-1.amazon.com",
+        "header": {},
+        "requestId": "3f80938c-35db-40ec-a61b-32e6a1c75e90"
+      }
+    },
+    {
+      "eventId": "35",
+      "eventTime": "2026-11-26T12:33:38.920490234Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "taskId": "1048663",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "formica-pm-control",
+          "kind": "TASK_QUEUE_KIND_NORMAL"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "36",
+      "eventTime": "2026-11-26T12:33:38.922041484Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "taskId": "1048666",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "35",
+        "identity": "2570056@dev-dsk-riita-2a-0a93d8df.ap-northeast-1.amazon.com",
+        "requestId": "7c8b427a-6b7a-4bfa-8fa2-73d418aa9650",
+        "historySizeBytes": "5342",
+        "workerVersion": {
+          "buildId": "@temporalio/worker@1.27.0+dcffdba8ca6873955ee2508a66b504dca3ddbfdee2b18a7a5e492bec2d802a95"
+        }
+      }
+    },
+    {
+      "eventId": "37",
+      "eventTime": "2026-11-26T12:33:38.949328575Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+      "taskId": "1048671",
+      "workflowTaskCompletedEventAttributes": {
+        "scheduledEventId": "35",
+        "startedEventId": "36",
+        "identity": "2570056@dev-dsk-riita-2a-0a93d8df.ap-northeast-1.amazon.com",
+        "workerVersion": {
+          "buildId": "@temporalio/worker@1.27.0+dcffdba8ca6873955ee2508a66b504dca3ddbfdee2b18a7a5e492bec2d802a95"
+        },
+        "sdkMetadata": {},
+        "meteringMetadata": {}
+      }
+    },
+    {
+      "eventId": "38",
+      "eventTime": "2026-11-26T12:33:38.949844393Z",
+      "eventType": "EVENT_TYPE_UPSERT_WORKFLOW_SEARCH_ATTRIBUTES",
+      "taskId": "1048672",
+      "upsertWorkflowSearchAttributesEventAttributes": {
+        "workflowTaskCompletedEventId": "37",
+        "searchAttributes": {
+          "indexedFields": {
+            "FormicaState": {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg==",
+                "type": "S2V5d29yZA=="
+              },
+              "data": "WyJ3YWl0aW5nIl0="
+            }
+          }
+        }
+      }
+    },
+    {
+      "eventId": "39",
+      "eventTime": "2026-11-26T12:33:38.949897104Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
+      "taskId": "1048673",
+      "activityTaskScheduledEventAttributes": {
+        "activityId": "3",
+        "activityType": {
+          "name": "park"
+        },
+        "taskQueue": {
+          "name": "formica-pm-control",
+          "kind": "TASK_QUEUE_KIND_NORMAL"
+        },
+        "header": {},
+        "input": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "eyJzZXNzaW9uSWQiOiJwbS1hY21lLXNob3AtMS0xIiwicGFya2VkIjpmYWxzZX0="
+            }
+          ]
+        },
+        "scheduleToCloseTimeout": "0s",
+        "scheduleToStartTimeout": "0s",
+        "startToCloseTimeout": "60s",
+        "heartbeatTimeout": "0s",
+        "workflowTaskCompletedEventId": "37",
+        "retryPolicy": {
+          "initialInterval": "1s",
+          "backoffCoefficient": 2,
+          "maximumInterval": "60s",
+          "maximumAttempts": 10
+        },
+        "useWorkflowBuildId": true
+      }
+    },
+    {
+      "eventId": "40",
+      "eventTime": "2026-11-26T12:33:38.949927106Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
+      "taskId": "1048677",
+      "activityTaskStartedEventAttributes": {
+        "scheduledEventId": "39",
+        "identity": "2570056@dev-dsk-riita-2a-0a93d8df.ap-northeast-1.amazon.com",
+        "requestId": "9cd8505b-29dc-4b30-8d88-7032d7aebc48",
+        "attempt": 1,
+        "workerVersion": {
+          "buildId": "@temporalio/worker@1.27.0+dcffdba8ca6873955ee2508a66b504dca3ddbfdee2b18a7a5e492bec2d802a95"
+        }
+      }
+    },
+    {
+      "eventId": "41",
+      "eventTime": "2026-11-26T12:33:38.952597374Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_COMPLETED",
+      "taskId": "1048678",
+      "activityTaskCompletedEventAttributes": {
+        "result": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "YmluYXJ5L251bGw="
+              }
+            }
+          ]
+        },
+        "scheduledEventId": "39",
+        "startedEventId": "40",
+        "identity": "2570056@dev-dsk-riita-2a-0a93d8df.ap-northeast-1.amazon.com"
+      }
+    },
+    {
+      "eventId": "42",
+      "eventTime": "2026-11-26T12:33:38.952612370Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "taskId": "1048679",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "formica-pm-control",
+          "kind": "TASK_QUEUE_KIND_NORMAL"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "43",
+      "eventTime": "2026-11-26T12:33:38.954141923Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "taskId": "1048682",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "42",
+        "identity": "2570056@dev-dsk-riita-2a-0a93d8df.ap-northeast-1.amazon.com",
+        "requestId": "45bb8499-f168-437e-b4fa-75968f06298a",
+        "historySizeBytes": "6422",
+        "workerVersion": {
+          "buildId": "@temporalio/worker@1.27.0+dcffdba8ca6873955ee2508a66b504dca3ddbfdee2b18a7a5e492bec2d802a95"
+        }
+      }
+    },
+    {
+      "eventId": "44",
+      "eventTime": "2026-11-26T12:33:38.974043273Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+      "taskId": "1048686",
+      "workflowTaskCompletedEventAttributes": {
+        "scheduledEventId": "42",
+        "startedEventId": "43",
+        "identity": "2570056@dev-dsk-riita-2a-0a93d8df.ap-northeast-1.amazon.com",
+        "workerVersion": {
+          "buildId": "@temporalio/worker@1.27.0+dcffdba8ca6873955ee2508a66b504dca3ddbfdee2b18a7a5e492bec2d802a95"
+        },
+        "sdkMetadata": {},
+        "meteringMetadata": {}
+      }
+    },
+    {
+      "eventId": "45",
+      "eventTime": "2026-11-26T12:33:41.424756889Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_EXECUTION_SIGNALED",
+      "taskId": "1048688",
+      "workflowExecutionSignaledEventAttributes": {
+        "signalName": "stop",
+        "input": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "ImRvbmUi"
+            }
+          ]
+        },
+        "identity": "2570056@dev-dsk-riita-2a-0a93d8df.ap-northeast-1.amazon.com",
+        "header": {},
+        "requestId": "50e2162c-4b11-4cc8-8006-128851f33b47"
+      }
+    },
+    {
+      "eventId": "46",
+      "eventTime": "2026-11-26T12:33:41.424768038Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "taskId": "1048689",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "formica-pm-control",
+          "kind": "TASK_QUEUE_KIND_NORMAL"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "47",
+      "eventTime": "2026-11-26T12:33:41.426563040Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "taskId": "1048692",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "46",
+        "identity": "2570056@dev-dsk-riita-2a-0a93d8df.ap-northeast-1.amazon.com",
+        "requestId": "f6d943ef-7de7-470c-8eaa-be9861ce6890",
+        "historySizeBytes": "7067",
+        "workerVersion": {
+          "buildId": "@temporalio/worker@1.27.0+dcffdba8ca6873955ee2508a66b504dca3ddbfdee2b18a7a5e492bec2d802a95"
+        }
+      }
+    },
+    {
+      "eventId": "48",
+      "eventTime": "2026-11-26T12:33:41.448503549Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+      "taskId": "1048697",
+      "workflowTaskCompletedEventAttributes": {
+        "scheduledEventId": "46",
+        "startedEventId": "47",
+        "identity": "2570056@dev-dsk-riita-2a-0a93d8df.ap-northeast-1.amazon.com",
+        "workerVersion": {
+          "buildId": "@temporalio/worker@1.27.0+dcffdba8ca6873955ee2508a66b504dca3ddbfdee2b18a7a5e492bec2d802a95"
+        },
+        "sdkMetadata": {},
+        "meteringMetadata": {}
+      }
+    },
+    {
+      "eventId": "49",
+      "eventTime": "2026-11-26T12:33:41.448995055Z",
+      "eventType": "EVENT_TYPE_UPSERT_WORKFLOW_SEARCH_ATTRIBUTES",
+      "taskId": "1048698",
+      "upsertWorkflowSearchAttributesEventAttributes": {
+        "workflowTaskCompletedEventId": "48",
+        "searchAttributes": {
+          "indexedFields": {
+            "FormicaState": {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg==",
+                "type": "S2V5d29yZA=="
+              },
+              "data": "WyJzdG9wcGVkIl0="
+            }
+          }
+        }
+      }
+    },
+    {
+      "eventId": "50",
+      "eventTime": "2026-11-26T12:33:41.449044171Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
+      "taskId": "1048699",
+      "activityTaskScheduledEventAttributes": {
+        "activityId": "4",
+        "activityType": {
+          "name": "park"
+        },
+        "taskQueue": {
+          "name": "formica-pm-control",
+          "kind": "TASK_QUEUE_KIND_NORMAL"
+        },
+        "header": {},
+        "input": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "eyJzZXNzaW9uSWQiOiJwbS1hY21lLXNob3AtMS0xIn0="
+            }
+          ]
+        },
+        "scheduleToCloseTimeout": "0s",
+        "scheduleToStartTimeout": "0s",
+        "startToCloseTimeout": "60s",
+        "heartbeatTimeout": "0s",
+        "workflowTaskCompletedEventId": "48",
+        "retryPolicy": {
+          "initialInterval": "1s",
+          "backoffCoefficient": 2,
+          "maximumInterval": "60s",
+          "maximumAttempts": 10
+        },
+        "useWorkflowBuildId": true
+      }
+    },
+    {
+      "eventId": "51",
+      "eventTime": "2026-11-26T12:33:41.449071261Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
+      "taskId": "1048703",
+      "activityTaskStartedEventAttributes": {
+        "scheduledEventId": "50",
+        "identity": "2570056@dev-dsk-riita-2a-0a93d8df.ap-northeast-1.amazon.com",
+        "requestId": "0d203285-0df9-487c-8afa-3b8de5a3febc",
+        "attempt": 1,
+        "workerVersion": {
+          "buildId": "@temporalio/worker@1.27.0+dcffdba8ca6873955ee2508a66b504dca3ddbfdee2b18a7a5e492bec2d802a95"
+        }
+      }
+    },
+    {
+      "eventId": "52",
+      "eventTime": "2026-11-26T12:33:41.451828986Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_COMPLETED",
+      "taskId": "1048704",
+      "activityTaskCompletedEventAttributes": {
+        "result": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "YmluYXJ5L251bGw="
+              }
+            }
+          ]
+        },
+        "scheduledEventId": "50",
+        "startedEventId": "51",
+        "identity": "2570056@dev-dsk-riita-2a-0a93d8df.ap-northeast-1.amazon.com"
+      }
+    },
+    {
+      "eventId": "53",
+      "eventTime": "2026-11-26T12:33:41.451841308Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "taskId": "1048705",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "formica-pm-control",
+          "kind": "TASK_QUEUE_KIND_NORMAL"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "54",
+      "eventTime": "2026-11-26T12:33:41.453493198Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "taskId": "1048708",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "53",
+        "identity": "2570056@dev-dsk-riita-2a-0a93d8df.ap-northeast-1.amazon.com",
+        "requestId": "646e1ea4-ae4c-420e-99e4-d4cdda699b04",
+        "historySizeBytes": "8132",
+        "workerVersion": {
+          "buildId": "@temporalio/worker@1.27.0+dcffdba8ca6873955ee2508a66b504dca3ddbfdee2b18a7a5e492bec2d802a95"
+        }
+      }
+    },
+    {
+      "eventId": "55",
+      "eventTime": "2026-11-26T12:33:41.495132218Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+      "taskId": "1048712",
+      "workflowTaskCompletedEventAttributes": {
+        "scheduledEventId": "53",
+        "startedEventId": "54",
+        "identity": "2570056@dev-dsk-riita-2a-0a93d8df.ap-northeast-1.amazon.com",
+        "workerVersion": {
+          "buildId": "@temporalio/worker@1.27.0+dcffdba8ca6873955ee2508a66b504dca3ddbfdee2b18a7a5e492bec2d802a95"
+        },
+        "sdkMetadata": {},
+        "meteringMetadata": {}
+      }
+    },
+    {
+      "eventId": "56",
+      "eventTime": "2026-11-26T12:33:41.495221599Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_EXECUTION_COMPLETED",
+      "taskId": "1048713",
+      "workflowExecutionCompletedEventAttributes": {
+        "result": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "ImRvbmUi"
+            }
+          ]
+        },
+        "workflowTaskCompletedEventId": "55"
+      }
+    }
+  ]
+}

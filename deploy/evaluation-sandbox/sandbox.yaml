@@ -1,0 +1,218 @@
+# 評価の流す Job だけが使う重い sandbox。採点する Job の sandbox とは namespace を分け、評価される候補のコードが judge の sandbox に
+# exec できないようにする。本番の sandbox と同じ形で、namespace だけを分ける。評価される formica の
+# ServiceAccount は、本番の builder の sandbox に exec したり、本番の SandboxTemplate を書き換えたりできない。
+# 本番の形を変えたら、こちらも合わせる。tools/manifests/manifests.test.ts が二つの Pod の形の一致を確かめる。
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: formica-evaluation-sandbox
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: formica-sandbox
+  namespace: formica-evaluation-sandbox
+automountServiceAccountToken: false
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
+metadata:
+  name: node-toolchain
+  namespace: formica-evaluation-sandbox
+spec:
+  service: false
+  networkPolicyManagement: Unmanaged
+  podTemplate:
+    metadata:
+      # 作業の途中の sandbox を、Auto Mode の Node の詰め直しで追い出させない。止まった sandbox は Pod を手放すので、Node は縮められる。
+      annotations:
+        karpenter.sh/do-not-disrupt: "true"
+      labels:
+        app.kubernetes.io/name: formica-sandbox
+    spec:
+      runtimeClassName: isolated-sandbox
+      # node は Auto Mode が出す。Nitro Sandbox を動かせる node への載せ方は RuntimeClass が決める。
+      serviceAccountName: formica-sandbox
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: sandbox
+          image: ${IMAGE_SANDBOX}
+          command:
+            - sleep
+            - infinity
+          workingDir: /workspace
+          env:
+            - name: HTTPS_PROXY
+              value: http://formica-registry-proxy.formica-registry-proxy.svc:3128
+            - name: HTTP_PROXY
+              value: http://formica-registry-proxy.formica-registry-proxy.svc:3128
+            - name: NO_PROXY
+              value: localhost,127.0.0.1
+          resources:
+            requests:
+              cpu: "1"
+              memory: 2Gi
+            limits:
+              memory: 4Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: workspace
+              mountPath: /workspace
+  volumeClaimTemplates:
+    - metadata:
+        name: workspace
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        storageClassName: gp3
+        resources:
+          requests:
+            storage: 20Gi
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxWarmPool
+metadata:
+  name: node
+  namespace: formica-evaluation-sandbox
+spec:
+  # 待機する sandbox は置かない。置くと sandbox の node が 0 まで縮まず、使わない間も Pod と volume が残る。
+  # claim は template から sandbox を作るので、待機が無くても取れる。
+  replicas: 0
+  sandboxTemplateRef:
+    name: node-toolchain
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  # 評価の sandbox は package registry の proxy にも出ない。評価される候補のコードを外に出さないため。製品の toolchain は
+  # sandbox のイメージに入っているものだけを使う。
+  name: sandbox-isolation
+  namespace: formica-evaluation-sandbox
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: formica-sandbox
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress: []
+  # 評価の sandbox は package registry の proxy を使わないので、名前を引く必要も無い。DNS の問い合わせに載せて外へ
+  # 書き出せないよう、どこにも出さない。
+  egress: []
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: formica-sandbox-user
+  namespace: formica-evaluation-sandbox
+rules:
+  - apiGroups:
+      - extensions.agents.x-k8s.io
+    resources:
+      - sandboxclaims
+    verbs:
+      - get
+      - create
+      - delete
+  - apiGroups:
+      - agents.x-k8s.io
+    resources:
+      - sandboxes
+    verbs:
+      - get
+      - patch
+  - apiGroups:
+      - ""
+    resources:
+      - pods
+    verbs:
+      - get
+  - apiGroups:
+      - ""
+    resources:
+      - pods/exec
+    verbs:
+      # exec は websocket の GET でつなぐので、API サーバーは get と create の両方を確かめる。
+      - get
+      - create
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: formica-sandbox-user
+  namespace: formica-evaluation-sandbox
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: formica-sandbox-user
+subjects:
+  - kind: ServiceAccount
+    name: formica-evaluation-runner
+    namespace: formica-evaluation
+---
+# 採点する Job は、流す Job が finally を通らずに終わって残した claim を、その一回の label で探して消す。作ることも、Pod に
+# 入ることもできない。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: formica-evaluation-sandbox-cleanup
+  namespace: formica-evaluation-sandbox
+rules:
+  - apiGroups:
+      - extensions.agents.x-k8s.io
+    resources:
+      - sandboxclaims
+    verbs:
+      - list
+      - delete
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: formica-evaluation-sandbox-cleanup
+  namespace: formica-evaluation-sandbox
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: formica-evaluation-sandbox-cleanup
+subjects:
+  - kind: ServiceAccount
+    name: formica-evaluation-scorer
+    namespace: formica-evaluation
+---
+# 既定ではどの Pod も外へ出られない。sandbox の label を外した Pod も、ここで止まる。
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-egress
+  namespace: formica-evaluation-sandbox
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress: []
+---
+# 流す Job には評価される候補のコードが入り、claim を作れる。process の外から、動く sandbox と、眠った sandbox が残す claim と
+# 作業領域の数を抑える。値は本番の builder の側と同じにする。
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: formica-sandbox-limits
+  namespace: formica-evaluation-sandbox
+spec:
+  hard:
+    pods: "24"
+    persistentvolumeclaims: "200"
+    count/sandboxclaims.extensions.agents.x-k8s.io: "200"

@@ -1,0 +1,43 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - base/namespaces.yaml
+  - base/network-policy.yaml
+  - base/storage-class.yaml
+  - operator/crd.yaml
+  - operator/role.yaml
+  - operator/rbac.yaml
+  - operator/deployment.yaml
+  - sandbox/template.yaml
+  - sandbox/network-policy.yaml
+  - sandbox/rbac.yaml
+  - sandbox/admission.yaml
+  - evaluation-sandbox/sandbox.yaml
+  - scorer-sandbox/sandbox.yaml
+  - judge-sandbox/sandbox.yaml
+  - meta-sandbox/sandbox.yaml
+  - registry-proxy/proxy.yaml
+  - secrets/external-secrets.yaml
+  - keda/trigger-authentication.yaml
+  - jobs/evaluation.yaml
+  - connector/connector.yaml
+  - mcp-proxy/mcp-proxy.yaml
+  - web-proxy/web-proxy.yaml
+  - mocks/mocks.yaml
+  - agents/agents.yaml
+  - agents/role-defaults.yaml
+  - temporal/temporal.yaml
+  - dispatcher/dispatcher.yaml
+configMapGenerator:
+  # KEDA が Aurora の証明書を確かめる RDS の CA の束。tools/install/keda-values.yaml が KEDA の Pod の /etc/formica-ca に載せる。
+  - name: formica-database-ca
+    namespace: keda
+    files:
+      - rds-ca.pem=database/rds-ca.pem
+  # Temporal の server が Aurora の証明書を確かめる RDS の CA の束。tools/install/temporal-values.yaml が server の Pod に載せる。
+  - name: formica-database-ca
+    namespace: temporal
+    files:
+      - rds-ca.pem=database/rds-ca.pem
+generatorOptions:
+  disableNameSuffixHash: true
