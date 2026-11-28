@@ -549,6 +549,15 @@ run "webhooks_appear_only_when_asked_for" {
     condition     = length(aws_apigatewayv2_api.webhook) == 1 && length(aws_lambda_function.webhook) == 1
     error_message = "enable_public_webhooks must create the webhook"
   }
+  # Isengard の Palisade は authorizer の無い HTTP API の route を見つけて ticket にする。どの route も鍵を確かめる authorizer を通す。
+  assert {
+    condition     = alltrue([for r in aws_apigatewayv2_route.webhook : r.authorization_type == "CUSTOM" && r.authorizer_id == aws_apigatewayv2_authorizer.webhook[0].id])
+    error_message = "every public webhook route must go through the authorizer"
+  }
+  assert {
+    condition     = aws_apigatewayv2_authorizer.webhook[0].identity_sources == toset(["$request.querystring.key"])
+    error_message = "the authorizer must ask for the URL key, so requests without it never reach the Lambda"
+  }
   assert {
     condition     = aws_lambda_function.webhook[0].environment[0].variables["FORMICA_WEBHOOK_SECRET_ID"] == aws_secretsmanager_secret.this["webhooks"].name
     error_message = "the Lambda must read the webhook secrets Terraform creates"

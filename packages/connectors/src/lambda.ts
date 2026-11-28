@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from "node:crypto";
 import { EventBridgeClient, PutEventsCommand } from "@aws-sdk/client-eventbridge";
 import { GetSecretValueCommand, SecretsManagerClient } from "@aws-sdk/client-secrets-manager";
 import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
@@ -28,12 +29,27 @@ const env = (name: string): string => {
 
 let connector: Connector | undefined;
 let secrets: SecretSource | undefined;
+let manager: SecretsManagerClient | undefined;
+let loaded: Promise<Record<string, unknown>> | undefined;
+
+// 秘密は Terraform が作る一つの入れ物に JSON で置く。
+// 読めなかったときは覚えずに、次の配送で読み直す。失敗を覚えると、実行環境が回収されるまで正しい配送もすべて捨てる。
+function webhookSecrets(): Promise<Record<string, unknown>> {
+  manager ??= new SecretsManagerClient({});
+  loaded ??= manager
+    .send(new GetSecretValueCommand({ SecretId: env("FORMICA_WEBHOOK_SECRET_ID") }))
+    .then((r) => JSON.parse(r.SecretString ?? "{}") as Record<string, unknown>)
+    .catch((error: unknown) => {
+      loaded = undefined;
+      throw error;
+    });
+  return loaded;
+}
 
 function setup(): { connector: Connector; secrets: SecretSource } {
   if (connector !== undefined && secrets !== undefined) return { connector, secrets };
   const eventBridge = new EventBridgeClient({});
   const s3 = new S3Client({});
-  const manager = new SecretsManagerClient({});
   const bus: Bus = {
     publish: async (event: FormicaEvent) => {
       const result = await eventBridge.send(
@@ -56,21 +72,12 @@ function setup(): { connector: Connector; secrets: SecretSource } {
     putIfAbsent: () => Promise.reject(new Error("the webhook only writes event bodies")),
     list: () => Promise.reject(new Error("the webhook only writes event bodies")),
   };
-  // 秘密は Terraform が作る一つの入れ物に JSON で置く。クラスタの中の受け口と同じ名前で引けるよう、property に読み替える。
-  let loaded: Promise<Record<string, unknown>> | undefined;
+  // クラスタの中の受け口と同じ名前で引けるよう、property に読み替える。
   secrets = {
     get: async (name) => {
       const property = WEBHOOK_SECRET_PROPERTIES[name];
       if (property === undefined) throw new Error(`Unknown webhook secret ${name}`);
-      // 読めなかったときは覚えずに、次の配送で読み直す。失敗を覚えると、実行環境が回収されるまで正しい配送もすべて捨てる。
-      loaded ??= manager
-        .send(new GetSecretValueCommand({ SecretId: env("FORMICA_WEBHOOK_SECRET_ID") }))
-        .then((r) => JSON.parse(r.SecretString ?? "{}") as Record<string, unknown>)
-        .catch((error: unknown) => {
-          loaded = undefined;
-          throw error;
-        });
-      const value = (await loaded)[property];
+      const value = (await webhookSecrets())[property];
       if (typeof value !== "string" || value === "") throw new Error(`The webhook secret has no ${property}`);
       return value;
     },
@@ -81,7 +88,36 @@ function setup(): { connector: Connector; secrets: SecretSource } {
   return { connector, secrets };
 }
 
-export async function handler(event: HttpEvent): Promise<{ statusCode: number; body: string }> {
+/** API Gateway の HTTP API の REQUEST の authorizer が渡すもの。 */
+interface AuthorizerEvent {
+  readonly type: "REQUEST";
+  readonly routeArn: string;
+  readonly queryStringParameters?: Record<string, string | undefined>;
+}
+
+const isAuthorizerEvent = (event: HttpEvent | AuthorizerEvent): event is AuthorizerEvent => "routeArn" in event && event.type === "REQUEST";
+
+const digest = (value: string) => createHash("sha256").update(value).digest();
+
+/**
+ * 公開の口の authorizer。webhook の URL の key が、秘密の入れ物の url-key と一致するときだけ Lambda の本体に通す。
+ * GitHub と Sentry は SigV4 で署名できず、本文の署名は authorizer からは見えないので、URL に載せた鍵で確かめ、本文の署名は
+ * 本体が今までどおり確かめる。url-key が置かれていなければ、どの要求も通さない。
+ */
+export async function authorize(event: AuthorizerEvent): Promise<{ isAuthorized: boolean }> {
+  const given = event.queryStringParameters?.key ?? "";
+  const expected = await webhookSecrets()
+    .then((all) => all["url-key"])
+    .catch(() => undefined);
+  if (typeof expected !== "string" || expected.length < 32 || given === "") return { isAuthorized: false };
+  return { isAuthorized: timingSafeEqual(digest(given), digest(expected)) };
+}
+
+export async function handler(event: AuthorizerEvent): Promise<{ isAuthorized: boolean }>;
+export async function handler(event: HttpEvent): Promise<{ statusCode: number; body: string }>;
+export async function handler(event: HttpEvent | AuthorizerEvent): Promise<{ statusCode: number; body: string } | { isAuthorized: boolean }> {
+  // 一つの関数で authorizer と本体を兼ねる。authorizer の呼び出しには type と routeArn がある。
+  if (isAuthorizerEvent(event)) return authorize(event);
   const deps = setup();
   const headers: Record<string, string | undefined> = {};
   for (const [key, value] of Object.entries(event.headers)) headers[key.toLowerCase()] = value;

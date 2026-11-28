@@ -4,6 +4,8 @@ import { SecretsManagerClient } from "@aws-sdk/client-secrets-manager";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { signGitHub } from "../src/index.ts";
 
+const KEY = "k".repeat(43);
+
 describe("public webhook Lambda", () => {
   const published: unknown[] = [];
   let refuse = false;
@@ -19,8 +21,23 @@ describe("public webhook Lambda", () => {
     });
     vi.spyOn(S3Client.prototype, "send").mockImplementation(() => Promise.resolve({}) as never);
     vi.spyOn(SecretsManagerClient.prototype, "send").mockImplementation((command: { input?: unknown }) =>
-      Promise.resolve((command.input as { SecretId?: string } | undefined)?.SecretId === "formica/webhooks" ? { SecretString: JSON.stringify({ github: "whsec", sentry: "sentry-secret" }) } : {}) as never,
+      Promise.resolve((command.input as { SecretId?: string } | undefined)?.SecretId === "formica/webhooks" ? { SecretString: JSON.stringify({ github: "whsec", sentry: "sentry-secret", "url-key": KEY }) } : {}) as never,
     );
+  });
+
+  it("lets a request through the authorizer only with the URL key, and refuses everything when no key is stored", async () => {
+    vi.resetModules();
+    const { handler } = await import("../src/lambda.ts");
+    const ask = (key?: string) => handler({ type: "REQUEST", routeArn: "arn:aws:execute-api:x", ...(key === undefined ? {} : { queryStringParameters: { key } }) });
+    expect(await ask(KEY)).toEqual({ isAuthorized: true });
+    expect(await ask(`${KEY}x`)).toEqual({ isAuthorized: false });
+    expect(await ask()).toEqual({ isAuthorized: false });
+    vi.restoreAllMocks();
+    vi.spyOn(SecretsManagerClient.prototype, "send").mockImplementation(() => Promise.resolve({ SecretString: JSON.stringify({ github: "whsec" }) }) as never);
+    vi.resetModules();
+    const fresh = await import("../src/lambda.ts");
+    expect(await fresh.handler({ type: "REQUEST", routeArn: "arn:aws:execute-api:x", queryStringParameters: { key: "" } })).toEqual({ isAuthorized: false });
+    expect(await fresh.handler({ type: "REQUEST", routeArn: "arn:aws:execute-api:x", queryStringParameters: { key: "anything" } })).toEqual({ isAuthorized: false });
   });
   afterEach(() => vi.restoreAllMocks());
 

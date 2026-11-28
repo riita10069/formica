@@ -1,5 +1,6 @@
 # 本物の GitHub と Sentry の webhook を受ける公開の口。enable_public_webhooks を true にしたときだけ作り、既定では作らない。
-# Lambda が GitHub の X-Hub-Signature-256 や Sentry の署名を確かめ、通ったものだけを EventBridge に入れる。
+# authorizer が URL の key を確かめ、Lambda が GitHub の X-Hub-Signature-256 や Sentry の署名を確かめ、通ったものだけを
+# EventBridge に入れる。
 resource "aws_iam_role" "webhook" {
   count = var.enable_public_webhooks ? 1 : 0
   name  = "${var.name}-webhook"
@@ -78,12 +79,28 @@ resource "aws_apigatewayv2_integration" "webhook" {
   payload_format_version = "2.0"
 }
 
+# どの route も authorizer を通す。GitHub と Sentry は SigV4 で署名できないので、webhook の URL の key を同じ Lambda が
+# 秘密の入れ物の url-key と比べる。key の無い要求は API Gateway が Lambda を呼ばずに 401 で返す。本文の署名は本体が確かめる。
+resource "aws_apigatewayv2_authorizer" "webhook" {
+  count                             = var.enable_public_webhooks ? 1 : 0
+  api_id                            = aws_apigatewayv2_api.webhook[0].id
+  name                              = "${var.name}-webhook-key"
+  authorizer_type                   = "REQUEST"
+  authorizer_uri                    = aws_lambda_function.webhook[0].invoke_arn
+  authorizer_payload_format_version = "2.0"
+  enable_simple_responses           = true
+  identity_sources                  = ["$request.querystring.key"]
+  authorizer_result_ttl_in_seconds  = 300
+}
+
 # 受けるのは GitHub と Sentry の webhook の二つの path だけ。
 resource "aws_apigatewayv2_route" "webhook" {
-  for_each  = var.enable_public_webhooks ? toset(["POST /webhooks/github", "POST /webhooks/sentry"]) : toset([])
-  api_id    = aws_apigatewayv2_api.webhook[0].id
-  route_key = each.value
-  target    = "integrations/${aws_apigatewayv2_integration.webhook[0].id}"
+  for_each           = var.enable_public_webhooks ? toset(["POST /webhooks/github", "POST /webhooks/sentry"]) : toset([])
+  api_id             = aws_apigatewayv2_api.webhook[0].id
+  route_key          = each.value
+  target             = "integrations/${aws_apigatewayv2_integration.webhook[0].id}"
+  authorization_type = "CUSTOM"
+  authorizer_id      = aws_apigatewayv2_authorizer.webhook[0].id
 }
 
 resource "aws_apigatewayv2_stage" "webhook" {
