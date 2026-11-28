@@ -36,7 +36,7 @@ resource "aws_ecr_repository_policy" "this" {
 }
 
 # judge と QA と評価の採点のイメージは固定層に属する。書き込めるのは固定層の apply role だけ。
-# instance のリポジトリで人間が決めた commit の harness を、この置き場に evaluator として置く。
+# 運用者が決めた commit の harness を、この置き場に evaluator として置く。
 resource "aws_ecr_repository" "fixed" {
   for_each             = toset(["evaluator"])
   name                 = "${var.name}/fixed/${each.value}"

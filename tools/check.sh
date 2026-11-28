@@ -101,7 +101,7 @@ check_rego() {
 
 # Dockerfile の hadolint
 check_hadolint() {
-  hadolint images/*/Dockerfile fixed-layer/templates/instance/sandbox/Dockerfile
+  hadolint images/*/Dockerfile fixed-layer/templates/ops/sandbox/Dockerfile
 }
 
 # Promptfoo の評価を偽物の provider で流す

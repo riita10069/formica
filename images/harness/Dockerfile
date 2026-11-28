@@ -16,7 +16,7 @@ ARG TARGETARCH
 ARG OPA_VERSION=v1.22.4
 ARG OPA_SHA256_amd64=35e3b352e715e80624ead6c89930d8585f6f7d94cdc409eb2a9fe36620dcccba
 ARG OPA_SHA256_arm64=9e9afee01319a5044790e59b1a2ece39a943f9b6059b97bd86c7aab88830d833
-# instance のリポジトリの CI が、固定層の rules.cue と rig を確かめる CUE。版と checksum を固定して取る。
+# 固定層を持つ製品のリポジトリの CI が、固定層の rules.cue と rig を確かめる CUE。版と checksum を固定して取る。
 ARG CUE_VERSION=v0.17.1
 ARG CUE_SHA256_amd64=a39b0c97695069d95d276d99be0f5dbabb081d801bfdc9ba49b76efaf94e2369
 ARG CUE_SHA256_arm64=0d729be30d52c952ca38fc9dcb692caa09d8463fa0b64df5781312779183fbcd
@@ -33,7 +33,7 @@ RUN apt-get update \
   && rm -f /tmp/cue.tar.gz \
   && apt-get purge -y curl && apt-get autoremove -y && rm -rf /var/lib/apt/lists/*
 COPY --from=build /app /app
-# formica を別の Project に当てるときに配るもの。instance のリポジトリは formica を clone も fork もせず、このイメージの init で雛形を
+# formica を別の Project に当てるときに配るもの。formica は clone も fork もせず、このイメージの init で instance のディレクトリと製品のリポジトリの雛形を
 # 作り、render で manifest を書き出し、validate-fixed-layer で固定層を確かめる。
 COPY deploy /app/deploy
 COPY tools/manifests/render.mjs /app/tools/manifests/render.mjs
@@ -55,7 +55,7 @@ RUN node /app/packages/orchestration/src/bundle.ts /app/workflow-bundle.js
 ENV FORMICA_WORKFLOW_BUNDLE=/app/workflow-bundle.js
 # root では動かさない。書き込めるのは Pod の一時ディレクトリだけにする。
 USER 10001:10001
-# イメージの版。init が書き出す instance のリポジトリは、この版の module とイメージを読む。
+# イメージの版。init が書き出す instance のディレクトリと固定層は、この版の module とイメージを読む。
 ARG FORMICA_VERSION=main
 ENV HOME=/tmp NODE_ENV=production FORMICA_VERSION=${FORMICA_VERSION}
 # SIGUSR1 で inspector を開かない。Meta の候補は同じ Pod の同じ利用者で動くので、開けば止める見張りを debugger で止められる。

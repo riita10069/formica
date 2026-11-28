@@ -20,7 +20,7 @@ s.text(40, 84, "役割どうしは直接話さない。依頼も返事も GitHub
 s.rect(40, 104, 1840, 108, "#0F172A", "#0F172A", rx=16, sw=0)
 s.icon(60, 122, "terraform", 30)
 s.text(100, 143, "固定層", 20, 800, "#FFFFFF")
-s.lines(62, 170, ["人間だけが書く instance のリポジトリ", "CI が確かめ、apply role が S3 に置く。ループは読むだけ"], 11.5, 17, "#CBD5E1")
+s.lines(62, 170, ["人間だけが書く、製品のリポジトリの .formica", "CI が確かめ、apply role が S3 に置く。ループは読むだけ"], 11.5, 17, "#CBD5E1")
 chips = [("vision と tenets", "Spec Kit"), ("KPI、予算、WIP", "CUE"), ("信頼ポリシー", "Cedar"), ("採用条件", "Rego と OPA"),
          ("QA と judge の prompt", "Promptfoo"), ("rig とベンチマーク", "Inspect AI"), ("scenario", "Gherkin"),
          ("ruleset と CODEOWNERS", "GitHub")]

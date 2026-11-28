@@ -4,7 +4,7 @@ const config = (instructions: string): RoleConfig => ({ instructions, skills: []
 
 /**
  * 役割ごとの既定の prompt。planner と builder は Outer Loop が新しい版を足して置き換える。
- * judge と QA の prompt は固定層に属し、instance のリポジトリで人間が書いて Promptfoo で確かめる。ここにあるのはその雛形と同じ既定。
+ * judge と QA の prompt は固定層に属し、固定層を持つ製品のリポジトリの .formica で人間が書いて Promptfoo で確かめる。ここにあるのはその雛形と同じ既定。
  */
 export const DEFAULT_CONFIGS: Record<Role, RoleConfig> = {
   triage: config(

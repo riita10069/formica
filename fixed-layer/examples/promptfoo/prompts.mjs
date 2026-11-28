@@ -1,5 +1,5 @@
 // Promptfoo の prompt。役割が実際に読む指示を system に置き、試す入力を user に置く。judge と QA と triage は固定層の
-// prompts/<role>.md を読むので、役割の prompt を変えるとここで試すものも変わる。instance のリポジトリでも同じ置き場にある。
+// prompts/<role>.md を読むので、役割の prompt を変えるとここで試すものも変わる。製品のリポジトリの .formica でも同じ置き場にある。
 // 答えの形だけは試すために決める。本番の役割はツールで答えるので、その代わりに JSON で答えさせる。
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
