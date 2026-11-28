@@ -1,7 +1,7 @@
-# 役割の harness が本物の GitHub に出る唯一の出口。GitHub の API と git の名前だけを許す forward proxy で、それ以外の宛先には
+# 認証の proxy が本物の GitHub に出る唯一の出口。GitHub の API と git の名前だけを許す forward proxy で、それ以外の宛先には
 # CONNECT させない。instance.json の github を real にしたときだけ、tools/manifests/render.mjs が kustomization に足す。
 # proxy はインターネットに出られるので、formica とは別の namespace に置き、この namespace には誰の RoleBinding も置かない。
-# sandbox の Pod は届かない。トークンを持たない sandbox から GitHub に出る道は作らない。
+# 役割の harness と sandbox は届かない。GitHub に名乗れるのは、認証情報を持つ認証の proxy だけ。
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -87,7 +87,7 @@ spec:
     - port: 3128
       targetPort: 3128
 ---
-# proxy に届くのは役割の harness だけ。proxy は 443 の外にだけ出る。
+# proxy に届くのは認証の proxy だけ。proxy は 443 の外にだけ出る。
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -99,14 +99,14 @@ spec:
       app.kubernetes.io/name: formica-github-proxy
   policyTypes: [Ingress, Egress]
   ingress:
-    # 届くのは formica の namespace の役割の harness だけ。connector、operator、dispatcher、sandbox は届かない。
+    # 届くのは formica の namespace の認証の proxy だけ。役割の harness、connector、operator、dispatcher、sandbox は届かない。
     - from:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: formica
           podSelector:
             matchLabels:
-              app.kubernetes.io/component: harness
+              app.kubernetes.io/name: formica-credentials
       ports:
         - { protocol: TCP, port: 3128 }
   egress:

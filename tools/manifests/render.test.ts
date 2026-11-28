@@ -13,21 +13,25 @@ type Table = Record<string, string>;
 const table = (values as (o: unknown, i: unknown) => Table)(outputs, instance);
 
 describe("render", () => {
-  it("points the roles at the real GitHub through the GitHub-only proxy when the instance asks for it, and leaves the mock otherwise", () => {
+  it("points the credential proxy at the real GitHub through the GitHub-only egress proxy when the instance asks for it, and leaves the mock otherwise", () => {
     const out = mkdtempSync(join(tmpdir(), "render-"));
     (render as (d: string, t: Table, o: string) => number)(here("../../deploy"), table, out);
     expect(readFileSync(join(out, "kustomization.yaml"), "utf8")).not.toContain("github-proxy");
     (useRealGitHub as (o: string, t: Table) => void)(out, table);
-    const defaults = readFileSync(join(out, "agents/role-defaults.yaml"), "utf8");
-    expect(defaults).not.toContain("mock-github");
-    expect(defaults.match(/FORMICA_GITHUB_URL: "https:\/\/api\.github\.com"/g)?.length).toBe(defaults.match(/FORMICA_GITHUB_URL/g)?.length);
-    expect(defaults).toContain('HTTPS_PROXY: "http://formica-github-proxy.formica-github-proxy.svc:3128"');
-    // AWS の API と cluster の中は proxy を通さない。
-    expect(defaults).toMatch(/NO_PROXY: "\.amazonaws\.com,.*\.svc,/);
+    const credentials = readFileSync(join(out, "credential-proxy/proxy.yaml"), "utf8");
+    expect(credentials).not.toContain("mock-github");
+    expect(credentials).toContain('FORMICA_GITHUB_URL, value: "https://api.github.com"');
+    expect(credentials).toContain('FORMICA_GIT_URL, value: "https://github.com"');
+    expect(credentials).toContain('HTTPS_PROXY, value: "http://formica-github-proxy.formica-github-proxy.svc:3128"');
+    // AWS の API と cluster の中は egress の proxy を通さない。
+    expect(credentials).toMatch(/NO_PROXY, value: "\.amazonaws\.com,.*\.svc,/);
+    expect(credentials).toContain("name: formica-credentials-egress");
+    // 役割の harness は、本物でも認証の proxy に名乗るだけ。
+    expect(readFileSync(join(out, "agents/role-defaults.yaml"), "utf8")).not.toContain("api.github.com");
     expect(readFileSync(join(out, "kustomization.yaml"), "utf8")).toContain("  - github-proxy/proxy.yaml");
-    expect(readFileSync(join(out, "base/network-policy.yaml"), "utf8")).toContain("kubernetes.io/metadata.name: formica-github-proxy");
     const proxy = readFileSync(here("../../deploy/github-proxy/proxy.yaml"), "utf8");
     expect(proxy).toContain("acl github dstdomain api.github.com github.com uploads.github.com");
+    expect(proxy).toContain("app.kubernetes.io/name: formica-credentials");
     expect(proxy).toContain("http_access deny all");
   });
 
