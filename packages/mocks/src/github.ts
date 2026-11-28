@@ -656,10 +656,13 @@ export class MockGitHub {
         const repo = `${p.owner}/${p.repo}`;
         const issue = this.#issue(repo, Number(p.number));
         const { assignees } = request.json<{ assignees: string[] }>();
+        // GitHub は App の bot を Issue に割り当てない。bot の login を渡すと 403 を返す。本物と同じにし、formica が割り当てで
+        // Issue を持つ形に戻らないようにする。
+        if (assignees.some((login) => login.endsWith("[bot]"))) return { status: 403, body: { message: "Forbidden" } };
         issue.assignees = issue.assignees ?? [];
         for (const login of assignees) {
           if (issue.assignees.some((a) => a.login === login)) continue;
-          issue.assignees.push({ login, type: "Bot" });
+          issue.assignees.push({ login, type: "User" });
           this.#record("issue.assign", repo, { number: issue.number, assignee: login, by: app.login });
           await this.#webhook("issues", { action: "assigned", assignee: { login }, issue: this.#issuePayload(repo, issue), sender: app, repository: this.#repoPayload(repo) });
         }

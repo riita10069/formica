@@ -304,8 +304,12 @@ describe("mock-github's collaboration between role apps", () => {
       const issue = await github.openIssue("acme/shop", { title: "add search", body: "please", user: "alice" });
       await as("ghs_pm").addLabels("acme/shop", issue, ["formica:ready"]);
       expect((await as("ghs_builder").listIssues("acme/shop", { labels: ["formica:ready"] })).map((i) => i.number)).toEqual([issue]);
-      await as("ghs_builder").addAssignees("acme/shop", issue, ["formica-builder[bot]"]);
-      expect((await as("ghs_builder").getIssue("acme/shop", issue)).assignees?.map((a) => a.login)).toEqual(["formica-builder[bot]"]);
+      // 本物の GitHub と同じく、App の bot は Issue に割り当てられない。人は割り当てられる。
+      await expect(as("ghs_builder").addAssignees("acme/shop", issue, ["formica-builder[bot]"])).rejects.toThrow(/403/);
+      await as("ghs_builder").holdIssue("acme/shop", issue, "formica:held");
+      expect((await as("ghs_builder").getIssue("acme/shop", issue)).labels.map((l) => l.name)).toContain("formica:held");
+      await as("ghs_pm").addAssignees("acme/shop", issue, ["alice"]);
+      expect((await as("ghs_builder").getIssue("acme/shop", issue)).assignees?.map((a) => a.login)).toEqual(["alice"]);
       await as("ghs_pm").removeLabel("acme/shop", issue, "missing-label");
 
       const work = mkdtempSync(join(tmpdir(), "clone-"));
