@@ -21,6 +21,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/client-go/util/retry"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -169,13 +170,15 @@ func TestAgentBecomesAHarnessDeployment(t *testing.T) {
 		return k8s.Get(ctx, types.NamespacedName{Namespace: "default", Name: "formica-builder"}, &budget) == nil
 	})
 
-	// image を変えると、同じ Deployment が rolling update される。
+	// image を変えると、同じ Deployment が rolling update される。controller が status を書くのと重なれば、読み直して書き直す。
 	var current formicav1alpha1.Agent
-	if err := k8s.Get(ctx, types.NamespacedName{Namespace: "default", Name: "builder"}, &current); err != nil {
-		t.Fatal(err)
-	}
-	current.Spec.Image = "formica:2"
-	if err := k8s.Update(ctx, &current); err != nil {
+	if err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		if err := k8s.Get(ctx, types.NamespacedName{Namespace: "default", Name: "builder"}, &current); err != nil {
+			return err
+		}
+		current.Spec.Image = "formica:2"
+		return k8s.Update(ctx, &current)
+	}); err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, "the new image", func() bool {
@@ -457,22 +460,30 @@ func TestReconcileKeepsTheHumansPauseOnTheScaledObject(t *testing.T) {
 	scaled := &unstructured.Unstructured{}
 	scaled.SetGroupVersionKind(scaledObjectGVK)
 	eventually(t, "the scaled object", func() bool { return k8s.Get(ctx, key, scaled) == nil })
-	annotations := scaled.GetAnnotations()
-	if annotations == nil {
-		annotations = map[string]string{}
-	}
-	annotations["autoscaling.keda.sh/paused-replicas"] = "0"
-	scaled.SetAnnotations(annotations)
-	if err := k8s.Update(ctx, scaled); err != nil {
+	// controller が同じ object を書くのと重なれば、読み直して書き直す。
+	if err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		if err := k8s.Get(ctx, key, scaled); err != nil {
+			return err
+		}
+		annotations := scaled.GetAnnotations()
+		if annotations == nil {
+			annotations = map[string]string{}
+		}
+		annotations["autoscaling.keda.sh/paused-replicas"] = "0"
+		scaled.SetAnnotations(annotations)
+		return k8s.Update(ctx, scaled)
+	}); err != nil {
 		t.Fatal(err)
 	}
 	// Agent を変えて reconcile させる。
 	current := &formicav1alpha1.Agent{}
-	if err := k8s.Get(ctx, types.NamespacedName{Namespace: "default", Name: "builder"}, current); err != nil {
-		t.Fatal(err)
-	}
-	current.Spec.Replicas.Max = 7
-	if err := k8s.Update(ctx, current); err != nil {
+	if err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		if err := k8s.Get(ctx, types.NamespacedName{Namespace: "default", Name: "builder"}, current); err != nil {
+			return err
+		}
+		current.Spec.Replicas.Max = 7
+		return k8s.Update(ctx, current)
+	}); err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, "the new maximum with the pause kept", func() bool {
