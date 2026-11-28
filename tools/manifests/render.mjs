@@ -202,6 +202,12 @@ export function disableRoles(outDir, roles) {
   const docs = readFileSync(path, "utf8").split(/\n---\n/);
   const kept = docs.filter((doc) => !list.some((role) => new RegExp(`^kind: Agent$[\\s\\S]*^ {2}role: ${role}$`, "m").test(doc)));
   writeFileSync(path, kept.join("\n---\n"));
+  // dispatcher も外した役割の worker を起こさない。起こすと、Temporal の namespace に名乗れずに試し直し続ける。
+  const dispatcher = join(outDir, "dispatcher/dispatcher.yaml");
+  const text = readFileSync(dispatcher, "utf8");
+  const line = /(- \{ name: FORMICA_DISPATCH_ROLES, value: ")([a-z,]+)(" \})/;
+  if (!line.test(text)) throw new Error("dispatcher.yaml no longer lists FORMICA_DISPATCH_ROLES; update disableRoles");
+  writeFileSync(dispatcher, text.replace(line, (_, head, roles, tail) => `${head}${roles.split(",").filter((r) => !list.includes(r)).join(",")}${tail}`));
   return list;
 }
 

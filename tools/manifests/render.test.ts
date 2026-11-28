@@ -21,6 +21,7 @@ describe("render", () => {
     expect(agents).not.toMatch(/^ {2}role: meta$/m);
     expect(agents).toMatch(/^ {2}role: outer$/m);
     expect(agents).toMatch(/^ {2}role: builder$/m);
+    expect(readFileSync(join(out, "dispatcher/dispatcher.yaml"), "utf8")).toContain('FORMICA_DISPATCH_ROLES, value: "triage,pm,qa,planner,builder,judge,outer" }');
     expect(() => (disableRoles as (o: string, r: string[]) => string[])(out, ["judge"])).toThrow(/meta and outer/);
   });
 
