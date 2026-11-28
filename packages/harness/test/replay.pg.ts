@@ -60,7 +60,8 @@ describe("a tool call cut off by a dead pod", () => {
       const first = await open(sessionId, "pod-a");
       const root = await (await first.root(context, { agent: { model } })).submit({ type: "input", content: "go" }, context);
       void root;
-      for (let i = 0; i < 100 && runs[name] === 0; i++) await new Promise((r) => setTimeout(r, 20));
+      // 遅い runner では、最初のモデルの答えから道具が動き出すまでに数秒かかる。
+      for (let i = 0; i < 750 && runs[name] === 0; i++) await new Promise((r) => setTimeout(r, 20));
       expect(runs[name]).toBe(1);
       // 最初の Pod は閉じずに死んだことにし、lease が切れたあとで別の Pod が同じ session を開いて続ける。
       firstPod.alive = false;
