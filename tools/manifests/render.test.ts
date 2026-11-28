@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 // @ts-expect-error 素の JavaScript の道具で、型の宣言を持たない。
-import { addPools, render, substitute, values } from "./render.mjs";
+import { addPools, render, substitute, useRealGitHub, values } from "./render.mjs";
 
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 const outputs = JSON.parse(readFileSync(here("./terraform-output.example.json"), "utf8")) as Record<string, unknown>;
@@ -13,6 +13,24 @@ type Table = Record<string, string>;
 const table = (values as (o: unknown, i: unknown) => Table)(outputs, instance);
 
 describe("render", () => {
+  it("points the roles at the real GitHub through the GitHub-only proxy when the instance asks for it, and leaves the mock otherwise", () => {
+    const out = mkdtempSync(join(tmpdir(), "render-"));
+    (render as (d: string, t: Table, o: string) => number)(here("../../deploy"), table, out);
+    expect(readFileSync(join(out, "kustomization.yaml"), "utf8")).not.toContain("github-proxy");
+    (useRealGitHub as (o: string, t: Table) => void)(out, table);
+    const defaults = readFileSync(join(out, "agents/role-defaults.yaml"), "utf8");
+    expect(defaults).not.toContain("mock-github");
+    expect(defaults.match(/FORMICA_GITHUB_URL: "https:\/\/api\.github\.com"/g)?.length).toBe(defaults.match(/FORMICA_GITHUB_URL/g)?.length);
+    expect(defaults).toContain('HTTPS_PROXY: "http://formica-github-proxy.formica-github-proxy.svc:3128"');
+    // AWS の API と cluster の中は proxy を通さない。
+    expect(defaults).toMatch(/NO_PROXY: "\.amazonaws\.com,.*\.svc,/);
+    expect(readFileSync(join(out, "kustomization.yaml"), "utf8")).toContain("  - github-proxy/proxy.yaml");
+    expect(readFileSync(join(out, "base/network-policy.yaml"), "utf8")).toContain("kubernetes.io/metadata.name: formica-github-proxy");
+    const proxy = readFileSync(here("../../deploy/github-proxy/proxy.yaml"), "utf8");
+    expect(proxy).toContain("acl github dstdomain api.github.com github.com uploads.github.com");
+    expect(proxy).toContain("http_access deny all");
+  });
+
   it("fills every placeholder in deploy from the Terraform outputs and the instance settings", () => {
     const out = mkdtempSync(join(tmpdir(), "render-"));
     (render as (d: string, t: Table, o: string) => number)(here("../../deploy"), table, out);

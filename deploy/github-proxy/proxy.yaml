@@ -1,0 +1,131 @@
+# 役割の harness が本物の GitHub に出る唯一の出口。GitHub の API と git の名前だけを許す forward proxy で、それ以外の宛先には
+# CONNECT させない。instance.json の github を real にしたときだけ、tools/manifests/render.mjs が kustomization に足す。
+# proxy はインターネットに出られるので、formica とは別の namespace に置き、この namespace には誰の RoleBinding も置かない。
+# sandbox の Pod は届かない。トークンを持たない sandbox から GitHub に出る道は作らない。
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: formica-github-proxy
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: formica-github-proxy
+  namespace: formica-github-proxy
+data:
+  squid.conf: |
+    http_port 3128
+    acl github dstdomain api.github.com github.com uploads.github.com
+    acl SSL_ports port 443
+    acl CONNECT method CONNECT
+    http_access deny CONNECT !SSL_ports
+    http_access allow CONNECT github
+    http_access deny all
+    cache deny all
+    access_log stdio:/dev/stdout
+    pid_filename none
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: formica-github-proxy
+  namespace: formica-github-proxy
+  labels:
+    app.kubernetes.io/name: formica-github-proxy
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: formica-github-proxy
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: formica-github-proxy
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 13
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: squid
+          # registry の proxy と同じイメージを digest で使う。
+          image: ubuntu/squid:6.6-24.04_beta@sha256:6a097f68bae708cedbabd6188d68c7e2e7a38cedd05a176e1cc0ba29e3bbe029
+          args: ["-N", "-f", "/etc/squid/conf/squid.conf"]
+          ports:
+            - containerPort: 3128
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - { name: config, mountPath: /etc/squid/conf, readOnly: true }
+            - { name: spool, mountPath: /var/spool/squid }
+      volumes:
+        - name: config
+          configMap:
+            name: formica-github-proxy
+        - name: spool
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: formica-github-proxy
+  namespace: formica-github-proxy
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: formica-github-proxy
+  ports:
+    - port: 3128
+      targetPort: 3128
+---
+# proxy に届くのは役割の harness だけ。proxy は 443 の外にだけ出る。
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: formica-github-proxy
+  namespace: formica-github-proxy
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: formica-github-proxy
+  policyTypes: [Ingress, Egress]
+  ingress:
+    # 届くのは formica の namespace の役割の harness だけ。connector、operator、dispatcher、sandbox は届かない。
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: formica
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/component: harness
+      ports:
+        - { protocol: TCP, port: 3128 }
+  egress:
+    - to:
+        # EKS Auto Mode の DNS は Node の上で動き、kube-dns の Pod はない。VPC CNI の NetworkPolicy は宛先を変える前の Service の IP で決める。
+        - ipBlock: { cidr: "${KUBE_DNS_IP}/32" }
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - ports:
+        - { protocol: TCP, port: 443 }
+---
+# proxy のほかの Pod は外へ出られない。
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-egress
+  namespace: formica-github-proxy
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress: []

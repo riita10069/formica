@@ -129,6 +129,41 @@ export function addPools(outDir, pools) {
   return written;
 }
 
+const MOCK_GITHUB = "http://mock-github.formica-mocks.svc:8080";
+
+/**
+ * instance の github を real にしたとき、役割の harness を mock ではなく本物の GitHub につなぐ。役割の既定の URL を本物に替え、
+ * GitHub の名前だけを通す proxy を足し、役割の Pod がその proxy に出られるようにする。AWS の API、cluster の中、Temporal、
+ * Pod Identity の agent は proxy を通さない。proxy が GitHub のほかの宛先を断るので、NO_PROXY を書き漏らしても外には出ない。
+ */
+export function useRealGitHub(outDir, table) {
+  const defaults = join(outDir, "agents/role-defaults.yaml");
+  const text = readFileSync(defaults, "utf8");
+  if (!text.includes(MOCK_GITHUB)) throw new Error("agents/role-defaults.yaml no longer points at the mock GitHub; update useRealGitHub");
+  const noProxy = [".amazonaws.com", ".api.aws", ".svc", ".cluster.local", "localhost", "127.0.0.1", "169.254.170.23", table.KUBE_API_IP].join(",");
+  const proxy = "http://formica-github-proxy.formica-github-proxy.svc:3128";
+  writeFileSync(defaults, text
+    .replaceAll(`FORMICA_GITHUB_URL: "${MOCK_GITHUB}"`, 'FORMICA_GITHUB_URL: "https://api.github.com"')
+    .replace(/^( *)FORMICA_GIT_URL: "http:\/\/mock-github\.formica-mocks\.svc:8080"$/gm, (_m, indent) =>
+      [`${indent}FORMICA_GIT_URL: "https://github.com"`, `${indent}HTTPS_PROXY: "${proxy}"`, `${indent}NO_PROXY: "${noProxy}"`, `${indent}NODE_USE_ENV_PROXY: "1"`].join("\n")));
+  const policy = join(outDir, "base/network-policy.yaml");
+  const egress = readFileSync(policy, "utf8");
+  const marker = "    # 役割の worker と dispatcher は、Temporal の frontend にだけつなぐ。";
+  if (!egress.includes(marker)) throw new Error("base/network-policy.yaml changed; update useRealGitHub");
+  writeFileSync(policy, egress.replace(marker, [
+    "    # 本物の GitHub に出る proxy。proxy の側が役割の harness だけを受け、GitHub の名前だけを通す。",
+    "    - to:",
+    "        - namespaceSelector:",
+    "            matchLabels:",
+    "              kubernetes.io/metadata.name: formica-github-proxy",
+    "      ports:",
+    "        - { protocol: TCP, port: 3128 }",
+    marker,
+  ].join("\n")));
+  const kustomization = join(outDir, "kustomization.yaml");
+  writeFileSync(kustomization, readFileSync(kustomization, "utf8").replace(/^resources:\n/m, "resources:\n  - github-proxy/proxy.yaml\n"));
+}
+
 // 同じファイルを symlink 越しに呼んでも動くよう、実際の path で比べる。
 if (process.argv[1] !== undefined && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   const [outputsPath, instancePath, outDir] = process.argv.slice(2);
@@ -138,4 +173,6 @@ if (process.argv[1] !== undefined && realpathSync(process.argv[1]) === realpathS
   process.stdout.write(`${render(deploy, table, outDir)} files\n`);
   const pools = addPools(outDir, instance.pools);
   if (pools.length > 0) process.stdout.write(`${pools.length} pool manifests\n`);
+  if (instance.github === "real") useRealGitHub(outDir, table);
+  else if (instance.github !== undefined && instance.github !== "mock") throw new Error(`github must be mock or real, not ${instance.github}`);
 }
