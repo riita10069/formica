@@ -240,7 +240,7 @@ box(1120, 1184, 660, 80, "評価の namespace", ["流す Job は、候補か今�
 s.text(420, 1310, "状態と秘密", 13.5, 800, MT)
 aws(320, 1320, 300, 112, "aurora", "Aurora PostgreSQL", ["Pi Durable の session、lease、", "mailbox、backlog、設定の版。", "builder は自分の session の行だけ、", "評価の Job は別の利用者で書く"], 44)
 aws(632, 1320, 330, 112, "s3", "S3", ["fixed は固定層。objects はイベントの本文、", "作業ツリーの bundle、評価の置き場。", "holdout は QA が足すだけ、judge と", "採点する Job が読む。usage は Bedrock の記録"], 44)
-aws(974, 1320, 270, 112, "secrets-manager", "Secrets Manager", ["GitHub App の鍵、Slack と", "MCP のトークン。External", "Secrets が必要な Pod にだけ", "渡し、sandbox には渡さない"], 44)
+aws(974, 1320, 270, 112, "secrets-manager", "Secrets Manager", ["GitHub App の鍵、Slack と", "MCP のトークン。proxy の", "Pod にだけ渡し、harness と", "sandbox には渡さない"], 44)
 aws(1256, 1320, 190, 112, "kms", "KMS", ["bucket と", "Aurora と", "Secrets の", "暗号化の鍵"], 40)
 aws(1458, 1320, 190, 112, "ecr", "ECR", ["harness、", "operator、", "固定の評価の", "イメージ"], 40)
 aws(1660, 1320, 200, 112, "iam", "IAM と Pod Identity", ["役割ごとの role。", "固定層と holdout は", "書けない役割を", "bucket policy で拒む"], 40)
