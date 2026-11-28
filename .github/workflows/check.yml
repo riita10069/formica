@@ -20,6 +20,12 @@ jobs:
             echo "FORMICA_CI is not true; the checks did not run, so this commit is not checked" >&2
             exit 1
           fi
+      # devShell の道具は Chromium、kube-apiserver、Terraform、Go と多く、GitHub の runner の空きの十数 GB では足りずに途中で落ちる。
+      # formica の検査が使わない、runner に入っている大きな SDK を先に消す。
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache /usr/local/share/boost /usr/local/.ghcup /usr/share/swift
+          df -h /
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
       - uses: DeterminateSystems/nix-installer-action@786fff0690178f1234e4e1fe9b536e94f5433196 # v20
       - run: nix develop -c make check
