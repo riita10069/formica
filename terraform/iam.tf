@@ -257,9 +257,10 @@ resource "aws_iam_role" "fixed_layer_apply" {
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
-      Effect    = "Allow"
-      Action    = "sts:AssumeRole"
-      Principal = { AWS = length(var.fixed_layer_apply_principals) > 0 ? var.fixed_layer_apply_principals : ["arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:root"] }
+      Effect = "Allow"
+      Action = "sts:AssumeRole"
+      # 固定層を持つ製品のリポジトリの CI の role も引き受けられる。名前で書くので、その role を作る前でも信頼の条件を書ける。
+      Principal = { AWS = length(var.fixed_layer_apply_principals) + length(var.fixed_layer_repos) > 0 ? concat(var.fixed_layer_apply_principals, [for r in aws_iam_role.fixed_layer_ci : r.arn]) : ["arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:root"] }
       Condition = { ArnNotLike = { "aws:PrincipalArn" = concat([for role in aws_iam_role.pod : role.arn], [aws_iam_role.external_secrets.arn]) } }
     }]
   })
