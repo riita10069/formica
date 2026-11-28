@@ -88,3 +88,13 @@ variable "enable_operator_bastion" {
   type        = bool
   default     = false
 }
+
+variable "sandbox_pools" {
+  description = "製品ごとの sandbox のイメージの置き場の名前。<name>/pools/<名前> の ECR を作り、instance の pools に書く。"
+  type        = list(string)
+  default     = []
+  validation {
+    condition     = alltrue([for pool in var.sandbox_pools : can(regex("^[a-z][a-z0-9-]{0,40}$", pool)) && pool != "node"])
+    error_message = "sandbox_pools must be lowercase names other than node."
+  }
+}
