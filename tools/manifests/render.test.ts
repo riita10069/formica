@@ -46,6 +46,17 @@ describe("render", () => {
     expect(proxy).toContain("http_access deny all");
   });
 
+  it("names every role's login after the one App the instance uses for all roles", () => {
+    const out = mkdtempSync(join(tmpdir(), "render-"));
+    (render as (d: string, t: Table, o: string) => number)(here("../../deploy"), table, out);
+    (useRealGitHub as (o: string, t: Table, a: string) => void)(out, table, "formica");
+    const defaults = readFileSync(join(out, "agents/role-defaults.yaml"), "utf8");
+    expect(defaults).not.toMatch(/formica-(triage|pm|builder|judge)\[bot\]/);
+    expect(defaults).toContain('FORMICA_GITHUB_LOGIN: "formica[bot]"');
+    expect(defaults).toContain("builder=formica[bot],judge=formica[bot]");
+    expect(() => (useRealGitHub as (o: string, t: Table, a: string) => void)(out, table, "Not A Slug")).toThrow(/slug/);
+  });
+
   it("fills every placeholder in deploy from the Terraform outputs and the instance settings", () => {
     const out = mkdtempSync(join(tmpdir(), "render-"));
     (render as (d: string, t: Table, o: string) => number)(here("../../deploy"), table, out);

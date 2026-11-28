@@ -137,7 +137,8 @@ const MOCK_GITHUB = "http://mock-github.formica-mocks.svc:8080";
  * だけがそこに出られるようにする。AWS の API と cluster の中は egress の proxy を通さない。egress の proxy が GitHub のほかの
  * 宛先を断るので、NO_PROXY を書き漏らしても外には出ない。
  */
-export function useRealGitHub(outDir, table) {
+export function useRealGitHub(outDir, table, app) {
+  if (app !== undefined && !/^[a-z0-9][a-z0-9-]{0,33}$/.test(app)) throw new Error(`githubApp must be a GitHub App slug, not ${app}`);
   const path = join(outDir, "credential-proxy/proxy.yaml");
   const text = readFileSync(path, "utf8");
   const api = `            - { name: FORMICA_GITHUB_URL, value: "${MOCK_GITHUB}" }`;
@@ -174,6 +175,13 @@ spec:
 `);
   const kustomization = join(outDir, "kustomization.yaml");
   writeFileSync(kustomization, readFileSync(kustomization, "utf8").replace(/^resources:\n/m, "resources:\n  - github-proxy/proxy.yaml\n"));
+  // すべての役割で一つの App を使うときは、どの役割の login もその App の bot にする。役割の区別は、認証の proxy が名乗った
+  // 役割ごとに、書いてよい合図と印とレビューと push を確かめて守る。
+  if (app !== undefined) {
+    const defaults = join(outDir, "agents/role-defaults.yaml");
+    const name = table.NAME.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    writeFileSync(defaults, readFileSync(defaults, "utf8").replace(new RegExp(`${name}-[a-z]+\\[bot\\]`, "g"), `${app}[bot]`));
+  }
 }
 
 /** 止めてよい役割。仕事の流れの中心の役割を止めると Inner Loop が回らないので、改善のループの役割だけに限る。 */
@@ -203,7 +211,8 @@ if (process.argv[1] !== undefined && realpathSync(process.argv[1]) === realpathS
   process.stdout.write(`${render(deploy, table, outDir)} files\n`);
   const pools = addPools(outDir, instance.pools);
   if (pools.length > 0) process.stdout.write(`${pools.length} pool manifests\n`);
-  if (instance.github === "real") useRealGitHub(outDir, table);
+  if (instance.github === "real") useRealGitHub(outDir, table, instance.githubApp);
+  else if (instance.githubApp !== undefined) throw new Error("githubApp needs github set to real; the mock gives every role its own App");
   const disabled = disableRoles(outDir, instance.disabledRoles);
   if (disabled.length > 0) process.stdout.write(`disabled ${disabled.join(", ")}\n`);
   else if (instance.github !== undefined && instance.github !== "mock") throw new Error(`github must be mock or real, not ${instance.github}`);
