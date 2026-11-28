@@ -1,35 +1,41 @@
-formica を自分の Project に当てる手順です。formica のリポジトリは clone も fork もしません。formica は版ごとの配布物として使い、自分の側に置くのは instance のリポジトリ一つだけです。製品のリポジトリに足すのは、五つ目に書く ruleset と CODEOWNERS だけで、formica のコードも設定も置きません。
+formica を自分の Project に当てる手順です。formica のリポジトリは clone も fork もしません。formica は版ごとの配布物として使います。自分の側に置くのは二つで、固定層は formica が開発する製品のリポジトリの .formica に、AWS の基盤の設定と採点のベンチマークは運用者の手元の instance のディレクトリに置きます。formica のための別のリポジトリは作りません。
 
 | 置き場 | 持ち主 | 中身 |
 |---|---|---|
 | formica のリポジトリ | formica の開発者 | formica の本体。版の tag を打ち、イメージと Terraform の module を配る。formica の不具合の Issue が集まる |
 | formica の release のイメージ | formica の開発者 | harness、sandbox、operator のイメージ。harness のイメージには、その版の manifest、固定層の schema と例と雛形、導入の script が入る |
-| instance のリポジトリ | formica を動かす人 | .formica の固定層、infra の Terraform の root、deploy/instance.json、導入の script、CI。private にする |
-| 製品のリポジトリ | 製品の持ち主 | 今までどおり。formica の役割の GitHub App が Issue と PR で関わる |
+| 製品のリポジトリ | 製品の持ち主 | 製品のコードと、.formica の固定層、.formica-version、固定層を確かめて S3 に置く CI、固定層を人に縛る CODEOWNERS。formica の役割の GitHub App が Issue と PR で関わる。製品が二つ以上なら、一つ目の製品のリポジトリの .formica が全部の製品の固定層を持つ |
+| instance のディレクトリ | formica を動かす人 | infra の Terraform の root、deploy/instance.json、導入の script、製品の sandbox の Dockerfile、採点のベンチマーク。どの git のリポジトリにも置かない。Terraform の state は S3 に置く |
 
-formica を clone しないので、formica の版を上げるときは .formica-version と infra/main.tf の ref を書き換えるだけで済みます。instance のリポジトリに formica のコードの写しは無く、formica の側の直しはそのまま次の版で届きます。formica を fork して手で直すと、その直しは formica の Harness Improvement Loop にも、ほかの instance にも届きません。formica の不具合は、triage が formica のリポジトリに Issue として立てます。
+固定層を製品のリポジトリに置いても、builder は自分を採点する基準を変えられません。harness が読むのは S3 の固定層で、そこに置けるのは main に入ったあとの固定層の CI だけです。judge は .formica に触る PR を approve せず人の Code Owner に回します。採点のベンチマークは builder が読める製品のリポジトリには置かず、instance のディレクトリから運用者が置きます。理由は fixed-layer.md にあります。
+
+instance のディレクトリには、AWS のアカウントの構成、Terraform の変数、採点の scenario のように、OSS のリポジトリに出しにくいものだけを置きます。state は S3 にあり、scripts/ はその版のイメージから作り直せるので、手元で失って困るのは infra の変数とベンチマークです。大事なら、手元の別の場所に写しておきます。
+
+formica を clone しないので、formica の版を上げるときは、二つの .formica-version と infra/main.tf の ref を書き換えるだけで済みます。どちらの置き場にも formica のコードの写しは無く、formica の側の直しはそのまま次の版で届きます。formica を fork して手で直すと、その直しは formica の Harness Improvement Loop にも、ほかの instance にも届きません。formica の不具合は、triage が formica のリポジトリに Issue として立てます。
 
 始める前に用意するものは次のとおりです。
 
 | もの | 決めること |
 |---|---|
 | AWS のアカウント | EKS Auto Mode と Nitro Sandbox と Bedrock が使えるリージョン。Bedrock のモデルの TPM の quota を Service Quotas で確かめておく |
-| GitHub の organization | instance のリポジトリを置き、製品のリポジトリに役割の GitHub App を入れる |
-| 製品のリポジトリ | formica に開発させるもの。一つから始める |
+| GitHub の organization か利用者 | 製品のリポジトリを持ち、役割の GitHub App を入れる |
+| 製品のリポジトリ | formica に開発させるもの。一つから始める。固定層を守る ruleset は、GitHub の無料のプランでは public のリポジトリにしか作れないので、無料のプランなら public にする |
 | 人間の Code Owner | 固定層と tenets の変更を承認する人。formica のエージェントは固定層を書き換えられない |
 | 手元の道具 | aws、terraform、kubectl、helm、jq、envsubst (gettext)、node、finch、gh |
 
-一つ目に、空の private な instance のリポジトリを作り、formica の版のイメージで雛形を書き出します。製品のリポジトリと、不具合を報告する formica のリポジトリを渡します。
+一つ目に、手元に空の instance のディレクトリを作り、formica の版のイメージで雛形を書き出します。製品のリポジトリの checkout と、不具合を報告する formica のリポジトリを渡します。固定層の変更を承認する人を --code-owner に、@user か @org/team で渡します。
 
 ```
-gh repo create acme/formica-instance --private --clone && cd formica-instance
-sudo finch run --rm -u "$(id -u)" -v "$PWD:/out" ghcr.io/riita10069/formica/harness:<版> \
-  init /out --products acme/web --formica-repo riita10069/formica --org acme --version <版> --registry ghcr.io/riita10069/formica
+gh repo clone acme/web ~/src/acme/web
+mkdir ~/formica-acme && cd ~/formica-acme
+sudo finch run --rm -u "$(id -u)" -v "$PWD:/out" -v ~/src/acme/web:/product ghcr.io/riita10069/formica/harness:<版> \
+  init /out --product-dir /product --products acme/web --formica-repo riita10069/formica --org acme --code-owner @acme/formica-maintainers \
+  --version <版> --registry ghcr.io/riita10069/formica
 ```
 
-init は次のものを書き出します。.formica はその版の例から始まり、製品ごとの rig の下書きと、製品と formica のリポジトリを載せた allowlist が入ります。infra は formica の Terraform の module を版の ref で読む root で、bootstrap と fixed-layer の root も入ります。deploy/instance.json はイメージの tag を版にそろえた instance の設定です。scripts には導入の script が、.github には固定層を確かめて反映する CI と CODEOWNERS が入ります。CODEOWNERS の持ち主は --org に渡した organization の formica-maintainers と product-owners の team なので、先にその二つの team を作ります。team が無いと、GitHub はその行を Code Owner と扱わず、固定層の変更に人の承認が掛かりません。もうある instance のリポジトリには書きません。
+init は二つの場所に書き出します。製品のリポジトリには、その版の例から始まる .formica と、製品ごとの rig の下書きと、製品と formica のリポジトリを載せた allowlist と、.formica-version と、固定層を確かめて反映する .github/workflows/formica-fixed-layer.yml と、固定層を Code Owner に縛る .github/CODEOWNERS の行を書きます。CODEOWNERS がもうあれば、後ろに固定層の行を足します。instance のディレクトリには、formica の Terraform の module を版の ref で読む infra の root と、bootstrap と benchmark の root、イメージの tag を版にそろえた deploy/instance.json、導入の script、製品の sandbox の Dockerfile、例の case を写した benchmark/ を書きます。製品のリポジトリの書き出しは、PR にして Code Owner が承認します。
 
-二つ目に、固定層を自分の製品に合わせて書きます。どれも人間が書き、PR で人間の Code Owner が承認します。
+二つ目に、固定層を自分の製品に合わせて書きます。どれも人間が書き、製品のリポジトリの PR で人間の Code Owner が承認します。
 
 | ファイル | 書くこと |
 |---|---|
@@ -38,17 +44,17 @@ init は次のものを書き出します。.formica はその版の例から始
 | .formica/rules.cue | allowlist の人と Slack の channel、KPI、予算、WIP、人間の承認が要るパス、web で読んでよいサイト、scaling の上限。scaling.models には Service Quotas の TPM を書く |
 | .formica/rigs/<owner>__<repo>.json | 製品の確かめ方。単体と結合の checks、services、launch、probes、playbook、探索の charter。書き方は fixed-layer.md と、例の rigs と playbooks |
 | .formica/playbooks/<owner>__<repo>/ | rig の files が sandbox に入れる script とデータと手作業のテストの手順書 |
-| .formica/benchmark/cases.json と benchmark/ の fixture と scenario | 製品ごとに一つ以上の、Outer Loop が評価で流す Issue と、その製品の雛形のリポジトリと採点の scenario。init は例の acme/shop の case を写すので、製品の名前で書き直す。製品に case が無いと、その製品の回帰 scenario が数に入らず、Outer Loop はどの候補も採らない。validate-fixed-layer が足りない case を示す |
-| sandbox/Dockerfile | 製品の toolchain と DB を足した sandbox のイメージ。formica の sandbox のイメージを土台にする |
+| instance のディレクトリの benchmark/cases.json と fixture と scenario | 製品ごとに一つ以上の、Outer Loop が評価で流す Issue と、その製品の雛形のリポジトリと採点の scenario。init は例の acme/shop の case を写すので、製品の名前で書き直す。製品に case が無いと、その製品の回帰 scenario が数に入らず、Outer Loop はどの候補も採らない。builder に読ませないので、製品のリポジトリには置かない |
+| instance のディレクトリの sandbox/Dockerfile | 製品の toolchain と DB を足した sandbox のイメージ。formica の sandbox のイメージを土台にする |
 
-書いたら、その版のイメージで確かめます。PR の CI も同じものを流します。
+書いたら、その版のイメージで確かめます。--benchmark に instance のディレクトリを渡すと、ベンチマークの case が足りているかも確かめます。製品のリポジトリの PR の CI は、ベンチマークを持たないので、--benchmark を付けずに流します。
 
 ```
-sudo finch run --rm -u "$(id -u)" -v "$PWD/.formica:/work" ghcr.io/riita10069/formica/harness:<版> \
-  validate-fixed-layer /work --formica-repo riita10069/formica
+sudo finch run --rm -u "$(id -u)" -v ~/src/acme/web/.formica:/work -v "$PWD:/instance" ghcr.io/riita10069/formica/harness:<版> \
+  validate-fixed-layer /work --formica-repo riita10069/formica --benchmark /instance
 ```
 
-三つ目に、AWS の基盤を Terraform で作ります。state の bucket を infra/bootstrap で作り、その名前を infra/backend.tfbackend に書いてから、infra を apply します。EKS の API は private で、操作は Session Manager の踏み台を通します。
+三つ目に、AWS の基盤を Terraform で作ります。instance のディレクトリで、state の bucket を infra/bootstrap で作り、その名前を infra/backend.tfbackend に書いてから、infra を apply します。bootstrap の state だけは手元に置き、ほかの root の state はこの bucket に置くので、instance のディレクトリを失っても基盤の state は残ります。EKS の API は private で、操作は Session Manager の踏み台を通します。
 
 ```
 terraform -chdir=infra/bootstrap init && terraform -chdir=infra/bootstrap apply
@@ -68,10 +74,10 @@ sandbox は builder と judge が製品を動かす場所なので、中身は�
 
 | 注入する場所 | 置くもの | いつ効くか |
 |---|---|---|
-| sandbox/Dockerfile | 製品の toolchain、DB、queue、ブラウザの試験の runner のように、どの run でも同じ道具 | イメージを作り直して deploy.sh を流したとき |
+| instance のディレクトリの sandbox/Dockerfile | 製品の toolchain、DB、queue、ブラウザの試験の runner のように、どの run でも同じ道具 | イメージを作り直して deploy.sh を流したとき |
 | deploy/instance.json の pools | 作ったイメージと、その雛形の名前 | deploy.sh を流したとき |
-| .formica/rigs/<owner>__<repo>.json | どの pool を使うか、setup、services、checks、launch、probes、playbook | 固定層が S3 に置かれたとき。再起動は要らない |
-| .formica/playbooks/<owner>__<repo>/ | 結合テストと E2E の script、twin、テストのデータ、手作業の手順書 | 固定層が S3 に置かれたとき |
+| 製品のリポジトリの .formica/rigs/<owner>__<repo>.json | どの pool を使うか、setup、services、checks、launch、probes、playbook | 固定層が S3 に置かれたとき。再起動は要らない |
+| 製品のリポジトリの .formica/playbooks/<owner>__<repo>/ | 結合テストと E2E の script、twin、テストのデータ、手作業の手順書 | 固定層が S3 に置かれたとき |
 
 sandbox/Dockerfile は、formica の sandbox のイメージを土台にします。土台には、sandbox の中で命令を受ける sandboxd、builder と judge が歩き回る Chromium と browserd、git、権限を持たない利用者、package の registry の proxy だけに出る設定が入っています。製品のための道具だけを足し、USER は最後に 10001 に戻します。
 
@@ -108,11 +114,26 @@ scripts/deploy.sh outputs.json
 kubectl --context formica get agents -n formica
 ```
 
-七つ目に、固定層を反映します。.formica の PR が main に入ると、CI が固定層の apply role で S3 に置きます。CI の role は、instance の雛形の README.md に書いたとおり、OIDC の信頼を main だけに deploy できる environment に絞って作ります。PR の run は PR の head の workflow のファイルで動くので、信頼を絞らないと、書き込める協力者が承認の前に固定層を書き換えられます。役割は一分ごとに固定層を読み直すので、formica を起動し直す必要はありません。
+七つ目に、固定層を反映します。製品のリポジトリの .formica の PR が main に入ると、.github/workflows/formica-fixed-layer.yml が固定層の apply role で S3 に置きます。役割は一分ごとに固定層を読み直すので、formica を起動し直す必要はありません。CI が使う二つの AWS の role と、repository の変数は、次のとおりに作ります。PR の run は PR の head の workflow のファイルで動くので、書き込める協力者は workflow を書き換えた PR で、merge の前にどの手順でも流せます。workflow のファイルで守ることはできず、守るのは role の信頼の条件です。
+
+| 変数 | 中身 |
+|---|---|
+| FIXED_LAYER_CI_ROLE | GitHub の OIDC の `token.actions.githubusercontent.com:sub` を `repo:<owner>/<製品>:environment:fixed-layer` に、`aud` を `sts.amazonaws.com` に限った role。できるのは、固定層の apply role を引き受けることと、state の bucket を読み書きすることだけ。GitHub の environment `fixed-layer` は deployment branch を `main` だけにし、人の reviewer を求める |
+| PROMPT_EVAL_ROLE | PR の run が prompt を本物のモデルで確かめるのに使う role。Bedrock のモデルを呼ぶことのほかは許さず、S3 にも固定層の apply role にも届かない |
+| FIXED_LAYER_APPLY_ROLE、FIXED_BUCKET、STATE_BUCKET、AWS_REGION | infra の output の fixed_layer_apply_role と buckets.fixed、bootstrap の state の bucket、リージョン |
+
+製品のリポジトリには、固定層の branch の ruleset も入れます。.formica/rulesets の JSON の App の ID を置き換え、rulesets の API に渡します。ruleset は Code Owner のレビューと judge の status を merge の条件にし、固定層に触る PR を人が承認するまで止めます。
+
+採点のベンチマークは、運用者が instance のディレクトリから置きます。固定層の apply role を引き受けられる principal で、infra/benchmark を apply します。benchmark/** のほかには触れないので、製品のリポジトリの CI が置いた固定層は消えません。ベンチマークを変えたときも同じ命令で置き直します。
+
+```
+terraform -chdir=infra/benchmark init -backend-config=backend.tfbackend -backend-config="key=fixed-layer/benchmark.tfstate"
+terraform -chdir=infra/benchmark apply -var fixed_bucket=<buckets.fixed> -var apply_role_arn=<fixed_layer_apply_role>
+```
 
 八つ目に、製品のリポジトリに Issue を一つ立てます。triage が受け、PM が spec を書き、planner が計画を立てて formica:planned を付け、QA が受け入れの scenario を書き、builder が sandbox で作って確かめて PR を出し、judge が自分の sandbox で確かめて approve します。人間は Issue と PR とレビューと Slack で関わり、エージェントに直接 prompt を書きません。
 
-版を上げるときは、.formica-version と deploy/instance.json の tag と infra/main.tf の ref を新しい版にし、まず新しい版のイメージの refresh-scripts で scripts/ をその版の導入の script に書き直します。.formica と deploy/instance.json には触れません。
+版を上げるときは、instance のディレクトリの .formica-version と deploy/instance.json の tag と infra/main.tf の ref を新しい版にし、まず新しい版のイメージの refresh-scripts で scripts/ をその版の導入の script に書き直します。deploy/instance.json と benchmark/ には触れません。製品のリポジトリの .formica-version も、PR で新しい版にします。
 
 ```
 sudo finch run --rm -u "$(id -u)" -v "$PWD:/out" ghcr.io/riita10069/formica/harness:<新しい版> refresh-scripts /out
