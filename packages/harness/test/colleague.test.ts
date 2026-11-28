@@ -519,6 +519,12 @@ describe("spec の Ask first のパス", () => {
     const every = await read([{ login: "formica-pm[bot]", body: twice, edited: false }]);
     expect(humanFiles(exampleRules, "acme/shop", ["src/a.ts", "README.md"], every)).toEqual(["src/a.ts", "README.md"]);
   });
+
+  it("sends any change to the fixed layer the product repository holds to a human, even with no humanReview for it", () => {
+    const none = { ...exampleRules, humanReview: [] };
+    const files = [".formica/rigs/acme__shop.json", ".formica-version", ".github/workflows/formica-fixed-layer.yml", ".github/CODEOWNERS", "src/.formica/x", "src/a.ts"];
+    expect(humanFiles(none, "acme/shop", files)).toEqual([".formica/rigs/acme__shop.json", ".formica-version", ".github/workflows/formica-fixed-layer.yml", ".github/CODEOWNERS"]);
+  });
 });
 
 describe("講評の回数の上限", () => {

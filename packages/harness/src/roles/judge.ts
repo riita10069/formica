@@ -582,10 +582,16 @@ export const NEEDS_HUMAN_MARK = "<!-- formica:needs-human -->";
  */
 export const NEEDS_CODEOWNERS_MARK = "<!-- formica:needs-codeowners -->";
 
-/** 人の Code Owner の承認が要るファイル。固定層の humanReview と、どの場所の tenets.md と、PM の spec の Ask first のパス。 */
+/**
+ * 固定層を持つ製品のリポジトリで、固定層とその守りに当たるファイル。.formica と、その版と、固定層を S3 に置く CI と、CODEOWNERS。
+ * どれも builder が PR で書き換えられる場所にあるので、固定層の humanReview に書かれていなくても、judge は approve せず人に回す。
+ */
+export const FIXED_LAYER_FILE = /^(?:\.formica\/|\.formica-version$|\.github\/workflows\/formica-fixed-layer\.yml$|(?:\.github\/|docs\/)?CODEOWNERS$)/;
+
+/** 人の Code Owner の承認が要るファイル。固定層の humanReview と、固定層のファイルと、どの場所の tenets.md と、PM の spec の Ask first のパス。 */
 export const humanFiles = (rules: FixedLayerRules, repo: string, files: readonly string[], askFirst: readonly string[] = []): string[] => {
   const asked = askFirst.map(codeownersPattern);
-  return [...new Set([...needsHumanReview(rules, repo, files), ...files.filter((f) => TENETS_FILE.test(f)), ...files.filter((f) => asked.some((p) => p.test(f)))])];
+  return [...new Set([...needsHumanReview(rules, repo, files), ...files.filter((f) => FIXED_LAYER_FILE.test(f) || TENETS_FILE.test(f)), ...files.filter((f) => asked.some((p) => p.test(f)))])];
 };
 
 /**
