@@ -5,6 +5,7 @@ import { callerToken, startCredentialProxy } from "../src/credential-proxy.ts";
 
 const servers: Server[] = [];
 afterEach(() => Promise.all(servers.splice(0).map((s) => new Promise<void>((resolve) => s.close(() => resolve())))));
+const pkt = (line: string) => `${(line.length + 4).toString(16).padStart(4, "0")}${line}`;
 const url = (server: Server) => `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
 /** 届いた要求の道と Authorization と本文を書き残す upstream の偽物。 */
@@ -60,9 +61,14 @@ describe("the credential proxy", () => {
   it("lets git push through with the role's App, reading the ServiceAccount token from git's Basic header", async () => {
     const p = await proxy();
     const basic = `Basic ${Buffer.from("x-access-token:builder-sa").toString("base64")}`;
-    const answer = await fetch(`${p.base}/git/acme/web.git/git-receive-pack`, { method: "POST", headers: { authorization: basic, "content-type": "application/x-git-receive-pack-request" }, body: "PACK" });
+    const push = `${pkt(`${"0".repeat(40)} ${"a".repeat(40)} refs/heads/formica/issue-7\0report-status`)}0000PACK`;
+    const answer = await fetch(`${p.base}/git/acme/web.git/git-receive-pack`, { method: "POST", headers: { authorization: basic, "content-type": "application/x-git-receive-pack-request" }, body: push });
     expect(answer.status).toBe(200);
-    expect(p.git.seen[0]).toEqual({ path: "/acme/web.git/git-receive-pack", authorization: `Basic ${Buffer.from("x-access-token:builder-app-token").toString("base64")}`, body: "PACK" });
+    expect(p.git.seen[0]).toEqual({ path: "/acme/web.git/git-receive-pack", authorization: `Basic ${Buffer.from("x-access-token:builder-app-token").toString("base64")}`, body: push });
+    // main への push は、builder でも通さない。
+    const main = `${pkt(`${"0".repeat(40)} ${"a".repeat(40)} refs/heads/main\0report-status`)}0000PACK`;
+    expect((await fetch(`${p.base}/git/acme/web.git/git-receive-pack`, { method: "POST", headers: { authorization: basic }, body: main })).status).toBe(403);
+    expect(p.git.seen).toHaveLength(1);
   });
 
   it("refuses anyone who is not a formica role, and a role without the credential for that service", async () => {

@@ -1,8 +1,14 @@
 import { createServer, type Server } from "node:http";
-import { Readable } from "node:stream";
 import { gitHubAppToken } from "@formica/connectors";
-import type { SecretSource } from "@formica/core";
+import type { Role, SecretSource } from "@formica/core";
+import { githubWriteRefusal, pushRefusal } from "./github-policy.ts";
 import type { CallerVerifier } from "./mcp-proxy.ts";
+
+async function readBody(request: AsyncIterable<unknown>): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of request) chunks.push(chunk as Buffer);
+  return Buffer.concat(chunks);
+}
 
 /** 役割の harness が認証の proxy に名乗る projected ServiceAccount token の audience。ほかの用途の token を使い回させない。 */
 export const CREDENTIAL_PROXY_AUDIENCE = "formica-credentials";
@@ -102,19 +108,28 @@ export function startCredentialProxy(options: {
         options.log?.("refused a role without the credential", { role, kind });
         return void response.writeHead(403).end();
       }
+      // GitHub への書き込みは、名乗った役割に許されたものだけを通す。App が一つでも、合図を出せるのはその持ち主の役割だけ。
+      const body = request.method === "GET" || request.method === "HEAD" ? undefined : await readBody(request);
+      const rest = match[2] ?? "";
+      const refused =
+        kind === "github" ? githubWriteRefusal(role as Role, request.method ?? "GET", rest, body?.toString("utf8") ?? "")
+        : kind === "git" && /\/git-receive-pack$/.test(rest) ? pushRefusal(role as Role, body ?? Buffer.alloc(0))
+        : undefined;
+      if (refused !== undefined) {
+        options.log?.("refused a write", { role, kind, path: rest.split("?")[0], reason: refused });
+        return void response.writeHead(403, { "content-type": "application/json" }).end(JSON.stringify({ message: refused }));
+      }
       const headers = new Headers();
       for (const [key, value] of Object.entries(request.headers)) {
         if (value === undefined || DROPPED.has(key.toLowerCase())) continue;
         headers.set(key, Array.isArray(value) ? value.join(", ") : value);
       }
       headers.set("authorization", kind === "git" ? `Basic ${Buffer.from(`x-access-token:${credential}`).toString("base64")}` : `Bearer ${credential}`);
-      // git の push は大きいので、要求の本文は読み終えるのを待たずに流す。
-      const body = request.method === "GET" || request.method === "HEAD" ? undefined : (Readable.toWeb(request) as ReadableStream);
-      const answer = await call(`${upstream.replace(/\/$/, "")}${match[2] ?? ""}${url.search}`, {
+      const answer = await call(`${upstream.replace(/\/$/, "")}${rest}${url.search}`, {
         method: request.method ?? "GET",
         headers,
         redirect: "manual",
-        ...(body === undefined ? {} : { body, duplex: "half" }),
+        ...(body === undefined ? {} : { body }),
       }).catch(() => undefined);
       if (answer === undefined) return void response.writeHead(502).end();
       const out: Record<string, string> = {};
