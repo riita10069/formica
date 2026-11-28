@@ -236,8 +236,8 @@ func TestAnAgentThatLeavesImageAndReplicasOutRunsWithTheRoleDefaults(t *testing.
 		if from := deployment.Spec.Template.Spec.Containers[0].EnvFrom; len(from) != 1 || from[0].ConfigMapRef == nil || from[0].ConfigMapRef.Name != "formica-role-"+role {
 			t.Fatalf("%s envFrom = %+v", role, from)
 		}
-		// secretNames を書かなければ、役割の既定の Secret をつなぐ。
-		want := map[string][]string{"pm": {"formica-database", "formica-slack", "formica-github-pm"}, "judge": {"formica-database", "formica-github-judge"}}[role]
+		// secretNames を書かなければ、役割の既定の Secret をつなぐ。GitHub と Slack の秘密は認証の proxy だけが持つ。
+		want := map[string][]string{"pm": {"formica-database"}, "judge": {"formica-database"}}[role]
 		var got []string
 		for _, volume := range deployment.Spec.Template.Spec.Volumes {
 			if volume.Name == "secrets" {
@@ -249,16 +249,26 @@ func TestAnAgentThatLeavesImageAndReplicasOutRunsWithTheRoleDefaults(t *testing.
 		if !slices.Equal(got, want) {
 			t.Fatalf("%s secrets = %v, want %v", role, got, want)
 		}
+		// 役割は認証の proxy 専用の audience の token で、GitHub と Slack に名乗る。
+		var audience string
+		for _, volume := range deployment.Spec.Template.Spec.Volumes {
+			if volume.Name == "credentials-token" {
+				audience = volume.Projected.Sources[0].ServiceAccountToken.Audience
+			}
+		}
+		if audience != "formica-credentials" {
+			t.Fatalf("%s has no token for the credential proxy", role)
+		}
 	}
 }
 
 func TestTheDefaultSecretsKeepTheBuilderAndOuterOnTheirOwnDatabaseUsers(t *testing.T) {
 	t.Parallel()
 	for role, want := range map[string][]string{
-		"builder": {"formica-database-builder", "formica-github-builder"},
-		"outer":   {"formica-database-outer", "formica-github-outer"},
-		"triage":  {"formica-database", "formica-slack", "formica-github-triage"},
-		"meta":    {"formica-database", "formica-github-meta"},
+		"builder": {"formica-database-builder"},
+		"outer":   {"formica-database-outer"},
+		"triage":  {"formica-database"},
+		"meta":    {"formica-database"},
 	} {
 		if got := secretNamesOf(&formicav1alpha1.Agent{Spec: formicav1alpha1.AgentSpec{Role: role}}); !slices.Equal(got, want) {
 			t.Fatalf("%s secrets = %v, want %v", role, got, want)
