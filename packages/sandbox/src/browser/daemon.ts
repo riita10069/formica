@@ -217,10 +217,13 @@ if (worktree !== undefined) {
   }, Number(process.env.FORMICA_BROWSER_WATCH_MS ?? 5_000)).unref();
 }
 
+// 使われない時間は、最後の操作が終わってから数える。操作の途中で数え終えると、Chromium の起動に手間取る間に止まり、
+// その操作がブラウザごと失われる。
 let idle: NodeJS.Timeout | undefined;
+let busy = 0;
 const touch = () => {
   clearTimeout(idle);
-  idle = setTimeout(() => void shutdown(), IDLE_MS);
+  if (busy === 0) idle = setTimeout(() => void shutdown(), IDLE_MS);
 };
 async function shutdown(): Promise<void> {
   await browser?.close().catch(() => undefined);
@@ -232,10 +235,19 @@ async function shutdown(): Promise<void> {
 // 一度に一つの操作だけを流す。同じページを二つの操作が取り合わない。
 let queue: Promise<unknown> = Promise.resolve();
 const server = createServer((request, response) => {
+  busy++;
   touch();
   let body = "";
+  let ended = false;
+  // 本文を送り終える前に使い手が切れたら、操作は流れないので、使っている数から外す。
+  request.on("close", () => {
+    if (ended) return;
+    busy--;
+    touch();
+  });
   request.on("data", (c: Buffer) => (body += c.toString("utf8")));
   request.on("end", () => {
+    ended = true;
     queue = queue.then(async () => {
       let reply: BrowserReply;
       try {
@@ -252,6 +264,8 @@ const server = createServer((request, response) => {
         reply = { ok: false, error: message, ...(after === undefined ? {} : { page: after }), problems: { console: problems.console.splice(0), errors: problems.errors.splice(0), failedRequests: problems.failedRequests.splice(0) } };
       }
       response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(reply));
+      busy--;
+      touch();
     });
   });
 });
