@@ -39,10 +39,12 @@ resource "aws_lambda_function" "webhook" {
   function_name = "${var.name}-webhook"
   role          = aws_iam_role.webhook[0].arn
   filename      = var.webhook_lambda_zip
-  handler       = "lambda.handler"
-  runtime       = "nodejs24.x"
-  timeout       = 10
-  memory_size   = 256
+  # zip の中身が変わったら、関数のコードも入れ替える。
+  source_code_hash = var.webhook_lambda_zip == "" ? null : filebase64sha256(var.webhook_lambda_zip)
+  handler          = "lambda.handler"
+  runtime          = "nodejs24.x"
+  timeout          = 10
+  memory_size      = 256
 
   environment {
     variables = {
