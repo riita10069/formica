@@ -472,8 +472,9 @@ describe("the deploy manifests", () => {
       const github = (spec.secretNames ?? defaultSecrets[spec.role] ?? []).filter((n) => n.startsWith("formica-github"));
       expect(github, spec.role).toEqual([`formica-github-${spec.role}`]);
       expect(roleEnv(spec.role).FORMICA_GITHUB_LOGIN, spec.role).toBe(`\${NAME}-${spec.role}[bot]`);
-      const secret = find("ExternalSecret", `formica-github-${spec.role}`, "formica") as { spec: { data: { remoteRef: { key: string } }[] } } | undefined;
-      expect(secret?.spec.data.map((d) => d.remoteRef.key), spec.role).toEqual([`\${NAME}/github-${spec.role}`]);
+      const secret = find("ExternalSecret", `formica-github-${spec.role}`, "formica") as { spec: { data?: unknown[]; dataFrom: { extract: { key: string } }[] } } | undefined;
+      expect(secret?.spec.data, spec.role).toBeUndefined();
+      expect(secret?.spec.dataFrom.map((d) => d.extract.key), spec.role).toEqual([`\${NAME}/github-${spec.role}`]);
     }
     // 採点する Job の App のトークンは、採点する Job の Secret にだけある。
     const users = all.filter((d) => JSON.stringify(d).includes("github-scorer"));
