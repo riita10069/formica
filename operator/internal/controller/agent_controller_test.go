@@ -109,6 +109,7 @@ func agent(name, role string) *formicav1alpha1.Agent {
 }
 
 func TestAgentBecomesAHarnessDeployment(t *testing.T) {
+	t.Parallel()
 	k8s, stop := startEnv(t, false)
 	defer stop()
 	ctx := context.Background()
@@ -190,6 +191,7 @@ func TestAgentBecomesAHarnessDeployment(t *testing.T) {
 }
 
 func TestAnAgentThatLeavesImageAndReplicasOutRunsWithTheRoleDefaults(t *testing.T) {
+	t.Parallel()
 	k8s, stop := startEnv(t, false)
 	defer stop()
 	ctx := context.Background()
@@ -251,6 +253,7 @@ func TestAnAgentThatLeavesImageAndReplicasOutRunsWithTheRoleDefaults(t *testing.
 }
 
 func TestTheDefaultSecretsKeepTheBuilderAndOuterOnTheirOwnDatabaseUsers(t *testing.T) {
+	t.Parallel()
 	for role, want := range map[string][]string{
 		"builder": {"formica-database-builder", "formica-github-builder"},
 		"outer":   {"formica-database-outer", "formica-github-outer"},
@@ -268,6 +271,7 @@ func TestTheDefaultSecretsKeepTheBuilderAndOuterOnTheirOwnDatabaseUsers(t *testi
 }
 
 func TestHarnessMCPServersGetAProxyToken(t *testing.T) {
+	t.Parallel()
 	k8s, stop := startEnv(t, false)
 	defer stop()
 	ctx := context.Background()
@@ -293,6 +297,7 @@ func TestHarnessMCPServersGetAProxyToken(t *testing.T) {
 }
 
 func TestRolesWithoutKubernetesGetNoToken(t *testing.T) {
+	t.Parallel()
 	k8s, stop := startEnv(t, false)
 	defer stop()
 	ctx := context.Background()
@@ -312,6 +317,7 @@ func TestRolesWithoutKubernetesGetNoToken(t *testing.T) {
 }
 
 func TestTheAPIServerRejectsInvalidAgents(t *testing.T) {
+	t.Parallel()
 	k8s, stop := startEnv(t, false)
 	defer stop()
 	ctx := context.Background()
@@ -338,6 +344,7 @@ func TestTheAPIServerRejectsInvalidAgents(t *testing.T) {
 }
 
 func TestKEDAScalesIdleRolesToZero(t *testing.T) {
+	t.Parallel()
 	k8s, stop := startEnv(t, true)
 	defer stop()
 	ctx := context.Background()
@@ -422,6 +429,7 @@ func TestKEDAScalesIdleRolesToZero(t *testing.T) {
 // Temporal の接続を渡した operator は、役割の harness に Temporal の frontend と、役割の namespace の頭と、Temporal の server が
 // 確かめる専用の audience の token を渡す。
 func TestHarnessTakesItsSessionsFromTemporalWhenTheOperatorIsGivenOne(t *testing.T) {
+	t.Parallel()
 	var agentObject = agent("pm", "pm")
 	agentObject.Spec.Sandbox = nil
 	deployment := &appsv1.Deployment{}
@@ -450,6 +458,7 @@ func TestHarnessTakesItsSessionsFromTemporalWhenTheOperatorIsGivenOne(t *testing
 // 人間が builder を確実に止めるときは、ScaledObject に paused-replicas の annotation を付けて KEDA ごと 0 にする。operator が
 // reconcile のたびにその annotation を消すと、KEDA が止めたはずの Pod をすぐ起こし直すので、残ることを確かめる。
 func TestReconcileKeepsTheHumansPauseOnTheScaledObject(t *testing.T) {
+	t.Parallel()
 	k8s, stop := startEnv(t, true)
 	defer stop()
 	ctx := context.Background()
@@ -499,6 +508,7 @@ func TestReconcileKeepsTheHumansPauseOnTheScaledObject(t *testing.T) {
 
 // Agent の ServiceAccount と役割の IAM role の関連付けは、ACK の PodIdentityAssociation として作る。役割の role しか選べない。
 func TestAgentGetsItsRoleThroughACK(t *testing.T) {
+	t.Parallel()
 	identity := &PodIdentity{ClusterName: "formica", RoleARNs: map[string]string{"builder": "arn:aws:iam::111122223333:role/formica-builder"}}
 	k8s, stop := startEnv(t, true, identity)
 	defer stop()
@@ -550,6 +560,7 @@ func TestAgentGetsItsRoleThroughACK(t *testing.T) {
 
 // Agent の schedules は、namespace の一つの ConfigMap に集まり、Agent を消せば外れる。dispatcher がこれを Temporal の Schedule にそろえる。
 func TestAgentSchedulesGatherIntoOneConfigMapForTheDispatcher(t *testing.T) {
+	t.Parallel()
 	k8s, stop := startEnv(t, true)
 	defer stop()
 	ctx := context.Background()
@@ -577,6 +588,7 @@ func TestAgentSchedulesGatherIntoOneConfigMapForTheDispatcher(t *testing.T) {
 // operator に Temporal の接続を渡すと、Agent から Temporal の権限の対応を作る。役割は自分の namespace の writer だけで、
 // dispatcher と運用者はすべての役割の namespace の writer で、admin は誰にも与えない。
 func TestTemporalPermissionsFollowTheAgents(t *testing.T) {
+	t.Parallel()
 	k8s, stop := startEnv(t, true)
 	defer stop()
 	ctx := context.Background()
@@ -613,6 +625,7 @@ func TestTemporalPermissionsFollowTheAgents(t *testing.T) {
 
 // KEDA が無い cluster でも、role の Pod は Temporal に名乗るので、権限の対応は Reconcile のたびに作る。
 func TestTemporalPermissionsWithoutKEDA(t *testing.T) {
+	t.Parallel()
 	k8s, stop := startEnv(t, false)
 	defer stop()
 	ctx := context.Background()
@@ -637,6 +650,7 @@ func TestTemporalPermissionsWithoutKEDA(t *testing.T) {
 // 同じ namespace に同じ役割の Agent を二つ書くと、一つが役割を受け持ち、もう一つは何も作らずに理由を status に書く。同じ秒に
 // 作っても、役割の ServiceAccount を持った Agent が受け持ちを続け、受け持たない Agent の定期実行は集めない。
 func TestASecondAgentForTheSameRoleWaitsAndSaysWhy(t *testing.T) {
+	t.Parallel()
 	k8s, stop := startEnv(t, false)
 	defer stop()
 	ctx := context.Background()
@@ -687,6 +701,7 @@ func TestASecondAgentForTheSameRoleWaitsAndSaysWhy(t *testing.T) {
 
 // Agent の役割は作ったあとに変えられない。変えると前の役割の資源が残り、同じ役割を待つ Agent が引き継げなくなる。
 func TestTheRoleOfAnAgentCannotBeChanged(t *testing.T) {
+	t.Parallel()
 	k8s, stop := startEnv(t, false)
 	defer stop()
 	ctx := context.Background()
@@ -701,6 +716,7 @@ func TestTheRoleOfAnAgentCannotBeChanged(t *testing.T) {
 }
 
 func TestAScheduleTakesACronExpressionOrAShortcut(t *testing.T) {
+	t.Parallel()
 	k8s, stop := startEnv(t, false)
 	defer stop()
 	ctx := context.Background()
@@ -723,6 +739,7 @@ func TestAScheduleTakesACronExpressionOrAShortcut(t *testing.T) {
 }
 
 func TestAgentWithRalphNeedsReviewAndBrowser(t *testing.T) {
+	t.Parallel()
 	k8s, stop := startEnv(t, false)
 	defer stop()
 	ctx := context.Background()
