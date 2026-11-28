@@ -28,4 +28,7 @@ jobs:
           df -h /
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
       - uses: DeterminateSystems/nix-installer-action@786fff0690178f1234e4e1fe9b536e94f5433196 # v20
+      # tflint は ruleset を GitHub の release から取る。token が無いと、共有の runner の IP の rate limit に当たって落ちる。
       - run: nix develop -c make check
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
