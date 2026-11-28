@@ -1,4 +1,5 @@
-# formica のリポジトリの CI。ruleset が必須にする check の status を出す。中身は make check と同じで、道具は nix の devShell にある。
+# formica のリポジトリの CI。ruleset が必須にする check の status を出す。中身は make check と同じ tools/check.sh の段で、道具は nix の
+# devShell にある。段を五つの job に分けて同時に流し、一番遅い job の長さで終わらせる。落ちた job だけを gh run rerun --failed で流し直せる。
 # Actions の分の時間を使うので、人間が repository の変数 FORMICA_CI を true にするまでは中身を流さない。job を if で飛ばすと
 # skipped になり、ruleset の必須の check は skipped を通ったと数えるので、job は必ず動かし、変数が無ければ失敗で終える。
 name: check
@@ -7,10 +8,13 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+# 同じ branch に新しい commit を積んだら、古い commit の検査は止める。
+concurrency:
+  group: check-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
 jobs:
-  check:
+  enabled:
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
     steps:
       - name: CI is enabled
         env:
@@ -20,15 +24,50 @@ jobs:
             echo "FORMICA_CI is not true; the checks did not run, so this commit is not checked" >&2
             exit 1
           fi
-      # devShell の道具は Chromium、kube-apiserver、Terraform、Go と多く、GitHub の runner の空きの十数 GB では足りずに途中で落ちる。
-      # formica の検査が使わない、runner に入っている大きな SDK を先に消す。
-      - name: Free disk space
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache /usr/local/share/boost /usr/local/.ghcup /usr/share/swift
-          df -h /
+
+  steps:
+    needs: enabled
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { group: typescript, steps: "lint tsc unit" }
+          - { group: postgres, steps: "conformance e2e inspect" }
+          - { group: operator, steps: "operator" }
+          - { group: temporal, steps: "temporal" }
+          - { group: infra, steps: "manifests terraform cue rego hadolint promptfoo" }
+    name: check (${{ matrix.group }})
+    steps:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
       - uses: DeterminateSystems/nix-installer-action@786fff0690178f1234e4e1fe9b536e94f5433196 # v20
-      # tflint は ruleset を GitHub の release から取る。token が無いと、共有の runner の IP の rate limit に当たって落ちる。
-      - run: nix develop -c make check
+      # pnpm の store と Go の module と build の cache を lockfile ごとに残す。Temporal の server の依存は大きく、cache が無いと
+      # 取り寄せとビルドだけで十分を越える。
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.local/share/pnpm/store
+            ~/go/pkg/mod
+            ~/.cache/go-build
+            ~/.cache/golangci-lint
+          key: ${{ matrix.group }}-${{ hashFiles('pnpm-lock.yaml', 'operator/go.sum', 'temporal-server/go.sum') }}
+          restore-keys: ${{ matrix.group }}-
+      # devShell は GOPROXY=direct にしてある。社内の網では proxy.golang.org に届かないためで、GitHub の runner では module を
+      # 一つずつ git で取るより proxy から取るほうがずっと速い。tflint は ruleset を GitHub の release から取り、token が無いと
+      # 共有の runner の IP の rate limit に当たる。
+      - run: nix develop -c env GOPROXY=https://proxy.golang.org,direct tools/check.sh ${{ matrix.steps }}
         env:
           GITHUB_TOKEN: ${{ github.token }}
+
+  # ruleset が必須にする status の名前は check。どの job も通ったときだけ通る。
+  check:
+    needs: steps
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+          if [ "${{ needs.steps.result }}" != "success" ]; then
+            echo "some checks failed: ${{ needs.steps.result }}" >&2
+            exit 1
+          fi
