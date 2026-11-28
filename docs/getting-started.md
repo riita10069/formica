@@ -134,8 +134,10 @@ App ごとの権限は trust.md の表に合わせ、どの App にも読み取�
 scripts/kube-tunnel.sh outputs.json &
 scripts/cluster.sh
 scripts/deploy.sh outputs.json
-kubectl --context formica get agents -n formica
+kubectl --context formica get agents.formica.dev -n formica
 ```
+
+ACK の Bedrock の controller も agents という名前の resource を入れるので、kubectl では group まで書いた agents.formica.dev で指します。instance の disabledRoles に書いた役割の Agent は、deploy.sh が消します。
 
 七つ目に、固定層を反映します。製品のリポジトリの .formica の PR が main に入ると、.github/workflows/formica-fixed-layer.yml が固定層の apply role で S3 に置きます。役割は一分ごとに固定層を読み直すので、formica を起動し直す必要はありません。CI が使う二つの AWS の role と、repository の変数は、次のとおりに作ります。PR の run は PR の head の workflow のファイルで動くので、書き込める協力者は workflow を書き換えた PR で、merge の前にどの手順でも流せます。workflow のファイルで守ることはできず、守るのは role の信頼の条件です。
 
