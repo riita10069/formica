@@ -15,6 +15,9 @@
 // 権限は docs/trust.md と docs/getting-started.md の表に合わせる。webhook は triage の App にだけ付け、同じ出来事を二度受けない。
 /* global fetch */
 import { execFileSync } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
 
 const READ = { metadata: "read", contents: "read", issues: "read", pull_requests: "read", checks: "read", statuses: "read" };
 
@@ -110,7 +113,21 @@ async function exchange(code) {
   if (!/^[0-9a-f]{20,64}$/i.test(code)) throw new Error("the code is the hex value after ?code= in the URL GitHub sent you to");
   const response = await fetch(`https://api.github.com/app-manifests/${code}/conversions`, { method: "POST", headers: { accept: "application/vnd.github+json" } });
   if (!response.ok) throw new Error(`GitHub refused the code (${response.status}); codes last one hour and work once`);
-  return response.json();
+  const app = await response.json();
+  // code は一度しか使えず、秘密鍵はこの答えにしか無い。Secrets Manager に置く前に落ちても失わないよう、先に手元に 0600 で残す。
+  const keep = join(homedir(), ".cache", `github-app-${app.id}.json`);
+  mkdirSync(dirname(keep), { recursive: true });
+  writeFileSync(keep, JSON.stringify({ id: app.id, slug: app.slug, pem: app.pem, webhook_secret: app.webhook_secret }), { mode: 0o600 });
+  process.stderr.write(`kept the App's keys in ${keep} until they are stored; remove it after\n`);
+  return app;
+}
+
+/** 手元に残した App の鍵から置き直す。Secrets Manager に置くところで落ちたときに使う。 */
+async function storeKept(name, file) {
+  const app = JSON.parse(readFileSync(file, "utf8"));
+  for (const role of Object.keys(APPS)) put(`${name}/github-${role}`, { "app-id": String(app.id), "app-private-key": app.pem });
+  if (typeof app.webhook_secret === "string" && app.webhook_secret !== "") put(`${name}/webhooks`, { github: app.webhook_secret });
+  process.stdout.write(`${app.slug} (id ${app.id}) is stored for every role.\n`);
 }
 
 async function convertOne(name, code) {
@@ -133,4 +150,5 @@ if (verb === "page") process.stdout.write(`${page(rest[0], rest[1], rest[2])}\n`
 else if (verb === "convert") await convert(rest[0], rest[1], rest[2]);
 else if (verb === "page-one") process.stdout.write(`${pageOne(rest[0], rest[1], rest[2])}\n`);
 else if (verb === "convert-one") await convertOne(rest[0], rest[1]);
+else if (verb === "store-kept") await storeKept(rest[0], rest[1]);
 else if (verb !== undefined) throw new Error("usage: apps.mjs page|page-one <name> <owner/repo> <webhook url> | convert <name> <role> <code> | convert-one <name> <code>");
