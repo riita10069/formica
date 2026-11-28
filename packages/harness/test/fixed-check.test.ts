@@ -9,7 +9,7 @@ import { checkFixedLayer } from "../src/fixed-check.ts";
 const examples = fileURLToPath(new URL("../../../fixed-layer/examples/", import.meta.url));
 
 describe("checkFixedLayer", () => {
-  it("accepts the example fixed layer, the shape of .formica in an instance repository", async () => {
+  it("accepts the example fixed layer, the shape of .formica in a product repository and benchmark/ in the instance directory", async () => {
     expect(await checkFixedLayer(new DirectoryObjectStore(examples), { formicaRepo: "acme/formica" })).toEqual([]);
   });
 
@@ -60,11 +60,29 @@ describe("checkFixedLayer without benchmark cases", () => {
   });
 });
 
-describe("the instance repository template", () => {
-  it("lists every part of the example fixed layer under .formica", () => {
-    const readme = readFileSync(fileURLToPath(new URL("../../../fixed-layer/templates/instance/README.md", import.meta.url)), "utf8");
+describe("checkFixedLayer with the benchmark kept apart", () => {
+  it("checks the benchmark from the instance directory when given it, and skips it for the product repository's CI", async () => {
+    const product = mkdtempSync(join(tmpdir(), "formica-fixed-"));
+    try {
+      cpSync(examples, product, { recursive: true });
+      rmSync(join(product, "benchmark"), { recursive: true });
+      expect(await checkFixedLayer(new DirectoryObjectStore(product), { formicaRepo: "acme/formica", benchmark: "skip" })).toEqual([]);
+      expect(await checkFixedLayer(new DirectoryObjectStore(product), { formicaRepo: "acme/formica", benchmark: new DirectoryObjectStore(examples) })).toEqual([]);
+      expect((await checkFixedLayer(new DirectoryObjectStore(product), { formicaRepo: "acme/formica" })).some((p) => p.startsWith("benchmark/cases.json is missing"))).toBe(true);
+    } finally {
+      rmSync(product, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("the templates of the product repository and the instance directory", () => {
+  it("list every part of the example fixed layer, and keep the benchmark out of the product repository", () => {
+    const product = readFileSync(fileURLToPath(new URL("../../../fixed-layer/templates/product/README.md", import.meta.url)), "utf8");
+    const ops = readFileSync(fileURLToPath(new URL("../../../fixed-layer/templates/ops/README.md", import.meta.url)), "utf8");
     // rules.json は CI が rules.cue から書き出すので、雛形には rules.cue を書く。
     const parts = readdirSync(examples).filter((name) => name !== "rules.json" && !name.startsWith("."));
-    for (const part of parts) expect(readme, part).toMatch(new RegExp(`^  ${part.replace(".", "\\.")}(/|\\s)`, "m"));
+    for (const part of parts.filter((p) => p !== "benchmark")) expect(product, part).toMatch(new RegExp(`^  ${part.replace(".", "\\.")}(/|\\s)`, "m"));
+    expect(product).not.toMatch(/^ {2}benchmark\//m);
+    expect(ops).toMatch(/^benchmark\/ /m);
   });
 });

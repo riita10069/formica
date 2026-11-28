@@ -268,14 +268,20 @@ async function main(): Promise<void> {
       process.exit(result.status ?? 1);
     }
     const { validateFixedLayer } = await import("./validate-fixed.ts");
-    const problems = await validateFixedLayer(positional[0] ?? "/work", { formicaRepo: flags.get("formica-repo") ?? "riita10069/formica" });
+    // --benchmark は、採点のベンチマークを持つ運用者の手元の instance のディレクトリ。渡したときだけベンチマークも確かめる。
+    const problems = await validateFixedLayer(positional[0] ?? "/work", { formicaRepo: flags.get("formica-repo") ?? "riita10069/formica", ...(flags.has("benchmark") ? { benchmark: flags.get("benchmark")! } : {}) });
     for (const problem of problems) process.stderr.write(`${problem}\n`);
     process.exit(problems.length === 0 ? 0 : 1);
   }
   if (argv[0] === "check-fixed-layer") {
-    // instance の CI が、S3 に置く前の .formica を確かめる。データベースも AWS も使わない。
+    // S3 に置く前の固定層を確かめる。データベースも AWS も使わない。--benchmark に運用者の手元の instance のディレクトリを渡せば、
+    // 採点のベンチマークも確かめ、渡さなければ確かめない。
     const formicaRepo = flag(argv, "formica-repo");
-    const problems = await checkFixedLayer(new DirectoryObjectStore(argv[1] ?? ".formica"), formicaRepo === undefined ? {} : { formicaRepo });
+    const benchmarkDir = flag(argv, "benchmark");
+    const problems = await checkFixedLayer(new DirectoryObjectStore(argv[1] ?? ".formica"), {
+      ...(formicaRepo === undefined ? {} : { formicaRepo }),
+      benchmark: benchmarkDir === undefined ? "skip" : new DirectoryObjectStore(benchmarkDir),
+    });
     for (const problem of problems) console.error(problem);
     if (problems.length > 0) process.exit(1);
     console.log("the fixed layer is ready");

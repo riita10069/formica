@@ -1,15 +1,15 @@
-# 固定層の検証と反映。PR では検証だけを流し、main に入ったら apply role で固定層の S3 に置く。
-# formica のリポジトリは checkout しない。.formica-version に書いた版の formica のイメージで確かめ、Terraform はその版の module を
-# git の ref で読む。
+# 固定層の検証と反映。固定層は、それを持つ製品のリポジトリの .formica に置く。PR では検証だけを流し、main に入ったら apply role で
+# 固定層の S3 に置く。formica のリポジトリは checkout しない。.formica-version に書いた版の formica のイメージで確かめ、Terraform は
+# その版の module を git の ref で読む。採点のベンチマークは builder に読ませないのでここには無く、運用者が手元から置く。
 name: fixed-layer
 on:
   pull_request:
-    paths: [".formica/**", ".formica-version", ".github/workflows/fixed-layer.yml"]
+    paths: [".formica/**", ".formica-version", ".github/workflows/formica-fixed-layer.yml"]
   push:
     branches: [main]
     paths: [".formica/**", ".formica-version"]
 # OIDC の token は、それを使う job にだけ渡す。PR の run は PR の head のこのファイルで動くので、ここで守ることはできない。
-# 固定層を守るのは、README.md に書いた role の信頼の条件と、environment fixed-layer を main に限ること。
+# 固定層を守るのは、role の信頼の条件と、environment fixed-layer を main に限ること。条件は formica の docs/fixed-layer.md にある。
 permissions:
   contents: read
   packages: read
@@ -67,7 +67,23 @@ jobs:
           role-to-assume: ${{ vars.FIXED_LAYER_CI_ROLE }}
           aws-region: ${{ vars.AWS_REGION }}
       - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
+      # 製品のリポジトリには Terraform の root を置かない。ここで .formica-version の版の module を読む root を作って apply する。
+      # benchmark/** は置かない。採点の case と scenario は運用者が手元から置く。
       - run: |
-          terraform -chdir=infra/fixed-layer init -input=false -backend-config="bucket=${{ vars.STATE_BUCKET }}" -backend-config="key=fixed-layer/terraform.tfstate" -backend-config="region=${{ vars.AWS_REGION }}" -backend-config="use_lockfile=true"
-          terraform -chdir=infra/fixed-layer apply -input=false -auto-approve \
-            -var fixed_bucket=${{ vars.FIXED_BUCKET }} -var apply_role_arn=${{ vars.FIXED_LAYER_APPLY_ROLE }}
+          root="${RUNNER_TEMP}/fixed-layer"
+          mkdir -p "${root}"
+          cat > "${root}/main.tf" <<TF
+          terraform {
+            backend "s3" {}
+          }
+          module "fixed_layer" {
+            source         = "git::https://github.com/<formica-repo>.git//terraform/fixed-layer?ref=$(sed -n 1p .formica-version)"
+            source_dir     = "${GITHUB_WORKSPACE}/.formica"
+            exclude        = ["benchmark/**"]
+            region         = "${{ vars.AWS_REGION }}"
+            fixed_bucket   = "${{ vars.FIXED_BUCKET }}"
+            apply_role_arn = "${{ vars.FIXED_LAYER_APPLY_ROLE }}"
+          }
+          TF
+          terraform -chdir="${root}" init -input=false -backend-config="bucket=${{ vars.STATE_BUCKET }}" -backend-config="key=fixed-layer/${{ github.repository }}.tfstate" -backend-config="region=${{ vars.AWS_REGION }}" -backend-config="use_lockfile=true"
+          terraform -chdir="${root}" apply -input=false -auto-approve
