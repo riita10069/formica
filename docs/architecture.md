@@ -49,7 +49,7 @@ AWS の製品は、EKS を動かす基盤そのものか、formica の側に差�
 | 外部サービス | CloudWatch 以外は mock | 本物への接続 |
 | 信頼ポリシーの言語 | Cedar | Rego |
 | 採用条件の言語 | Rego と OPA | |
-| 固定層の置き場 | private な instance のリポジトリ。formica には schema と雛形と例だけを置く | formica のリポジトリ |
+| 固定層の置き場 | formica が開発する製品のリポジトリの .formica。CODEOWNERS と ruleset で人に縛り、CI が main から S3 に置く。採点のベンチマークと基盤の設定は、どの git にも置かない運用者の手元の instance のディレクトリに置く。formica には schema と雛形と例だけを置く | 別の instance のリポジトリ。リポジトリが一つ増え、OSS の製品では固定層を見せられない。ベンチマークまで製品のリポジトリに置く形は、builder に採点の scenario を見せる |
 | formica のリポジトリ | private | public |
 | エージェントの定義 | formica の CRD。Agent を YAML で書き、operator が Pi Durable の harness の Deployment を作る | コードの中の設定 |
 | harness の道具 | Oh My Pi の水準の道具を Pi Durable の extension として作り直す | Oh My Pi を sandbox の中で動かす |
