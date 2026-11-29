@@ -700,6 +700,10 @@ export class MockGitHub {
         const pr = this.#issue(repo, Number(p.number));
         if (pr.pull_request === undefined || pr.state !== "open") return { status: 422, body: { message: "Pull request is not open" } };
         const { event, body, commit_id } = request.json<{ event: "APPROVE" | "REQUEST_CHANGES" | "COMMENT"; body?: string; commit_id?: string }>();
+        // 本物と同じく、自分の PR には approve も変更の依頼も付けられない。一つの App ですべての役割を動かすと、judge は builder と同じ名になる。
+        if (event !== "COMMENT" && pr.user.login === app.login) {
+          return { status: 422, body: { message: "Unprocessable Entity", errors: [event === "APPROVE" ? "Review Can not approve your own pull request" : "Review Can not request changes on your own pull request"] } };
+        }
         const state = event === "APPROVE" ? "APPROVED" : event === "REQUEST_CHANGES" ? "CHANGES_REQUESTED" : "COMMENTED";
         const review = { id: this.#nextComment++, user: app, state, body: body ?? "", commit_id: commit_id ?? pr.pull_request.head_sha } as const;
         pr.pull_request.reviews = [...(pr.pull_request.reviews ?? []), review];
