@@ -304,6 +304,15 @@ describe("the builder's evidence on the pull request", () => {
     expect(text).toContain("Services started: postgres.");
     expect(text).toContain('- adds (api): expected HTTP 201, output contains "shoe"');
   });
+
+  it("does not list a check or a step that was skipped by its when as passed, and says it was not run", () => {
+    const rig = { name: "api", pool: "web", setup: [], checks: [{ name: "unit", command: "npm test" }, { name: "storybook", command: "npm run storybook", when: "test -d web" }], probes: [{ name: "api", kind: "http" as const, baseUrl: "http://127.0.0.1:3000" }], playbook: [{ name: "home", probe: "api", expect: { status: 200 }, when: "test -d web" }] };
+    const text = renderVerified("b".repeat(40), rig, ["check storybook (when: test -d web)", "playbook step home (when: test -d web)"]);
+    expect(text).toContain("- unit: `npm test`");
+    expect(text).not.toContain("- storybook:");
+    expect(text).not.toContain("- home (api)");
+    expect(text).toContain("Not run, because their when does not hold yet:\n- check storybook (when: test -d web)\n- playbook step home (when: test -d web)");
+  });
 });
 
 describe("the judge's progress report", () => {

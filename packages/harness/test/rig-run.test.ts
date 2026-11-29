@@ -117,6 +117,30 @@ describe("rig run", () => {
     expect(started.checks[0]?.result.output).toContain("service-db did not become ready");
   }, 30_000);
 
+  it("skips the checks, playbook steps and charters whose when fails in the working tree with the rig's env, and runs the rest", async () => {
+    const router = new SandboxRouter({ provider: new LocalDaemonProvider(), pool: "node", idleMs: 60_000 });
+    routers.push(router);
+    const { env } = await router.heavy(`rig-${Math.random().toString(36).slice(2)}`);
+    await sh(env, "echo here > present.txt", context);
+    const manifest = parseRigManifest({
+      name: "later",
+      pool: "node",
+      setup: [],
+      env: { WANT: "present.txt" },
+      checks: [{ name: "now", command: "true", when: 'test -f "$WANT"' }, { name: "storybook", command: "false", when: "test -f web/package.json" }],
+      probes: [{ name: "p", kind: "exec", command: "false" }],
+      playbook: [{ name: "home", probe: "p", expect: { exitCode: 0 }, when: "test -d web" }],
+      explore: [{ name: "share", goal: "share a deck", when: "test -d web" }, { name: "first", goal: "open the home page" }],
+    });
+    const verified = await verifyRig(env, manifest, context);
+    expect(verified.checks).toEqual([]);
+    expect(verified.playbook).toEqual([]);
+    expect(verified.skipped).toEqual(["check storybook (when: test -f web/package.json)", "playbook step home (when: test -d web)", "charter share (when: test -d web)"]);
+    expect(verified.rig.checks.map((c) => c.name)).toEqual(["now"]);
+    expect((verified.rig.explore ?? []).map((c) => c.name)).toEqual(["first"]);
+    expect(() => parseRigManifest({ ...manifest, checks: [{ name: "x", command: "true", when: " " }] })).toThrow(/empty when/);
+  }, 30_000);
+
   it("stops an http probe against a product that takes the connection but never answers, at the probe's timeout", async () => {
     const router = new SandboxRouter({ provider: new LocalDaemonProvider(), pool: "node", idleMs: 60_000 });
     routers.push(router);

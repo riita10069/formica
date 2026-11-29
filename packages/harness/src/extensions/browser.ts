@@ -35,6 +35,7 @@ const rigFromRequest = async (api: ToolExecutionApi, context: Context): Promise<
 /** charter を、モデルが歩き回れる指示の文にする。手順書の file があれば、その中身も付ける。 */
 export function describeCharter(charter: Charter, rig: Pick<RigManifest, "assets">): string {
   const lines = [`Charter ${charter.name}: ${charter.goal}`];
+  if (charter.when !== undefined) lines.push(`Applies only when \`${charter.when}\` succeeds in the sandbox's working tree; verify and run_final_checks say which charters apply.`);
   if (charter.start !== undefined) lines.push(`Start at: ${charter.start}`);
   if (charter.steps !== undefined && charter.steps.length > 0) lines.push("Steps:", ...charter.steps.map((s, i) => `  ${i + 1}. ${s}`));
   if (charter.lookFor !== undefined && charter.lookFor.length > 0) lines.push("Fail it if you see:", ...charter.lookFor.map((l) => `  - ${l}`));

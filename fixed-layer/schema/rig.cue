@@ -37,6 +37,10 @@ package formica
 	explore?: [...#Charter]
 }
 
+// 確かめ、動作確認の手順、charter が当てはまるかを決める command。sandbox の作業ツリーで rig の env を付けて流し、0 で終われば
+// 当てはまる。書かなければいつも当てはまる。まだ作っていない機能の確かめを、その機能ができるまで求めないために使う。
+#When: string & !=""
+
 #PlaybookFile: string & =~"^[A-Za-z0-9_][A-Za-z0-9_./-]{0,200}$" & !~"(^|/)\\.\\.(/|$)"
 
 #Charter: {
@@ -47,6 +51,7 @@ package formica
 	lookFor?: [...string]
 	file?:        #PlaybookFile
 	screenshots?: int & >=1 & <=20
+	when?:        #When
 }
 
 #BrowserStep: {
@@ -69,6 +74,7 @@ package formica
 	// unit は周りの部品を待たずに先に流し、integration は services を起動してから流す。
 	level?:          "unit" | "integration"
 	timeoutSeconds?: int & >0 & <=3600
+	when?:           #When
 }
 
 #Launch: {
@@ -85,6 +91,7 @@ package formica
 	// browser の probe で、ページを開いたあとに順に流す操作と、終わりに撮るスクショの名前。
 	actions?: [...#BrowserStep]
 	screenshot?: string & =~"^[A-Za-z0-9_-]{1,64}$"
+	when?:       #When
 	expect: {
 		exitCode?:        int
 		status?:          int & >=100 & <600

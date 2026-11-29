@@ -18,7 +18,7 @@ import { obj, oneOf, opt } from "@earendil-works/pi-schema";
 import { snapshotWorktree } from "@formica/sandbox";
 import { createHash } from "node:crypto";
 import { sh, tail } from "../checks.ts";
-import { runPlaybook, runRigChecks, verifyRig } from "../rig-run.ts";
+import { applicableRig, runPlaybook, runRigChecks, verifyRig } from "../rig-run.ts";
 import { chartersLeft, describeCharter } from "./browser.ts";
 import { treeFingerprint } from "./review.ts";
 import { RequestDoc, ResultDoc, startOf, WorktreeDoc } from "../docs.ts";
@@ -252,9 +252,11 @@ export function createRalphExtension(options: RalphOptions) {
         const state = down === undefined ? await treeState(env, context, await startOf(runtime, context)) : {};
         const seen = state.now;
         if (down === undefined && counts.continues < options.maxContinues) {
-          const rig = await rigOf(runtime, context);
+          let rig = await rigOf(runtime, context);
           if (env !== undefined && rig !== undefined) {
             const verified = await verifyRig(env, rig, context);
+            // when が当てはまらない charter も求めない。まだ無い機能の charter は、その機能ができるまで歩けない。
+            rig = verified.rig;
             for (const failure of verified.checks) {
               reasons.push(`The ${failure.name} check failed (${failure.result.command}):\n${tail(failure.result.output, 3000)}`);
               shapes.push(`The ${failure.name} check failed (${failure.result.command}) with exit ${failure.result.exitCode}\n${failure.result.output}`);
@@ -382,7 +384,7 @@ export function createRalphExtension(options: RalphOptions) {
         }
         const { now, unreviewed } = checkpoint;
         const verified = await verifyRig(env, rig, context);
-        const unexplored = await chartersLeft(runtime, rig, context, now);
+        const unexplored = await chartersLeft(runtime, verified.rig, context, now);
         const failures = [
           ...verified.checks,
           // 動作確認の手順が通らない作業ツリーは、通ったものとして残さない。
@@ -418,7 +420,8 @@ export function createRalphExtension(options: RalphOptions) {
           doc.bundleKey = snapshot.bundleKey;
           doc.tag = tag;
           doc.workdir = env.cwd;
-          (await tx.doc(ResultDoc, runtime.conversationId)).value = { status: "done", sha: snapshot.sha, tag, bundleKey: snapshot.bundleKey, cost };
+          // when で外した確かめは、PR に残す確かめの証拠に通ったものとして書かない。
+          (await tx.doc(ResultDoc, runtime.conversationId)).value = { status: "done", sha: snapshot.sha, tag, bundleKey: snapshot.bundleKey, cost, ...(verified.skipped.length === 0 ? {} : { skipped: [...verified.skipped] }) };
           const ralph = await tx.doc(RalphDoc, runtime.conversationId);
           ralph.tags = counts.tags + 1;
           ralph.continues = 0;
@@ -443,8 +446,11 @@ export function createRalphExtension(options: RalphOptions) {
       const env = api.env;
       const data = (await api.snapshot(RequestDoc, api.conversationId, context))?.data ?? {};
       if (env === undefined || data.rig === undefined) return { output: [{ type: "text" as const, text: "No sandbox or rig for this conversation." }], isError: true };
-      const rig = parseRigManifest(data.rig);
+      const applicable = await applicableRig(env, parseRigManifest(data.rig), context);
+      const rig = applicable.rig;
       const lines: string[] = [];
+      // 外したものを知らせる。まだ無い機能の確かめは、when が当てはまるまで求めない。
+      if (applicable.skipped.length > 0) lines.push(`Skipped because their when does not hold yet: ${applicable.skipped.join("; ")}.`);
       if (args.only !== "playbook") {
         const failures = await runRigChecks(env, rig, context).catch((error: unknown) => [
           { name: "services", result: { command: "start the rig's services", exitCode: 1, output: (error as Error).message } },
@@ -461,7 +467,7 @@ export function createRalphExtension(options: RalphOptions) {
         }
         lines.push(steps.length === 0 ? "The rig has no playbook." : failures.length === 0 ? `Playbook passed: ${steps.map((s) => s.name).join(", ")}.` : failures.map((f) => `The playbook step ${f}`).join("\n\n"));
       }
-      const failed = lines.some((l) => !/^(Checks passed|Playbook passed|The rig has no playbook)/.test(l));
+      const failed = lines.some((l) => !/^(Checks passed|Playbook passed|The rig has no playbook|Skipped because)/.test(l));
       return { output: [{ type: "text" as const, text: lines.join("\n\n") }], isError: failed };
     },
   });

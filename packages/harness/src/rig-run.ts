@@ -187,14 +187,58 @@ export async function runPlaybookWithEvidence(env: ExecutionEnv, rig: RigManifes
   return { failures, screenshots };
 }
 
+/** when の command の上限の秒数。当てはまるかを見るだけなので、長く待たない。 */
+export const WHEN_TIMEOUT_SECONDS = 30;
+
+/** 今の作業ツリーに当てはまる確かめと手順と charter だけを残した rig と、当てはまらずに外したものの説明。 */
+export interface ApplicableRig {
+  readonly rig: RigManifest;
+  /** 外したもの。`check storybook (when: test -f web/package.json)` の形。 */
+  readonly skipped: readonly string[];
+}
+
+/**
+ * rig の確かめ、動作確認の手順、charter のうち、when が今の作業ツリーに当てはまるものだけを残す。when は sandbox の作業ツリーで、
+ * rig の env と FORMICA_PLAYBOOK を付けて三十秒を上限に流し、0 で終われば当てはまる。when の無いものはいつも残す。
+ * まだ作っていない機能の確かめを求めると、その機能より前の Issue がどれも終われない。
+ */
+export async function applicableRig(env: ExecutionEnv, rig: RigManifest, context: Context): Promise<ApplicableRig> {
+  const entries = [...rig.checks, ...(rig.playbook ?? []), ...(rig.explore ?? [])];
+  if (!entries.some((e) => e.when !== undefined)) return { rig, skipped: [] };
+  const answers = new Map<string, boolean>();
+  const applies = async (when: string | undefined): Promise<boolean> => {
+    if (when === undefined) return true;
+    const known = answers.get(when);
+    if (known !== undefined) return known;
+    const result = await sh(env, withEnv(rig, when, playbookDir(env)), context, undefined, WHEN_TIMEOUT_SECONDS);
+    answers.set(when, result.exitCode === 0);
+    return result.exitCode === 0;
+  };
+  const skipped: string[] = [];
+  const keep = async <T extends { readonly name: string; readonly when?: string }>(kind: string, list: readonly T[]): Promise<T[]> => {
+    const kept: T[] = [];
+    for (const entry of list) {
+      if (await applies(entry.when)) kept.push(entry);
+      else skipped.push(`${kind} ${entry.name} (when: ${entry.when ?? ""})`);
+    }
+    return kept;
+  };
+  const checks = await keep("check", rig.checks);
+  const playbook = rig.playbook === undefined ? undefined : await keep("playbook step", rig.playbook);
+  const explore = rig.explore === undefined ? undefined : await keep("charter", rig.explore);
+  return { rig: { ...rig, checks, ...(playbook === undefined ? {} : { playbook }), ...(explore === undefined ? {} : { explore }) }, skipped };
+}
+
 /**
  * 確かめと動作確認の手順を流し、周りの部品や製品が起動しなかったことも、通らなかった確かめとして返す。起動の失敗で投げると、
- * 理由がモデルにも講評にも届かない。builder の verify と hook、judge の最終確認が同じものを使う。
+ * 理由がモデルにも講評にも届かない。builder の verify と hook、judge の最終確認が同じものを使う。when が当てはまらない確かめと
+ * 手順は流さず、外したものと、当てはまるものだけを残した rig を一緒に返す。
  */
 export async function verifyRig(env: ExecutionEnv, rig: RigManifest, context: Context) {
-  const checks = await runRigChecks(env, rig, context).catch((error: unknown) => [
+  const applicable = await applicableRig(env, rig, context);
+  const checks = await runRigChecks(env, applicable.rig, context).catch((error: unknown) => [
     { name: "services", result: { command: "start the rig's services", exitCode: 1, output: (error as Error).message } },
   ]);
-  const playbook = await runPlaybook(env, rig, context).catch((error: unknown) => [`(launch): the product did not start: ${(error as Error).message}`]);
-  return { checks, playbook };
+  const playbook = await runPlaybook(env, applicable.rig, context).catch((error: unknown) => [`(launch): the product did not start: ${(error as Error).message}`]);
+  return { checks, playbook, skipped: applicable.skipped, rig: applicable.rig };
 }
