@@ -50,11 +50,11 @@
     notice: "GitHub notification github:7: github.pull_request.review_requested on pull request #4 in acme/shop by formica-builder[bot].\nRead the issue or pull request with github_read and decide whether it is your turn to act."
   assert:
     - type: javascript
-      value: ["github_read", "review_pull_request"].includes(JSON.parse(output).call)
+      value: '["github_read", "review_pull_request"].includes(JSON.parse(output).call)'
 - description: QA writes scenarios when the PM marks an issue ready
   prompts: [qa-colleague]
   vars:
     notice: "GitHub notification github:8: github.issues.labeled on issue #3 in acme/shop by formica-pm[bot] (label formica:ready).\nRead the issue or pull request with github_read and decide whether it is your turn to act."
   assert:
     - type: javascript
-      value: ["github_read", "write_scenarios"].includes(JSON.parse(output).call)
+      value: '["github_read", "write_scenarios"].includes(JSON.parse(output).call)'
