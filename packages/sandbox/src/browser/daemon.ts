@@ -34,7 +34,10 @@ const push = (list: string[], line: string) => {
 };
 
 // ブラウザの言葉と色の設定。画面を英語と日本語、明るい色と暗い色の両方で確かめられるよう、open で替えられる。
-const settings: { locale: string; colorScheme: "light" | "dark" } = { locale: "ja-JP", colorScheme: "light" };
+// 既定は en-US にする。QA は scenario を英語で書き、rig の browser の probe は open で言葉を選べないので、ja-JP で開くと
+// 言葉を聞いて訳す製品の画面は日本語になり、slidev-spot の #23 では正しい画面が英語の scenario に落とされた。
+// rig の env の FORMICA_BROWSER_LOCALE で、製品ごとに既定を替えられる。
+const settings: { locale: string; colorScheme: "light" | "dark" } = { locale: process.env.FORMICA_BROWSER_LOCALE || "en-US", colorScheme: "light" };
 
 async function current(): Promise<Page> {
   if (page !== undefined && !page.isClosed()) return page;

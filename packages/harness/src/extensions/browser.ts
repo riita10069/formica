@@ -90,7 +90,7 @@ export function createBrowserExtension(options: BrowserOptions = {}) {
       "You can also pick an element by label (fill) or by its visible text (click), or by a CSS selector.",
       "wait for a text, take a screenshot (name it; you will see the image), read the console errors and failed requests, go back or reload.",
       "Pass relaunch: true with open after you change code, so the product restarts on your current code.",
-      "Pass locale (\"en-US\", \"ja-JP\") or colorScheme (\"light\", \"dark\") with open to see the product in another language or colour scheme; it starts from ja-JP and light.",
+      "Pass locale (\"en-US\", \"ja-JP\") or colorScheme (\"light\", \"dark\") with open to see the product in another language or colour scheme; it starts from en-US (or the rig's FORMICA_BROWSER_LOCALE) and light.",
       "Look at every screenshot you take: check the layout, the text, and that nothing is broken, not only that the page loaded.",
     ].join(" "),
     parameters: obj({
