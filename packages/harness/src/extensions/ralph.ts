@@ -37,7 +37,7 @@ import { conversationCost } from "../usage.ts";
  * そのまま終わるので、afterRun はこの id を builder の最後の作業ツリーとして読む。onYield の確かめと、そこで起動した製品があとから
  * 作業ツリーに書いても、builder の変更と取り違えない。
  */
-export const RalphDoc = defineDoc<{ continues: number; tags: number; signature?: string; repeats?: number; seen?: string; run?: number; open?: boolean }>({
+export const RalphDoc = defineDoc<{ continues: number; tags: number; signature?: string; repeats?: number; seen?: string; run?: number; open?: boolean; interrupted?: boolean }>({
   kind: "formica.ralph",
   version: 1,
   scope: "conversation",
@@ -91,9 +91,18 @@ export async function sandboxFault(env: Parameters<typeof sh>[0], context: Conte
   return probe.exitCode === -1 ? tail(probe.output, 600) : undefined;
 }
 
+/** 基盤の故障で止まった run の続きを始めるときに builder に伝える文。 */
+export const INTERRUPTED_NOTE =
+  "The last run was interrupted by an infrastructure fault; your uncommitted changes from it are still in the working tree. Check them with git status and continue.";
+
+/**
+ * sandbox が命令を流せずに run を終える。作業ツリーは同じ sandbox の volume に残っているので、次の run の始めに最後に通った commit へ
+ * 戻さないよう、interrupted の印を残す。戻すと、formica の deploy で sandbox との接続が切れただけで、一時間の作業を捨てていた。
+ */
 async function failInfra(runtime: AnyRuntime, reason: string, cost: number, context: Context): Promise<void> {
   await runtime.commit(async (tx) => {
     (await tx.doc(ResultDoc, runtime.conversationId)).value = { status: "failed", infra: true, reason: `the sandbox could not run commands: ${reason}`, cost };
+    (await tx.doc(RalphDoc, runtime.conversationId)).interrupted = true;
     return { status: "terminal", outcome: { status: "completed", result: null } };
   }, context);
 }
@@ -182,12 +191,14 @@ export function createRalphExtension(options: RalphOptions) {
         const run = (await runtime.snapshot(LiveDoc, runtime.conversationId, context))?.run?.first as number | undefined;
         const stored = await runtime.snapshot(RalphDoc, runtime.conversationId, context);
         let reset: string | undefined;
-        if (run !== undefined && stored?.run !== run && stored?.open === true) {
+        // 前の run が基盤の故障で止まったなら、作業ツリーは同じ volume に残っている。戻さずに続けさせる。
+        const resumed = run !== undefined && stored?.run !== run && stored?.open === true && stored.interrupted === true;
+        if (run !== undefined && stored?.run !== run && stored?.open === true && !resumed) {
           const env = await runtime.env(context).catch(() => undefined);
           if (env !== undefined) reset = await resetToStart(runtime, env, context);
         }
         // 会話は commit の外で開く。commit の中で開くと、その会話の書き込みを待って止まる。
-        const root = reset === undefined ? undefined : await runtime.conversation(runtime.conversationId, context);
+        const root = reset === undefined && !resumed ? undefined : await runtime.conversation(runtime.conversationId, context);
         await runtime.commit(async (tx) => {
           const doc = await tx.doc(RalphDoc, runtime.conversationId);
           if (run !== undefined && doc.run !== run) {
@@ -197,7 +208,9 @@ export function createRalphExtension(options: RalphOptions) {
             doc.signature = "";
             doc.repeats = 0;
             delete doc.seen;
+            delete doc.interrupted;
           }
+          if (resumed) await root?.submit(tx, { type: "input", content: INTERRUPTED_NOTE, whenBusy: "steer" });
           if (reset !== undefined) {
             await root?.submit(tx, {
               type: "input",
@@ -232,7 +245,7 @@ export function createRalphExtension(options: RalphOptions) {
         // builder が残した作業ツリーは、rig の確かめを流す前に読む。確かめや製品が作業ツリーに書くファイルを、builder の変更と取り違えない。
         // 道具を一度も呼ばずに答えた新しい run は Begin を通らない。前の run が afterRun を経ずに終わっていれば、ここで作業ツリーを
         // 戻し、やり直させる。
-        if (fresh && stored.open === true && env !== undefined && down === undefined) {
+        if (fresh && stored.open === true && stored.interrupted !== true && env !== undefined && down === undefined) {
           const reset = await resetToStart(runtime, env, context);
           if (reset !== undefined) {
             await runtime.commit(async (tx) => {
@@ -287,6 +300,7 @@ export function createRalphExtension(options: RalphOptions) {
             doc.continues = 0;
             doc.signature = "";
             doc.repeats = 0;
+            delete doc.interrupted;
           }
           if (run !== undefined) {
             doc.run = run;
@@ -369,6 +383,7 @@ export function createRalphExtension(options: RalphOptions) {
             ralph.repeats = 0;
             delete ralph.seen;
             ralph.open = false;
+            delete ralph.interrupted;
             return { status: "terminal", outcome: { status: "completed", result: null } };
           }, context);
           return;
@@ -429,6 +444,7 @@ export function createRalphExtension(options: RalphOptions) {
           ralph.repeats = 0;
           delete ralph.seen;
           ralph.open = false;
+          delete ralph.interrupted;
           return { status: "terminal", outcome: { status: "completed", result: null } };
         }, context);
       }

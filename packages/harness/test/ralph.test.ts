@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { sh } from "../src/checks.ts";
 import { RequestDoc, ResultDoc, SandboxDoc, WorktreeDoc } from "../src/docs.ts";
 import { CodingExtension } from "../src/extensions/coding.ts";
-import { createRalphExtension, failureSignature, RalphDoc, SAME_FAILURE_LIMIT } from "../src/extensions/ralph.ts";
+import { createRalphExtension, failureSignature, INTERRUPTED_NOTE, RalphDoc, SAME_FAILURE_LIMIT } from "../src/extensions/ralph.ts";
 import { createReviewExtension, treeFingerprint } from "../src/extensions/review.ts";
 import { createBrowserExtension } from "../src/extensions/browser.ts";
 import { browse, browserTarget } from "../src/browser-run.ts";
@@ -303,6 +303,34 @@ describe("ralph extension", () => {
     }
   });
 
+  it("keeps the worktree of a run the sandbox interrupted, and tells the next run its changes are still there", async () => {
+    const { h, router, sessionId } = await builder(5);
+    try {
+      h.faux.setResponses([write("right"), review, fauxAssistantMessage("[]"), fauxAssistantMessage("done")]);
+      await (await h.root.submit({ type: "input", content: "make app.txt say right" }, context)).wait(context);
+      await h.root.waitForIdle(context);
+      // 次の run は一時間の作業を残したまま、sandbox との接続が切れて基盤の故障で終わった。
+      const { env } = await router.heavy(sessionId);
+      await sh(env, "echo work > half.txt", context);
+      await h.root.commit(async (tx) => {
+        Object.assign(await tx.doc(RalphDoc, h.root.id), { run: 999_999, open: true, interrupted: true });
+      }, context);
+      const note = fauxAssistantMessage(fauxToolCall("write", { path: "notes.txt", content: "more\n" }), { stopReason: "toolUse" });
+      h.faux.setResponses([note, note, review, fauxAssistantMessage("[]"), fauxAssistantMessage("done")]);
+      await (await h.root.submit({ type: "input", content: "add notes" }, context)).wait(context);
+      await h.root.waitForIdle(context);
+      const text = JSON.stringify((await h.root.entries({ order: "ascending" }, 1000, undefined, context)).items);
+      expect(text).toContain(INTERRUPTED_NOTE);
+      expect(text).not.toContain("the working tree was reset to the last passing commit");
+      expect((await h.harness.snapshot(ResultDoc, h.root.id, context))?.value).toMatchObject({ status: "done", tag: "ralph-2" });
+      // 残っていた作業は、次の run の変更と一緒に commit される。
+      expect((await sh(env, "git show --name-only --format= ralph-2 | sort", context)).output.trim()).toBe("half.txt\nnotes.txt");
+      expect((await h.harness.snapshot(RalphDoc, h.root.id, context))?.interrupted).toBeUndefined();
+    } finally {
+      await h.close();
+    }
+  });
+
   it("also resets that worktree when the next run answers before calling any tool", async () => {
     const { h, router, sessionId } = await builder(5);
     try {
@@ -445,6 +473,8 @@ describe("ralph extension", () => {
       const result = (await h.harness.snapshot(ResultDoc, h.root.id, context))?.value as { status?: string; infra?: boolean; reason?: string } | undefined;
       expect(result, JSON.stringify(result)).toMatchObject({ status: "failed", infra: true });
       expect(result?.reason).toContain("403");
+      // 作業ツリーは同じ volume に残るので、次の run の始めに戻さない印を残す。
+      expect((await h.harness.snapshot(RalphDoc, h.root.id, context))?.interrupted).toBe(true);
     } finally {
       await h.close();
     }
