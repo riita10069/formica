@@ -3,6 +3,7 @@ import type { Context } from "@earendil-works/chord/context";
 import { obj, opt, str } from "@earendil-works/pi-schema";
 import { looksLikeSecret, type MemoryStore } from "@formica/core";
 import { RequestDoc } from "../docs.ts";
+import { shownBody } from "./shown.ts";
 
 const text = (value: string) => [{ type: "text" as const, text: value }];
 
@@ -46,7 +47,7 @@ export function createMemoryExtension(options: { readonly store: MemoryStore; re
   // 前の run が残した覚え書きを、初めから system prompt に見せる。recall を呼ぶのを待つと、同じ落とし穴に二度はまる。Oh My Pi の
   // memories の read-path に倣い、覚え書きは手がかりで事実ではないと書き添える。一度描いたら同じ文を返し、prompt cache を保つ。
   const lessons = section("repo-memory", async (input, ctx) => {
-    const shown = input.shown["repo-memory"];
+    const shown = shownBody(input.shown, "repo-memory");
     if (shown !== undefined) return shown;
     const repo = (await input.read.snapshot(RequestDoc, input.conversationId, ctx))?.data.repo;
     if (typeof repo !== "string" || repo === "") return undefined;
