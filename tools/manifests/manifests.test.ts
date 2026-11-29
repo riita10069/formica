@@ -270,6 +270,14 @@ describe("the deploy manifests", () => {
     expect(open.map((d) => d.metadata?.name)).toEqual(["formica-mcp-proxy-egress"]);
   });
 
+  it("let every role's harness reach the credential proxy, the only way it can speak to GitHub and Slack", () => {
+    const egress = find("NetworkPolicy", "default-egress", "formica") as { spec: { egress: { to: { podSelector?: { matchLabels: Record<string, string> } }[]; ports?: { port: number }[] }[] } };
+    const toProxy = egress.spec.egress.filter((r) => r.to.some((t) => t.podSelector?.matchLabels["app.kubernetes.io/name"] === "formica-credentials"));
+    expect(toProxy.map((r) => r.ports?.map((p) => p.port))).toEqual([[8080]]);
+    const ingress = find("NetworkPolicy", "formica-credentials", "formica") as { spec: { ingress: { ports?: { port: number }[] }[] } };
+    expect(ingress.spec.ingress.flatMap((r) => r.ports?.map((p) => p.port) ?? [])).toContain(8080);
+  });
+
   it("let every role that drives a sandbox open the websocket exec, which the API server checks with both get and create", () => {
     const roles = all.filter((d) => d.kind === "Role" && JSON.stringify(d).includes("pods/exec"));
     expect(roles.length).toBeGreaterThanOrEqual(5);
