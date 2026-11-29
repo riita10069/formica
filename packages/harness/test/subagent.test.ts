@@ -69,6 +69,17 @@ describe("review extension", () => {
     }
   });
 
+  it("tells the builder it may finish when nothing must be fixed, since fixing a nit needs another review", async () => {
+    const h = await harnessWith({ extensions: [createReviewExtension()] });
+    try {
+      const { results } = await h.call([{ name: "review", args: {} }], [fauxAssistantMessage(JSON.stringify([{ priority: "P3", confidence: 0.4, problem: "naming" }]))]);
+      expect(results[0]!.text).toContain("No blocking findings.");
+      expect(results[0]!.text).toContain("You can finish now");
+    } finally {
+      await h.close();
+    }
+  });
+
   it("treats an unreadable review as something to fix rather than a pass", () => {
     expect(blocking(parseFindings("looks fine to me"))).toHaveLength(1);
     expect(blocking(parseFindings('[{"priority":"P2","confidence":0.95,"problem":"x"}]'))).toHaveLength(1);

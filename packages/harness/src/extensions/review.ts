@@ -103,6 +103,11 @@ export function createReviewExtension(options: { readonly model?: ModelRef } = {
           [
             toFix.length === 0 ? "No blocking findings." : `${toFix.length} finding(s) must be fixed before finishing.`,
             ...lines,
+            // 直さなくてよい指摘を直すと、作業ツリーが変わってもう一度 review が要る。slidev-spot の #2 の builder は、そのたびに
+            // 出る小さな指摘を直し続け、一つの件に一時間を使った。直すかどうかを、もう一度の review の手間と比べて決めさせる。
+            ...(toFix.length === 0 && findings.length > 0
+              ? ["None of these must be fixed. You can finish now. Any change after this review needs another review, so fix one only if it is worth another round."]
+              : []),
             ...(moved ? ["Files changed while the review ran, so the review did not see them; call review again once nothing else writes to the working tree."] : []),
           ].join("\n"),
         ),
