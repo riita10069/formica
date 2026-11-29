@@ -1,6 +1,8 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { SIGNAL_OWNERS } from "../src/extensions/github.ts";
-import { forbiddenMarks, githubWriteRefusal, LABEL_OWNERS, pushedRefs, pushRefusal } from "../src/github-policy.ts";
+import { forbiddenMarks, githubWriteRefusal, LABEL_OWNERS, MARK_OWNERS, pushedRefs, pushRefusal } from "../src/github-policy.ts";
 
 const pkt = (line: string) => `${(line.length + 4).toString(16).padStart(4, "0")}${line}`;
 const push = (...refs: string[]) => Buffer.from(`${refs.map((ref) => pkt(`${"0".repeat(40)} ${"b".repeat(40)} ${ref}\0report-status`)).join("")}0000PACK`);
@@ -34,6 +36,18 @@ describe("what each role may write to GitHub when every role shares one App", ()
 
   it("knows every signal label the roles give, with the same owner", () => {
     for (const [label, owner] of Object.entries(SIGNAL_OWNERS)) expect(LABEL_OWNERS[label], label).toEqual([owner]);
+  });
+
+  it("knows every mark the roles write, so the proxy does not refuse a role's own comment", () => {
+    const src = new URL("../src/", import.meta.url).pathname;
+    const files = readdirSync(src, { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".ts"));
+    const used = new Set(files.flatMap((f) => [...readFileSync(join(src, f), "utf8").matchAll(/<!-- formica:([a-z-]+)/g)].map((m) => m[1]!)));
+    expect(used.size).toBeGreaterThan(10);
+    for (const mark of used) expect(mark === "once" || mark in MARK_OWNERS, mark).toBe(true);
+    // 同じコメントを二度書かないための once の印は、どの役割も書く。
+    for (const role of ["triage", "pm", "planner", "qa", "builder", "judge"] as const) expect(forbiddenMarks(role, "done\n\n<!-- formica:once:x -->")).toEqual([]);
+    expect(forbiddenMarks("triage", "<!-- formica:bug abc -->")).toEqual([]);
+    expect(forbiddenMarks("builder", "<!-- formica:bug abc -->")).toEqual(["bug"]);
   });
 
   it("lets only the owner of a mark write a comment, issue, review or pull request carrying it", () => {

@@ -46,13 +46,18 @@ export const MARK_OWNERS: Readonly<Record<string, readonly Role[]>> = {
   "judge-limit": ["judge"],
   critique: ["judge"],
   "critique-end": ["judge"],
+  // triage が formica 自身の不具合の Issue に付ける印。同じ不具合を二度立てないための指紋で、合図ではない。
+  bug: ["triage"],
 };
+
+/** どの役割も書いてよい印。同じコメントを二度書かないための印で、合図ではない。 */
+const ANY_ROLE_MARKS: ReadonlySet<string> = new Set(["once"]);
 
 const MARK = /<!--\s*formica:([a-z-]+)/g;
 
 /** 本文の印のうち、この役割が書いてはいけないもの。知らない印も書かせない。 */
 export function forbiddenMarks(role: Role, text: string): string[] {
-  return [...text.matchAll(MARK)].map((m) => m[1]!).filter((mark) => !(MARK_OWNERS[mark] ?? []).includes(role));
+  return [...text.matchAll(MARK)].map((m) => m[1]!).filter((mark) => !ANY_ROLE_MARKS.has(mark) && !(MARK_OWNERS[mark] ?? []).includes(role));
 }
 
 function labelsOf(body: string): string[] {
