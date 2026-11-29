@@ -385,16 +385,32 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
 
       const recordReview = defineTool({
         name: "record_review",
-        description: "Record whether the change upholds formica's tenets and the product's constitution, with the reasons. Read the changed files first.",
-        parameters: obj({ tenets: oneOf(["upheld", "broken"] as const), reasons: arr(str({ minLength: 1, maxLength: 1000 }), { maxItems: 10 }) }),
+        description:
+          "Record whether the change upholds formica's tenets and the product's constitution, with the reasons. Read the changed files first. When it is broken, also list each violation as a file of the change and the rule it breaks: 'constitution <number>' for a numbered rule of the constitution, 'product tenets' or 'formica tenets'. The builder sees only those pairs, never your reasons.",
+        parameters: obj({
+          tenets: oneOf(["upheld", "broken"] as const),
+          reasons: arr(str({ minLength: 1, maxLength: 1000 }), { maxItems: 10 }),
+          violations: opt(arr(obj({ file: str({ minLength: 1, maxLength: 300 }), rule: str({ minLength: 1, maxLength: 40 }) }), { maxItems: 10 })),
+        }),
         execute: async (args, api, ctx) => {
           const loaded = await load(api, ctx);
           const expected = [...loaded.steps.flatMap((s) => (s.expect?.contains === undefined ? [] : [s.expect.contains])), ...stepValues(loaded.scenarios, loaded.steps)];
-          // 理由は builder への講評に載るので、scenario の文面と値を取り除いてから残す。
+          // 理由は判定の記録にだけ残す。scenario の文面と値を取り除いてから残す。
           const reasons = args.reasons.map((r) => scrub(r, loaded.scenarios, expected));
+          // builder の講評に載せるのは、作業ツリーにあるファイルと、決まった名前の決まりの組だけ。モデルの文は scenario の値を言い換えて
+          // 運べるが、実在のファイルの path と決まりの番号では運べる量がほとんど無い。
+          const violations: { file: string; rule: string }[] = [];
+          for (const v of args.violations ?? []) {
+            const rule = v.rule.trim().toLowerCase();
+            if (!/^(constitution [1-9][0-9]?|product tenets|formica tenets)$/.test(rule)) continue;
+            const file = v.file.trim().replace(/^\.\//, "");
+            if (!/^[A-Za-z0-9._/-]+$/.test(file) || file.includes("..")) continue;
+            const exists = api.env === undefined ? false : await api.env.exists(file, ctx).then((r) => r.ok && r.value).catch(() => false);
+            if (exists) violations.push({ file, rule });
+          }
           await api.commit(async (tx) => {
             const result = await tx.doc(ResultDoc, api.conversationId);
-            result.value = { ...result.value, tenets: args.tenets, tenetsReasons: reasons };
+            result.value = { ...result.value, tenets: args.tenets, tenetsReasons: reasons, tenetsViolations: violations };
           }, ctx);
           return { output: [{ type: "text", text: "Recorded." }] };
         },
@@ -546,6 +562,12 @@ export function finalVerdict(result: Readonly<Record<string, JsonValue | undefin
   // 名前は固定層の rig から来て builder も知っているので、名前と合否だけを書く。モデルの文は判定の記録にだけ残す。
   for (const c of unexplored) lines.push(explored[c]?.verdict === "failed" ? `- exploring ${c} failed; walk it again in the browser after fixing the product` : `- the charter ${c} was not explored`);
   if (!tenets) lines.push(result.tenets === "broken" ? "- the change breaks formica's tenets or the product's constitution; read them again and change the approach" : "- the change was not reviewed against the tenets");
+  // 破った決まりは、record_review が確かめたファイルと決まりの名前の組だけを書く。どこを直せばよいかが builder にわかる。
+  if (result.tenets === "broken" && Array.isArray(result.tenetsViolations)) {
+    for (const v of result.tenetsViolations as { file?: unknown; rule?: unknown }[]) {
+      if (typeof v?.file === "string" && typeof v.rule === "string") lines.push(`  - ${v.file} breaks ${v.rule}`);
+    }
+  }
   return { passed, summary, critique: lines.join("\n") };
 }
 

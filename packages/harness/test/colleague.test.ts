@@ -117,6 +117,9 @@ describe("the signals the roles leave each other on GitHub", () => {
     const broken = finalVerdict({ ...good, tenets: "broken", tenetsReasons: ["It adds a channel for agents to talk to each other directly."] }, 0.9);
     // builder が読む講評には、judge のモデルが書いた理由を載せない。言い換えた scenario の値を運べるので、決まった文にする。
     expect([broken.passed, broken.critique.includes("talk to each other"), broken.critique.includes("breaks formica's tenets")]).toEqual([false, false, true]);
+    // 破った決まりは、確かめたファイルと決まりの名前の組だけを講評に載せる。
+    const pointed = finalVerdict({ ...good, tenets: "broken", tenetsReasons: ["the license says MIT"], tenetsViolations: [{ file: "ui/package.json", rule: "constitution 9" }] }, 0.9);
+    expect([pointed.critique.includes("ui/package.json breaks constitution 9"), pointed.critique.includes("MIT")]).toEqual([true, false]);
     const unreviewed = finalVerdict({ total: 2, satisfaction: 1 }, 0.9);
     expect([unreviewed.passed, unreviewed.critique.includes("not reviewed against the tenets")]).toEqual([false, true]);
   });
