@@ -132,6 +132,17 @@ export function unheldRefusal(issue: { readonly state: string }, held: boolean, 
   return issue.state === "open" && held ? undefined : `You do not hold #${number}; take it with start_issue first.`;
 }
 
+/**
+ * 始める前に数える、この試みで builder が使った run の数。ここに来るときは、どの作業の task も終わっている。task ごとに実際に回した
+ * run の数が残っていれば、その合計で数える。始めるときに plan の件数だけ見込んで足した数で数えると、途中で手放した作業の
+ * 回さなかった件まで使ったことになり、作り直した rig で一度もやり直せなくなっていた。回した数が残っていない task が一つでも
+ * あれば、見込みの数と合計の大きいほうで数える。
+ */
+export function countedBuilds(reserved: number, runs: readonly (number | undefined)[]): number {
+  const ran = runs.reduce<number>((sum, n) => sum + (n ?? 0), 0);
+  return runs.some((n) => n === undefined) ? Math.max(reserved, ran) : ran;
+}
+
 /** 残りの run の数より多い件の作業は始めない。始めると、上限で途中で止まり、通した作業を push せずに捨てる。足りなければ理由を返す。 */
 export function runsShort(rules: FixedLayerRules, builds: number, items: number): string | undefined {
   const left = Math.max(0, rules.budgets.task.maxBuilderRuns - builds);
@@ -418,15 +429,12 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
     const attempt = attemptOf(await identity.github.issueComments(repo, number), deps.colleagues?.pm);
     const record = attemptRecord(doc.issues[key], attempt);
     let spent = 0;
-    let ran = 0;
+    const runs: (number | undefined)[] = [];
     for (const task of budgetedTasks(record)) {
       spent += await ownedCost(session.services, task);
-      // まだ残っていない数は 0 として、見込みの件数で数える。
-      ran += (await readRuns(deps.objects, runsKey(session.sessionId, repo, number, task))) ?? (await readRuns(deps.objects, legacyRunsKey(session.sessionId, task))) ?? 0;
+      runs.push((await readRuns(deps.objects, runsKey(session.sessionId, repo, number, task))) ?? (await readRuns(deps.objects, legacyRunsKey(session.sessionId, task))));
     }
-    // 回数は、始めるときに見込んで足した件数と、作業が実際に回した run の数の大きいほうで数える。落ちた件をやり直した run は
-    // 見込みに入らないので、見込みだけで数えると上限を越えて回る。
-    const builds = Math.max(record.builds, ran);
+    const builds = countedBuilds(record.builds, runs);
     const refusal = overBudget(deps.rules(), { cost: spent, builds });
     if (refusal !== undefined) return { kind: "over", reason: `${key} is over its budget: ${refusal}.`, key, attempt } as const;
     const short = items === undefined ? undefined : runsShort(deps.rules(), builds, items);

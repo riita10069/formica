@@ -4,7 +4,7 @@ import { commentOnce, latestMarked, MARKS, signal } from "../src/extensions/gith
 import { describe, expect, it } from "vitest";
 import { noticeText } from "../src/notices.ts";
 import { readRuns, runsKey } from "../src/roles/builder-doc.ts";
-import { dependenciesOf, foreignPullRequest, itemHandoff, movedSinceChecked, nextWorkStep, runsShort, unheldRefusal, openDependency, renderVerified, renderWorkpad, startPoint, startRefusal } from "../src/roles/builder.ts";
+import { dependenciesOf, foreignPullRequest, itemHandoff, movedSinceChecked, nextWorkStep, runsShort, countedBuilds, unheldRefusal, openDependency, renderVerified, renderWorkpad, startPoint, startRefusal } from "../src/roles/builder.ts";
 import { headMoved, issueOfBranch } from "../src/roles/judge.ts";
 import { deskSession, parsePlan, renderPlan, waitsForBetterSpec } from "../src/roles/planner.ts";
 import { attemptRecord, budgetedTasks, withTask } from "../src/roles/builder-doc.ts";
@@ -755,6 +755,18 @@ describe("builder が始める前の run の残り", () => {
     expect(runsShort(exampleRules, limit - 2, 2)).toBeUndefined();
     expect(runsShort(exampleRules, limit - 2, 3)).toMatch(/has 2 builder run\(s\) left and the work has 3 item\(s\)/);
     expect(runsShort(exampleRules, limit + 1, 1)).toMatch(/has 0 builder run/);
+  });
+});
+
+describe("builder が始める前に数える、使った run の数", () => {
+  it("は、終わった作業が実際に回した数で数え、途中で手放した作業の回さなかった件を数えない", () => {
+    // plan が六件の作業を三回回して手放した。見込みの六ではなく三で数える。
+    expect(countedBuilds(6, [3])).toBe(3);
+    expect(countedBuilds(12, [3, 4])).toBe(7);
+    // 回した数が残っていない作業があれば、見込みより少なくは数えない。
+    expect(countedBuilds(6, [undefined])).toBe(6);
+    expect(countedBuilds(12, [3, undefined])).toBe(12);
+    expect(countedBuilds(0, [])).toBe(0);
   });
 });
 
