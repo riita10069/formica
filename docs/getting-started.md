@@ -107,15 +107,21 @@ toolchain の版を上げるときは、sandbox/Dockerfile を直して新しい
 
 | 変えるところ | 中身 |
 |---|---|
-| infra/terraform.tfvars | allowed_domains に api.github.com、github.com、uploads.github.com を足し、enable_public_webhooks を true にして、webhook の Lambda の zip を webhook_lambda_zip に渡す。GitHub の webhook を受ける公開の口は、署名を確かめる Lambda だけで、署名の無い要求は 401 で断る |
-| deploy/instance.json | github を real にする。deploy.sh の render が、認証の proxy の行き先を本物の GitHub に替え、GitHub の名前だけを通す egress の proxy を足し、認証の proxy の Pod だけをそこに出す。役割の harness は今までどおり認証の proxy に名乗るだけで、外へは出ない |
-| Secrets Manager | 役割ごとの `<name>/github-<役割>` に、App の app-id と app-private-key を置き、`<name>/webhooks` の github に webhook の秘密を置く |
+| infra/terraform.tfvars | allowed_domains に api.github.com、github.com、uploads.github.com を足し、enable_public_webhooks を true にして、webhook の Lambda の zip を webhook_lambda_zip に渡す。GitHub の webhook を受ける公開の口は、URL の key を確かめる authorizer と、本文の署名を確かめる Lambda の二段で、key の無い要求は Lambda を呼ばずに 401 で、署名の無い要求は Lambda が 401 で断る |
+| deploy/instance.json | github を real にする。deploy.sh の render が、認証の proxy の行き先を本物の GitHub に替え、GitHub の名前だけを通す egress の proxy を足し、認証の proxy の Pod だけをそこに出す。役割の harness は今までどおり認証の proxy に名乗るだけで、外へは出ない。一つの App を使うなら githubApp に App の slug を書く。githubRepositories に formica が働くリポジトリの名前を owner を付けずに並べると、App が owner のすべてのリポジトリに入れられていても、installation の token はそこにしか届かない |
+| Secrets Manager | 役割ごとの `<name>/github-<役割>` に、App の app-id と app-private-key を置き、`<name>/webhooks` の github に webhook の秘密を、url-key に webhook の URL に付ける鍵を置く。apps.mjs が乱数で作って置く |
 
 App は、formica のイメージの tools/github-apps/apps.mjs で、GitHub の App manifest の流れで作ります。page が書き出す URL をブラウザで開いて役割ごとのボタンを押すと、GitHub が App を作って code を返すので、convert でその code を App の鍵に替えます。鍵も webhook の秘密も画面には出さずに Secrets Manager に書き、権限は trust.md の表どおりになります。webhook は triage の App にだけ付け、同じ出来事を二度受けません。
 
 ```
 node tools/github-apps/apps.mjs page <name> acme/web https://<webhook の API Gateway>/webhooks/github   # ブラウザで開く URL
 node tools/github-apps/apps.mjs convert <name> <役割> <code>                                          # 役割ごとに流す
+```
+
+page は url-key を用意して、App の webhook の URL に ?key= として付けます。もう作ってある App を使うときは、App の設定の page で秘密鍵を作って pem を落とし、adopt に渡します。adopt は鍵をすべての役割の秘密に置き、App の webhook の URL と秘密を GitHub の API で formica のものに書き換えるので、App を作り直さずに済みます。
+
+```
+node tools/github-apps/apps.mjs adopt <name> <App の ID> <秘密鍵の pem> https://<webhook の API Gateway>/webhooks/github
 ```
 
 作った App は、それぞれの install の URL から製品のリポジトリに入れます。installation の ID は、App が一つのリポジトリにだけ入っていれば認証の proxy が自分で見つけます。
@@ -128,8 +134,10 @@ App ごとの権限は trust.md の表に合わせ、どの App にも読み取�
 scripts/kube-tunnel.sh outputs.json &
 scripts/cluster.sh
 scripts/deploy.sh outputs.json
-kubectl --context formica get agents -n formica
+kubectl --context formica get agents.formica.dev -n formica
 ```
+
+ACK の Bedrock の controller も agents という名前の resource を入れるので、kubectl では group まで書いた agents.formica.dev で指します。instance の disabledRoles に書いた役割の Agent は、deploy.sh が消します。
 
 七つ目に、固定層を反映します。製品のリポジトリの .formica の PR が main に入ると、.github/workflows/formica-fixed-layer.yml が固定層の apply role で S3 に置きます。役割は一分ごとに固定層を読み直すので、formica を起動し直す必要はありません。CI が使う二つの AWS の role と、repository の変数は、次のとおりに作ります。PR の run は PR の head の workflow のファイルで動くので、書き込める協力者は workflow を書き換えた PR で、merge の前にどの手順でも流せます。workflow のファイルで守ることはできず、守るのは role の信頼の条件です。
 

@@ -85,8 +85,10 @@ describe("Inner Loop on the mocks", () => {
       // 役割は GitHub の上で合図を渡し合った。どの合図も、それを出す役割の App が付けた。
       const issue = factory.github.issues("acme/shop").find((i) => i.number === 1)!;
       expect(issue.state).toBe("closed");
-      expect(issue.labels.map((l) => l.name).sort()).toEqual(["formica:planned", "formica:ready", "formica:scenarios", "formica:triaged"]);
-      expect(issue.assignees?.map((a) => a.login)).toEqual([MOCK_LOGINS.builder]);
+      expect(issue.labels.map((l) => l.name).sort()).toEqual(["formica:held", "formica:planned", "formica:ready", "formica:scenarios", "formica:triaged"]);
+      // GitHub は App の bot を Issue に割り当てないので、builder は割り当てではなく held のラベルで Issue を持った。
+      expect(issue.assignees ?? []).toEqual([]);
+      expect(issue.labelEvents?.filter((e) => e.label === "formica:held").at(-1)).toMatchObject({ actor: MOCK_LOGINS.builder });
       const comments = issue.comments.map((c) => `${c.user.login}: ${c.body}`);
       expect(comments.some((c) => c.startsWith(`${MOCK_LOGINS.pm}: <!-- formica:spec -->`))).toBe(true);
       expect(comments.some((c) => c.startsWith(`${MOCK_LOGINS.planner}: <!-- formica:plan -->`))).toBe(true);

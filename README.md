@@ -46,7 +46,7 @@ When a pull request is not good enough, a human does not fix it. They leave a re
   <tr>
     <td width="33%" valign="top">
       <h3>🧑‍🤝‍🧑 Agents are colleagues</h3>
-      Every agent holds a role and its own GitHub App. They hand work to each other only through labels, assignees, reviews, statuses and Slack threads, the same places a human can see and step into. There is no hidden channel between agents.
+      Every agent holds a role and its own GitHub App. They hand work to each other only through labels, reviews, statuses and Slack threads, the same places a human can see and step into. There is no hidden channel between agents.
     </td>
     <td width="33%" valign="top">
       <h3>☸️ Kubernetes-native</h3>

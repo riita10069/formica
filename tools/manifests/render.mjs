@@ -137,8 +137,9 @@ const MOCK_GITHUB = "http://mock-github.formica-mocks.svc:8080";
  * だけがそこに出られるようにする。AWS の API と cluster の中は egress の proxy を通さない。egress の proxy が GitHub のほかの
  * 宛先を断るので、NO_PROXY を書き漏らしても外には出ない。
  */
-export function useRealGitHub(outDir, table, app) {
+export function useRealGitHub(outDir, table, app, repositories = []) {
   if (app !== undefined && !/^[a-z0-9][a-z0-9-]{0,33}$/.test(app)) throw new Error(`githubApp must be a GitHub App slug, not ${app}`);
+  if (!Array.isArray(repositories) || repositories.some((r) => typeof r !== "string" || !/^[A-Za-z0-9._-]{1,100}$/.test(r))) throw new Error("githubRepositories must be repository names without the owner");
   const path = join(outDir, "credential-proxy/proxy.yaml");
   const text = readFileSync(path, "utf8");
   const api = `            - { name: FORMICA_GITHUB_URL, value: "${MOCK_GITHUB}" }`;
@@ -152,6 +153,8 @@ export function useRealGitHub(outDir, table, app) {
       `            - { name: HTTPS_PROXY, value: "${proxy}" }`,
       `            - { name: NO_PROXY, value: "${noProxy}" }`,
       '            - { name: NODE_USE_ENV_PROXY, value: "1" }',
+      // App が owner のすべてのリポジトリに入れられていても、installation の token は formica が働くリポジトリにだけ届かせる。
+      ...(repositories.length === 0 ? [] : [`            - { name: FORMICA_GITHUB_REPOSITORIES, value: "${repositories.join(",")}" }`]),
     ].join("\n"))
     .replace(git, '            - { name: FORMICA_GIT_URL, value: "https://github.com" }')}---
 # 本物の GitHub に出るのは認証の proxy だけで、GitHub の名前だけを通す egress の proxy を通る。
@@ -199,6 +202,12 @@ export function disableRoles(outDir, roles) {
   const docs = readFileSync(path, "utf8").split(/\n---\n/);
   const kept = docs.filter((doc) => !list.some((role) => new RegExp(`^kind: Agent$[\\s\\S]*^ {2}role: ${role}$`, "m").test(doc)));
   writeFileSync(path, kept.join("\n---\n"));
+  // dispatcher も外した役割の worker を起こさない。起こすと、Temporal の namespace に名乗れずに試し直し続ける。
+  const dispatcher = join(outDir, "dispatcher/dispatcher.yaml");
+  const text = readFileSync(dispatcher, "utf8");
+  const line = /(- \{ name: FORMICA_DISPATCH_ROLES, value: ")([a-z,]+)(" \})/;
+  if (!line.test(text)) throw new Error("dispatcher.yaml no longer lists FORMICA_DISPATCH_ROLES; update disableRoles");
+  writeFileSync(dispatcher, text.replace(line, (_, head, roles, tail) => `${head}${roles.split(",").filter((r) => !list.includes(r)).join(",")}${tail}`));
   return list;
 }
 
@@ -211,7 +220,7 @@ if (process.argv[1] !== undefined && realpathSync(process.argv[1]) === realpathS
   process.stdout.write(`${render(deploy, table, outDir)} files\n`);
   const pools = addPools(outDir, instance.pools);
   if (pools.length > 0) process.stdout.write(`${pools.length} pool manifests\n`);
-  if (instance.github === "real") useRealGitHub(outDir, table, instance.githubApp);
+  if (instance.github === "real") useRealGitHub(outDir, table, instance.githubApp, instance.githubRepositories);
   else if (instance.githubApp !== undefined) throw new Error("githubApp needs github set to real; the mock gives every role its own App");
   const disabled = disableRoles(outDir, instance.disabledRoles);
   if (disabled.length > 0) process.stdout.write(`disabled ${disabled.join(", ")}\n`);

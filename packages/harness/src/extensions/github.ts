@@ -17,6 +17,9 @@ export const LABELS = {
   gaveUp: "formica:gave-up",
   // planner が spec から確かな plan を立てられなかった合図。PM が spec を直すと外れる。
   lowConfidence: "formica:low-confidence",
+  // builder が Issue を持っている合図。GitHub は App の bot を Issue に割り当てられないので、割り当ての代わりにこのラベルで持つ。
+  // PM は動かない Issue からこれを外して builder を降ろす。
+  held: "formica:held",
 } as const;
 
 /** 合図のラベルを出す役割。合図として数えるのは、この役割の App が付けたものだけ。 */
@@ -28,6 +31,7 @@ export const SIGNAL_OWNERS: Readonly<Record<(typeof LABELS)[keyof typeof LABELS]
   [LABELS.blocked]: "pm",
   [LABELS.gaveUp]: "pm",
   [LABELS.lowConfidence]: "planner",
+  [LABELS.held]: "builder",
 };
 
 /** 役割ごとに付け外ししてよいラベル。ほかの役割の合図を勝手に立てたり倒したりさせない。 */
@@ -88,18 +92,36 @@ export async function pushedByBuilder(github: Pick<GitHubClient, "issueComments"
 }
 
 /**
- * Issue を名乗る。自分に割り当ててから読み直し、同じ時にほかの誰かも名乗っていれば手を引く。名乗りは GitHub に残るので、手を
- * 引いた方は次の見回りで取り直す。
+ * builder が Issue を持っているか。持つ印は formica:held のラベルで、builder の App が付けたものだけを数える。ラベルは Issue に
+ * 書き込める人なら誰でも付けられるので、付いているだけでは builder が持っているとみなさない。labels は Issue のラベルの名前で、
+ * 付いていなければ events を読まずに済ませる。
  */
-export async function claimIssue(github: Pick<GitHubClient, "getIssue" | "addAssignees" | "removeAssignees">, repo: string, number: number, self: string): Promise<{ readonly took: boolean; readonly message: string }> {
-  const before = (await github.getIssue(repo, number)).assignees ?? [];
-  if (before.some((a) => a.login !== self)) return { took: false, message: `Someone else already took #${number}.` };
-  await github.addAssignees(repo, number, [self]);
-  const after = (await github.getIssue(repo, number)).assignees ?? [];
-  if (after.some((a) => a.login !== self)) {
-    await github.removeAssignees(repo, number, [self]);
-    return { took: false, message: `Someone else took #${number} at the same time; released it.` };
+export async function heldByBuilder(github: Pick<GitHubClient, "labelers">, repo: string, number: number, labels: readonly string[], builder: string | undefined): Promise<boolean> {
+  return labels.includes(LABELS.held) && (await signaledBy(github, repo, number, LABELS.held, builder));
+}
+
+/**
+ * Issue を名乗る。GitHub は App の bot を Issue に割り当てられないので、formica:held のラベルを付けて持つ。人が割り当てられて
+ * いれば、その人が持っているので手を引く。builder の App がもう持っていれば、この builder がその Issue を受け持ったことの
+ * ある (resuming) ときだけ取り直す。同じ App の別の builder の Pod が持っている Issue を、横から取らないため。builder のほかの
+ * 人が付けたラベルは持つ印に数えず、外して付け直す。
+ */
+export async function claimIssue(
+  github: Pick<GitHubClient, "getIssue" | "labelers" | "holdIssue" | "releaseIssue">,
+  repo: string,
+  number: number,
+  self: string,
+  resuming = false,
+): Promise<{ readonly took: boolean; readonly message: string }> {
+  const issue = await github.getIssue(repo, number);
+  if ((issue.assignees ?? []).length > 0) return { took: false, message: `Someone else already took #${number}.` };
+  const labels = issue.labels.map((l) => l.name);
+  if (labels.includes(LABELS.held)) {
+    const by = (await github.labelers(repo, number))[LABELS.held];
+    if (by === self) return resuming ? { took: true, message: `Took #${number} again.` } : { took: false, message: `Someone else already took #${number}.` };
+    await github.releaseIssue(repo, number, LABELS.held);
   }
+  await github.holdIssue(repo, number, LABELS.held);
   return { took: true, message: `Took #${number}.` };
 }
 
@@ -284,12 +306,12 @@ export function createGitHubExtension(options: GitHubExtensionOptions) {
 
   const assign = defineTool({
     name: "github_assign_self",
-    description: "Take an issue: assign it to yourself, then check that nobody else took it at the same time. Release it with release: true.",
+    description: "Take an issue: mark it held by you with the formica:held label, unless a person is assigned or it is already held. Release it with release: true.",
     parameters: obj({ repo: str(), number: int({ minimum: 1 }), release: opt(oneOf([true, false] as const)) }),
     execute: async (args) => {
       if (!allowed("github_assign", args.repo)) return { output: text(`${options.role} may not take issues in ${args.repo}.`), isError: true };
       if (args.release === true) {
-        await options.github.removeAssignees(args.repo, args.number, [options.self]);
+        await options.github.releaseIssue(args.repo, args.number, LABELS.held);
         return { output: text("Released.") };
       }
       const claim = await claimIssue(options.github, args.repo, args.number, options.self);

@@ -33,6 +33,11 @@ kubectl --context formica delete namespace formica-database --wait=false
 # で入れる。
 kubectl --context formica -n temporal delete job formica-temporal-search-attributes --ignore-not-found
 kubectl --context formica kustomize "${out}/manifests" | kubectl --context formica apply --server-side --force-conflicts -f -
+# apply は manifest から外した Agent を消さない。instance の disabledRoles の役割の Agent は、ここで消す。Agent の名前は役割の名前。
+# ACK の Bedrock の controller も agents という名前の resource を持つので、group まで書く。
+for role in $(jq -r '.disabledRoles[]? // empty' deploy/instance.json); do
+  kubectl --context formica -n formica delete agents.formica.dev "${role}" --ignore-not-found
+done
 # formica の Pod は Temporal の frontend に名乗るので、Temporal の server も同じ版で入れ、上げる。
 "${here}/temporal.sh" "${outputs}" "${version}"
 # 検索の属性の Job は Temporal が起きるまで試し直す。登録が済むまで待ち、欠けたまま終わらせない。

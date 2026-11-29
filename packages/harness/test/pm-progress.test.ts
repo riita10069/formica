@@ -33,7 +33,7 @@ describe("PM の check_progress", { timeout: 30_000 }, () => {
     const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
     const as = (token: string) => new GitHubClient({ baseUrl: url, token: () => Promise.resolve(token) });
     const stuck = await github.openIssue("acme/shop", { title: "Search", body: "Find products.", user: "alice" });
-    await as("ghs_builder").addAssignees("acme/shop", stuck, ["formica-builder[bot]"]);
+    await as("ghs_builder").holdIssue("acme/shop", stuck, "formica:held");
     const clock = new FakeClock(Date.UTC(2026, 10, 26, 12));
     const faux = fauxProvider({ provider: "faux-pm-progress" });
     const check = () => [
@@ -69,14 +69,14 @@ describe("PM の check_progress", { timeout: 30_000 }, () => {
       clock.advance(stale - HOUR);
       faux.setResponses(check());
       await (await root.submit({ type: "input", content: "Patrol." }, context)).wait(context);
-      expect((github.issues("acme/shop").find((i) => i.number === stuck)?.assignees ?? []).map((a) => a.login)).toEqual(["formica-builder[bot]"]);
-      const assignees = (n: number) => (github.issues("acme/shop").find((i) => i.number === n)?.assignees ?? []).map((a) => a.login);
+      const held = (n: number) => (github.issues("acme/shop").find((i) => i.number === n)?.labels ?? []).some((l) => l.name === "formica:held");
+      expect(held(stuck)).toBe(true);
       // builder の記録が動いても、PR の head が動かなければ外す。
       await objects.put(runsKey("builder", "acme/shop", stuck, 3), "5");
       clock.advance(2 * HOUR);
       faux.setResponses(check());
       await (await root.submit({ type: "input", content: "Patrol again." }, context)).wait(context);
-      expect(assignees(stuck)).toEqual([]);
+      expect(held(stuck)).toBe(false);
       expect(github.issues("acme/shop").find((i) => i.number === stuck)?.comments.map((c) => c.body).join("\n")).toContain(`did not move for ${stale / HOUR} hours`);
     } finally {
       await opened.harness.close(context);
@@ -91,12 +91,13 @@ describe("PM の check_progress", { timeout: 30_000 }, () => {
     const reviews: { user: { login: string }; state: string; commit_id: string; body: string }[] = [];
     const removed: string[] = [];
     const github = {
-      getIssue: () => Promise.resolve({ number: 5, state: "open", assignees: [{ login: "formica-builder[bot]" }], labels: [] }),
+      getIssue: () => Promise.resolve({ number: 5, state: "open", labels: [{ name: "formica:held" }] }),
+      labelers: () => Promise.resolve({ "formica:held": "formica-builder[bot]" }),
       listPullRequests: () => Promise.resolve([{ number: 9, head: { sha: head, ref: "formica/issue-5" }, user: { login: "formica-builder[bot]" } }]),
       listReviews: () => Promise.resolve(reviews),
       issueComments: () => Promise.resolve([]),
       createIssueComment: () => Promise.resolve(),
-      removeAssignees: (_r: string, _n: number, who: string[]) => (removed.push(...who), Promise.resolve()),
+      releaseIssue: (_r: string, _n: number, label: string) => (removed.push(label), Promise.resolve()),
     };
     const clock = new FakeClock(Date.UTC(2026, 10, 26, 12));
     const faux = fauxProvider({ provider: "faux-pm-human" });
@@ -143,7 +144,7 @@ describe("PM の check_progress", { timeout: 30_000 }, () => {
       // 答えのあと builder が動かないまま決まった時間が過ぎれば、外す。
       clock.advance(staleAfterMs(exampleRules) + HOUR);
       await patrol();
-      expect(removed).toEqual(["formica-builder[bot]"]);
+      expect(removed).toEqual(["formica:held"]);
     } finally {
       await opened.harness.close(context);
     }
@@ -200,13 +201,14 @@ describe("PM の check_progress", { timeout: 30_000 }, () => {
     let head = "a".repeat(40);
     const removed: string[] = [];
     const github = {
-      getIssue: () => Promise.resolve({ number: 5, state: "open", assignees: [{ login: "formica-builder[bot]" }], labels: [] }),
+      getIssue: () => Promise.resolve({ number: 5, state: "open", labels: [{ name: "formica:held" }] }),
+      labelers: () => Promise.resolve({ "formica:held": "formica-builder[bot]" }),
       // builder の PR は閉じられ、書き込める協力者が同じ branch から開いた PR だけが残っている。
       listPullRequests: () => Promise.resolve([{ number: 11, head: { sha: head, ref: "formica/issue-5" }, user: { login: "mallory" } }]),
       listReviews: () => Promise.resolve([]),
       issueComments: () => Promise.resolve([]),
       createIssueComment: () => Promise.resolve(),
-      removeAssignees: (_r: string, _n: number, who: string[]) => (removed.push(...who), Promise.resolve()),
+      releaseIssue: (_r: string, _n: number, label: string) => (removed.push(label), Promise.resolve()),
     };
     const clock = new FakeClock(Date.UTC(2026, 10, 26, 12));
     const faux = fauxProvider({ provider: "faux-pm-foreign" });
@@ -239,7 +241,7 @@ describe("PM の check_progress", { timeout: 30_000 }, () => {
       clock.advance(staleAfterMs(exampleRules) + HOUR);
       head = "b".repeat(40);
       await patrol();
-      expect(removed).toEqual(["formica-builder[bot]"]);
+      expect(removed).toEqual(["formica:held"]);
     } finally {
       await opened.harness.close(context);
     }
@@ -252,14 +254,15 @@ describe("PM の check_progress", { timeout: 30_000 }, () => {
     let marks = 0;
     const removed: string[] = [];
     const github = {
-      getIssue: () => Promise.resolve({ number: 5, state: "open", assignees: [{ login: "formica-builder[bot]" }], labels: [] }),
+      getIssue: () => Promise.resolve({ number: 5, state: "open", labels: [{ name: "formica:held" }] }),
+      labelers: () => Promise.resolve({ "formica:held": "formica-builder[bot]" }),
       // builder の App が出した PR。head は動くが、push の印のコメントは無い。印が無ければ judge に採点を頼まない。
       listPullRequests: () => Promise.resolve([{ number: 11, head: { sha: head, ref: "formica/issue-5" }, user: { login: "formica-builder[bot]" } }]),
       listReviews: () => Promise.resolve([]),
       // head と合わない push の印を、見回りのたびに書き足す。
       issueComments: () => Promise.resolve([{ login: "formica-builder[bot]", body: `<!-- formica:pushed -->\nPushed ${"f".repeat(39)}${(marks++).toString(16)}.`, edited: false }]),
       createIssueComment: () => Promise.resolve(),
-      removeAssignees: (_r: string, _n: number, who: string[]) => (removed.push(...who), Promise.resolve()),
+      releaseIssue: (_r: string, _n: number, label: string) => (removed.push(label), Promise.resolve()),
     };
     const clock = new FakeClock(Date.UTC(2026, 10, 26, 12));
     const faux = fauxProvider({ provider: "faux-pm-unmarked" });
@@ -292,7 +295,7 @@ describe("PM の check_progress", { timeout: 30_000 }, () => {
       clock.advance(staleAfterMs(exampleRules) + HOUR);
       head = "b".repeat(40);
       await patrol();
-      expect(removed).toEqual(["formica-builder[bot]"]);
+      expect(removed).toEqual(["formica:held"]);
     } finally {
       await opened.harness.close(context);
     }

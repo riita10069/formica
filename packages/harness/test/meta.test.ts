@@ -141,7 +141,8 @@ async function runWeek(path: string, sneak?: string, move?: string, stopOnPublis
       await settle();
     }
     // 遅い runner では、mock の CI と採点の待ちがまだ終わっていないことがある。採否が書かれるまで、一分ずつ進めて待つ。
-    for (let i = 0; i < 30 && ((await opened.harness.snapshot(MetaDoc, context))?.decisions.length ?? 0) === 0; i++) {
+    // 止める switch が入った週は採否を書かないので待たない。待つと 30 回分の settle で試験の時間切れになる。
+    for (let i = 0; i < 30 && !stopped() && ((await opened.harness.snapshot(MetaDoc, context))?.decisions.length ?? 0) === 0; i++) {
       clock.advance(60_000);
       await settle();
     }

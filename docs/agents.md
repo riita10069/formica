@@ -5,10 +5,10 @@ formica のエージェントは、どれも役割を持った一人の同僚と
 | 役割 | 見るもの | 自分の番だと判断する合図 | すること | 書けること |
 |---|---|---|---|---|
 | triage | 新しい Issue、Sentry と CloudWatch の障害、Slack で formica を名指した発言 | まだ formica:triaged の付いていない Issue と、Issue になっていない障害 | 重複をまとめ、障害と Slack の相談から Issue を立て、formica:triaged を付ける。相談から立てた Issue が閉じたらスレッドに返す | Issue の作成、コメント、ラベル、formica を名指したスレッドへの Slack の返信 |
-| PM | triage 済みの Issue、vision と KPI、進んでいる Issue と PR | 次に作るべき Issue に spec が無い | Issue に spec を書いて formica:ready を付ける。WIP の上限を見て ready の数を絞る。vision から Issue を立てる。動かない Issue の builder の担当を外す。週に一度 Slack に進捗を書く | Issue の作成とコメントとラベルと担当者、Slack の投稿 |
+| PM | triage 済みの Issue、vision と KPI、進んでいる Issue と PR | 次に作るべき Issue に spec が無い | Issue に spec を書いて formica:ready を付ける。WIP の上限を見て ready の数を絞る。vision から Issue を立てる。動かない Issue から builder の formica:held を外して降ろす。週に一度 Slack に進捗を書く | Issue の作成とコメントとラベル、builder の formica:held を外すこと、Slack の投稿 |
 | planner | formica:ready の Issue | plan のコメントがまだ無い | spec を実装の手順に分けて Issue にコメントし、formica:planned を付ける | Issue のコメントとラベル |
 | QA | planner が formica:planned を付けた formica:ready の Issue と、閉じた PR のレビュー | holdout にその Issue の scenario がまだ無い | spec と vision から scenario を書いて holdout に置き、書いたことだけを Issue に書く。scenario の文面は書かない | holdout への追記、Issue のコメントとラベル |
-| builder | PM が formica:ready を付けたままで、formica:planned と formica:scenarios の付いた Issue と、自分の PR へのレビューと CI | 担当者のいない Issue、自分の PR に返事を待つレビューや落ちた CI | Issue を自分に割り当て、sandbox で実装し、起動した製品が固定層の rig の動作確認の手順を通るまで仕上げてから、formica/ の branch に push して PR を出し、judge にレビューを頼む。レビューと CI に合わせて直す | formica/ の branch への push、PR の作成と更新、PR と Issue へのコメント、Issue の担当者、auto-merge の設定 |
+| builder | PM が formica:ready を付けたままで、formica:planned と formica:scenarios の付いた Issue と、自分の PR へのレビューと CI | formica:held も担当者も無い Issue、自分の PR に返事を待つレビューや落ちた CI | Issue に formica:held を付けて持ち、sandbox で実装し、起動した製品が固定層の rig の動作確認の手順を通るまで仕上げてから、formica/ の branch に push して PR を出し、judge にレビューを頼む。レビューと CI に合わせて直す | formica/ の branch への push、PR の作成と更新、PR と Issue へのコメント、Issue を持つ formica:held、auto-merge の設定 |
 | judge | builder が今の head を指して印のコメントを書いた PR。GitHub はレビューの依頼先に App の bot を受けないので、依頼ではなく印のコメントで頼む | 頼まれたあとに新しい commit が積まれた | 作った本人ではない最終確認役として、新しい sandbox で holdout の scenario を流し、rig の確かめと動作確認の手順を流し直し、変更が tenets と constitution を守っているかを読む。三つがそろえば approve、欠ければ講評を付けて changes requested にする。どちらのレビューにも、自分のブラウザで歩いた charter ごとの合否とスクショの数を載せる。講評には scenario の文面も、judge のモデルが書いた文も入れない。モデルは scenario を読めるので、言い換えて holdout の値を運べるからだ | PR のレビューと formica/judge の status |
 | Outer の改善役 | 閉じた PR とそのレビュー、revert、Slack の反応、Issue と PR の経過 | その日に読んでいない反応がある | planner と builder の設定に新しい版を足し、ベンチマークで確かめてから有効にする。有効にしたら、改善を待つ formica:blocked の Issue にそう書く | 設定の版、Issue のコメント |
 | Meta の改善役 | Outer の履歴、Issue と PR の経過、閉じた PR のレビュー | その週の改善がまだ無い | formica のコードを直す PR を出し、auto-merge を設定し、再生で確かめる。採否は採点する Job が commit status で残す | formica のリポジトリへの branch の push と PR、PR のコメント |
@@ -19,7 +19,7 @@ merge する役割はありません。PR が merge されるのは、branch の
 
 エージェントは、人間が GitHub の通知を受けるのと同じように、Issue や PR の動きと自分へのメンションを知らせとして受けます。connector が webhook を受け、それを各役割の会話に届けます。知らせは合図にすぎず、何をするかは役割が GitHub を読み直して自分で決めます。知らせが落ちても困らないよう、どの役割も決まった間隔で GitHub を見回ります。
 
-同じ仕事を二人で取り合わないよう、手を付ける前に担当者かラベルで名乗ります。builder は Issue を自分に割り当ててから読み直し、自分のほかに担当者がいれば手を引きます。名乗りは GitHub に残るので、人間にも誰が何をしているかが見えます。止まった仕事は、担当者を外すか、PM が Issue にコメントして分け直します。
+同じ仕事を二人で取り合わないよう、手を付ける前にラベルで名乗ります。GitHub は App の bot を Issue に割り当てられないので、builder は担当者ではなく formica:held のラベルで Issue を持ちます。人が担当者になっている Issue と、受け持ったことの無いのに builder の App がもう持っている Issue には手を付けません。持つ印として数えるのは builder の App が付けたラベルだけです。名乗りは GitHub に残るので、人間にも誰が何をしているかが見えます。止まった仕事は、PM が formica:held を外して builder を降ろすか、Issue にコメントして分け直します。
 
 builder と judge を分けるのは、作った本人に合否を決めさせないためです。builder は動くものを仕上げるところまでを受け持ち、固定層の rig の動作確認の手順は builder にも見えます。judge は builder に見えない holdout の scenario で採点し、自分の sandbox で壊れていないかを確かめ直し、tenets を守っているかを読みます。builder のコードは Meta が自動で merge できるので、builder が自分で通ったと言っても merge の条件にはしません。
 

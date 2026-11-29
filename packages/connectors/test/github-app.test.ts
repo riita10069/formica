@@ -6,12 +6,12 @@ const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 20
 
 /** App の API の偽物。呼ばれた道と、渡された JWT を書き残す。 */
 function github(installations: { id: number }[], expiresInMs: number, now: () => number) {
-  const calls: { method: string; path: string; jwt: string }[] = [];
+  const calls: { method: string; path: string; jwt: string; body?: unknown }[] = [];
   let issued = 0;
   const fetcher = (url: string, init?: RequestInit) => {
     const path = new URL(url).pathname;
     const jwt = String((init?.headers as Record<string, string>).authorization).replace(/^Bearer /, "");
-    calls.push({ method: init?.method ?? "GET", path, jwt });
+    calls.push({ method: init?.method ?? "GET", path, jwt, ...(typeof init?.body === "string" ? { body: JSON.parse(init.body) as unknown } : {}) });
     const body = path === "/app/installations" ? installations : { token: `t${++issued}`, expires_at: new Date(now() + expiresInMs).toISOString() };
     return Promise.resolve(new Response(JSON.stringify(body), { status: path.endsWith("access_tokens") ? 201 : 200 }));
   };
@@ -49,5 +49,13 @@ describe("GitHub App tokens", () => {
     await expect(gitHubAppToken({ apiUrl: "https://api.github.test", appId: "1", privateKey, fetch: mock.fetcher })()).rejects.toThrow(/2 installations/);
     const chosen = gitHubAppToken({ apiUrl: "https://api.github.test", appId: "1", privateKey, installationId: "2", fetch: mock.fetcher });
     expect(await chosen()).toBe("t1");
+  });
+
+  it("asks for a token that reaches only the named repositories, even when the App is installed on every repository", async () => {
+    const mock = github([{ id: 9 }], 60 * 60_000, () => 0);
+    await gitHubAppToken({ apiUrl: "https://api.github.test", appId: "1", privateKey, repositories: ["slidev-spot"], fetch: mock.fetcher })();
+    expect(mock.calls.at(-1)).toMatchObject({ path: "/app/installations/9/access_tokens", body: { repositories: ["slidev-spot"] } });
+    await gitHubAppToken({ apiUrl: "https://api.github.test", appId: "1", privateKey, fetch: mock.fetcher })();
+    expect(mock.calls.at(-1)?.body).toBeUndefined();
   });
 });

@@ -105,3 +105,8 @@ output "bastion_instance_id" {
   description = "Session Manager の踏み台の instance。無ければ null。"
   value       = var.enable_operator_bastion ? aws_instance.bastion[0].id : null
 }
+
+output "fixed_layer_ci_roles" {
+  description = "固定層を持つ製品のリポジトリの CI に渡す role。FIXED_LAYER_CI_ROLE と PROMPT_EVAL_ROLE の変数に書く。"
+  value       = length(var.fixed_layer_repos) > 0 ? { fixed_layer_ci = aws_iam_role.fixed_layer_ci[0].arn, prompt_eval = aws_iam_role.prompt_eval[0].arn } : {}
+}

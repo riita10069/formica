@@ -76,6 +76,8 @@ resource "aws_instance" "bastion" {
   depends_on = [aws_route_table_association.private]
 
   lifecycle {
-    ignore_changes = [ami]
+    # Isengard のアカウントでは、パッチを当てる仕組みが Patch Group の tag を足す。消すとパッチが当たらず、OS のパッチの finding が
+    # SLA を過ぎて ticket になるので、Terraform はこの tag に触らない。
+    ignore_changes = [ami, tags["Patch Group"], tags_all["Patch Group"]]
   }
 }

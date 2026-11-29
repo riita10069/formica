@@ -10,7 +10,7 @@ import { releasedDesk } from "../src/runtime.ts";
 const port = (server: Server) => (server.address() as { port: number }).port;
 
 describe("stopping the builder's work outside the builder's code", () => {
-  it("releases a desk once its issue is unassigned from the builder or closed", async () => {
+  it("releases a desk once the builder no longer holds its issue or it is closed", async () => {
     const github = new MockGitHub({ token: "ghs_app", adminToken: "admin", webhookSecret: "whsec", appLogin: "formica[bot]", apps: { ghs_builder: "formica-builder[bot]", ghs_pm: "formica-pm[bot]" } });
     const seed = mkdtempSync(join(tmpdir(), "seed-"));
     writeFileSync(join(seed, "README.md"), "shop\n");
@@ -21,14 +21,21 @@ describe("stopping the builder's work outside the builder's code", () => {
     const released = releasedDesk(identity, () => ["acme/shop"]);
     try {
       const issue = await github.openIssue("acme/shop", { title: "Search", body: "", user: "alice" });
-      await as("ghs_builder").addAssignees("acme/shop", issue, ["formica-builder[bot]"]);
+      await as("ghs_builder").holdIssue("acme/shop", issue, "formica:held");
       expect(await released(`builder-acme-shop-${issue}-4`)).toBeUndefined();
       // 役割の会話や、ほかの形の名前の session には触れない。
       expect(await released("builder")).toBeUndefined();
       expect(await released(`builder-other-repo-${issue}-4`)).toBeUndefined();
-      // PM が止まった Issue の担当を外すと、その Issue の作業は止まる。
-      await as("ghs_pm").removeAssignees("acme/shop", issue, ["formica-builder[bot]"]);
-      expect(await released(`builder-acme-shop-${issue}-4`)).toMatch(/no longer assigned/);
+      // ほかの人が付けた印は、builder が持つ印に数えない。
+      await github.unlabel("acme/shop", issue, "formica:held", "formica-builder[bot]");
+      await github.label("acme/shop", issue, "formica:held", "mallory");
+      expect(await released(`builder-acme-shop-${issue}-4`)).toMatch(/no longer held/);
+      await as("ghs_builder").releaseIssue("acme/shop", issue, "formica:held");
+      await as("ghs_builder").holdIssue("acme/shop", issue, "formica:held");
+      expect(await released(`builder-acme-shop-${issue}-4`)).toBeUndefined();
+      // PM が止まった Issue から builder を降ろすと、その Issue の作業は止まる。
+      await as("ghs_pm").releaseIssue("acme/shop", issue, "formica:held");
+      expect(await released(`builder-acme-shop-${issue}-4`)).toMatch(/no longer held/);
     } finally {
       await github.close();
     }

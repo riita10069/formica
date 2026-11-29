@@ -98,3 +98,13 @@ variable "sandbox_pools" {
     error_message = "sandbox_pools must be lowercase names other than node."
   }
 }
+
+variable "fixed_layer_repos" {
+  description = "固定層を .formica に持つ製品のリポジトリ。owner/repo。その CI が GitHub の OIDC で固定層の apply role を引き受けられる。"
+  type        = list(string)
+  default     = []
+  validation {
+    condition     = alltrue([for repo in var.fixed_layer_repos : can(regex("^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$", repo))])
+    error_message = "fixed_layer_repos must be owner/repo."
+  }
+}

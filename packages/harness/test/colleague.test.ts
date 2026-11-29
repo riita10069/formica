@@ -428,14 +428,19 @@ describe("WIP と依存", () => {
   });
 
   it("PM は答えの来ない Issue を ready から外して WIP の枠を空け、spec は残す", async () => {
-    const labels = [{ name: "formica:triaged" }, { name: "formica:ready" }];
+    const labels = [{ name: "formica:triaged" }, { name: "formica:ready" }, { name: "formica:held" }];
     const removed: string[] = [];
-    let assignees: { login: string }[] = [{ login: "formica-builder[bot]" }];
-    const github = { getIssue: () => Promise.resolve({ labels, assignees }), removeLabel: (_r: string, _n: number, label: string) => (removed.push(label), labels.splice(labels.findIndex((l) => l.name === label), 1), Promise.resolve()) };
+    let holder = "formica-builder[bot]";
+    const github = {
+      getIssue: () => Promise.resolve({ labels }),
+      labelers: () => Promise.resolve({ "formica:held": holder }),
+      removeLabel: (_r: string, _n: number, label: string) => (removed.push(label), labels.splice(labels.findIndex((l) => l.name === label), 1), Promise.resolve()),
+    };
     // builder が持っている Issue は外さない。外しても builder は作り続け、枠だけが空く。
     expect(await takeOutOfReady(github as never, "acme/shop", 3, "formica-builder[bot]")).toBe("held");
     expect(removed).toEqual([]);
-    assignees = [];
+    // builder のほかの人が付けた held は、builder が持つ印ではない。
+    holder = "mallory";
     expect(await takeOutOfReady(github as never, "acme/shop", 3, "formica-builder[bot]")).toBe("taken");
     expect(removed).toEqual(["formica:ready"]);
     expect(await takeOutOfReady(github as never, "acme/shop", 3, "formica-builder[bot]")).toBe("not-ready");
@@ -728,11 +733,9 @@ describe("builder の作業の次の一手", () => {
 
 describe("builder が PR を直す前の担当の確かめ", () => {
   it("は、担当を外された Issue と閉じた Issue の PR を直さない", () => {
-    const me = "formica-builder[bot]";
-    expect(unheldRefusal({ state: "open", assignees: [{ login: me }] }, me, 5)).toBeUndefined();
-    expect(unheldRefusal({ state: "open", assignees: [] }, me, 5)).toMatch(/do not hold #5/);
-    expect(unheldRefusal({ state: "open", assignees: null }, me, 5)).toMatch(/do not hold #5/);
-    expect(unheldRefusal({ state: "closed", assignees: [{ login: me }] }, me, 5)).toMatch(/do not hold #5/);
+    expect(unheldRefusal({ state: "open" }, true, 5)).toBeUndefined();
+    expect(unheldRefusal({ state: "open" }, false, 5)).toMatch(/do not hold #5/);
+    expect(unheldRefusal({ state: "closed" }, true, 5)).toMatch(/do not hold #5/);
   });
 });
 

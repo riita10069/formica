@@ -257,9 +257,10 @@ resource "aws_iam_role" "fixed_layer_apply" {
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
-      Effect    = "Allow"
-      Action    = "sts:AssumeRole"
-      Principal = { AWS = length(var.fixed_layer_apply_principals) > 0 ? var.fixed_layer_apply_principals : ["arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:root"] }
+      Effect = "Allow"
+      Action = "sts:AssumeRole"
+      # 固定層を持つ製品のリポジトリの CI の role も引き受けられる。名前で書くので、その role を作る前でも信頼の条件を書ける。
+      Principal = { AWS = length(var.fixed_layer_apply_principals) + length(var.fixed_layer_repos) > 0 ? concat(var.fixed_layer_apply_principals, [for r in aws_iam_role.fixed_layer_ci : r.arn]) : ["arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:root"] }
       Condition = { ArnNotLike = { "aws:PrincipalArn" = concat([for role in aws_iam_role.pod : role.arn], [aws_iam_role.external_secrets.arn]) } }
     }]
   })
@@ -270,8 +271,9 @@ resource "aws_iam_role_policy" "fixed_layer_apply" {
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
-      # terraform/fixed-layer の module が object を置き、tag を読み書きする。
-      { Effect = "Allow", Action = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:ListBucket", "s3:GetObjectTagging", "s3:PutObjectTagging"], Resource = [local.bucket_arn["fixed"], "${local.bucket_arn["fixed"]}/*"] },
+      # terraform/fixed-layer の module が object を置き、tag を読み書きする。固定層から外したファイルを消すとき、AWS の provider は
+      # 版を持つ bucket の object の版を並べて消すので、版の一覧と版の削除も要る。
+      { Effect = "Allow", Action = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:DeleteObjectVersion", "s3:ListBucket", "s3:ListBucketVersions", "s3:GetObjectTagging", "s3:PutObjectTagging"], Resource = [local.bucket_arn["fixed"], "${local.bucket_arn["fixed"]}/*"] },
       { Effect = "Allow", Action = ["s3:GetObject", "s3:PutObject", "s3:ListBucket"], Resource = [local.bucket_arn["holdout"], "${local.bucket_arn["holdout"]}/*"] },
       # push の前に、同じ tag の manifest があるかを確かめるので、読み取りも要る。
       { Effect = "Allow", Action = ["ecr:PutImage", "ecr:InitiateLayerUpload", "ecr:UploadLayerPart", "ecr:CompleteLayerUpload", "ecr:BatchCheckLayerAvailability", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"], Resource = [for r in aws_ecr_repository.fixed : r.arn] },

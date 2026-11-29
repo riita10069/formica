@@ -189,6 +189,19 @@ export class GitHubClient {
     }
   }
 
+  /**
+   * Issue を持つ印のラベルを付ける。GitHub は App の bot を Issue に割り当てられず、黙って捨てるか 403 を返すので、builder は
+   * 割り当てではなくラベルで Issue を持つ。ラベルの付け外しと違い、信頼ポリシーでは Issue を持つことと手放すこととして確かめる。
+   */
+  async holdIssue(repo: string, number: number, label: string): Promise<void> {
+    await this.addLabels(repo, number, [label]);
+  }
+
+  /** Issue を持つ印のラベルを外す。付いていなければ何もしない。 */
+  releaseIssue(repo: string, number: number, label: string): Promise<void> {
+    return this.removeLabel(repo, number, label);
+  }
+
   addAssignees(repo: string, number: number, assignees: readonly string[]) {
     return this.#request<GitHubIssue>("POST", `/repos/${repo}/issues/${number}/assignees`, { assignees });
   }

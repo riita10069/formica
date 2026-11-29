@@ -5,7 +5,12 @@ import { fileURLToPath } from "node:url";
 import { DirectoryObjectStore } from "@formica/adapters";
 import { checkFixedLayer } from "./fixed-check.ts";
 
-const run = (command: string, args: readonly string[]) => spawnSync(command, args, { encoding: "utf8" });
+// 道具が無くて起こせなかったときは、stdout と stderr が無い。そのときは理由を stderr に入れて、問題として返す。
+const run = (command: string, args: readonly string[]) => {
+  const result = spawnSync(command, args, { encoding: "utf8" });
+  if (result.error === undefined) return result;
+  return { status: 1, stdout: "", stderr: `${command} could not run: ${result.error.message}` };
+};
 
 /**
  * 製品のリポジトリの .formica を、formica のイメージに入ったその版の schema と道具で確かめる。rules.cue を確かめて rules.json に
