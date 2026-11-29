@@ -16,3 +16,8 @@ providers:
   - id: bedrock:global.anthropic.claude-opus-5-5
     label: bedrock
 tests: file://tests.yaml
+# 本物のモデルは JSON を ``` の囲みに入れて返すことがある。役割は判定を道具の呼び出しで返すので、囲みは試す中身ではない。
+# 囲みを外してから確かめる。
+defaultTest:
+  options:
+    transform: "output.trim().replace(/^```(?:json)?\\s*/, '').replace(/\\s*```$/, '')"
