@@ -100,11 +100,11 @@ variable "sandbox_pools" {
 }
 
 variable "fixed_layer_repos" {
-  description = "固定層を .formica に持つ製品のリポジトリ。owner/repo。その CI が GitHub の OIDC で固定層の apply role を引き受けられる。"
+  description = "固定層を .formica に持つ製品のリポジトリ。その CI が GitHub の OIDC で固定層の apply role を引き受けられる。GitHub の OIDC の sub の書き方に合わせ、owner/repo か、immutable な subject を使うリポジトリなら owner@<owner の ID>/repo@<repo の ID> と書く。"
   type        = list(string)
   default     = []
   validation {
-    condition     = alltrue([for repo in var.fixed_layer_repos : can(regex("^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$", repo))])
-    error_message = "fixed_layer_repos must be owner/repo."
+    condition     = alltrue([for repo in var.fixed_layer_repos : can(regex("^[A-Za-z0-9-]+(@[0-9]+)?/[A-Za-z0-9._-]+(@[0-9]+)?$", repo))])
+    error_message = "fixed_layer_repos must be owner/repo, or owner@id/repo@id for a repository with immutable OIDC subjects."
   }
 }

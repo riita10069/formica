@@ -141,6 +141,8 @@ ACK の Bedrock の controller も agents という名前の resource を入れ�
 
 七つ目に、固定層を反映します。製品のリポジトリの .formica の PR が main に入ると、.github/workflows/formica-fixed-layer.yml が固定層の apply role で S3 に置きます。役割は一分ごとに固定層を読み直すので、formica を起動し直す必要はありません。CI が使う二つの AWS の role と、repository の変数は、次のとおりに作ります。PR の run は PR の head の workflow のファイルで動くので、書き込める協力者は workflow を書き換えた PR で、merge の前にどの手順でも流せます。workflow のファイルで守ることはできず、守るのは role の信頼の条件です。
 
+role の信頼の条件は、Terraform の fixed_layer_repos に書いたリポジトリの OIDC の sub に合わせます。GitHub が immutable な subject を使うリポジトリでは、sub は `repo:<owner>@<owner の ID>/<製品>@<repo の ID>:...` になります。`gh api repos/<owner>/<製品>/actions/oidc/customization/sub` の sub_claim_prefix に出る形をそのまま、`repo:` を外して fixed_layer_repos に書きます。名前を変えたリポジトリや、消して同じ名前で作り直したリポジトリの run には、role を渡しません。
+
 | 変数 | 中身 |
 |---|---|
 | FIXED_LAYER_CI_ROLE | GitHub の OIDC の `token.actions.githubusercontent.com:sub` を `repo:<owner>/<製品>:environment:fixed-layer` に、`aud` を `sts.amazonaws.com` に限った role。できるのは、固定層の apply role を引き受けることと、state の bucket を読み書きすることだけ。GitHub の environment `fixed-layer` は deployment branch を `main` だけにし、人の reviewer を求める |
