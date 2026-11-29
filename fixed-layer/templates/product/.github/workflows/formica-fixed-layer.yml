@@ -7,7 +7,7 @@ on:
     paths: [".formica/**", ".formica-version", ".github/workflows/formica-fixed-layer.yml"]
   push:
     branches: [main]
-    paths: [".formica/**", ".formica-version"]
+    paths: [".formica/**", ".formica-version", ".github/workflows/formica-fixed-layer.yml"]
 # OIDC の token は、それを使う job にだけ渡す。PR の run は PR の head のこのファイルで動くので、ここで守ることはできない。
 # 固定層を守るのは、role の信頼の条件と、environment fixed-layer を main に限ること。条件は formica の docs/fixed-layer.md にある。
 permissions:
@@ -44,9 +44,12 @@ jobs:
         if: github.event_name == 'pull_request'
         run: cd .formica/promptfoo && npx -y promptfoo@0.126.0 eval -c promptfooconfig.yaml --no-share
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        # .formica は . で始まるので、upload-artifact は既定では拾わない。拾わないと apply が置くものが無くなる。
         with:
           name: fixed-layer
           path: .formica
+          include-hidden-files: true
+          if-no-files-found: error
   apply:
     needs: validate
     if: github.event_name == 'push'
