@@ -34,6 +34,26 @@ describe("createEnvFactory", () => {
   });
 });
 
+describe("createEnvFactory rig setup", () => {
+  it("keeps a sandbox whose rig setup fails, so an issue that adds the first Makefile can still write it", async () => {
+    const objects = new MemoryObjectStore();
+    const router = new SandboxRouter({ provider: new LocalDaemonProvider(), pool: "node", idleMs: 60_000 });
+    routers.push(router);
+    const seed = await router.heavy(`seed-${Math.random()}`);
+    await sh(seed.env, "git init -q . && echo base > app.txt && git add . && git -c user.name=x -c user.email=x@x commit -qm base", context);
+    const base = await snapshotWorktree(seed.env, objects, { workdir: seed.env.cwd, prefix: "base" }, context);
+    const rig = { name: "app", pool: "node", setup: ["make deps", "echo never > second.txt"], checks: [], probes: [] };
+    const request = { data: { base: { sha: base.sha, bundleKey: base.bundleKey }, rig } };
+    const read = { snapshot: (token: unknown) => Promise.resolve(token === RequestDoc ? request : undefined), snapshotAsOf: () => Promise.resolve(undefined) };
+    const logged: string[] = [];
+    const env = await createEnvFactory({ router, objects, sessionId: `builder-${Math.random()}`, defaultMode: "heavy", log: (m) => logged.push(m) })({ conversationId: 1 as never, read: read as never }, context);
+    expect(getOrThrow(await env.writeFile("Makefile", new TextEncoder().encode("deps:\n\ttrue\n"), context))).toBeUndefined();
+    expect(getOrThrow(await env.exists("second.txt", context))).toBe(false);
+    expect(logged.join("\n")).toContain("rig setup failed: make deps");
+    expect((await sh(env, "cat .git/formica-rig-setup.log", context)).output).toContain("No rule to make target");
+  });
+});
+
 describe("createEnvFactory routing", () => {
   it("gives each conversation the light or heavy sandbox its SandboxDoc names, each holding the request's base", async () => {
     const objects = new MemoryObjectStore();
