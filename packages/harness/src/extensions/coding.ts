@@ -104,6 +104,9 @@ export const editTool = defineTool({
   },
 });
 
+/** grep と find が探してよい秒数。越えたら止め、探す場所を絞るよう答える。 */
+export const SEARCH_SECONDS = 60;
+
 export const grepTool = defineTool({
   name: "grep",
   description: "Search file contents with an extended regular expression. Returns path:line:text matches.",
@@ -112,7 +115,12 @@ export const grepTool = defineTool({
   execute: async (args, api, context) => {
     const env = requireEnv(api.env);
     const include = args.glob === undefined ? "" : ` --include=${quote(args.glob)}`;
-    const command = `grep -rnE --exclude-dir=.git --exclude-dir=node_modules${include} -- ${quote(args.pattern)} ${quote(args.path ?? ".")}`;
+    // /proc の中には読むと止まるファイルがあり、slidev-spot の #2 では review の子が path に / を渡した grep が一時間戻らず、
+    // builder の run がそこで止まった。装置のファイルを飛ばし、/proc と /sys と /dev に入らず、時間を切る。
+    // --exclude-dir は名前で、どの深さの directory にも当たるので、製品の dev のような directory まで飛ばさないよう、/ から探すときだけ付ける。
+    // 軽い sandbox の grep は -I と --devices を知らないので、これも / から探すときだけ付ける。
+    const system = (args.path ?? ".").replace(/\/+$/, "") === "" ? " -I --devices=skip --exclude-dir=proc --exclude-dir=sys --exclude-dir=dev" : "";
+    const command = `timeout -k 5 ${SEARCH_SECONDS} grep -rnE --exclude-dir=.git --exclude-dir=node_modules${system}${include} -- ${quote(args.pattern)} ${quote(args.path ?? ".")}`;
     return runListing(env, command, context, "no matches");
   },
 });
@@ -128,7 +136,7 @@ export const findTool = defineTool({
   execute: async (args, api, context) => {
     const env = requireEnv(api.env);
     // find は最初の引数が - で始まると式として読み、-delete なら消す。読むだけの道具なので、path は必ず path として渡す。
-    const command = `find ${quote(asPath(args.path ?? "."))} -name ${quote(args.pattern)} -not -path '*/.git/*' -not -path '*/node_modules/*'`;
+    const command = `timeout -k 5 ${SEARCH_SECONDS} find ${quote(asPath(args.path ?? "."))} \\( -path /proc -o -path /sys -o -path /dev \\) -prune -o -name ${quote(args.pattern)} -not -path '*/.git/*' -not -path '*/node_modules/*' -print`;
     return runListing(env, command, context, "no files");
   },
 });
@@ -143,6 +151,9 @@ async function runListing(
   const result = await env.exec(command, { onOutput: (chunk) => (output += chunk) }, context);
   if (!result.ok) return { output: text(result.error.message), isError: true };
   const lines = output.split("\n").filter((line) => line !== "");
+  // timeout は時間切れで 124 を、止まらずに kill したときは 137 を返す。
+  const timedOut = result.value.exitCode === 124 || result.value.exitCode === 137;
+  if (timedOut) lines.push(`(the search was stopped after ${SEARCH_SECONDS} seconds; search a narrower path, such as the working tree)`);
   const failed = result.value.exitCode > 1;
   if (lines.length === 0) return failed ? { output: text(`exit ${result.value.exitCode}`), isError: true } : { output: text(empty) };
   // 誤りで終わっても、出力は同じく切り詰める。grep -r は読めないファイルが一つあると、一致した行をすべて出したうえで 2 で終わり、
