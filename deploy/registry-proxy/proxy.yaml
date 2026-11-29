@@ -16,7 +16,10 @@ metadata:
 data:
   squid.conf: |
     http_port 3128
-    acl registries dstdomain registry.npmjs.org .pypi.org files.pythonhosted.org proxy.golang.org sum.golang.org crates.io static.crates.io index.crates.io
+    # proxy.golang.org は module の zip を storage.googleapis.com への redirect で渡すので、その名前も通す。通さないと go get が
+    # .info と .mod だけ取れて zip で止まる。CONNECT は名前でしか絞れず、storage.googleapis.com のほかの bucket にも届く。
+    # sandbox は秘密を持たないので、そこから出せるのは製品のリポジトリの中身だけになる。
+    acl registries dstdomain registry.npmjs.org .pypi.org files.pythonhosted.org proxy.golang.org sum.golang.org storage.googleapis.com crates.io static.crates.io index.crates.io
     acl SSL_ports port 443
     acl CONNECT method CONNECT
     http_access deny CONNECT !SSL_ports

@@ -122,6 +122,9 @@ func usesSandbox(agent *formicav1alpha1.Agent) bool {
 
 // usesKubernetes は、Pod に ServiceAccount のトークンをつなぐか。重い sandbox は SandboxClaim を Kubernetes の API で取るので、
 // YAML に sandbox を書いた役割にもつなぐ。sandbox の namespace で claim を作れるかは、instance が置く RoleBinding が決める。
+// doNotDisrupt は、Karpenter と EKS Auto Mode が node を詰め直すときに、その Pod を追い出さない印。
+const doNotDisrupt = "karpenter.sh/do-not-disrupt"
+
 func usesKubernetes(agent *formicav1alpha1.Agent) bool {
 	return slices.Contains(rolesUsingKubernetes, agent.Spec.Role) || usesSandbox(agent)
 }
@@ -782,6 +785,17 @@ func mutateDeployment(deployment *appsv1.Deployment, agent *formicav1alpha1.Agen
 	}
 	template := &deployment.Spec.Template
 	template.Labels = labels(agent)
+	// sandbox を動かす役割の Pod は、EKS Auto Mode が node を詰め直すために追い出さない。追い出されると、その Pod が動かしていた
+	// sandbox も消え、続きを拾う Pod は sandbox を作り直して、setup からやり直すことになる。KEDA が Pod を減らすときは今までどおり
+	// 止まる。
+	if usesSandbox(agent) {
+		if template.Annotations == nil {
+			template.Annotations = map[string]string{}
+		}
+		template.Annotations[doNotDisrupt] = "true"
+	} else {
+		delete(template.Annotations, doNotDisrupt)
+	}
 	template.Spec.ServiceAccountName = serviceAccountName(agent)
 	template.Spec.AutomountServiceAccountToken = ptr.To(usesKubernetes(agent))
 	// 止まる Pod は session を閉じて lease を手放すので、別の Pod が期限を待たずに続きを拾える。

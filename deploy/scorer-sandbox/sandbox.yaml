@@ -32,6 +32,9 @@ spec:
         app.kubernetes.io/name: formica-sandbox
     spec:
       runtimeClassName: isolated-sandbox
+      # sandbox は詰め直しを待つ formica-sandbox の pool の node に載せる。deploy/base/node-pool.yaml を見る。
+      nodeSelector:
+        karpenter.sh/nodepool: formica-sandbox
       # node は Auto Mode が出す。Nitro Sandbox を動かせる node への載せ方は RuntimeClass が決める。
       serviceAccountName: formica-sandbox
       automountServiceAccountToken: false

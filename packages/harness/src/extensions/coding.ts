@@ -2,6 +2,7 @@ import { defineExtension, defineTool, section, wrapTool } from "@earendil-works/
 import { createBashTool, createWriteTool } from "@earendil-works/pi-durable/tools";
 import { arr, bool, int, obj, opt, str } from "@earendil-works/pi-schema";
 import { applyEdits, formatLine, outline, StaleAnchor } from "./hashline.ts";
+import { shownBody } from "./shown.ts";
 
 const LONG_FILE_LINES = 400;
 const MAX_OUTPUT_LINES = 200;
@@ -198,7 +199,7 @@ export const CodingExtension = defineExtension({
  * 中身は製品のリポジトリの文章なので、固定層と役割の指示より下に置くことを書き添える。
  */
 async function projectNotes(input: Parameters<Parameters<typeof section>[1]>[0], context: Parameters<Parameters<typeof section>[1]>[1]): Promise<string | undefined> {
-  const shown = input.shown["project-notes"];
+  const shown = shownBody(input.shown, "project-notes");
   if (shown !== undefined) return shown;
   if (input.env === undefined) return undefined;
   for (const name of PROJECT_NOTES) {

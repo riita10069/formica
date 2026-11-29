@@ -45,6 +45,13 @@ spec:
               app.kubernetes.io/name: formica-mcp-proxy
       ports:
         - { protocol: TCP, port: 8080 }
+    # 認証の proxy。役割の harness は GitHub と Slack に、この proxy を通してしか名乗れない。
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: formica-credentials
+      ports:
+        - { protocol: TCP, port: 8080 }
     # web の proxy。AgentCore に届くのは proxy だけで、役割の harness は proxy を通してしか web を使えない。
     - to:
         - podSelector:

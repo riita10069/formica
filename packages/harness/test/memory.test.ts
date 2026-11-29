@@ -54,4 +54,25 @@ describe("memory extension", () => {
       await h.close();
     }
   });
+
+  it("keeps showing the lessons once, without wrapping them in another <repo-memory> on every call", async () => {
+    const store: MemoryStore = { retain: () => Promise.resolve(), recall: () => Promise.resolve([{ note: "the tests need CI=1", at: "t" }]) };
+    const h = await harnessWith({ extensions: [createMemoryExtension({ store, sessionId: "builder-9" })] });
+    try {
+      await h.harness.commit(async (tx) => {
+        (await tx.doc(RequestDoc, h.root.id)).data = { repo: "acme/shop" };
+      }, BACKGROUND_CONTEXT);
+      const seen: string[] = [];
+      const answer = (ctx: { messages: unknown }) => {
+        seen.push(JSON.stringify(ctx.messages));
+        return fauxAssistantMessage("done");
+      };
+      h.faux.setResponses([answer, answer, answer]);
+      for (const content of ["one", "two", "three"]) await (await h.root.submit({ type: "input", content }, BACKGROUND_CONTEXT)).wait(BACKGROUND_CONTEXT);
+      expect(seen).toHaveLength(3);
+      for (const messages of seen) expect(messages.split("<repo-memory>").length - 1, messages.slice(0, 300)).toBe(1);
+    } finally {
+      await h.close();
+    }
+  });
 });

@@ -48,7 +48,16 @@ export interface RigManifest {
   readonly playbook?: readonly PlaybookStep[];
 }
 
-export interface RigCheck {
+/**
+ * 確かめ、動作確認の手順、charter が当てはまるかを決める command。sandbox の作業ツリーで rig の env を付けて流し、0 で終われば
+ * 当てはまる。書かなければいつも当てはまる。まだ作っていない機能の確かめを、その機能ができるまで求めないために使う。
+ * たとえば `test -f web/package.json` と書けば、画面を足す Issue より前の Issue は、画面の確かめを求められない。
+ */
+export interface Applies {
+  readonly when?: string;
+}
+
+export interface RigCheck extends Applies {
   readonly name: string;
   readonly command: string;
   readonly level?: "unit" | "integration";
@@ -56,7 +65,7 @@ export interface RigCheck {
 }
 
 /** 探索のテストの一つ。goal と lookFor は、何を確かめれば通ったと言えるかを人間の言葉で書く。 */
-export interface Charter {
+export interface Charter extends Applies {
   readonly name: string;
   /** 確かめたいこと。 */
   readonly goal: string;
@@ -97,7 +106,7 @@ export interface Launch {
   readonly timeoutSeconds?: number;
 }
 
-export interface PlaybookStep {
+export interface PlaybookStep extends Applies {
   readonly name: string;
   /** 流す probe の名前。 */
   readonly probe: string;
@@ -196,6 +205,10 @@ export function parseRigManifest(value: unknown): RigManifest {
   if (typeof rig.name !== "string" || typeof rig.pool !== "string") throw new Error("rig needs a name and a pool");
   if (!Array.isArray(rig.setup) || !Array.isArray(rig.checks) || !Array.isArray(rig.probes)) {
     throw new Error("rig needs setup, checks and probes");
+  }
+  const entries = [...(rig.checks as readonly Applies[]), ...(rig.playbook ?? []), ...(rig.explore ?? [])] as readonly (Applies & { readonly name?: unknown })[];
+  for (const entry of entries) {
+    if (entry.when !== undefined && (typeof entry.when !== "string" || entry.when.trim() === "")) throw new Error(`rig entry ${String(entry.name)} has an empty when`);
   }
   for (const check of rig.checks as readonly RigCheck[]) {
     const t = check.timeoutSeconds;

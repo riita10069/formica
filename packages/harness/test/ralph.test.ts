@@ -74,6 +74,46 @@ describe("ralph extension", () => {
     }
   });
 
+  it("does not ask for a check or a charter whose when does not hold yet, and leaves it out of the result as skipped", async () => {
+    // 画面の確かめと charter は、web/ ができるまで当てはまらない。まだ無い機能の確かめを求めると、その前の作業が終われない。
+    const later = {
+      ...rig,
+      checks: [...rig.checks, { name: "storybook", command: "false", when: "test -d web" }, { name: "lint", command: "grep -q right app.txt", when: "test -f app.txt" }],
+      explore: [{ name: "share-link", goal: "Share a deck", when: "test -d web" }],
+    };
+    const { h } = await builder(5, later);
+    try {
+      h.faux.setResponses([write("right"), review, fauxAssistantMessage("[]"), fauxAssistantMessage("done")]);
+      await (await h.root.submit({ type: "input", content: "make app.txt say right" }, context)).wait(context);
+      await h.root.waitForIdle(context);
+      const result = (await h.harness.snapshot(ResultDoc, h.root.id, context))?.value;
+      expect(result).toMatchObject({ status: "done", tag: "ralph-1", skipped: ["check storybook (when: test -d web)", "charter share-link (when: test -d web)"] });
+      const { items } = await h.root.entries({ order: "ascending" }, 1000, undefined, context);
+      expect(JSON.stringify(items)).not.toContain("Charter share-link");
+      expect(h.faux.getPendingResponseCount()).toBe(0);
+    } finally {
+      await h.close();
+    }
+  });
+
+  it("asks for the check once its when holds", async () => {
+    const later = { ...rig, checks: [...rig.checks, { name: "web", command: "test -f web/ok", when: "test -d web" }] };
+    const { h } = await builder(5, later);
+    try {
+      const mkdir = fauxAssistantMessage(fauxToolCall("bash", { command: "mkdir -p web && echo right > app.txt" }), { stopReason: "toolUse" });
+      const fix = fauxAssistantMessage(fauxToolCall("bash", { command: "touch web/ok" }), { stopReason: "toolUse" });
+      h.faux.setResponses([mkdir, review, fauxAssistantMessage("[]"), fauxAssistantMessage("done"), fix, review, fauxAssistantMessage("[]"), fauxAssistantMessage("done")]);
+      await (await h.root.submit({ type: "input", content: "add the web directory" }, context)).wait(context);
+      await h.root.waitForIdle(context);
+      const { items } = await h.root.entries({ order: "ascending" }, 1000, undefined, context);
+      expect(JSON.stringify(items)).toContain("The web check failed");
+      expect((await h.harness.snapshot(ResultDoc, h.root.id, context))?.value).toMatchObject({ status: "done" });
+      expect((await h.harness.snapshot(ResultDoc, h.root.id, context))?.value).not.toHaveProperty("skipped");
+    } finally {
+      await h.close();
+    }
+  });
+
   it("sends the builder back when the last review found blocking findings it did not fix, or when it changed files with bash after the review", async () => {
     const { h } = await builder(6);
     try {

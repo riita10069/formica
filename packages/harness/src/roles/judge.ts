@@ -368,14 +368,18 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
           const { failures, logs } = finalCheckFailures(verified);
           await api.commit(async (tx) => {
             const result = await tx.doc(ResultDoc, api.conversationId);
-            result.value = { ...result.value, checksPassed: failures.length === 0, checksFailed: failures, charters: (rig.explore ?? []).map((c) => c.name) };
+            // when が今の head に当てはまらない charter は求めない。まだ無い機能の charter は歩けない。
+            result.value = { ...result.value, checksPassed: failures.length === 0, checksFailed: failures, charters: (verified.rig.explore ?? []).map((c) => c.name) };
             // 起動の記録は、依頼した会話に返る ResultDoc には入れない。評価では依頼した会話が候補の builder の process にあり、
             // 記録に符号にした holdout の値が載っていれば候補に届く。
             const judged = await tx.doc(VerdictDoc, api.conversationId);
             if (logs.length === 0) delete judged.startLogs;
             else judged.startLogs = logs;
           }, ctx);
-          return { output: [{ type: "text", text: failures.length === 0 ? "Every check and playbook step passed." : failures.join("\n") }] };
+          const skipped = verified.skipped.length === 0 ? "" : `\nSkipped because their when does not hold on this head: ${verified.skipped.join("; ")}.`;
+          const charters = (verified.rig.explore ?? []).map((c) => c.name);
+          const explore = charters.length === 0 ? "" : `\nCharters that apply: ${charters.join(", ")}.`;
+          return { output: [{ type: "text", text: `${failures.length === 0 ? "Every check and playbook step passed." : failures.join("\n")}${skipped}${explore}` }] };
         },
       });
 

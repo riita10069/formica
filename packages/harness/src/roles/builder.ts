@@ -31,7 +31,7 @@ import { deskSession, parsePlan, type PlanItem } from "./planner.ts";
 
 const text = (value: string) => [{ type: "text" as const, text: value }];
 
-type Snapshot = { sha: string; bundleKey: string };
+type Snapshot = { sha: string; bundleKey: string; skipped?: string[] };
 
 /** 連続してこれだけ build が通らなければ、plan が古くなったとみなして作業をやめる。 */
 export const MAX_CONSECUTIVE_FAILURES = 3;
@@ -46,7 +46,8 @@ export function afterBuild<P extends { builds: number; cost: number; index: numb
 ): { progress: P; replan?: string; infra?: string } {
   const next: P = { ...progress, builds: progress.builds + 1, cost: Math.max(progress.cost, Number(result.cost ?? 0)) };
   if (result.status === "done" && typeof result.sha === "string" && typeof result.bundleKey === "string") {
-    return { progress: { ...next, index: next.index + 1, failures: 0, last: { sha: result.sha, bundleKey: result.bundleKey } } };
+    const skipped = Array.isArray(result.skipped) ? result.skipped.filter((s): s is string => typeof s === "string") : [];
+    return { progress: { ...next, index: next.index + 1, failures: 0, last: { sha: result.sha, bundleKey: result.bundleKey, ...(skipped.length === 0 ? {} : { skipped }) } } };
   }
   const failures = next.failures + 1;
   if (failures >= MAX_CONSECUTIVE_FAILURES) {
@@ -62,7 +63,11 @@ export function afterBuild<P extends { builds: number; cost: number; index: numb
  * commit は、ここに並べた確かめと手順を builder の sandbox で通っている。手順ごとに期待した結果も書き、人間のレビューと judge の
  * 最終確認が、何を確かめた PR かを一目で読めるようにする。Devin が PR に残す試験の計画と、Symphony の proof of work に倣う。
  */
-export function renderVerified(sha: string, rig: RigManifest): string {
+export function renderVerified(sha: string, rig: RigManifest, skipped: readonly string[] = []): string {
+  // when で外した確かめと手順は、通ったものとして並べない。外したことは別に書く。
+  const out = new Set(skipped.map((s) => /^(check|playbook step) (\S+) /.exec(s)).filter((m) => m !== null).map((m) => `${m[1]}:${m[2]}`));
+  const checks = rig.checks.filter((c) => !out.has(`check:${c.name}`));
+  const steps = (rig.playbook ?? []).filter((s) => !out.has(`playbook step:${s.name}`));
   const expect = (e: PlaybookStep["expect"]) =>
     [e.exitCode === undefined ? undefined : `exit ${e.exitCode}`, e.status === undefined ? undefined : `HTTP ${e.status}`, e.contains === undefined ? undefined : `output contains ${JSON.stringify(e.contains.slice(0, 120))}`].filter((x) => x !== undefined).join(", ");
   return [
@@ -70,11 +75,12 @@ export function renderVerified(sha: string, rig: RigManifest): string {
     `Verified ${sha} in the builder's sandbox (pool ${rig.pool}) before pushing.`,
     "",
     "Checks that passed:",
-    ...rig.checks.map((c) => `- ${c.name}: \`${c.command.replace(/`/g, "'").slice(0, 160)}\``),
+    ...checks.map((c) => `- ${c.name}: \`${c.command.replace(/`/g, "'").slice(0, 160)}\``),
     ...(rig.services === undefined || rig.services.length === 0 ? [] : ["", `Services started: ${rig.services.map((s, i) => s.name ?? `service-${i}`).join(", ")}.`]),
     ...(rig.playbook === undefined || rig.playbook.length === 0
       ? ["", "The rig has no end-to-end playbook."]
-      : ["", "End-to-end playbook steps that passed against the launched product:", ...rig.playbook.map((s) => `- ${s.name} (${s.probe}): expected ${expect(s.expect) || "success"}`)]),
+      : ["", "End-to-end playbook steps that passed against the launched product:", ...steps.map((s) => `- ${s.name} (${s.probe}): expected ${expect(s.expect) || "success"}`)]),
+    ...(skipped.length === 0 ? [] : ["", "Not run, because their when does not hold yet:", ...skipped.map((s) => `- ${s}`)]),
   ].join("\n");
 }
 
@@ -381,7 +387,7 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       // push した commit を、builder の App の印のコメントで残す。judge は、この印が指す commit だけを採点する。
       await commentOnce(identity.github, input.repo, number, `${MARKS.pushed}\nPushed ${progress.last.sha}.`, `pushed:${progress.last.sha}`, identity.login);
       assertOutput(deps, "builder", "github_comment", input.repo);
-      await commentOnce(identity.github, input.repo, number, renderVerified(progress.last.sha, rig), `verified:${progress.last.sha}`, identity.login);
+      await commentOnce(identity.github, input.repo, number, renderVerified(progress.last.sha, rig, progress.last.skipped), `verified:${progress.last.sha}`, identity.login);
       // judge には印のコメントで頼む。GitHub はレビューの依頼先に App の bot を受けず、422 で断る。
       // merge の判断は builder ではなく ruleset がする。CI と judge の approve がそろったら GitHub が merge する。
       if (pr.node_id !== undefined && (pr.auto_merge === null || pr.auto_merge === undefined)) await identity.github.enableAutoMerge(pr.node_id);

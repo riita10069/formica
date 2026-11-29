@@ -128,6 +128,10 @@ func TestAgentBecomesAHarnessDeployment(t *testing.T) {
 	if *container.SecurityContext.ReadOnlyRootFilesystem != true || *pod.SecurityContext.RunAsNonRoot != true || *container.SecurityContext.AllowPrivilegeEscalation {
 		t.Fatalf("the harness must not run as root or write its root filesystem")
 	}
+	// sandbox を動かす builder の Pod は、node を詰め直すときに追い出させない。
+	if deployment.Spec.Template.Annotations["karpenter.sh/do-not-disrupt"] != "true" {
+		t.Fatalf("the builder's pods must not be evicted to consolidate nodes: %v", deployment.Spec.Template.Annotations)
+	}
 	// KEDA が無ければ、min が 0 でも一つは動かす。
 	if *deployment.Spec.Replicas != 1 {
 		t.Fatalf("replicas = %d", *deployment.Spec.Replicas)
@@ -323,6 +327,14 @@ func TestRolesWithoutKubernetesGetNoToken(t *testing.T) {
 	})
 	if *account.AutomountServiceAccountToken {
 		t.Fatalf("the PM does not use the Kubernetes API and must not get a token")
+	}
+	// sandbox を動かさない PM の Pod は、node を詰め直すときに追い出してよい。
+	var deployment appsv1.Deployment
+	eventually(t, "the deployment", func() bool {
+		return k8s.Get(ctx, types.NamespacedName{Namespace: "default", Name: "formica-pm"}, &deployment) == nil
+	})
+	if _, ok := deployment.Spec.Template.Annotations["karpenter.sh/do-not-disrupt"]; ok {
+		t.Fatalf("the PM drives no sandbox and should not block node consolidation")
 	}
 }
 

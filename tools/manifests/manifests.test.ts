@@ -121,6 +121,15 @@ describe("the deploy manifests", () => {
     }
   });
 
+  it("let the VPC's DNS answer every name the registry proxy lets the sandbox reach, including where proxy.golang.org sends module zips", () => {
+    const conf = String((find("ConfigMap", "formica-registry-proxy", "formica-registry-proxy") as { data: Record<string, string> }).data["squid.conf"]);
+    const names = /acl registries dstdomain (.+)/.exec(conf)![1]!.trim().split(/\s+/);
+    expect(names).toContain("storage.googleapis.com");
+    const variables = readFileSync(fileURLToPath(new URL("../../terraform/variables.tf", import.meta.url)), "utf8");
+    const allowed = /variable "allowed_domains"[\s\S]*?default = \[([\s\S]*?)\n {2}\]/.exec(variables)![1]!;
+    for (const name of names) expect(allowed, name).toContain(name.startsWith(".") ? `"*${name}."` : `"${name}."`);
+  });
+
   it("bound the connections of the users whose code nobody reviews, so they cannot use up Aurora for production", () => {
     const sql = readFileSync(join(deploy, "database/roles.sql"), "utf8");
     const limit = Number(/WHEN 'formica_builder' THEN (\d+) WHEN 'formica_candidate' THEN 40 ELSE -1 END/.exec(sql)?.[1]);
@@ -270,6 +279,14 @@ describe("the deploy manifests", () => {
     expect(open.map((d) => d.metadata?.name)).toEqual(["formica-mcp-proxy-egress"]);
   });
 
+  it("let every role's harness reach the credential proxy, the only way it can speak to GitHub and Slack", () => {
+    const egress = find("NetworkPolicy", "default-egress", "formica") as { spec: { egress: { to: { podSelector?: { matchLabels: Record<string, string> } }[]; ports?: { port: number }[] }[] } };
+    const toProxy = egress.spec.egress.filter((r) => r.to.some((t) => t.podSelector?.matchLabels["app.kubernetes.io/name"] === "formica-credentials"));
+    expect(toProxy.map((r) => r.ports?.map((p) => p.port))).toEqual([[8080]]);
+    const ingress = find("NetworkPolicy", "formica-credentials", "formica") as { spec: { ingress: { ports?: { port: number }[] }[] } };
+    expect(ingress.spec.ingress.flatMap((r) => r.ports?.map((p) => p.port) ?? [])).toContain(8080);
+  });
+
   it("let every role that drives a sandbox open the websocket exec, which the API server checks with both get and create", () => {
     const roles = all.filter((d) => d.kind === "Role" && JSON.stringify(d).includes("pods/exec"));
     expect(roles.length).toBeGreaterThanOrEqual(5);
@@ -370,7 +387,12 @@ describe("the deploy manifests", () => {
     for (const t of templates) {
       const annotations = (t.spec as { podTemplate: { metadata?: { annotations?: Record<string, string> } } }).podTemplate.metadata?.annotations;
       expect(annotations?.["karpenter.sh/do-not-disrupt"], `${t.metadata?.namespace}/${t.metadata?.name}`).toBe("true");
+      // 組み込みの pool は空いた node を 30 秒で消すので、立ち上がる途中の sandbox の node が消える。待つ pool に載せる。
+      const selector = (t.spec as { podTemplate: { spec: { nodeSelector?: Record<string, string> } } }).podTemplate.spec.nodeSelector;
+      expect(selector?.["karpenter.sh/nodepool"], `${t.metadata?.namespace}/${t.metadata?.name}`).toBe("formica-sandbox");
     }
+    const pool = find("NodePool", "formica-sandbox") as { spec: { disruption: { consolidateAfter: string } } };
+    expect(pool.spec.disruption.consolidateAfter).toBe("10m");
   });
 
   it("reach DNS by the cluster DNS Service IP, since EKS Auto Mode runs DNS on the node and has no kube-dns pod", () => {
@@ -398,11 +420,12 @@ describe("the deploy manifests", () => {
     expect(roles).toEqual(["builder", "judge", "meta", "outer", "planner", "pm", "qa", "triage"]);
   });
 
-  it("run every role on Opus 5.5 and keep the long-lived conversations folded with acp-kernel", () => {
+  it("run every role on Opus 5.5, its reviews and subagents on Haiku 5.5, and keep the long-lived conversations folded with acp-kernel", () => {
     const agents = Object.fromEntries(all.filter((d) => d.kind === "Agent").map((d) => [(d.spec as { role: string }).role, d.spec as { model: { modelId: string }; smallModel?: { modelId: string }; extensions?: string[] }]));
     for (const [role, spec] of Object.entries(agents)) {
       expect(spec.model.modelId, role).toBe("global.anthropic.claude-opus-5-5");
-      if (spec.smallModel !== undefined) expect(spec.smallModel.modelId, role).toBe("global.anthropic.claude-opus-5-5");
+      // 見直しと下調べは何度も呼ぶので、Opus の枠を役割の会話に残すよう軽いモデルで動かす。
+      expect(spec.smallModel?.modelId, role).toBe("global.anthropic.claude-haiku-5-5");
     }
     expect(agents.triage!.extensions).toContain("context");
     expect(agents.pm!.extensions).toContain("context");

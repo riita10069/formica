@@ -96,9 +96,17 @@ async function prepare(
   if (request.rig === undefined) return;
   for (const command of parseRigManifest(request.rig).setup) {
     const result = await sh(env, command, context);
-    if (result.exitCode !== 0) throw new Error(`rig setup failed: ${command}\n${result.output.slice(-2000)}`);
+    if (result.exitCode === 0) continue;
+    // setup が通らなくても sandbox は使えるようにする。setup が呼ぶものを作るのがその Issue の仕事のこともあり、たとえば
+    // 空のリポジトリに最初の Makefile を足す Issue では make deps が通らない。投げるとどの道具も同じ失敗を返し、builder は
+    // Makefile を書くことすらできなかった。失敗は残し、続きの setup は流さない。rig の checks が同じ問題を verify で知らせる。
+    options.log?.(`rig setup failed: ${command}; the sandbox is kept so the work can fix what setup needs\n${result.output.slice(-2000)}`);
+    await sh(env, `mkdir -p .git && printf '%s\n' ${shellQuote(`rig setup failed: ${command}`)} ${shellQuote(result.output.slice(-2000))} > .git/formica-rig-setup.log`, context).catch(() => undefined);
+    return;
   }
 }
+
+const shellQuote = (value: string) => `'${value.replace(/'/g, "'\\''")}'`;
 
 /** 軽い sandbox に中身を置くファイルの大きさの上限。これより大きいファイルは、置き換えの印だけを置く。 */
 export const LIGHT_MAX_BLOB_BYTES = 16 * 1024 * 1024;
