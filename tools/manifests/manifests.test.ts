@@ -406,11 +406,12 @@ describe("the deploy manifests", () => {
     expect(roles).toEqual(["builder", "judge", "meta", "outer", "planner", "pm", "qa", "triage"]);
   });
 
-  it("run every role on Opus 5.5 and keep the long-lived conversations folded with acp-kernel", () => {
+  it("run every role on Opus 5.5, its reviews and subagents on Haiku 5.5, and keep the long-lived conversations folded with acp-kernel", () => {
     const agents = Object.fromEntries(all.filter((d) => d.kind === "Agent").map((d) => [(d.spec as { role: string }).role, d.spec as { model: { modelId: string }; smallModel?: { modelId: string }; extensions?: string[] }]));
     for (const [role, spec] of Object.entries(agents)) {
       expect(spec.model.modelId, role).toBe("global.anthropic.claude-opus-5-5");
-      if (spec.smallModel !== undefined) expect(spec.smallModel.modelId, role).toBe("global.anthropic.claude-opus-5-5");
+      // 見直しと下調べは何度も呼ぶので、Opus の枠を役割の会話に残すよう軽いモデルで動かす。
+      expect(spec.smallModel?.modelId, role).toBe("global.anthropic.claude-haiku-5-5");
     }
     expect(agents.triage!.extensions).toContain("context");
     expect(agents.pm!.extensions).toContain("context");

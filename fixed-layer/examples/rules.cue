@@ -31,7 +31,10 @@ rules: {
 		"docs.aws.amazon.com", "docs.github.com",
 		"go.dev", "docs.python.org", "www.typescriptlang.org",
 	]
-	// Bedrock の Service Quotas で確かめた、モデルごとの一分あたりの token の数と同時の呼び出しの数。quota を上げたらここも上げる。
+	// モデルごとの一分あたりの token の数と同時の呼び出しの数。Bedrock の Service Quotas の Global cross-region model inference
+	// tokens per minute の値のうち、formica に使わせる分を書く。アカウントをほかの仕事と分け合うなら、その分を引く。formica は送る前に
+	// max_tokens を含めた見積もりで枠を押さえるので、quota より小さく書くと Bedrock が断らなくても役割が待つ。quota を上げたらここも上げる。
+	// Agent の model と smallModel のどちらのモデルもここに書く。書かないモデルは絞らない。
 	// sandbox の数は、EKS Auto Mode が Nitro Sandbox の node を出せる数と、作業領域の EBS の費用から決める。
 	scaling: {
 		models: {
