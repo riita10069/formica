@@ -64,7 +64,7 @@ variable "allowed_domains" {
     # EKS Pod Identity の認証 (eks-auth.<region>.api.aws) のように、新しい AWS の API は api.aws の名前を使う。
     "api.aws.", "*.api.aws.",
     "registry.npmjs.org.", "pypi.org.", "*.pypi.org.", "files.pythonhosted.org.",
-    "proxy.golang.org.", "sum.golang.org.", "crates.io.", "static.crates.io.", "index.crates.io.",
+    "proxy.golang.org.", "sum.golang.org.", "storage.googleapis.com.", "crates.io.", "static.crates.io.", "index.crates.io.",
     # cluster の部品のイメージの置き場。node が pull するので、ここで止めると cluster が立たない。
     "registry.k8s.io.", "*.pkg.dev.", "ghcr.io.", "pkg-containers.githubusercontent.com.", "quay.io.", "*.quay.io.",
     "docker.io.", "registry-1.docker.io.", "auth.docker.io.", "production.cloudflare.docker.com.", "production.cloudfront.docker.com.",

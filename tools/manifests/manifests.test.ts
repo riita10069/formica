@@ -121,6 +121,15 @@ describe("the deploy manifests", () => {
     }
   });
 
+  it("let the VPC's DNS answer every name the registry proxy lets the sandbox reach, including where proxy.golang.org sends module zips", () => {
+    const conf = String((find("ConfigMap", "formica-registry-proxy", "formica-registry-proxy") as { data: Record<string, string> }).data["squid.conf"]);
+    const names = /acl registries dstdomain (.+)/.exec(conf)![1]!.trim().split(/\s+/);
+    expect(names).toContain("storage.googleapis.com");
+    const variables = readFileSync(fileURLToPath(new URL("../../terraform/variables.tf", import.meta.url)), "utf8");
+    const allowed = /variable "allowed_domains"[\s\S]*?default = \[([\s\S]*?)\n  \]/.exec(variables)![1]!;
+    for (const name of names) expect(allowed, name).toContain(name.startsWith(".") ? `"*${name}."` : `"${name}."`);
+  });
+
   it("bound the connections of the users whose code nobody reviews, so they cannot use up Aurora for production", () => {
     const sql = readFileSync(join(deploy, "database/roles.sql"), "utf8");
     const limit = Number(/WHEN 'formica_builder' THEN (\d+) WHEN 'formica_candidate' THEN 40 ELSE -1 END/.exec(sql)?.[1]);
