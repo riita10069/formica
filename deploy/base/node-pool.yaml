@@ -1,0 +1,28 @@
+# sandbox を載せる node の pool。EKS Auto Mode の組み込みの general-purpose は、空いた node を 30 秒で詰め直す。sandbox の node は
+# 立ち上げに数分かかり、builder が sandbox を取ってから中で作業を始めるまでの間に空と見なされて消され、sandbox が setup の
+# 途中で何度も消えていた。この pool は詰め直すまで 10 分待ち、一度に動かす node も一つに絞る。node の形は general-purpose と同じで、
+# Nitro Sandbox を動かせる node には Auto Mode が eks.amazonaws.com/nitro-sandbox の label を付ける。
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata:
+  name: formica-sandbox
+spec:
+  disruption:
+    consolidationPolicy: WhenEmptyOrUnderutilized
+    consolidateAfter: 10m
+    budgets:
+      - nodes: "1"
+  template:
+    spec:
+      nodeClassRef:
+        group: eks.amazonaws.com
+        kind: NodeClass
+        name: default
+      expireAfter: 336h
+      terminationGracePeriod: 24h
+      requirements:
+        - { key: karpenter.sh/capacity-type, operator: In, values: [on-demand] }
+        - { key: eks.amazonaws.com/instance-category, operator: In, values: [c, m, r] }
+        - { key: eks.amazonaws.com/instance-generation, operator: Gt, values: ["4"] }
+        - { key: kubernetes.io/arch, operator: In, values: [amd64] }
+        - { key: kubernetes.io/os, operator: In, values: [linux] }

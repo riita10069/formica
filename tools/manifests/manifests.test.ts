@@ -378,7 +378,12 @@ describe("the deploy manifests", () => {
     for (const t of templates) {
       const annotations = (t.spec as { podTemplate: { metadata?: { annotations?: Record<string, string> } } }).podTemplate.metadata?.annotations;
       expect(annotations?.["karpenter.sh/do-not-disrupt"], `${t.metadata?.namespace}/${t.metadata?.name}`).toBe("true");
+      // 組み込みの pool は空いた node を 30 秒で消すので、立ち上がる途中の sandbox の node が消える。待つ pool に載せる。
+      const selector = (t.spec as { podTemplate: { spec: { nodeSelector?: Record<string, string> } } }).podTemplate.spec.nodeSelector;
+      expect(selector?.["karpenter.sh/nodepool"], `${t.metadata?.namespace}/${t.metadata?.name}`).toBe("formica-sandbox");
     }
+    const pool = find("NodePool", "formica-sandbox") as { spec: { disruption: { consolidateAfter: string } } };
+    expect(pool.spec.disruption.consolidateAfter).toBe("10m");
   });
 
   it("reach DNS by the cluster DNS Service IP, since EKS Auto Mode runs DNS on the node and has no kube-dns pod", () => {

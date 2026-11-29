@@ -4,6 +4,7 @@ resources:
   - base/namespaces.yaml
   - base/network-policy.yaml
   - base/storage-class.yaml
+  - base/node-pool.yaml
   - operator/crd.yaml
   - operator/role.yaml
   - operator/rbac.yaml
