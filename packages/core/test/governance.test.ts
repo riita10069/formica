@@ -75,7 +75,7 @@ describe("the rules that keep the fixed layer for humans", () => {
     expect(ruleset.rules.find((r) => r.type === "pull_request")?.parameters?.require_code_owner_review).toBe(true);
   });
 
-  it("lets GitHub merge formica's own pull requests only with CI and the scorer's status, and products' only with CI and an approval", () => {
+  it("lets GitHub merge formica's own pull requests only with CI and the scorer's status, and products' only with CI and the judge's status", () => {
     type Ruleset = { rules: { type: string; parameters?: { required_status_checks?: { context: string; integration_id?: string }[]; required_approving_review_count?: number; dismiss_stale_reviews_on_push?: boolean } }[] };
     const checks = (r: Ruleset) => (r.rules.find((x) => x.type === "required_status_checks")?.parameters?.required_status_checks ?? []).map((c) => c.context);
     const own = JSON.parse(read(".github/rulesets/main.json")) as Ruleset;
@@ -88,7 +88,9 @@ describe("the rules that keep the fixed layer for humans", () => {
     expect(sources(own)).toEqual({ check: "${CI_APP_ID}", "formica/scorer": "${SCORER_APP_ID}" });
     expect(sources(product)).toEqual({ check: "${CI_APP_ID}", "formica/judge": "${JUDGE_APP_ID}" });
     const review = product.rules.find((x) => x.type === "pull_request")?.parameters;
-    expect(review?.required_approving_review_count).toBeGreaterThanOrEqual(1);
+    // merge の条件は judge の App の status で、approve の数は求めない。一つの App ですべての役割を動かすと judge は builder と同じ名に
+    // なり、GitHub は自分の PR への approve を断るので、approve を求めるとどの PR も merge されない。
+    expect(review?.required_approving_review_count).toBe(0);
     expect(review?.dismiss_stale_reviews_on_push).toBe(true);
     // judge は humanReview のパスと tenets.md に触る PR を approve せずに人間に回し、status は success にする。製品の CODEOWNERS
     // に書いたそのパスを Code Owner のレビューに縛らないと、書き込める協力者の誰の approve でも auto-merge で入ってしまう。
