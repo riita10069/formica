@@ -42,7 +42,7 @@ jobs:
           aws-region: ${{ vars.AWS_REGION }}
       - name: prompts against a real model
         if: github.event_name == 'pull_request'
-        run: cd .formica/promptfoo && npx promptfoo@0.121.0 eval -c promptfooconfig.yaml
+        run: cd .formica/promptfoo && npx -y promptfoo@0.126.0 eval -c promptfooconfig.yaml --no-share
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: fixed-layer
