@@ -124,6 +124,24 @@ describe("sandbox browser", () => {
     }
   }, 90_000);
 
+  it("opens the product again in another language and colour scheme when open asks for them", async () => {
+    const { env, rig } = await shop();
+    const target = browserTarget(rig);
+    try {
+      await launchProduct(env, rig, context);
+      const base = `http://127.0.0.1:${rig.env?.PORT}/search?q=shoe`;
+      const first = await browse(env, { action: "open", url: base }, target, context);
+      expect(first.ok).toBe(true);
+      const english = await browse(env, { action: "open", url: base, locale: "en-US", colorScheme: "dark" }, target, context);
+      expect(english.ok).toBe(true);
+      const shot = await browse(env, { action: "screenshot", name: "dark" }, target, context);
+      expect(shot.ok).toBe(true);
+    } finally {
+      await browse(env, { action: "close" }, target, context);
+      await sh(env, `for p in ${runDir(env)}/*.pid; do kill -TERM -- -$(cat $p) 2>/dev/null || kill $(cat $p) 2>/dev/null; done; true`, context);
+    }
+  }, 90_000);
+
   it("does not follow a redirect out of the sandbox, and reports it as a blocked request", async () => {
     const { env, rig } = await shop();
     const target = browserTarget(rig);

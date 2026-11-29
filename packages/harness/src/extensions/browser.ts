@@ -90,6 +90,7 @@ export function createBrowserExtension(options: BrowserOptions = {}) {
       "You can also pick an element by label (fill) or by its visible text (click), or by a CSS selector.",
       "wait for a text, take a screenshot (name it; you will see the image), read the console errors and failed requests, go back or reload.",
       "Pass relaunch: true with open after you change code, so the product restarts on your current code.",
+      "Pass locale (\"en-US\", \"ja-JP\") or colorScheme (\"light\", \"dark\") with open to see the product in another language or colour scheme; it starts from ja-JP and light.",
       "Look at every screenshot you take: check the layout, the text, and that nothing is broken, not only that the page loaded.",
     ].join(" "),
     parameters: obj({
@@ -105,6 +106,8 @@ export function createBrowserExtension(options: BrowserOptions = {}) {
       fullPage: opt(bool()),
       ms: opt(int({ minimum: 0, maximum: 10_000 })),
       relaunch: opt(bool()),
+      locale: opt(str({ pattern: "^[a-z]{2,3}(-[A-Z]{2})?$" })),
+      colorScheme: opt(oneOf(["light", "dark"] as const)),
     }),
     execute: async (args, api, context) => {
       if (api.env === undefined) return { output: [{ type: "text" as const, text: "No sandbox for this conversation." }], isError: true };

@@ -33,6 +33,9 @@ const push = (list: string[], line: string) => {
   if (list.length < 50) list.push(line.slice(0, 500));
 };
 
+// ブラウザの言葉と色の設定。画面を英語と日本語、明るい色と暗い色の両方で確かめられるよう、open で替えられる。
+const settings: { locale: string; colorScheme: "light" | "dark" } = { locale: "ja-JP", colorScheme: "light" };
+
 async function current(): Promise<Page> {
   if (page !== undefined && !page.isClosed()) return page;
   browser ??= await chromium.launch({
@@ -42,7 +45,7 @@ async function current(): Promise<Page> {
     chromiumSandbox: false,
     args: ["--no-proxy-server", "--disable-dev-shm-usage"],
   });
-  context ??= await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "ja-JP", serviceWorkers: "block" });
+  context ??= await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: settings.locale, colorScheme: settings.colorScheme, serviceWorkers: "block" });
   // 許していない host への要求は、送る前に止める。sandbox の外へは出られないが、出ようとしたことは落ちた要求として見せる。
   await context.route("**/*", async (route) => {
     const url = route.request().url();
@@ -151,6 +154,14 @@ async function run(a: BrowserAction): Promise<Omit<BrowserReply, "problems">> {
     context = undefined;
     page = undefined;
     return { ok: true };
+  }
+  if (a.action === "open" && ((a.locale !== undefined && a.locale !== settings.locale) || (a.colorScheme !== undefined && a.colorScheme !== settings.colorScheme))) {
+    // 言葉と色は context を作るときにしか決められないので、作り直す。開いていたページの状態は持ち越さない。
+    if (a.locale !== undefined) settings.locale = a.locale;
+    if (a.colorScheme !== undefined) settings.colorScheme = a.colorScheme;
+    await context?.close();
+    context = undefined;
+    page = undefined;
   }
   const p = await current();
   switch (a.action) {

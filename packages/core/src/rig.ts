@@ -94,6 +94,10 @@ export interface BrowserStep {
   readonly name?: string;
   readonly fullPage?: boolean;
   readonly ms?: number;
+  /** open で、この言葉の設定 (en-US や ja-JP) のブラウザで開く。 */
+  readonly locale?: string;
+  /** open で、明るい色か暗い色の設定のブラウザで開く。 */
+  readonly colorScheme?: "light" | "dark";
 }
 
 export const BROWSER_ACTIONS = ["open", "snapshot", "click", "fill", "press", "select", "check", "hover", "wait", "screenshot", "back", "reload", "console", "close"] as const;

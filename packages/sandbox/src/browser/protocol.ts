@@ -35,6 +35,10 @@ export interface BrowserAction {
   readonly name?: string;
   readonly fullPage?: boolean;
   readonly ms?: number;
+  /** open で、この言葉の設定 (en-US や ja-JP) のブラウザで開く。変えると、新しい context で開き直す。 */
+  readonly locale?: string;
+  /** open で、明るい色か暗い色の設定のブラウザで開く。変えると、新しい context で開き直す。 */
+  readonly colorScheme?: "light" | "dark";
 }
 
 /** ページの中で操作できる要素。 */
