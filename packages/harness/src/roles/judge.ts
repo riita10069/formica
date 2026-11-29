@@ -502,7 +502,9 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
               },
             }),
           ],
-          maxTurns: 80,
+          // 大きな PR では、scenario と最終確認と charter と tenets の読み合わせで 80 では足りず、slidev-spot の #23 (90 ファイル)
+          // で判定を書く前に二度とも上限に届き、判定が出ないまま見回りのたびにやり直していた。
+          maxTurns: JUDGE_MAX_TURNS,
         },
         context,
       );
@@ -598,6 +600,9 @@ export function explorationEvidence(result: Readonly<Record<string, JsonValue | 
  * judge が changes requested にしたレビューの印。書き込める協力者や builder の App はレビューを取り下げられ、取り下げると state は
  * DISMISSED になるが、本文は残り、書いた judge のほかは書き換えられない。講評の回数は state ではなくこの印で数える。
  */
+/** judge の評価の会話の上限の turn。scenario、最終確認、charter、tenets の読み合わせを大きな PR でも終えられるようにする。 */
+export const JUDGE_MAX_TURNS = 200;
+
 export const CHANGES_MARK = "<!-- formica:changes-requested -->";
 
 /**
@@ -980,7 +985,14 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
         };
       }
       const result = reply.reply?.status === "done" ? reply.reply.result : undefined;
-      if (result === undefined) return { done: `The judge could not evaluate ${input.repo}#${input.number}${reply.timedOut ? " in time" : ""}; look again on the next patrol.` };
+      if (result === undefined) {
+        // 判定が出なかったことを PR に残す。残さないと、PR は judge の status が無いまま止まり、見回りが同じ評価を黙って繰り返す。
+        const why = reply.timedOut ? "did not finish in time" : "ended before it recorded a verdict";
+        await identity.github
+          .createStatus(input.repo, typeof memo === "string" ? memo : input.sha, { state: "error", context: JUDGE_STATUS, description: `The judge's evaluation ${why}; it will try again on the next patrol.` })
+          .catch(() => undefined);
+        return { done: `The judge could not evaluate ${input.repo}#${input.number}: the evaluation ${why}; look again on the next patrol.` };
+      }
       if (isStopped(deps.rules(), "inner")) return { done: `The Inner Loop is stopped; the review of #${input.number} was not submitted.` };
       const sha = typeof memo === "string" ? memo : input.sha;
       // やり直しで同じ commit に二つ目のレビューを出さない。
