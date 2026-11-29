@@ -82,6 +82,9 @@ describe("what each role may write to GitHub when every role shares one App", ()
     expect(pushRefusal("builder", push("refs/heads/formica/issue-3", "refs/heads/main"))).toMatch(/refs\/heads\/main/);
     expect(pushRefusal("builder", push("refs/tags/v1"))).toMatch(/refs\/tags\/v1/);
     expect(pushRefusal("pm", push("refs/heads/formica/issue-3"))).toMatch(/does not push/);
-    expect(pushRefusal("builder", Buffer.from("0000"))).toMatch(/no branch/);
+    // 大きな push の前に git が送る、flush だけの確かめの要求は通す。ref を一つも書き換えない。
+    expect(pushRefusal("builder", Buffer.from("0000"))).toBeUndefined();
+    expect(pushRefusal("pm", Buffer.from("0000"))).toMatch(/does not push/);
+    expect(pushRefusal("builder", Buffer.alloc(0))).toMatch(/no branch/);
   });
 });

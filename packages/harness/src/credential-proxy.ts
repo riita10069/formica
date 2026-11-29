@@ -1,8 +1,19 @@
 import { createServer, type Server } from "node:http";
+import { gunzipSync } from "node:zlib";
 import { gitHubAppToken } from "@formica/connectors";
 import type { Role, SecretSource } from "@formica/core";
 import { githubWriteRefusal, pushRefusal } from "./github-policy.ts";
 import type { CallerVerifier } from "./mcp-proxy.ts";
+
+/** git は大きな要求の本文を gzip で送る。確かめるときは解いて読む。upstream へは受けたままを送る。 */
+function gitBody(body: Buffer, encoding: string | string[] | undefined): Buffer {
+  if (String(encoding ?? "").toLowerCase() !== "gzip") return body;
+  try {
+    return gunzipSync(body);
+  } catch {
+    return Buffer.alloc(0);
+  }
+}
 
 async function readBody(request: AsyncIterable<unknown>): Promise<Buffer> {
   const chunks: Buffer[] = [];
@@ -31,6 +42,8 @@ const ROLE_ACCOUNT = /^system:serviceaccount:([a-z0-9-]+):formica-([a-z]+)$/;
 // 呼び手の名乗りと、upstream に渡すと困るものは写さない。content-encoding も落とす。fetch は圧縮された応答を展開して渡すので、
 // そのまま写すと受け手が平文を解こうとして壊れる。
 const DROPPED = new Set(["authorization", "host", "cookie", "connection", "content-length", "content-encoding", "transfer-encoding", "keep-alive", "upgrade", "proxy-authorization", "set-cookie"]);
+// 要求の本文は受けたままを送るので、要求の content-encoding は写す。落とすと、gzip の本文を upstream が平文として読む。
+const DROPPED_REQUEST = new Set([...DROPPED].filter((h) => h !== "content-encoding"));
 
 /** Bearer か、git が送る Basic の password から、呼び手の token を取り出す。 */
 export function callerToken(header: string | undefined): string | undefined {
@@ -115,7 +128,7 @@ export function startCredentialProxy(options: {
       const rest = match[2] ?? "";
       const refused =
         kind === "github" ? githubWriteRefusal(role as Role, request.method ?? "GET", rest, body?.toString("utf8") ?? "")
-        : kind === "git" && /\/git-receive-pack$/.test(rest) ? pushRefusal(role as Role, body ?? Buffer.alloc(0))
+        : kind === "git" && /\/git-receive-pack$/.test(rest) ? pushRefusal(role as Role, gitBody(body ?? Buffer.alloc(0), request.headers["content-encoding"]))
         : undefined;
       if (refused !== undefined) {
         options.log?.("refused a write", { role, kind, path: rest.split("?")[0], reason: refused });
@@ -123,7 +136,7 @@ export function startCredentialProxy(options: {
       }
       const headers = new Headers();
       for (const [key, value] of Object.entries(request.headers)) {
-        if (value === undefined || DROPPED.has(key.toLowerCase())) continue;
+        if (value === undefined || DROPPED_REQUEST.has(key.toLowerCase())) continue;
         headers.set(key, Array.isArray(value) ? value.join(", ") : value);
       }
       headers.set("authorization", kind === "git" ? `Basic ${Buffer.from(`x-access-token:${credential}`).toString("base64")}` : `Bearer ${credential}`);

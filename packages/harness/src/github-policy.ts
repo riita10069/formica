@@ -153,6 +153,9 @@ export function pushedRefs(body: Buffer): string[] {
 /** git の push が許されているか。push できるのは builder と Meta だけで、formica/ の branch だけ。 */
 export function pushRefusal(role: Role, body: Buffer): string | undefined {
   if (role !== "builder" && role !== "meta") return `the ${role} role does not push`;
+  // pack が http.postBuffer より大きいと、git は先に flush の pkt-line だけの要求で、名乗りが通るかを確かめる。ref を一つも
+  // 書き換えないので通す。断ると、大きな push はどれも始まらない。
+  if (body.toString("ascii") === "0000") return undefined;
   const refs = pushedRefs(body);
   if (refs.length === 0) return "the push names no branch";
   const outside = refs.find((ref) => !/^refs\/heads\/formica\/[A-Za-z0-9._/-]+$/.test(ref) || ref.includes(".."));
