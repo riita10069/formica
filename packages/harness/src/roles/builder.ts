@@ -26,7 +26,7 @@ import type { RoleRuntime } from "../worker.ts";
 import { attemptRecord, budgetedTasks, BuilderDoc, legacyRunsKey, readRuns, runsKey, withTask } from "./builder-doc.ts";
 import { attemptOf } from "./pm.ts";
 import { asSession, assertOutput, githubExtension, issueKey, openRole, outputRefusal, rigFor, type RoleDeps } from "./common.ts";
-import { issueOfBranch } from "./judge.ts";
+import { issueOfBranch, reviewVerdict } from "./judge.ts";
 import { deskSession, parsePlan, type PlanItem } from "./planner.ts";
 
 const text = (value: string) => [{ type: "text" as const, text: value }];
@@ -538,7 +538,7 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       const formica = Object.values(deps.colleagues ?? {}).filter((l): l is string => typeof l === "string");
       // 頼まれたことは、今の head へのレビューと CI の結果から決める。judge の講評は formica の役割の文章なので引用として渡し、
       // 信頼しない人のレビューは渡さない。
-      const reviews = (await identity.github.listReviews(args.repo, args.number)).filter((r) => r.state === "CHANGES_REQUESTED" && r.commit_id === pr.head.sha);
+      const reviews = (await identity.github.listReviews(args.repo, args.number)).filter((r) => reviewVerdict(r) === "changes" && r.commit_id === pr.head.sha);
       const asks: PlanItem[] = [];
       for (const review of reviews) {
         const exposure = exposureOfAuthor(deps.policy(), review.user?.login ?? undefined, formica);

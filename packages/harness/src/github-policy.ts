@@ -41,6 +41,7 @@ export const MARK_OWNERS: Readonly<Record<string, readonly Role[]>> = {
   incidents: ["triage"],
   "harness-improved": ["outer", "meta"],
   "changes-requested": ["judge"],
+  approved: ["judge"],
   "needs-human": ["judge"],
   "needs-codeowners": ["judge"],
   "judge-limit": ["judge"],

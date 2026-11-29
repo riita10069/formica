@@ -13,7 +13,7 @@ import type { RoleRuntime } from "../worker.ts";
 import { waitsForBetterSpec } from "./planner.ts";
 import { ASK_FIRST_PATH, leaksScenarios, renderSpec, slackPostFacts, SlackDoc, specTexts, summarizeSignals, writesHeadings } from "./spec.ts";
 import { asSession, githubExtension, openRole, outputRefusal, type RoleDeps } from "./common.ts";
-import { issueOfBranch, LIMIT_MARK, NEEDS_CODEOWNERS_MARK, NEEDS_HUMAN_MARK } from "./judge.ts";
+import { issueOfBranch, LIMIT_MARK, NEEDS_CODEOWNERS_MARK, NEEDS_HUMAN_MARK, reviewVerdict } from "./judge.ts";
 import { nextHour, nextWeekday } from "./schedule.ts";
 
 const text = (value: string) => [{ type: "text" as const, text: value }];
@@ -249,7 +249,7 @@ export async function judgeHolds(
   const asked = all.findIndex((r) => mine.includes(r) && ((r.body ?? "").startsWith(NEEDS_HUMAN_MARK) || (r.body ?? "").startsWith(NEEDS_CODEOWNERS_MARK)));
   // 数えるのは、builder が直しの依頼として受けるのと同じく、信頼する人か formica の役割が書いたまま誰も書き換えていない
   // レビューだけ。信頼しない人の変更の依頼で人を待っていないとみなすと、builder は何も直さないまま外されて取り直しを繰り返す。
-  const changed = all.slice(asked + 1).some((r) => r.commit_id === head && r.state === "CHANGES_REQUESTED" && r.edited !== true && counts(r.user?.login ?? undefined));
+  const changed = all.slice(asked + 1).some((r) => r.commit_id === head && reviewVerdict(r) === "changes" && r.edited !== true && counts(r.user?.login ?? undefined));
   if (asked !== -1 && !changed) return "human";
   // 講評の回数の上限は PR ごとに一度だけ書かれ、上限のあとに push された head には judge はもう何も書かない。今の head のレビューだけを
   // 見ると、上限のあとに印を付けて push し続ける builder を、進んでいると数えて外せなくなる。上限の印は PR のどの head のものでも数える。

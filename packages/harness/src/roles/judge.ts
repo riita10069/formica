@@ -510,7 +510,7 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
  * レビューを印で始まる本文に書き換えると、judge が採点し終えたとみなし、status を書き直さずに PR を止めたままにする。
  */
 export const countsAsReview = (review: { state?: string; body?: string | null; edited?: boolean }) =>
-  review.state !== "COMMENTED" || (review.edited !== true && (review.body ?? "").startsWith(NEEDS_HUMAN_MARK));
+  review.state !== "COMMENTED" || reviewVerdict(review) !== undefined || (review.edited !== true && (review.body ?? "").startsWith(NEEDS_HUMAN_MARK));
 
 /** builder の PR の branch から、閉じようとする Issue の番号を読む。branch は builder が formica/issue-<番号> と決めて作る。 */
 export function issueOfBranch(branch: string): number | undefined {
@@ -577,6 +577,33 @@ export function explorationEvidence(result: Readonly<Record<string, JsonValue | 
  * DISMISSED になるが、本文は残り、書いた judge のほかは書き換えられない。講評の回数は state ではなくこの印で数える。
  */
 export const CHANGES_MARK = "<!-- formica:changes-requested -->";
+
+/**
+ * judge が approve の代わりに出すレビューの印。一つの App ですべての役割を動かすと、judge は builder と同じ名になり、GitHub は自分の
+ * PR に approve も変更の依頼も付けさせない。そのときは、判定を印にした COMMENT のレビューで書き、merge の条件は judge の status にする。
+ */
+export const APPROVED_MARK = "<!-- formica:approved -->";
+
+/**
+ * judge のレビューが下した判定。approve と changes requested の state のほか、作者と同じ名で出した COMMENT のレビューは、
+ * 書き換えられていない本文の頭の印で読む。書き込める人はレビューの本文を書き換えられるので、書き換えたものは判定に数えない。
+ */
+export function reviewVerdict(review: { readonly state?: string; readonly body?: string | null; readonly edited?: boolean }): "approved" | "changes" | undefined {
+  if (review.state === "APPROVED") return "approved";
+  if (review.state === "CHANGES_REQUESTED") return "changes";
+  if (review.state !== "COMMENTED" || review.edited === true) return undefined;
+  const body = review.body ?? "";
+  return body.startsWith(APPROVED_MARK) ? "approved" : body.startsWith(CHANGES_MARK) ? "changes" : undefined;
+}
+
+/**
+ * 出すレビューの形。PR の作者が judge と同じ名なら、approve と変更の依頼を、判定の印を頭に付けた COMMENT にする。変更の依頼の本文は
+ * もとから CHANGES_MARK で始まる。
+ */
+export function submittedReview(decision: { readonly event: "APPROVE" | "REQUEST_CHANGES" | "COMMENT"; readonly body: string }, own: boolean): { readonly event: "APPROVE" | "REQUEST_CHANGES" | "COMMENT"; readonly body: string } {
+  if (!own || decision.event === "COMMENT") return { event: decision.event, body: decision.body };
+  return { event: "COMMENT", body: decision.event === "APPROVE" ? `${APPROVED_MARK}\n${decision.body}` : decision.body };
+}
 
 /** 人間の Code Owner に回したレビューの印。同じ commit に二度書かないために見る。 */
 export const NEEDS_HUMAN_MARK = "<!-- formica:needs-human -->";
@@ -817,7 +844,8 @@ export async function judgeRounds(identity: NonNullable<RoleDeps["identity"]>, c
     // 取り下げられた講評も数える。数えるのは judge が書いた印の付いたレビューで、取り下げても印は残る。
     rounds += (await identity.github.listReviews(repo, pr.number)).filter(
       // 取り下げたうえで本文を書き換えて印を消したレビューも数える。数えないと、書き込める人が講評の回数の上限を外せる。
-      (r) => r.user?.login === identity.login && (r.state === "CHANGES_REQUESTED" || (r.state === "DISMISSED" && ((r.body ?? "").startsWith(CHANGES_MARK) || r.edited === true))),
+      // 作者と同じ名で出した講評は COMMENTED になる。印で始まるものは、書き換えられていても数える。
+      (r) => r.user?.login === identity.login && (r.state === "CHANGES_REQUESTED" || (r.state === "COMMENTED" && (r.body ?? "").startsWith(CHANGES_MARK)) || (r.state === "DISMISSED" && ((r.body ?? "").startsWith(CHANGES_MARK) || r.edited === true))),
     ).length;
   }
   return rounds;
@@ -951,7 +979,11 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       if (askFirst === undefined) return { done: `The latest spec of ${input.repo}#${input.issue} was edited; wait for the PM to write it again before reviewing #${input.number}.` };
       const decision = reviewDecision(result, deps.rules(), input.repo, files, sha, previous, await readCodeOwners(identity.github, input.repo), askFirst);
       assertOutput(deps, "judge", "github_review", input.repo);
-      await identity.github.createReview(input.repo, input.number, { event: decision.event, body: decision.body, commitId: sha });
+      // 一つの App ですべての役割を動かすと、PR の作者は judge と同じ名になり、GitHub は approve と変更の依頼を断る。そのときは
+      // 判定を印にした COMMENT で書き、merge の条件は下の status にする。
+      const author = (await identity.github.getPullRequest(input.repo, input.number)).user?.login;
+      const submitted = submittedReview(decision, author !== undefined && author === identity.login);
+      await identity.github.createReview(input.repo, input.number, { event: submitted.event, body: submitted.body, commitId: sha });
       // approve は書き込める人なら誰でも付けられるので、製品のリポジトリの ruleset は、judge の App だけが付けられる status を
       // merge の条件にする。
       await identity.github.createStatus(input.repo, sha, { state: decision.status, context: JUDGE_STATUS, description: decision.summary });
