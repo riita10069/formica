@@ -126,7 +126,7 @@ describe("the deploy manifests", () => {
     const names = /acl registries dstdomain (.+)/.exec(conf)![1]!.trim().split(/\s+/);
     expect(names).toContain("storage.googleapis.com");
     const variables = readFileSync(fileURLToPath(new URL("../../terraform/variables.tf", import.meta.url)), "utf8");
-    const allowed = /variable "allowed_domains"[\s\S]*?default = \[([\s\S]*?)\n  \]/.exec(variables)![1]!;
+    const allowed = /variable "allowed_domains"[\s\S]*?default = \[([\s\S]*?)\n {2}\]/.exec(variables)![1]!;
     for (const name of names) expect(allowed, name).toContain(name.startsWith(".") ? `"*${name}."` : `"${name}."`);
   });
 
