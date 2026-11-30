@@ -95,6 +95,13 @@ async function start(env: ExecutionEnv, rig: RigManifest, launch: Launch, name: 
     if (Date.now() > deadline) throw new Error(`${name} did not become ready: ${tail((await sh(env, `cat ${log}`, ctx)).output, 1000)}`);
     await new Promise((resolve) => setTimeout(resolve, 200));
   }
+  // ready に答えたのが、いま起動した process か。前の process が止まらずに port を持ったままだと、新しい process は port を取れずに
+  // 終わり、ready には前の process が答える。slidev-spot の judge は、起動し直すたびに DATA_DIR が空になるのに、前に上げた資料が
+  // 見え続け、確かめを二つ落とした。
+  // port を取れなかった process が終わるまでの間に、前の process が ready に答えることがあるので、少し待ってから見る。
+  if ((await sh(env, `sleep 1; kill -0 "$(cat ${pid})" 2>/dev/null`, ctx)).exitCode !== 0) {
+    throw new Error(`${name} exited right after it started, and something else answers its ready check, so an earlier process may still hold its port: ${tail((await sh(env, `cat ${log}`, ctx)).output, 1000)}`);
+  }
 }
 
 /**
