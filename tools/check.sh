@@ -97,6 +97,8 @@ check_cue() {
 # 採否の Rego
 check_rego() {
   opa test fixed-layer/examples/adoption
+  opa test fixed-layer/examples/lint
+  opa check --strict fixed-layer/examples/lint
 }
 
 # Dockerfile の hadolint

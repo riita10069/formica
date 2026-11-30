@@ -107,19 +107,21 @@ describe("the signals the roles leave each other on GitHub", () => {
     expect(triageDecision(policy, { ...issue, author: "alice" }, "feature", undefined, undefined)).toEqual({});
   });
 
-  it("let the judge approve only when the scenarios pass, nothing is broken and the tenets are upheld", () => {
+  it("let the judge approve only when the scenarios pass, nothing is broken and no cited violation of the tenets holds", () => {
     const good = { total: 2, satisfaction: 1, checksPassed: true, checksFailed: [], tenets: "upheld", tenetsReasons: [] };
     expect(finalVerdict(good, 0.9).passed).toBe(true);
     // どれか一つでも欠ければ、approve しない。記録が無いときも通らない側に倒れる。
     const low = finalVerdict({ ...good, satisfaction: 0.5, critique: "- the search probe did not observe what the scenario expects" }, 0.9);
     expect([low.passed, low.critique.includes("search probe")]).toEqual([false, true]);
     expect(finalVerdict({ ...good, checksPassed: false, checksFailed: ["the test check failed"] }, 0.9)).toMatchObject({ passed: false, critique: "- the test check failed" });
-    const broken = finalVerdict({ ...good, tenets: "broken", tenetsReasons: ["It adds a channel for agents to talk to each other directly."] }, 0.9);
-    // builder が読む講評には、judge のモデルが書いた理由を載せない。言い換えた scenario の値を運べるので、決まった文にする。
-    expect([broken.passed, broken.critique.includes("talk to each other"), broken.critique.includes("breaks formica's tenets")]).toEqual([false, false, true]);
-    // 破った決まりは、確かめたファイルと決まりの名前の組だけを講評に載せる。
-    const pointed = finalVerdict({ ...good, tenets: "broken", tenetsReasons: ["the license says MIT"], tenetsViolations: [{ file: "ui/package.json", rule: "constitution 9" }] }, 0.9);
-    expect([pointed.critique.includes("ui/package.json breaks constitution 9"), pointed.critique.includes("MIT")]).toEqual([true, false]);
+    // 引用の無い broken は止めない。builder が読む講評には、judge のモデルが書いた理由を載せず、印の文だけを書く。
+    const uncited = finalVerdict({ ...good, tenets: "broken", tenetsReasons: ["It adds a channel for agents to talk to each other directly."] }, 0.9);
+    expect([uncited.passed, uncited.critique.includes("talk to each other"), uncited.summary.includes("Tenets and constitution: flagged (uncited).")]).toEqual([true, false, true]);
+    const flaggedAndLow = finalVerdict({ ...good, satisfaction: 0.5, tenets: "broken", tenetsReasons: ["It adds a channel for agents to talk to each other directly."] }, 0.9);
+    expect(flaggedAndLow.critique).toContain("- the judge flagged a possible tenet concern without a citation (this does not block approval)");
+    // 確かめた指摘は、ファイルと行と決まりの名前の組だけを講評に載せ、approve を止める。理由も引用も載せない。
+    const pointed = finalVerdict({ ...good, tenets: "broken", tenetsReasons: ["the license says MIT"], tenetsViolations: [{ file: "ui/package.json", line: 3, rule: "constitution 9" }] }, 0.9);
+    expect([pointed.passed, pointed.critique, pointed.summary.includes("Tenets and constitution: broken.")]).toEqual([false, "- ui/package.json:3 breaks constitution 9", true]);
     const unreviewed = finalVerdict({ total: 2, satisfaction: 1 }, 0.9);
     expect([unreviewed.passed, unreviewed.critique.includes("not reviewed against the tenets")]).toEqual([false, true]);
   });

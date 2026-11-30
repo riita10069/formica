@@ -27,7 +27,7 @@ jobs:
         run: |
           echo "version=$(sed -n 1p .formica-version)" >> "$GITHUB_OUTPUT"
           echo "registry=$(sed -n 2p .formica-version)" >> "$GITHUB_OUTPUT"
-      - name: rules, rigs, adoption, trust policy, prompts and tenets
+      - name: rules, rigs, adoption, lint, trust policy, prompts and tenets
         # harness が開くときに拒むものを、その版の schema と道具で先に見つける。rules.cue は rules.json に書き出す。
         run: |
           docker run --rm -u "$(id -u)" -v "$PWD/.formica:/work" \

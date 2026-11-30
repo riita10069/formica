@@ -628,7 +628,10 @@ export class MockGitHub {
       }))
       .on("GET", "/repos/:owner/:repo/issues/:number", write((_r, p) => {
         const repo = `${p.owner}/${p.repo}`;
-        return { status: 200, body: this.#issuePayload(repo, this.#issue(repo, Number(p.number))) };
+        // GitHub と同じく、無い Issue は 404 で答える。spec の lint は、依存する Issue があるかをこれで確かめる。
+        const issue = this.#issues.get(repo)?.find((i) => i.number === Number(p.number));
+        if (issue === undefined) return { status: 404, body: { message: "Not Found" } };
+        return { status: 200, body: this.#issuePayload(repo, issue) };
       }))
       .on("GET", "/repos/:owner/:repo/issues/:number/events", write((request, p) => {
         const issue = this.#issue(`${p.owner}/${p.repo}`, Number(p.number));

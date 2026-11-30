@@ -14,7 +14,7 @@ const run = (command: string, args: readonly string[]) => {
 
 /**
  * 製品のリポジトリの .formica を、formica のイメージに入ったその版の schema と道具で確かめる。rules.cue を確かめて rules.json に
- * 書き出し、rig を CUE の schema に照らし、採用条件の Rego の試験を流し、harness が開くときに拒むものを探し、tenets.md が formica の
+ * 書き出し、rig を CUE の schema に照らし、採用条件の Rego の試験と、置いてあれば lint/ の Rego の試験と厳しい検査を流し、harness が開くときに拒むものを探し、tenets.md が formica の
  * 信条と同じかを見る。見つけた問題を返す。採点のベンチマークは運用者の手元の instance のディレクトリにあるので、benchmark にその
  * ディレクトリを渡したときだけ一緒に確かめる。製品のリポジトリの CI は渡さない。
  */
@@ -37,6 +37,14 @@ export function validateFixedLayer(dir: string, options: { readonly formicaRepo:
   if (existsSync(join(dir, "adoption"))) {
     const tested = run("opa", ["test", join(dir, "adoption")]);
     if (tested.status !== 0) problems.push(`adoption: ${(tested.stdout || tested.stderr).trim()}`);
+  }
+  // spec と plan と judge の tenets の lint は置かなくてもよい。置いたなら、試験を流し、厳しい検査で書き損じを先に見つける。
+  // harness は lint/ の決まりが評価できなければ spec も plan も書かず、judge は判定を記録しないので、壊れた決まりは仕事を止める。
+  if (existsSync(join(dir, "lint"))) {
+    const tested = run("opa", ["test", join(dir, "lint")]);
+    if (tested.status !== 0) problems.push(`lint: ${(tested.stdout || tested.stderr).trim()}`);
+    const checked = run("opa", ["check", "--strict", join(dir, "lint")]);
+    if (checked.status !== 0) problems.push(`lint: ${(checked.stderr || checked.stdout).trim()}`);
   }
   const tenets = join(root, "docs/tenets.md");
   if (existsSync(tenets) && (!existsSync(join(dir, "tenets.md")) || readFileSync(tenets, "utf8") !== readFileSync(join(dir, "tenets.md"), "utf8"))) {

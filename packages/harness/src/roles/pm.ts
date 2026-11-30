@@ -1,4 +1,4 @@
-import type { GitHubClient } from "@formica/connectors";
+import { GitHubError, type GitHubClient } from "@formica/connectors";
 import { createHash } from "node:crypto";
 import type { Context } from "@earendil-works/chord/context";
 import { defineDoc, defineExtension, defineTask, defineTool, section, type ToolExecutionApi } from "@earendil-works/pi-durable";
@@ -8,6 +8,7 @@ import { DESK_TIMEOUT_MS } from "../desk.ts";
 import { createPatrol } from "../colleague.ts";
 import { createContextExtension } from "../extensions/context.ts";
 import { carriesMark, commentOnce, exposureOfAuthor, heldByBuilder, LABELS, latestMarked, MARKS, pushedByBuilder, signal, signaledBy } from "../extensions/github.ts";
+import { evaluateLint, formatFindings, parseMarkdown, referencedIssues } from "../lint.ts";
 import { withRetries } from "../phases.ts";
 import type { RoleRuntime } from "../worker.ts";
 import { waitsForBetterSpec } from "./planner.ts";
@@ -456,6 +457,12 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
             if (restored === "lost") return { output: text(`#${args.number} waits for a human: your last spec was edited after it was planned and there is no copy to restore.`), isError: true };
             return { output: text(`Restored your last spec on #${args.number}, which someone had edited.`) };
           }
+          // 固定層に lint/spec.rego があれば、載せる前に本文を確かめる。deny は書かずに返し、warn は書いたうえで知らせる。
+          // 決まりが評価できなければ書かない。通すと、人間が置いた決まりが効いていないことに誰も気づかない。
+          const linted = await lintSpec(identity.github, deps, args.repo, args.number, body, args.dependsOn ?? []).catch((error: unknown) => error as Error);
+          if (linted instanceof Error) return { output: text(`The spec of #${args.number} was not written: the fixed layer's spec lint failed. A person must fix the policy. ${linted.message}`), isError: true };
+          if (linted?.deny.length) return { output: text(`The spec of #${args.number} was not written; the fixed layer's spec lint refused it:\n${formatFindings(linted.deny)}${linted.warn.length > 0 ? `\nWarnings:\n${formatFindings(linted.warn)}` : ""}`), isError: true };
+          const warned = linted?.warn.length ? `\nThe fixed layer's spec lint warns:\n${formatFindings(linted.warn)}` : "";
           const plan = specToWrite(await identity.github.issueComments(args.repo, args.number), identity.login, body);
           // 書き戻すための写しは、Issue に載った本文だけにする。載る前に写すと、コメントが失敗したときに一度も載っていない spec を
           // 見回りが plan のあとに書き戻し、plan と scenario が別の spec から立つ。コメントを書いた直後に落ちてやり直したときは、
@@ -487,7 +494,7 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
           await keep();
           // 新しい spec を書いたら合図を外し、planner に立て直させる。
           if (clarifying) await identity.github.removeLabel(args.repo, args.number, LABELS.lowConfidence);
-          return { output: text(`Wrote the spec of #${args.number}. Mark it ready with mark_ready when the WIP limit allows.`) };
+          return { output: text(`Wrote the spec of #${args.number}. Mark it ready with mark_ready when the WIP limit allows.${warned}`) };
         },
       });
 
@@ -661,4 +668,34 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
       return asSession(opened);
     },
   };
+}
+
+/**
+ * spec の本文を固定層の lint/spec.rego で確かめる。本文は Issue に載るコメントそのものなので、決まりが指す行はコメントの行と
+ * そろう。名指した Issue があるかは GitHub に聞いて input に入れ、Rego からは外を呼ばせない。lint/spec.rego が無ければ undefined。
+ */
+export async function lintSpec(github: Pick<GitHubClient, "getIssue">, deps: Pick<RoleDeps, "fixed" | "rules">, repo: string, number: number, body: string, dependsOn: readonly number[]) {
+  const budget = deps.rules().budgets.task;
+  return evaluateLint(deps.fixed, "spec", {
+    repo,
+    issue: number,
+    text: body,
+    blocks: parseMarkdown(body),
+    dependsOn: [...dependsOn],
+    references: await Promise.all(
+      referencedIssues(body)
+        .slice(0, 30)
+        .map(async (n) => {
+          try {
+            await github.getIssue(repo, n);
+            return { number: n, exists: true };
+          } catch (error) {
+            // 無い Issue だけを無いとする。ほかの失敗は投げ、spec を書かない。
+            if (error instanceof GitHubError && (error.status === 404 || error.status === 410)) return { number: n, exists: false };
+            throw error;
+          }
+        }),
+    ),
+    budget: { maxBuilderRuns: budget.maxBuilderRuns, maxCostUsd: budget.maxCostUsd },
+  });
 }

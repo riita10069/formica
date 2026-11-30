@@ -10,6 +10,7 @@ import { arr, bool, int, obj, oneOf, opt, str } from "@earendil-works/pi-schema"
 import { codeownersPattern, isStopped, needsHumanReview, parseRigManifest, textOf, type FixedLayerRules, type ObjectStore, type RigManifest } from "@formica/core";
 import type { GitHubClient } from "@formica/connectors";
 import { tail } from "../checks.ts";
+import { evaluateLint, type LintFinding, type LintResult } from "../lint.ts";
 import { findTool, grepTool, readTool } from "../extensions/coding.ts";
 import { ensureProduct, launchProduct, runProbe, verifyRig } from "../rig-run.ts";
 
@@ -101,7 +102,7 @@ export function stepValues(scenarios: readonly ScenarioText[], steps: readonly S
 }
 
 /** judge の会話の判定。scenario の名前を鍵に持つので、依頼した側には返さない。 */
-export const VerdictDoc = defineDoc<{ verdicts: Record<string, Verdict>; undecided: string[]; startLogs?: string[] }>({
+export const VerdictDoc = defineDoc<{ verdicts: Record<string, Verdict>; undecided: string[]; startLogs?: string[]; citations?: Citation[] }>({
   kind: "formica.judge-verdicts",
   version: 1,
   scope: "conversation",
@@ -386,33 +387,53 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
       const recordReview = defineTool({
         name: "record_review",
         description:
-          "Record whether the change upholds formica's tenets and the product's constitution, with the reasons. Read the changed files first. When it is broken, also list each violation as a file of the change and the rule it breaks: 'constitution <number>' for a numbered rule of the constitution, 'product tenets' or 'formica tenets'. The builder sees only those pairs, never your reasons.",
+          "Record whether the change upholds formica's tenets and the product's constitution, with the reasons. Read the changed files first. When it is broken, cite each violation: a file of the change, the line it is on, the exact text of that line or the lines next to it as quote, and the rule it breaks: 'constitution <number>' for a numbered rule of the constitution, 'product tenets' or 'formica tenets'. A violation whose quote is not on those lines of the file is dropped, and a broken verdict without a citation that holds does not block approval. The builder sees only the file, the line and the rule, never your reasons or quotes.",
         parameters: obj({
           tenets: oneOf(["upheld", "broken"] as const),
           reasons: arr(str({ minLength: 1, maxLength: 1000 }), { maxItems: 10 }),
-          violations: opt(arr(obj({ file: str({ minLength: 1, maxLength: 300 }), rule: str({ minLength: 1, maxLength: 40 }) }), { maxItems: 10 })),
+          violations: opt(
+            arr(obj({ file: str({ minLength: 1, maxLength: 300 }), line: int({ minimum: 1 }), quote: str({ minLength: 1, maxLength: 200 }), rule: str({ minLength: 1, maxLength: 40 }) }), { maxItems: 10 }),
+          ),
         }),
         execute: async (args, api, ctx) => {
           const loaded = await load(api, ctx);
           const expected = [...loaded.steps.flatMap((s) => (s.expect?.contains === undefined ? [] : [s.expect.contains])), ...stepValues(loaded.scenarios, loaded.steps)];
           // 理由は判定の記録にだけ残す。scenario の文面と値を取り除いてから残す。
           const reasons = args.reasons.map((r) => scrub(r, loaded.scenarios, expected));
-          // builder の講評に載せるのは、作業ツリーにあるファイルと、決まった名前の決まりの組だけ。モデルの文は scenario の値を言い換えて
-          // 運べるが、実在のファイルの path と決まりの番号では運べる量がほとんど無い。
-          const violations: { file: string; rule: string }[] = [];
+          // 指摘は、作業ツリーにあるファイルの、その行のそばに引用の文が本当にあるものだけを数える。モデルが思い込みで broken と
+          // 書いても、確かめられる場所を示せなければ approve を止めない。builder の講評に載せるのは、ファイルと行と決まりの名前の
+          // 組だけ。モデルの文は scenario の値を言い換えて運べるが、実在のファイルの path と行と決まりの番号では運べる量がほとんど無い。
+          const cited: Citation[] = [];
+          let dropped = 0;
           for (const v of args.violations ?? []) {
-            const rule = v.rule.trim().toLowerCase();
-            if (!/^(constitution [1-9][0-9]?|product tenets|formica tenets)$/.test(rule)) continue;
-            const file = v.file.trim().replace(/^\.\//, "");
-            if (!/^[A-Za-z0-9._/-]+$/.test(file) || file.includes("..")) continue;
-            const exists = api.env === undefined ? false : await api.env.exists(file, ctx).then((r) => r.ok && r.value).catch(() => false);
-            if (exists) violations.push({ file, rule });
+            const citation = await validCitation(api.env, v, ctx);
+            if (citation === undefined) dropped++;
+            else cited.push(citation);
+          }
+          const input = { tenets: args.tenets, violations: cited, dropped };
+          // 固定層に lint/review.rego があればそれで決め、無ければ同じ決まりの組み込みの既定で決める。決まりが評価できなければ
+          // 記録しない。記録が無ければ判定は通らない側に倒れる。
+          let gate: LintResult;
+          try {
+            gate = (await evaluateLint(deps.fixed, "review", input)) ?? defaultReviewGate(input);
+          } catch (error) {
+            return { output: [{ type: "text", text: `The review was not recorded: the fixed layer's review lint failed. ${(error as Error).message}` }], isError: true };
           }
           await api.commit(async (tx) => {
             const result = await tx.doc(ResultDoc, api.conversationId);
-            result.value = { ...result.value, tenets: args.tenets, tenetsReasons: reasons, tenetsViolations: violations };
+            result.value = {
+              ...result.value,
+              tenets: args.tenets,
+              tenetsReasons: reasons,
+              tenetsViolations: cited.map(({ file, line, rule }) => ({ file, line, rule })),
+              tenetsDropped: dropped,
+              tenetsGate: { deny: gate.deny.map((f) => ({ ...f })), warn: gate.warn.map((f) => ({ ...f })) },
+            };
+            // 引用の文は判定の記録にだけ残す。依頼した会話に返る ResultDoc には入れない。
+            (await tx.doc(VerdictDoc, api.conversationId)).citations = cited.map((c) => ({ ...c, quote: scrub(c.quote, loaded.scenarios, expected) }));
           }, ctx);
-          return { output: [{ type: "text", text: "Recorded." }] };
+          const told = dropped === 0 ? "" : ` ${dropped} violation(s) were dropped because the quote is not on those lines of the file.`;
+          return { output: [{ type: "text", text: `Recorded.${told}` }] };
         },
       });
 
@@ -538,6 +559,64 @@ export function issueOfBranch(branch: string): number | undefined {
   return match === null ? undefined : Number(match[1]);
 }
 
+/** judge の tenets の指摘の一件。作業ツリーのファイルと行と、その行のそばにある引用の文と、破る決まり。 */
+export type Citation = {
+  file: string;
+  line: number;
+  rule: string;
+  quote: string;
+};
+
+const CITED_RULE = /^(constitution [1-9][0-9]?|product tenets|formica tenets)$/;
+
+/** 引用の文が、ファイルの line の前後二行の中にあるか。空白の幅の違いは見ない。 */
+export function quoteNearLine(text: string, line: number, quote: string): boolean {
+  const lines = text.split(/\r?\n/);
+  if (!Number.isInteger(line) || line < 1 || line > lines.length) return false;
+  const squash = (value: string) => value.replace(/\s+/g, " ").trim();
+  const wanted = squash(quote);
+  if (wanted === "") return false;
+  return squash(lines.slice(Math.max(0, line - 3), line + 2).join("\n")).includes(wanted);
+}
+
+/** 指摘を作業ツリーで確かめる。決まりの名前、ファイルの path、行、引用のどれかが合わなければ undefined。 */
+export async function validCitation(env: ExecutionEnv | undefined, v: { readonly file: string; readonly line: number; readonly quote: string; readonly rule: string }, ctx: Context): Promise<Citation | undefined> {
+  const rule = v.rule.trim().toLowerCase();
+  if (!CITED_RULE.test(rule)) return undefined;
+  const file = v.file.trim().replace(/^\.\//, "");
+  if (!/^[A-Za-z0-9._/-]+$/.test(file) || file.split("/").includes("..")) return undefined;
+  if (env === undefined) return undefined;
+  const exists = await env.exists(file, ctx).then((r) => r.ok && r.value).catch(() => false);
+  if (!exists) return undefined;
+  const read = await env.readTextFile(file, ctx).catch(() => undefined);
+  if (read === undefined || !read.ok) return undefined;
+  const quote = v.quote.trim();
+  if (!quoteNearLine(read.value, v.line, quote)) return undefined;
+  return { file, line: v.line, rule, quote };
+}
+
+/** 固定層に lint/review.rego が無いときの関門。fixed-layer/examples/lint/review.rego と同じ決まり。 */
+export function defaultReviewGate(input: { readonly tenets: "upheld" | "broken"; readonly violations: readonly Omit<Citation, "quote">[]; readonly dropped: number }): LintResult {
+  return {
+    deny: input.violations.map((v) => ({ rule: "review/tenet-violation", line: v.line, msg: `${v.file}:${v.line} breaks ${v.rule}` })),
+    warn: input.tenets === "broken" && input.violations.length === 0 ? [{ rule: "review/uncited", line: 0, msg: "the judge flagged a possible tenet concern without a citation" }] : [],
+  };
+}
+
+/** 記録された関門の結果。関門の前の記録は、組み込みの既定で読み直す。tenets の記録が無ければ undefined。 */
+function tenetsGateOf(result: Readonly<Record<string, JsonValue | undefined>>): LintResult | undefined {
+  if (result.tenets !== "upheld" && result.tenets !== "broken") return undefined;
+  const findings = (value: unknown): LintFinding[] =>
+    Array.isArray(value) ? value.flatMap((f) => (typeof f === "object" && f !== null && typeof (f as LintFinding).msg === "string" ? [{ rule: String((f as LintFinding).rule), line: Number((f as LintFinding).line), msg: (f as LintFinding).msg }] : [])) : [];
+  const gate = result.tenetsGate as { deny?: unknown; warn?: unknown } | undefined;
+  if (typeof gate === "object" && gate !== null) return { deny: findings(gate.deny), warn: findings(gate.warn) };
+  const violations = (Array.isArray(result.tenetsViolations) ? result.tenetsViolations : []).flatMap((v) => {
+    const c = v as { file?: unknown; line?: unknown; rule?: unknown };
+    return typeof c?.file === "string" && typeof c.rule === "string" && typeof c.line === "number" ? [{ file: c.file, line: c.line, rule: c.rule }] : [];
+  });
+  return defaultReviewGate({ tenets: result.tenets, violations, dropped: 0 });
+}
+
 /**
  * judge の最終確認の判定。approve するのは、holdout の scenario の satisfaction が固定層の閾値に届き、judge が自分の sandbox で流した
  * rig の確かめと動作確認の手順がすべて通り、変更が tenets と constitution を守っていると judge が記録したときだけ。どれも作業の
@@ -547,7 +626,10 @@ export function finalVerdict(result: Readonly<Record<string, JsonValue | undefin
   const satisfaction = Number(result.satisfaction ?? 0);
   const scenarios = Number(result.total ?? 0);
   const checks = result.checksPassed === true;
-  const tenets = result.tenets === "upheld";
+  const gate = tenetsGateOf(result);
+  // 確かめられた指摘があれば止める。引用の無い broken は止めず、講評と要約に印だけを残す。
+  const tenets = gate !== undefined && gate.deny.length === 0;
+  const tenetsState = gate === undefined ? "not reviewed" : gate.deny.length > 0 ? "broken" : result.tenets === "broken" || gate.warn.length > 0 ? "flagged (uncited)" : "upheld";
   // rig の charter は、judge が自分で歩き回って通ったと記録したものだけを済とする。記録の無い charter も通らない側に倒れる。
   const charters = Array.isArray(result.charters) ? result.charters.filter((c): c is string => typeof c === "string") : [];
   const explored = (result.explored ?? {}) as Record<string, { verdict?: string; observed?: string } | undefined>;
@@ -556,7 +638,7 @@ export function finalVerdict(result: Readonly<Record<string, JsonValue | undefin
   const summary = [
     `Satisfaction ${satisfaction.toFixed(2)} on ${scenarios} acceptance scenario(s); the threshold is ${threshold}.`,
     `Checks and playbook: ${checks ? "passed" : "not passed"}.`,
-    `Tenets and constitution: ${tenets ? "upheld" : result.tenets === "broken" ? "broken" : "not reviewed"}.`,
+    `Tenets and constitution: ${tenetsState}.`,
     ...(charters.length === 0 ? [] : [`Exploration: ${charters.length - unexplored.length} of ${charters.length} charter(s) passed.`]),
   ].join(" ");
   const lines: string[] = [];
@@ -565,12 +647,12 @@ export function finalVerdict(result: Readonly<Record<string, JsonValue | undefin
   // 講評は builder が読む。judge のモデルは scenario を読めるので、モデルの文は言い換えや符号で holdout の値を運べる。charter の
   // 名前は固定層の rig から来て builder も知っているので、名前と合否だけを書く。モデルの文は判定の記録にだけ残す。
   for (const c of unexplored) lines.push(explored[c]?.verdict === "failed" ? `- exploring ${c} failed; walk it again in the browser after fixing the product` : `- the charter ${c} was not explored`);
-  if (!tenets) lines.push(result.tenets === "broken" ? "- the change breaks formica's tenets or the product's constitution; read them again and change the approach" : "- the change was not reviewed against the tenets");
-  // 破った決まりは、record_review が確かめたファイルと決まりの名前の組だけを書く。どこを直せばよいかが builder にわかる。
-  if (result.tenets === "broken" && Array.isArray(result.tenetsViolations)) {
-    for (const v of result.tenetsViolations as { file?: unknown; rule?: unknown }[]) {
-      if (typeof v?.file === "string" && typeof v.rule === "string") lines.push(`  - ${v.file} breaks ${v.rule}`);
-    }
+  // tenets の行は、関門が返した決まりの文だけを書く。既定と例の決まりでは、確かめた指摘の「ファイル:行 breaks 決まり」と、引用の
+  // 無い broken の印の文で、judge のモデルの文も引用も載らない。
+  if (gate === undefined) lines.push("- the change was not reviewed against the tenets");
+  else {
+    for (const f of gate.deny) lines.push(`- ${f.msg}`);
+    for (const f of gate.warn) lines.push(`- ${f.msg} (this does not block approval)`);
   }
   return { passed, summary, critique: lines.join("\n") };
 }
