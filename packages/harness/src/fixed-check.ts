@@ -1,4 +1,4 @@
-import { parseFixedLayerRules, parseRigManifest, textOf, type ObjectStore } from "@formica/core";
+import { parseFixedLayerRules, parseRigManifest, textOf, unlistedPlaybookFiles, type ObjectStore } from "@formica/core";
 import { loadPolicySchema, TrustPolicy } from "@formica/policy";
 import { loadRules } from "./extensions/rules.ts";
 import { CASE_SCENARIOS } from "./loops/scorer.ts";
@@ -78,6 +78,7 @@ export async function checkFixedLayer(fixed: ObjectStore, options: { readonly fo
       for (const file of rig.files ?? []) {
         if ((await text(playbookKey(repo, file))) === undefined) problems.push(`${key} names ${file}, but ${playbookKey(repo, file)} is missing`);
       }
+      for (const path of unlistedPlaybookFiles(rig)) problems.push(`${key} runs $FORMICA_PLAYBOOK/${path}, but files does not list it, so no sandbox gets it`);
     } catch (error) {
       problems.push(`${key}: ${(error as Error).message}`);
     }

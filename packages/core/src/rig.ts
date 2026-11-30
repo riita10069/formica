@@ -171,6 +171,24 @@ export function describeProbe(probe: Probe): string {
 }
 
 /**
+ * rig の command が $FORMICA_PLAYBOOK の下から読むのに、files に無い playbook の file。sandbox に入るのは files に書いた file だけで、
+ * 書き忘れた script は builder の sandbox でも judge の sandbox でも見つからない。slidev-spot の publish の probe はそれで動かなかった。
+ * 名指したのがディレクトリなら、その下の file が一つでも files にあればよい。
+ */
+export function unlistedPlaybookFiles(rig: Pick<RigManifest, "setup" | "checks" | "services" | "launch" | "probes" | "files">): string[] {
+  const commands = [
+    ...rig.setup,
+    ...rig.checks.map((c) => c.command),
+    ...(rig.services ?? []).flatMap((s) => [s.command, s.ready ?? ""]),
+    ...(rig.launch === undefined ? [] : [rig.launch.command, rig.launch.ready ?? ""]),
+    ...rig.probes.flatMap((p) => (p.kind === "exec" ? [p.command] : [])),
+  ];
+  const files = rig.files ?? [];
+  const named = new Set(commands.flatMap((c) => [...c.matchAll(/\$\{?FORMICA_PLAYBOOK\}?\/([A-Za-z0-9._/-]+)/g)].map((m) => m[1]!.replace(/\/+$/, ""))));
+  return [...named].filter((path) => !files.includes(path) && !files.some((f) => f.startsWith(`${path}/`))).sort();
+}
+
+/**
  * exec の probe の command に引数を入れる。{0}、{1} にはその位置の引数を、{*} には残りの引数を、どれも一つずつ shell の引用を
  * して入れる。引数が一つの引用にまとまると、CLI は「add milk」を一つの command と読む。
  */

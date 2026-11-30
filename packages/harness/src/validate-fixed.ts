@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DirectoryObjectStore } from "@formica/adapters";
 import { checkFixedLayer } from "./fixed-check.ts";
+import { parseRigManifest, unlistedPlaybookFiles } from "@formica/core";
 
 // 道具が無くて起こせなかったときは、stdout と stderr が無い。そのときは理由を stderr に入れて、問題として返す。
 const run = (command: string, args: readonly string[]) => {
@@ -33,6 +34,13 @@ export function validateFixedLayer(dir: string, options: { readonly formicaRepo:
   for (const file of existsSync(rigs) ? readdirSync(rigs).filter((f) => f.endsWith(".json")) : []) {
     const checked = run("cue", ["vet", "-c", "-d", "#Rig", join(schema, "rig.cue"), join(rigs, file)]);
     if (checked.status !== 0) problems.push(`rigs/${file}: ${(checked.stderr || checked.stdout).trim()}`);
+    else {
+      try {
+        for (const path of unlistedPlaybookFiles(parseRigManifest(JSON.parse(readFileSync(join(rigs, file), "utf8"))))) problems.push(`rigs/${file} runs $FORMICA_PLAYBOOK/${path}, but files does not list it, so no sandbox gets it`);
+      } catch (error) {
+        problems.push(`rigs/${file}: ${(error as Error).message}`);
+      }
+    }
   }
   if (existsSync(join(dir, "adoption"))) {
     const tested = run("opa", ["test", join(dir, "adoption")]);

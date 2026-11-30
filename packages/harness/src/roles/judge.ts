@@ -7,7 +7,7 @@ import type { JsonValue } from "@earendil-works/chord/json";
 import { defineDoc, defineExtension, defineTool, type ToolExecutionApi } from "@earendil-works/pi-durable";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { arr, bool, int, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
-import { codeownersPattern, isStopped, needsHumanReview, parseRigManifest, textOf, type FixedLayerRules, type ObjectStore, type RigManifest } from "@formica/core";
+import { codeownersPattern, describeProbe, isStopped, needsHumanReview, parseRigManifest, textOf, type FixedLayerRules, type ObjectStore, type RigManifest } from "@formica/core";
 import type { GitHubClient } from "@formica/connectors";
 import { tail } from "../checks.ts";
 import { evaluateLint, type LintFinding, type LintResult } from "../lint.ts";
@@ -473,13 +473,17 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
 
       const probeTool = defineTool({
         name: "probe",
-        description: "Observe the launched product with one of the rig's probes.",
+        description:
+          'Observe the launched product with one of the rig\'s probes. Call it with name "list" first: it lists every probe with what it runs and its arguments. Some probes set up what a scenario needs (data, accounts); the playbook README at $FORMICA_PLAYBOOK/README.md says how.',
         parameters: obj({ name: str(), args: opt(arr(str())) }),
         execute: async (args, api, ctx) => {
           if (api.env === undefined) return { output: [{ type: "text", text: "No sandbox" }], isError: true };
           const { rig } = await load(api, ctx);
+          // slidev-spot の PR #32 の judge は probe の名前しか知らず、資料を上げる publish の probe を使わずに、場面を用意できないと書いた。
+          const listed = rig.probes.map((p) => `- ${describeProbe(p)}`).join("\n");
+          if (args.name === "list") return { output: [{ type: "text", text: `The rig's probes:\n${listed}` }] };
           const probe = rig.probes.find((p) => p.name === args.name);
-          if (probe === undefined) return { output: [{ type: "text", text: `No probe ${args.name}; probes: ${rig.probes.map((p) => p.name).join(", ")}` }], isError: true };
+          if (probe === undefined) return { output: [{ type: "text", text: `No probe ${args.name}. The rig's probes:\n${listed}` }], isError: true };
           await ensureLaunched(api.env, rig, ctx);
           const observed = await runProbe(api.env, probe, args.args ?? [], ctx, rig);
           return { output: [{ type: "text", text: `exit ${observed.exitCode}${observed.status === undefined ? "" : ` status ${observed.status}`}\n${tail(observed.output, 3000)}` }] };
