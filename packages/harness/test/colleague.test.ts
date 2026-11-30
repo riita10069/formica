@@ -8,7 +8,7 @@ import { dependenciesOf, foreignPullRequest, itemHandoff, movedSinceChecked, nex
 import { headMoved, issueOfBranch } from "../src/roles/judge.ts";
 import { deskSession, parsePlan, renderPlan, waitsForBetterSpec } from "../src/roles/planner.ts";
 import { attemptRecord, budgetedTasks, withTask } from "../src/roles/builder-doc.ts";
-import { askFirstOf, compareCritiques, humanFiles, countsAsReview, judgeRounds, LIMIT_MARK, stopAtReviewLimit, explorationEvidence, NEEDS_CODEOWNERS_MARK, ownedByCodeOwners, finalVerdict, NEEDS_HUMAN_MARK, reviewDecision } from "../src/roles/judge.ts";
+import { askFirstOf, compareCritiques, humanFiles, countsAsReview, judgeRounds, LIMIT_MARK, stopAtReviewLimit, explorationEvidence, NEEDS_CODEOWNERS_MARK, ownedByCodeOwners, finalVerdict, UNOBSERVABLE_LINE, NEEDS_HUMAN_MARK, reviewDecision } from "../src/roles/judge.ts";
 import { exampleRules } from "../../core/test/rules.ts";
 import { triageDecision } from "../src/roles/triage.ts";
 import { attemptOf, HARNESS_IMPROVED_MARK, improvedSinceWaiting, judgeHolds, overWip, progressOf, takeOutOfReady, WAITING_MARK } from "../src/roles/pm.ts";
@@ -114,6 +114,9 @@ describe("the signals the roles leave each other on GitHub", () => {
     const low = finalVerdict({ ...good, satisfaction: 0.5, critique: "- the search probe did not observe what the scenario expects" }, 0.9);
     expect([low.passed, low.critique.includes("search probe")]).toEqual([false, true]);
     expect(finalVerdict({ ...good, checksPassed: false, checksFailed: ["the test check failed"] }, 0.9)).toMatchObject({ passed: false, critique: "- the test check failed" });
+    // 場面を用意できなかった scenario は、人が読む要約に数と、固定層の欠けだと書く。
+    const unset = finalVerdict({ ...good, satisfaction: 0.5, unobservable: 1, critique: `- ${UNOBSERVABLE_LINE}` }, 0.9);
+    expect([unset.passed, unset.summary.includes("1 scenario(s) could not be set up in the judge's sandbox"), unset.critique.includes("not a fault of the product")]).toEqual([false, true, true]);
     // 引用の無い broken は止めない。builder が読む講評には、judge のモデルが書いた理由を載せず、印の文だけを書く。
     const uncited = finalVerdict({ ...good, tenets: "broken", tenetsReasons: ["It adds a channel for agents to talk to each other directly."] }, 0.9);
     expect([uncited.passed, uncited.critique.includes("talk to each other"), uncited.summary.includes("Tenets and constitution: flagged (uncited).")]).toEqual([true, false, true]);

@@ -204,6 +204,9 @@ export function judgePrefix(asked: unknown): string {
  * builder の作った製品が決めるので、probe に渡した scenario の値を文字の符号や数に変えて載せれば、scrub の照らし合わせを
  * すり抜けて holdout の値を builder に運べる。probe の名前は固定層の rig から来るので、scenario の値を運ばない。
  */
+/** judge の sandbox で場面を用意できなかった scenario の講評。scenario の文面を運ばないよう、決まった一文にする。 */
+export const UNOBSERVABLE_LINE = "a scenario could not be set up in the judge's sandbox (no probe, data or account for it); this is not a fault of the product, and the fixed layer's rig or playbook must give the judge a way";
+
 export function critiqueReason(reason: string): string {
   const probe = /^the (\S+) probe /.exec(reason)?.[1];
   return probe === undefined ? "a step did not observe what the scenario expects" : `the ${probe} probe did not observe what the scenario expects`;
@@ -237,6 +240,8 @@ export type Verdict = {
   reason: string;
   /** step definition で観察して決まった結果。モデルの判断では覆せない。 */
   observed: boolean;
+  /** judge の sandbox に、その scenario の場面を用意する道 (probe、資料、利用者) が無く、確かめられなかった。製品の誤りではない。 */
+  unobservable?: boolean;
 };
 
 /**
@@ -301,12 +306,14 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
             total,
             satisfied,
             satisfaction,
+            unobservable: Object.values(verdicts).filter((v) => !v.satisfied && v.unobservable === true).length,
             // 講評に入れるのは、step definition で観察した失敗の理由だけ。モデルが書いた理由は言い換えで scenario の文面を
             // 運べるので、決まった一文に替える。どちらも scenario の文面と値を取り除いてから渡す。
             critique: scrub(
               Object.values(verdicts)
                 .filter((v) => !v.satisfied)
-                .map((v) => `- ${v.observed === true ? critiqueReason(v.reason) : "the judge found observed behavior that does not satisfy the acceptance criteria; probe the product's behavior again"}`)
+                // 場面を用意できなかった scenario は、製品を直しても通らない。builder に製品を探し回らせず、固定層の欠けだと書く。
+                .map((v) => `- ${v.observed === true ? critiqueReason(v.reason) : v.unobservable === true ? UNOBSERVABLE_LINE : "the judge found observed behavior that does not satisfy the acceptance criteria; probe the product's behavior again"}`)
                 .join("\n"),
               scenarios,
               expected,
@@ -481,8 +488,9 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
 
       const recordVerdict = defineTool({
         name: "record_verdict",
-        description: "Record whether one scenario that run_scenarios left undecided is satisfied, with a reason about observed behavior that does not quote the scenario.",
-        parameters: obj({ scenario: str(), satisfied: bool(), reason: str({ minLength: 1 }) }),
+        description:
+          "Record whether one scenario that run_scenarios left undecided is satisfied, with a reason about observed behavior that does not quote the scenario. Set unobservable when you could not observe it because your sandbox has no way to set up what it needs (no probe, data or account to create it), not because the product behaved wrongly; first try every probe the rig gives.",
+        parameters: obj({ scenario: str(), satisfied: bool(), reason: str({ minLength: 1 }), unobservable: opt(bool()) }),
         execute: async (args, api, ctx) => {
           const loaded = await load(api, ctx);
           const { scenarios } = loaded;
@@ -491,7 +499,7 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
           const undecided = (await api.snapshot(VerdictDoc, api.conversationId, ctx))?.undecided ?? [];
           await writeVerdicts(api, loaded, (v) => {
             refusal = verdictRefusal(v, args.scenario, undecided);
-            if (refusal === undefined) v[args.scenario] = { satisfied: args.satisfied, reason: args.reason, observed: false };
+            if (refusal === undefined) v[args.scenario] = { satisfied: args.satisfied, reason: args.reason, observed: false, ...(args.unobservable === true && !args.satisfied ? { unobservable: true } : {}) };
           }, ctx);
           if (refusal !== undefined) return { output: [{ type: "text", text: refusal }], isError: true };
           return { output: [{ type: "text", text: "Recorded." }] };
@@ -640,6 +648,8 @@ export function finalVerdict(result: Readonly<Record<string, JsonValue | undefin
     `Checks and playbook: ${checks ? "passed" : "not passed"}.`,
     `Tenets and constitution: ${tenetsState}.`,
     ...(charters.length === 0 ? [] : [`Exploration: ${charters.length - unexplored.length} of ${charters.length} charter(s) passed.`]),
+    // 人が読む要約にも出す。直すのは builder ではなく、固定層を書く人。
+    ...(Number(result.unobservable ?? 0) > 0 ? [`${Number(result.unobservable)} scenario(s) could not be set up in the judge's sandbox; the fixed layer's rig or playbook needs a way to set them up.`] : []),
   ].join(" ");
   const lines: string[] = [];
   if (scenarios === 0 || satisfaction < threshold) lines.push(typeof result.critique === "string" && result.critique !== "" ? result.critique : "The build did not satisfy the acceptance scenarios.");
