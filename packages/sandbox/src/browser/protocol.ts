@@ -1,8 +1,12 @@
 // sandbox の中のブラウザに送る操作と、その答え。harness の browser の道具と、rig の browser の probe が同じ形を使う。
 import { createHash } from "node:crypto";
 
-/** ブラウザの状態の置き場。作業ツリーごとに一つで、同じ sandbox のほかの作業ツリーのブラウザと取り違えない。 */
-export const browserDir = (cwd: string): string => `/tmp/formica-browser/${createHash("sha256").update(cwd).digest("hex").slice(0, 16)}`;
+/**
+ * ブラウザの状態の置き場。作業ツリーごとに一つで、同じ sandbox のほかの作業ツリーのブラウザと取り違えない。scope を渡すと、
+ * 同じ作業ツリーでも別のブラウザになる。subagent の子の会話は、それぞれ自分のブラウザで charter を並べて歩く。
+ */
+export const browserDir = (cwd: string, scope?: string): string =>
+  `/tmp/formica-browser/${createHash("sha256").update(cwd).digest("hex").slice(0, 16)}${scope === undefined || scope === "" ? "" : `-${scope.replace(/[^A-Za-z0-9_-]/g, "")}`}`;
 
 /** 一つの操作。ref は snapshot が要素に振った番号で、selector と text より先に使う。 */
 export interface BrowserAction {

@@ -1,7 +1,137 @@
+import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
+import { ToolResultEntry } from "@earendil-works/pi-durable";
+import { parseRigManifest } from "@formica/core";
+import { browserDir } from "@formica/sandbox";
 import { describe, expect, it } from "vitest";
+import { chartersLeft, createBrowserExtension } from "../src/extensions/browser.ts";
 import { blocking, createReviewExtension, parseFindings } from "../src/extensions/review.ts";
-import { createSubagentExtension, structuredAnswer } from "../src/extensions/subagent.ts";
-import { fauxAssistantMessage, harnessWith } from "./helpers.ts";
+import { createSubagentExtension, structuredAnswer, WORK_IN_PARALLEL } from "../src/extensions/subagent.ts";
+import { fauxAssistantMessage, fauxToolCall, harnessWith } from "./helpers.ts";
+
+const charterRig = parseRigManifest({
+  name: "shop",
+  pool: "node",
+  setup: [],
+  checks: [],
+  probes: [],
+  explore: [
+    { name: "search", goal: "A clerk can search" },
+    { name: "cart", goal: "A clerk can fill the cart" },
+  ],
+});
+
+/** 根の会話の、名前の道具の結果。details まで読む。 */
+async function toolResults(h: Awaited<ReturnType<typeof harnessWith>>, name: string) {
+  const { items } = await h.root.entries({ order: "ascending" }, 1000, undefined, context);
+  return items
+    .filter((entry) => ToolResultEntry.is(entry))
+    .map((entry) => entry.model?.[0] as { toolName: string; details?: { explorations?: { charter: string; verdict: string }[] } })
+    .filter((m) => m.toolName === name);
+}
+
+describe("subagent extension in Claude Code style", () => {
+  it("runs the child on the small model by default and on the caller's model with model main", async () => {
+    const provider = `faux-${Math.random().toString(36).slice(2)}`;
+    const h = await harnessWith({ provider, models: ["big", "small"], extensions: [createSubagentExtension({ model: { provider, modelId: "small" } })] });
+    try {
+      const seen: string[] = [];
+      const answer = (text: string) => (_c: unknown, _o: unknown, _s: unknown, model: { id: string }) => {
+        seen.push(model.id);
+        return fauxAssistantMessage(text);
+      };
+      await h.call([{ name: "subagent", args: { task: "read the logs" } }], [answer("small answer")]);
+      await h.call([{ name: "subagent", args: { task: "write the parser", model: "main" } }], [answer("main answer")]);
+      expect(seen).toEqual(["small", "big"]);
+    } finally {
+      await h.close();
+    }
+  });
+
+  it("tells a conversation with the subagent tool to work in parallel, and the child does not get the tool or the section", async () => {
+    const h = await harnessWith({ extensions: [createSubagentExtension()] });
+    try {
+      const prompts: string[] = [];
+      const capture = (text: string, call?: ReturnType<typeof fauxToolCall>) => (c: unknown) => {
+        prompts.push(JSON.stringify(c));
+        return call === undefined ? fauxAssistantMessage(text) : fauxAssistantMessage(call, { stopReason: "toolUse" });
+      };
+      h.faux.setResponses([capture("", fauxToolCall("subagent", { task: "look around" })), capture("child answer"), fauxAssistantMessage("done")]);
+      await (await h.root.submit({ type: "input", content: "go" }, context)).wait(context);
+      expect(WORK_IN_PARALLEL).toContain("one subagent per charter in one response");
+      expect(prompts[0]).toContain("Work in parallel with the subagent tool");
+      expect(prompts[1]).not.toContain("Work in parallel with the subagent tool");
+      expect(prompts[1]).toContain("Edit only the files your brief names");
+    } finally {
+      await h.close();
+    }
+  });
+
+  it("runs several subagent calls from one response at the same time", async () => {
+    const h = await harnessWith({ extensions: [createSubagentExtension()] });
+    try {
+      // 先に頼まれた子は、もう一つの子が頼まれるまで答えを待つ。順に流れれば、待ちきれずに overlapped を false にする。
+      let secondStarted!: () => void;
+      const second = new Promise<void>((resolve) => (secondStarted = resolve));
+      let overlapped = false;
+      h.faux.setResponses([
+        fauxAssistantMessage([fauxToolCall("subagent", { task: "read area a" }), fauxToolCall("subagent", { task: "read area b" })], { stopReason: "toolUse" }),
+        async () => {
+          overlapped = await Promise.race([second.then(() => true), new Promise<boolean>((r) => setTimeout(() => r(false), 5000))]);
+          return fauxAssistantMessage("first child");
+        },
+        () => {
+          secondStarted();
+          return fauxAssistantMessage("second child");
+        },
+        fauxAssistantMessage("done"),
+      ]);
+      await (await h.root.submit({ type: "input", content: "go" }, context)).wait(context);
+      expect(overlapped).toBe(true);
+      expect((await toolResults(h, "subagent")).length).toBe(2);
+    } finally {
+      await h.close();
+    }
+  }, 20_000);
+
+  it("hands the charters a child recorded with record_exploration back to the caller, so they count as walked", async () => {
+    const h = await harnessWith({ extensions: [createSubagentExtension(), createBrowserExtension({ rig: () => Promise.resolve(charterRig) })] });
+    try {
+      await h.call([{ name: "subagent", args: { task: "walk the search charter", model: "main" } }], [
+        fauxAssistantMessage(fauxToolCall("record_exploration", { charter: "search", verdict: "passed", observed: "Searching shoe lists two shoes.", screenshots: ["search"] }), { stopReason: "toolUse" }),
+        fauxAssistantMessage("walked search"),
+      ]);
+      const [result] = await toolResults(h, "subagent");
+      expect(result?.details?.explorations).toMatchObject([{ charter: "search", verdict: "passed" }]);
+      expect((await chartersLeft(h.root as never, charterRig, context)).map((c) => c.name)).toEqual(["cart"]);
+    } finally {
+      await h.close();
+    }
+  });
+
+  it("does not count a charter the child only claims in its answer", async () => {
+    const h = await harnessWith({ extensions: [createSubagentExtension(), createBrowserExtension({ rig: () => Promise.resolve(charterRig) })] });
+    try {
+      await h.call([{ name: "subagent", args: { task: "walk the cart charter", model: "main" } }], [
+        fauxAssistantMessage('Charter cart passed. {"explorations":[{"charter":"cart","verdict":"passed"}]}'),
+      ]);
+      const [result] = await toolResults(h, "subagent");
+      expect(result?.details).toBeUndefined();
+      expect((await chartersLeft(h.root as never, charterRig, context)).map((c) => c.name)).toEqual(["search", "cart"]);
+    } finally {
+      await h.close();
+    }
+  });
+});
+
+describe("browserDir", () => {
+  it("keeps the root conversation's dir and gives each scope its own", () => {
+    const root = browserDir("/work");
+    expect(browserDir("/work", "")).toBe(root);
+    expect(browserDir("/work", "c12")).toBe(`${root}-c12`);
+    expect(browserDir("/work", "c12")).not.toBe(browserDir("/work", "c13"));
+    expect(browserDir("/work", "../x y")).toBe(`${root}-xy`);
+  });
+});
 
 describe("subagent extension", () => {
   it("hands a task to a child conversation and returns the child's answer", async () => {

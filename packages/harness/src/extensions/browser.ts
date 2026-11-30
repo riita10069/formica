@@ -4,7 +4,7 @@ import { arr, bool, int, obj, oneOf, opt, str } from "@earendil-works/pi-schema"
 import { browserDir } from "@formica/sandbox";
 import { BROWSER_ACTIONS, parseRigManifest, type BrowserStep, type Charter, type RigManifest } from "@formica/core";
 import { browse, browserTarget, describeReply, readScreenshot } from "../browser-run.ts";
-import { RequestDoc } from "../docs.ts";
+import { RequestDoc, SubagentDoc } from "../docs.ts";
 import { startProduct } from "../rig-run.ts";
 import { treeFingerprint } from "./review.ts";
 
@@ -27,10 +27,23 @@ export interface ExplorationRecord {
   readonly screenshots: readonly string[];
 }
 
+/** subagent の子の会話なら、その親の会話。子の会話は依頼の document を持たないので、rig は親から読む。 */
+async function parentOf(api: Pick<ToolExecutionApi, "snapshot" | "conversationId">, context: Context): Promise<number | undefined> {
+  const parent = (await api.snapshot(SubagentDoc, api.conversationId, context))?.parent ?? 0;
+  return parent === 0 ? undefined : parent;
+}
+
 const rigFromRequest = async (api: ToolExecutionApi, context: Context): Promise<RigManifest | undefined> => {
-  const data = (await api.snapshot(RequestDoc, api.conversationId, context))?.data ?? {};
+  let data = (await api.snapshot(RequestDoc, api.conversationId, context))?.data ?? {};
+  const parent = data.rig === undefined ? await parentOf(api, context) : undefined;
+  if (parent !== undefined) data = (await api.snapshot(RequestDoc, parent as never, context))?.data ?? {};
   return data.rig === undefined ? undefined : parseRigManifest(data.rig);
 };
+
+/** ブラウザの置き場を分ける名前。subagent の子の会話は、それぞれ自分のブラウザで歩く。根の会話は今までの置き場を使う。 */
+async function browserScope(api: Pick<ToolExecutionApi, "snapshot" | "conversationId">, context: Context): Promise<string | undefined> {
+  return (await parentOf(api, context)) === undefined ? undefined : `c${String(api.conversationId)}`;
+}
 
 /** charter を、モデルが歩き回れる指示の文にする。手順書の file があれば、その中身も付ける。 */
 export function describeCharter(charter: Charter, rig: Pick<RigManifest, "assets">): string {
@@ -60,10 +73,16 @@ export async function exploredSinceEdit(api: EntryReader, context: Context, now?
     if (!ToolResultEntry.is(entry)) continue;
     const result = entry.model?.[0] as { toolName?: string; isError?: boolean; details?: { charter?: string; verdict?: string; observed?: string; screenshots?: string[]; tree?: string } } | undefined;
     if (result?.toolName === "edit" || result?.toolName === "write") break;
-    if (result?.toolName !== "record_exploration" || result.isError === true) continue;
-    const d = result.details;
-    if (now !== undefined && d?.tree !== undefined && d.tree !== now) continue;
-    if (d?.charter !== undefined && d.verdict !== undefined && !found.has(d.charter)) found.set(d.charter, { verdict: d.verdict, observed: d.observed ?? "", screenshots: d.screenshots ?? [] });
+    if (result?.isError === true) continue;
+    // subagent の子が record_exploration で残した記録は、subagent の道具の結果の details に載る。子の答えの文は数えない。
+    const records =
+      result?.toolName === "record_exploration" ? [result.details]
+      : result?.toolName === "subagent" ? ((result.details as { explorations?: unknown } | undefined)?.explorations as typeof result.details[] | undefined) ?? []
+      : [];
+    for (const d of Array.isArray(records) ? records : []) {
+      if (now !== undefined && d?.tree !== undefined && d.tree !== now) continue;
+      if (typeof d?.charter === "string" && typeof d.verdict === "string" && !found.has(d.charter)) found.set(d.charter, { verdict: d.verdict, observed: d.observed ?? "", screenshots: d.screenshots ?? [] });
+    }
   }
   return found;
 }
@@ -112,7 +131,8 @@ export function createBrowserExtension(options: BrowserOptions = {}) {
     execute: async (args, api, context) => {
       if (api.env === undefined) return { output: [{ type: "text" as const, text: "No sandbox for this conversation." }], isError: true };
       const rig = await rigOf(api, context);
-      const target = browserTarget(rig ?? { probes: [] });
+      const scope = await browserScope(api, context);
+      const target = { ...browserTarget(rig ?? { probes: [] }), ...(scope === undefined ? {} : { scope }) };
       // 開く前に、周りの部品と製品が動いていなければ起動する。relaunch なら今のコードで起動し直す。
       if (args.action === "open" && rig?.launch !== undefined) {
         try {
@@ -152,7 +172,8 @@ export function createBrowserExtension(options: BrowserOptions = {}) {
       const need = charter.screenshots ?? 1;
       if (args.screenshots.length < need) return { output: [{ type: "text" as const, text: `Charter ${charter.name} needs at least ${need} screenshot(s); take them with the browser tool and list their paths.` }], isError: true };
       // スクショは browser の道具で付けた名前か path で受け、sandbox に本当にあるかを確かめる。
-      const paths = args.screenshots.map((s) => (s.startsWith("/") || api.env === undefined ? s : `${browserDir(api.env.cwd)}/shots/${s.replace(/\.png$/, "")}.png`));
+      const scope = await browserScope(api, context);
+      const paths = args.screenshots.map((s) => (s.startsWith("/") || api.env === undefined ? s : `${browserDir(api.env.cwd, scope)}/shots/${s.replace(/\.png$/, "")}.png`));
       if (api.env !== undefined) {
         for (const path of paths) {
           if ((await readScreenshot(api.env, path, context)) === undefined) return { output: [{ type: "text" as const, text: `There is no screenshot at ${path}; take it with the browser tool first.` }], isError: true };

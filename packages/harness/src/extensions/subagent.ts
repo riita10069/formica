@@ -2,12 +2,16 @@ import {
   configure,
   defineExtension,
   defineTool,
+  section,
   SubmissionSettled,
+  ToolResultEntry,
   type ModelRef,
   type ToolExecutionApi,
 } from "@earendil-works/pi-durable";
 import type { Context } from "@earendil-works/chord/context";
-import { arr, obj, opt, str } from "@earendil-works/pi-schema";
+import type { JsonValue } from "@earendil-works/chord/json";
+import { arr, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
+import { SubagentDoc } from "../docs.ts";
 import { answerText } from "../remote.ts";
 
 const text = (value: string) => [{ type: "text" as const, text: value }];
@@ -36,6 +40,8 @@ export async function runChild(
       const existing = (await tx.scanConversations({ ownerTaskId: api.taskId }, 1)).items[0];
       if (existing !== undefined) return existing.id;
       const created = await tx.createConversation({ ownership: { kind: "task", taskId: api.taskId } });
+      // 子の会話に親を記す。子は親の rig を読み、自分のブラウザで歩く。
+      (await tx.doc(SubagentDoc, created.id)).parent = Number(api.conversationId);
       const agent = await api.agent(context);
       await configure(tx, created.id, {
         extensions: agent.extensions.filter((e) => !options.withoutExtensions.includes(e.name)),
@@ -88,50 +94,104 @@ export function structuredAnswer(answer: string, fields: readonly string[]): { v
 
 const formatOf = (fields: readonly string[]) => `Answer with only one JSON object with exactly these fields: ${fields.join(", ")}. No prose around it.`;
 
+/** 子の会話が record_exploration で残した charter の記録。道具が確かめて残した結果だけを読み、子の答えの文は読まない。 */
+export interface ChildExploration {
+  readonly charter: string;
+  readonly verdict: string;
+  readonly observed: string;
+  readonly screenshots: readonly string[];
+  readonly tree?: string;
+}
+
+/** このツール呼び出しの子の会話が、record_exploration の道具で通した記録。新しいものから並べる。 */
+export async function childExplorations(api: Pick<ToolExecutionApi, "commit" | "taskId">, context: Context): Promise<ChildExploration[]> {
+  return api.commit(async (tx) => {
+    const child = (await tx.scanConversations({ ownerTaskId: api.taskId }, 1)).items[0];
+    if (child === undefined) return [];
+    const found: ChildExploration[] = [];
+    let cursor: Parameters<typeof tx.scanEntries>[2];
+    for (let page = 0; page < 10; page++) {
+      const { items, next } = (await tx.scanEntries({ conversationId: child.id, order: "descending" }, 500, cursor)) as { items: unknown[]; next?: typeof cursor };
+      for (const entry of items) {
+        if (!ToolResultEntry.is(entry as never)) continue;
+        const result = (entry as { model?: { toolName?: string; isError?: boolean; details?: Partial<ChildExploration> }[] }).model?.[0];
+        if (result?.toolName !== "record_exploration" || result.isError === true) continue;
+        const d = result.details;
+        if (typeof d?.charter !== "string" || typeof d.verdict !== "string") continue;
+        found.push({ charter: d.charter, verdict: d.verdict, observed: typeof d.observed === "string" ? d.observed : "", screenshots: Array.isArray(d.screenshots) ? d.screenshots.filter((x): x is string => typeof x === "string") : [], ...(typeof d.tree === "string" ? { tree: d.tree } : {}) });
+      }
+      if (next === undefined) break;
+      cursor = next;
+    }
+    return found;
+  }, context);
+}
+
+/** 子の会話への決まり。Claude Code の subagent に倣い、任された範囲だけを触り、何を変えて何を確かめたかを返させる。 */
+export const CHILD_INSTRUCTIONS =
+  "You are a focused helper working for another agent in the same sandbox and working tree. Keep calling tools until you can answer; never end on a plan or a question. " +
+  "Edit only the files your brief names; other helpers may be working on other files at the same time. If the brief asks you to walk an exploration charter, open the product with the browser tool (you have your own browser), take the screenshots, and record it with record_exploration. " +
+  "End with a short answer: the facts and file:line references the caller needs, the files you changed, and what you verified; mark anything you did not verify.";
+
+/**
+ * subagent を持つ会話への決まり。Claude Code が Task の道具を並べて使うのに倣い、並べられる仕事を一つずつ順に流さない。
+ * 子の会話には subagent が無いので、この節も入らない。
+ */
+export const WORK_IN_PARALLEL = [
+  "Work in parallel with the subagent tool whenever pieces of work do not depend on each other; several subagent calls in one response run at the same time.",
+  'When several exploration charters are left, start one subagent per charter in one response (model "main"), each with the charter\'s full text, instead of walking them one by one.',
+  "Before you change more than about three areas of the code, send small-model subagents in one response to read those areas and report the facts you need.",
+  "Give each subagent that writes code its own files, and check what it changed before you finish.",
+].join("\n");
+
 export function createSubagentExtension(options: { readonly model?: ModelRef } = {}) {
   const subagent = defineTool({
     name: "subagent",
-    description:
-      "Delegate a self-contained investigation to a child conversation that starts with none of your context, and get its answer back, keeping this context free. Write a full brief: the goal, where to look, what you already ruled out, and the exact answer you need. Give fields to get the answer back as one JSON object with those fields. Call it several times in one response for independent questions. Do not delegate a lookup you could do in two calls.",
-    parameters: obj({ task: str({ minLength: 1 }), fields: opt(arr(str({ minLength: 1, maxLength: 60 }), { minItems: 1, maxItems: 20 })) }),
+    description: [
+      "Start a helper agent in a fresh conversation that shares your sandbox and working tree but none of your context, and get its answer back. Use it to work in parallel: call it several times in ONE response for independent pieces of work, and they run at the same time.",
+      "Good uses: walk each pending exploration charter in its own subagent (each has its own browser and records the charter itself); search or read across many files and report what matters; review or investigate separate areas; write tests or code for separate modules whose files do not overlap.",
+      "Write a full brief, as for a colleague who has seen nothing: the goal, the files and paths, what you already know or ruled out, the files it may edit, and exactly what answer you need. Give fields to get the answer back as one JSON object.",
+      'model: "small" (default) for searching and reading; "main" for walking a charter, judging a design, or writing code.',
+      "Do not use it for a lookup you can do in two calls, or for edits that overlap another subagent's files. You stay responsible for the result: check what it changed before you finish.",
+    ].join(" "),
+    parameters: obj({
+      task: str({ minLength: 1 }),
+      fields: opt(arr(str({ minLength: 1, maxLength: 60 }), { minItems: 1, maxItems: 20 })),
+      model: opt(oneOf(["small", "main"] as const)),
+    }),
     replay: "safe",
     execute: async (args, api, context) => {
       const fields = args.fields;
+      // main は親の会話のモデル。charter を歩くのと、コードを書くのは、軽いモデルでは足りない。
+      const model = args.model === "main" ? (await api.agent(context)).model : options.model;
       const child = {
-        instructions:
-          "You are a focused helper. Keep calling tools until you can answer; never end on a plan or a question. Answer concisely with the facts and file:line references the caller needs, and mark anything you did not verify.",
+        instructions: CHILD_INSTRUCTIONS,
         withoutExtensions: ["formica.subagent", "formica.review", "formica.ralph", "formica.todo", "formica.config"],
-        ...(options.model === undefined ? {} : { model: options.model }),
+        ...(model === undefined ? {} : { model }),
+      };
+      // 子が record_exploration で残した charter は、親の結果に載せる。ralph はこの結果からも、歩いた charter を数える。
+      const finish = async (output: string) => {
+        const explorations = await childExplorations(api, context);
+        return { output: text(output), ...(explorations.length === 0 ? {} : { details: { explorations: explorations as unknown as JsonValue } }) };
       };
       // 欄を決めたときは、答えが決めた形でなければ、一度だけ形を示して答え直させる。
       if (fields !== undefined && api.wake !== undefined && (await api.readSignal(SubmissionSettled, "answered", context)) !== undefined) {
         const first = await runChild(api, "", child, context);
         const parsed = first.answer === undefined ? undefined : structuredAnswer(first.answer, fields);
-        if (parsed !== undefined && "value" in parsed) return { output: text(JSON.stringify(parsed.value, null, 2)) };
+        if (parsed !== undefined && "value" in parsed) return finish(JSON.stringify(parsed.value, null, 2));
         if (first.failed !== undefined) return { output: text(`The subagent did not answer: ${first.failed}`), isError: true };
         const retry = await runChild(api, `Your answer could not be used: ${parsed?.problem ?? "no answer"}. ${formatOf(fields)}`, child, context, "answered-again");
         if (retry.sleep === true) return { sleep: { signals: [SubmissionSettled.key("answered-again")] } };
         if (retry.failed !== undefined) return { output: text(`The subagent did not answer: ${retry.failed}`), isError: true };
         const again = structuredAnswer(retry.answer ?? "", fields);
-        if ("value" in again) return { output: text(JSON.stringify(again.value, null, 2)) };
+        if ("value" in again) return finish(JSON.stringify(again.value, null, 2));
         return { output: text(`The subagent's answer did not have the asked form: ${again.problem}.\n${retry.answer ?? ""}`), isError: true };
       }
-      const result = await runChild(
-        api,
-        fields === undefined ? args.task : `${args.task}\n\n${formatOf(fields)}`,
-        {
-          instructions:
-            "You are a focused helper. Keep calling tools until you can answer; never end on a plan or a question. Answer concisely with the facts and file:line references the caller needs, and mark anything you did not verify.",
-          withoutExtensions: ["formica.subagent", "formica.review", "formica.ralph", "formica.todo", "formica.config"],
-          ...(options.model === undefined ? {} : { model: options.model }),
-        },
-        context,
-      );
+      const result = await runChild(api, fields === undefined ? args.task : `${args.task}\n\n${formatOf(fields)}`, child, context);
       if (result.sleep === true) return { sleep: { signals: [SubmissionSettled.key("answered")] } };
       if (result.failed !== undefined) return { output: text(`The subagent did not answer: ${result.failed}`), isError: true };
-      return { output: text(result.answer ?? "") };
+      return finish(result.answer ?? "");
     },
   });
-  return defineExtension({ name: "formica.subagent", tools: [subagent] });
+  return defineExtension({ name: "formica.subagent", tools: [subagent], sections: [section("work-in-parallel", () => WORK_IN_PARALLEL)] });
 }
-

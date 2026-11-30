@@ -28,6 +28,20 @@ export const ReviewTreeDoc = defineDoc<{ trees: Record<string, string> }>({
 });
 
 /** 会話のツールを軽い sandbox と重い sandbox のどちらで動かすか。provision のツールが heavy に切り替える。 */
+/**
+ * subagent の子の会話の印。親の会話を持つ。子の会話は依頼の document を持たないので、rig は親から読み、ブラウザは
+ * 親と分ける。0 は印の無い会話で、根の会話か subagent でない会話。
+ */
+export const SubagentDoc = defineDoc<{ parent: number }>({
+  kind: "formica.subagent-child",
+  version: 1,
+  scope: "conversation",
+  history: "latest",
+  fork: "initial",
+  initial: () => ({ parent: 0 }),
+  checkpointWhen: never,
+});
+
 export const SandboxDoc = defineDoc<{ mode: "light" | "heavy" }>({
   kind: "formica.sandbox",
   version: 1,
