@@ -577,6 +577,11 @@ describe("講評の回数の上限", () => {
       },
     };
     expect(await judgeRounds(identity as never, { pm: "formica-pm[bot]", builder: "formica-builder[bot]" }, "acme/shop", 1, "formica/issue-1")).toBe(3);
+    // 場面を用意できない講評のあとで rig が変われば、その回は数えない。書き換えた講評は数える。
+    const unset = "<!-- formica:changes-requested -->\nReviewed x (rig aaaaaaaaaaaa). 2 scenario(s) could not be set up in the judge's sandbox.";
+    reviews[5] = [{ user: { login: judge }, state: "COMMENTED", body: unset }, { user: { login: judge }, state: "COMMENTED", body: unset, edited: true }];
+    expect(await judgeRounds(identity as never, { pm: "formica-pm[bot]", builder: "formica-builder[bot]" }, "acme/shop", 1, "formica/issue-1", "aaaaaaaaaaaa")).toBe(2);
+    expect(await judgeRounds(identity as never, { pm: "formica-pm[bot]", builder: "formica-builder[bot]" }, "acme/shop", 1, "formica/issue-1", "bbbbbbbbbbbb")).toBe(1);
   });
 
   it("に届いたら採点をやめ、そのことをレビューに一度だけ書く", async () => {

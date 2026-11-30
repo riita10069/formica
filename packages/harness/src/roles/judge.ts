@@ -976,7 +976,7 @@ export const JUDGE_STATUS = "formica/judge";
  * 今の試みで judge が同じ Issue に changes requested を付けた回数。同じ branch の builder の PR を閉じたものも含めて数え、PM が改善を
  * 待たせると書いたコメントが指す PR より後の PR だけを今の試みとする。
  */
-export async function judgeRounds(identity: NonNullable<RoleDeps["identity"]>, colleagues: RoleDeps["colleagues"], repo: string, issue: number, branch: string): Promise<number> {
+export async function judgeRounds(identity: NonNullable<RoleDeps["identity"]>, colleagues: RoleDeps["colleagues"], repo: string, issue: number, branch: string, digest?: string): Promise<number> {
   const owner = repo.split("/")[0]!;
   const waited = (await identity.github.issueComments(repo, issue))
     .filter((c) => c.login === colleagues?.pm && !c.edited && c.body.startsWith(WAITING_MARK))
@@ -989,7 +989,13 @@ export async function judgeRounds(identity: NonNullable<RoleDeps["identity"]>, c
     rounds += (await identity.github.listReviews(repo, pr.number)).filter(
       // 取り下げたうえで本文を書き換えて印を消したレビューも数える。数えないと、書き込める人が講評の回数の上限を外せる。
       // 作者と同じ名で出した講評は COMMENTED になる。印で始まるものは、書き換えられていても数える。
-      (r) => r.user?.login === identity.login && (r.state === "CHANGES_REQUESTED" || (r.state === "COMMENTED" && (r.body ?? "").startsWith(CHANGES_MARK)) || (r.state === "DISMISSED" && ((r.body ?? "").startsWith(CHANGES_MARK) || r.edited === true))),
+      // 場面を用意できない scenario を残し、そのあと固定層の rig が変わった講評は数えない。builder の誤りではなく、judge の
+      // 確かめ方が欠けていた回で、slidev-spot の PR #32 は資料を上げる probe を足す前の二回で上限の三回に近づいた。書き換えた
+      // 講評は staleForRig が外すので、ここでも数える。
+      (r) =>
+        r.user?.login === identity.login &&
+        !staleForRig(r, digest) &&
+        (r.state === "CHANGES_REQUESTED" || (r.state === "COMMENTED" && (r.body ?? "").startsWith(CHANGES_MARK)) || (r.state === "DISMISSED" && ((r.body ?? "").startsWith(CHANGES_MARK) || r.edited === true))),
     ).length;
   }
   return rounds;
@@ -1194,7 +1200,7 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       }
       // 講評の回数の上限は固定層で決める。builder が PR を閉じて出し直しても数えが戻らないよう、同じ Issue の branch の builder の
       // PR をすべて数える。PM が改善を待たせたあとの PR だけが今の試みのもの。越えたら、もう採点せずに諦めたことを書く。
-      const rounds = await judgeRounds(identity, deps.colleagues, args.repo, issue, pr.head.ref);
+      const rounds = await judgeRounds(identity, deps.colleagues, args.repo, issue, pr.head.ref, digest);
       const writable = outputRefusal(deps, "judge", "github_review", args.repo) === undefined;
       if (await stopAtReviewLimit(identity.github, identity.login, args.repo, args.number, pr.head.sha, rounds, rules.budgets.task.maxJudgeRounds, writable)) {
         return { output: text(`#${args.number} reached the review limit.`), isError: true };
