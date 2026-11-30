@@ -35,7 +35,7 @@ async function parentOf(api: Pick<ToolExecutionApi, "snapshot" | "conversationId
   return parent === 0 ? undefined : parent;
 }
 
-const rigFromRequest = async (api: ToolExecutionApi, context: Context): Promise<RigManifest | undefined> => {
+export const rigFromRequest = async (api: ToolExecutionApi, context: Context): Promise<RigManifest | undefined> => {
   let data = (await api.snapshot(RequestDoc, api.conversationId, context))?.data ?? {};
   const parent = data.rig === undefined ? await parentOf(api, context) : undefined;
   if (parent !== undefined) data = (await api.snapshot(RequestDoc, parent as never, context))?.data ?? {};
@@ -79,7 +79,7 @@ export async function exploredSinceEdit(api: EntryReader, context: Context, now?
     // subagent の子が record_exploration で残した記録は、subagent の道具の結果の details に載る。子の答えの文は数えない。
     const records =
       result?.toolName === "record_exploration" ? [result.details]
-      : result?.toolName === "subagent" ? ((result.details as { explorations?: unknown } | undefined)?.explorations as typeof result.details[] | undefined) ?? []
+      : result?.toolName === "subagent" || result?.toolName === "walk_charters" ? ((result.details as { explorations?: unknown } | undefined)?.explorations as typeof result.details[] | undefined) ?? []
       : [];
     for (const d of Array.isArray(records) ? records : []) {
       if (now !== undefined && d?.tree !== undefined && d.tree !== now) continue;

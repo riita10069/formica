@@ -323,7 +323,7 @@ export function createRalphExtension(options: RalphOptions) {
             const left = await chartersLeft(runtime, rig, context, state.now);
             if (left.length > 0) shapes.push(`charters left: ${left.map((c) => c.name).join(", ")}`);
             // charter は互いに関わらないので、subagent で並べて歩かせる。子はそれぞれ自分のブラウザを持ち、記録は親の結果に載る。
-            const parallel = left.length > 1 ? ` These charters are independent: if you have the subagent tool, start one subagent per charter in one response (model "main"), giving each the charter's full text below, so they are walked at the same time.` : "";
+            const parallel = ` If you have the walk_charters tool, call it once with ${left.map((c) => c.name).join(", ")}: it walks every charter at the same time, one helper with its own browser per charter, and they record the charters themselves.`;
             if (left.length > 0) reasons.push(`Explore the product for these charters with the browser tool (or probe), look at your screenshots, and record each with record_exploration.${parallel}\n\n${left.map((c) => describeCharter(c, rig)).join("\n\n")}`);
           }
           const pending = await reviewPending(runtime, env, state, context);

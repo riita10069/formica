@@ -530,7 +530,7 @@ describe("ralph extension", () => {
     }
   }, 120_000);
 
-  it("asks for one subagent per charter, and counts the charters the subagents walked at the same time, each in its own browser", async () => {
+  it("asks for walk_charters, which walks every charter at the same time, one helper with its own browser each, and counts what they recorded", async () => {
     process.env.FORMICA_CHROMIUM ??= execFileSync("sh", ["-c", "command -v chromium"], { encoding: "utf8" }).trim();
     const port = 20000 + Math.floor(Math.random() * 20000);
     const web = {
@@ -565,13 +565,7 @@ describe("ralph extension", () => {
         fauxAssistantMessage("done"),
         // 製品を自分で起動してから、charter ごとに subagent を一つの応答で頼む。
         fauxAssistantMessage(fauxToolCall("browser", { action: "open", url: "/" }), { stopReason: "toolUse" }),
-        fauxAssistantMessage(
-          [
-            fauxToolCall("subagent", { task: "Walk this charter. Charter home-page: The home page shows what app.txt says", model: "main" }),
-            fauxToolCall("subagent", { task: "Walk this charter. Charter title: The tab title reads Shop", model: "main" }),
-          ],
-          { stopReason: "toolUse" },
-        ),
+        fauxAssistantMessage(fauxToolCall("walk_charters", { charters: ["home-page", "title"], context: "No sign-in is needed." }), { stopReason: "toolUse" }),
         ...Array.from({ length: 8 }, () => walker),
         fauxAssistantMessage("done"),
         fauxAssistantMessage("done"),
@@ -580,7 +574,8 @@ describe("ralph extension", () => {
       await h.root.waitForIdle(context);
       const { items } = await h.root.entries({ order: "ascending" }, 1000, undefined, context);
       const text = JSON.stringify(items);
-      expect(text).toContain("start one subagent per charter in one response");
+      expect(text).toContain("call it once with home-page, title");
+      expect(text).toContain("## Charter home-page\\nwalked home-page");
       // charter は一度だけ示される。子の記録で、二つとも歩いたと数えられた。
       expect(text.split("Charter title: The tab title reads Shop\\nTake").length - 1).toBe(1);
       expect((await h.harness.snapshot(ResultDoc, h.root.id, context))?.value).toMatchObject({ status: "done" });

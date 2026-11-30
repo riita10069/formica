@@ -57,15 +57,46 @@ describe("subagent extension in Claude Code style", () => {
       };
       h.faux.setResponses([capture("", fauxToolCall("subagent", { task: "look around" })), capture("child answer"), fauxAssistantMessage("done")]);
       await (await h.root.submit({ type: "input", content: "go" }, context)).wait(context);
-      expect(WORK_IN_PARALLEL).toContain("one main-model subagent per charter in one response");
+      expect(WORK_IN_PARALLEL).toContain("call walk_charters once");
       expect(WORK_IN_PARALLEL).toContain("Delegate by default");
-      expect(prompts[0]).toContain("Work in parallel with the subagent tool");
-      expect(prompts[1]).not.toContain("Work in parallel with the subagent tool");
+      expect(prompts[0]).toContain("Work in parallel, the way a lead engineer");
+      expect(prompts[1]).not.toContain("Work in parallel, the way a lead engineer");
       expect(prompts[1]).toContain("Edit only the files your brief names");
     } finally {
       await h.close();
     }
   });
+
+  it("runs the tasks of one subagent call at the same time and returns their answers in order", async () => {
+    const h = await harnessWith({ extensions: [createSubagentExtension()] });
+    try {
+      let secondStarted!: () => void;
+      const second = new Promise<void>((resolve) => (secondStarted = resolve));
+      let overlapped = false;
+      const brief = (c: unknown) => JSON.stringify((c as { messages: { role: string }[] }).messages.find((m) => m.role === "user"));
+      const child = async (c: unknown) => {
+        if (brief(c).includes("area b")) {
+          secondStarted();
+          return fauxAssistantMessage("b is in b.ts:3");
+        }
+        overlapped = await Promise.race([second.then(() => true), new Promise<boolean>((r) => setTimeout(() => r(false), 5000))]);
+        return fauxAssistantMessage("a is in a.ts:1");
+      };
+      h.faux.setResponses([
+        fauxAssistantMessage(fauxToolCall("subagent", { tasks: [{ task: "read area a" }, { task: "read area b" }] }), { stopReason: "toolUse" }),
+        child,
+        child,
+        fauxAssistantMessage("done"),
+      ]);
+      await (await h.root.submit({ type: "input", content: "go" }, context)).wait(context);
+      expect(overlapped).toBe(true);
+      const { items } = await h.root.entries({ order: "ascending" }, 1000, undefined, context);
+      const result = items.filter((e) => ToolResultEntry.is(e)).map((e) => (e.model?.[0] as { content: { text: string }[] }).content[0]!.text)[0];
+      expect(result).toBe("## Task 1\na is in a.ts:1\n\n## Task 2\nb is in b.ts:3");
+    } finally {
+      await h.close();
+    }
+  }, 20_000);
 
   it("runs several subagent calls from one response at the same time", async () => {
     const h = await harnessWith({ extensions: [createSubagentExtension()] });
