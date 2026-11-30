@@ -205,6 +205,24 @@ export function judgePrefix(asked: unknown): string {
  * すり抜けて holdout の値を builder に運べる。probe の名前は固定層の rig から来るので、scenario の値を運ばない。
  */
 /** judge の sandbox で場面を用意できなかった scenario の講評。scenario の文面を運ばないよう、決まった一文にする。 */
+/** 固定層の rig と playbook の file の指紋。judge の review に残し、場面を用意できなかった head を、rig が変わったあとに採点し直す。 */
+export async function rigDigest(fixed: ObjectStore | undefined, repo: string): Promise<string | undefined> {
+  const rig = await loadRig(fixed, repo).catch(() => undefined);
+  return rig === undefined ? undefined : createHash("sha256").update(JSON.stringify(rig)).digest("hex").slice(0, 12);
+}
+
+/**
+ * この head の judge の review が、場面を用意できなかった scenario を残し、今とは違う rig で採点したものか。そうなら同じ head を採点し
+ * 直す。slidev-spot の PR #32 は、playbook に資料を上げる probe を足したあとも、builder が直すものの無い head のまま止まった。
+ * 誰かが書き換えた review は数えない。
+ */
+export function staleForRig(review: { readonly body?: string | null; readonly edited?: boolean }, digest: string | undefined): boolean {
+  if (digest === undefined || review.edited === true) return false;
+  const body = review.body ?? "";
+  if (!body.startsWith(CHANGES_MARK) || !body.includes("could not be set up in the judge's sandbox")) return false;
+  return /\(rig ([0-9a-f]{12})\)/.exec(body)?.[1] !== digest;
+}
+
 export const UNOBSERVABLE_LINE = "a scenario could not be set up in the judge's sandbox (no probe, data or account for it); this is not a fault of the product, and the fixed layer's rig or playbook must give the judge a way";
 
 export function critiqueReason(reason: string): string {
@@ -880,13 +898,14 @@ export function reviewDecision(
   previousCritique?: string,
   codeowners?: string | { readonly text: string; readonly invalidLines: ReadonlySet<number> },
   askFirst: readonly string[] = [],
+  rig?: string,
 ): { readonly event: "APPROVE" | "REQUEST_CHANGES" | "COMMENT"; readonly body: string; readonly status: "success" | "failure"; readonly summary: string } {
   const verdict = finalVerdict(result, rules.judge.threshold);
   // 製品の tenets のファイルに触る変更は、固定層の設定にかかわらず人間が決める。
   const human = humanFiles(rules, repo, files, askFirst);
   const evidence = explorationEvidence(result);
   const record = [
-    `Reviewed ${sha.slice(0, 12)} against the fixed layer ${rules.version}.`,
+    `Reviewed ${sha.slice(0, 12)} against the fixed layer ${rules.version}${rig === undefined ? "" : ` (rig ${rig})`}.`,
     "",
     verdict.summary,
     `Changed files: ${files.length}.`,
@@ -1095,7 +1114,8 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       const sha = typeof memo === "string" ? memo : input.sha;
       // やり直しで同じ commit に二つ目のレビューを出さない。
       const reviews = await identity.github.listReviews(input.repo, input.number);
-      const reviewed = reviews.some((r) => r.user?.login === identity.login && r.commit_id === sha && countsAsReview(r));
+      const digest = await rigDigest(deps.fixed, input.repo);
+      const reviewed = reviews.some((r) => r.user?.login === identity.login && r.commit_id === sha && countsAsReview(r) && !staleForRig(r, digest));
       if (reviewed) return { done: `Already reviewed ${sha.slice(0, 12)} of #${input.number}.` };
       const satisfaction = Number(result.satisfaction ?? 0);
       // 前回の講評は、judge が印を付けて書いた最後の changes requested。取り下げられても本文と印は残る。作者のほかの人が書き換えた
@@ -1109,7 +1129,7 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       if (moved !== undefined) return { done: moved };
       const askFirst = await askFirstOf(identity.github, input.repo, input.issue, deps.colleagues?.pm, deps.colleagues?.planner);
       if (askFirst === undefined) return { done: `The latest spec of ${input.repo}#${input.issue} was edited; wait for the PM to write it again before reviewing #${input.number}.` };
-      const decision = reviewDecision(result, deps.rules(), input.repo, files, sha, previous, await readCodeOwners(identity.github, input.repo), askFirst);
+      const decision = reviewDecision(result, deps.rules(), input.repo, files, sha, previous, await readCodeOwners(identity.github, input.repo), askFirst, digest);
       assertOutput(deps, "judge", "github_review", input.repo);
       // 一つの App ですべての役割を動かすと、PR の作者は judge と同じ名になり、GitHub は approve と変更の依頼を断る。そのときは
       // 判定を印にした COMMENT で書き、merge の条件は下の status にする。
@@ -1144,7 +1164,9 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       // 人に回した記録を数えないと、人が見るまで見回りのたびに sandbox を取り直して採点をやり直し、最後に済んでいたと分かる。
       const reviews = (await identity.github.listReviews(args.repo, args.number)).filter((r) => r.user?.login === identity.login && countsAsReview(r));
       // 頼みは、builder の App が今の head を指して書いた印のコメント。上の pushedByBuilder がそれを確かめている。
-      if (reviews.some((r) => r.commit_id === pr.head.sha)) return { output: text(`You already reviewed the head of #${args.number}; wait for new commits.`), isError: true };
+      // 場面を用意できずに採点した head は、固定層の rig が変わっていれば採点し直す。
+      const digest = await rigDigest(deps.fixed, args.repo);
+      if (reviews.some((r) => r.commit_id === pr.head.sha && !staleForRig(r, digest))) return { output: text(`You already reviewed the head of #${args.number}; wait for new commits.`), isError: true };
       // CODEOWNERS が人に回すファイルを覆っていないので止めた head は、採点し直さない。人が CODEOWNERS を直していれば、
       // status を書き直して人に回す。
       // 止めた記録は、judge が書いたまま誰も書き換えていない COMMENTED のレビューだけを数える。書き込める人はレビューの本文を

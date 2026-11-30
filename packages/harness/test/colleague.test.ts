@@ -8,7 +8,7 @@ import { dependenciesOf, foreignPullRequest, itemHandoff, movedSinceChecked, nex
 import { headMoved, issueOfBranch } from "../src/roles/judge.ts";
 import { deskSession, parsePlan, renderPlan, waitsForBetterSpec } from "../src/roles/planner.ts";
 import { attemptRecord, budgetedTasks, withTask } from "../src/roles/builder-doc.ts";
-import { askFirstOf, compareCritiques, humanFiles, countsAsReview, judgeRounds, LIMIT_MARK, stopAtReviewLimit, explorationEvidence, NEEDS_CODEOWNERS_MARK, ownedByCodeOwners, finalVerdict, UNOBSERVABLE_LINE, NEEDS_HUMAN_MARK, reviewDecision } from "../src/roles/judge.ts";
+import { askFirstOf, compareCritiques, humanFiles, countsAsReview, judgeRounds, LIMIT_MARK, stopAtReviewLimit, explorationEvidence, NEEDS_CODEOWNERS_MARK, ownedByCodeOwners, finalVerdict, UNOBSERVABLE_LINE, staleForRig, CHANGES_MARK, NEEDS_HUMAN_MARK, reviewDecision } from "../src/roles/judge.ts";
 import { exampleRules } from "../../core/test/rules.ts";
 import { triageDecision } from "../src/roles/triage.ts";
 import { attemptOf, HARNESS_IMPROVED_MARK, improvedSinceWaiting, judgeHolds, overWip, progressOf, takeOutOfReady, WAITING_MARK } from "../src/roles/pm.ts";
@@ -114,6 +114,11 @@ describe("the signals the roles leave each other on GitHub", () => {
     const low = finalVerdict({ ...good, satisfaction: 0.5, critique: "- the search probe did not observe what the scenario expects" }, 0.9);
     expect([low.passed, low.critique.includes("search probe")]).toEqual([false, true]);
     expect(finalVerdict({ ...good, checksPassed: false, checksFailed: ["the test check failed"] }, 0.9)).toMatchObject({ passed: false, critique: "- the test check failed" });
+    // 場面を用意できなかった review は、rig が変わったときだけ同じ head を採点し直す。書き換えた review と approve は数えない。
+    const unsetBody = `${CHANGES_MARK}\nReviewed abc against the fixed layer v (rig aaaaaaaaaaaa). 15 scenario(s) could not be set up in the judge's sandbox; the fixed layer's rig or playbook needs a way to set them up.`;
+    expect([staleForRig({ body: unsetBody }, "aaaaaaaaaaaa"), staleForRig({ body: unsetBody }, "bbbbbbbbbbbb"), staleForRig({ body: unsetBody, edited: true }, "bbbbbbbbbbbb")]).toEqual([false, true, false]);
+    expect(staleForRig({ body: unsetBody.replace(" (rig aaaaaaaaaaaa)", "") }, "bbbbbbbbbbbb")).toBe(true);
+    expect(staleForRig({ body: `${CHANGES_MARK}\nReviewed abc (rig aaaaaaaaaaaa). Satisfaction 0.5.` }, "bbbbbbbbbbbb")).toBe(false);
     // 場面を用意できなかった scenario は、人が読む要約に数と、固定層の欠けだと書く。
     const unset = finalVerdict({ ...good, satisfaction: 0.5, unobservable: 1, critique: `- ${UNOBSERVABLE_LINE}` }, 0.9);
     expect([unset.passed, unset.summary.includes("1 scenario(s) could not be set up in the judge's sandbox"), unset.critique.includes("not a fault of the product")]).toEqual([false, true, true]);
