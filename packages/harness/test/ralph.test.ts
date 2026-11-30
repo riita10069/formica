@@ -1,5 +1,5 @@
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
-import type { Extension } from "@earendil-works/pi-durable";
+import { ToolResultEntry, type Extension } from "@earendil-works/pi-durable";
 import { getOrThrow } from "@earendil-works/pi-durable/env";
 import { MemoryObjectStore } from "@formica/core";
 import { LocalDaemonProvider, SandboxRouter, snapshotWorktree, type SandboxProvider } from "@formica/sandbox";
@@ -614,4 +614,55 @@ describe("treeFingerprint", () => {
     await sh(env, "echo tw0 > dist/app.js", context);
     expect(await treeFingerprint(env, context)).not.toBe(changed);
   });
+});
+
+describe("review over a run", () => {
+  it("splits a wide change across reviewers that run together, then reviews only what changed since, and skips a review when nothing changed", async () => {
+    const { h } = await builder(5);
+    try {
+      const prompts: string[] = [];
+      const answer = (text: string) => (c: unknown) => {
+        prompts.push(JSON.stringify(c));
+        return fauxAssistantMessage(text);
+      };
+      const bash = (command: string) => fauxAssistantMessage(fauxToolCall("bash", { command }), { stopReason: "toolUse" });
+      const files = ["api/server/a.go", "api/server/b.go", "api/server/c.go", "ui/src/a.ts", "ui/src/b.ts", "ui/src/c.ts", "docs/guide/a.md", "docs/guide/b.md", "docs/guide/c.md"];
+      const finding = JSON.stringify([{ priority: "P1", confidence: 0.9, file: "api/server/a.go", line: 1, problem: "returns a stub" }]);
+      h.faux.setResponses([
+        bash(`echo right > app.txt && for f in ${files.join(" ")}; do mkdir -p $(dirname $f) && echo one > $f; done`),
+        review,
+        answer(finding),
+        answer("[]"),
+        answer("[]"),
+        bash("echo two > api/server/a.go"),
+        review,
+        answer("[]"),
+        review,
+        fauxAssistantMessage("done"),
+      ]);
+      await (await h.root.submit({ type: "input", content: "make app.txt say right" }, context)).wait(context);
+      await h.root.waitForIdle(context);
+      const results = (await h.root.entries({ order: "ascending" }, 1000, undefined, context)).items
+        .filter((entry) => ToolResultEntry.is(entry))
+        .map((entry) => entry.model?.[0] as { toolName: string; content: { text: string }[]; details?: { reviewers?: number; blocking?: number } })
+        .filter((m) => m.toolName === "review");
+      // 一回目は三つの領域を三つの子が同時に見る。どの子も自分のファイルだけを見るよう頼まれる。
+      expect(results[0]?.details).toMatchObject({ reviewers: 3, blocking: 1 });
+      const first = prompts.slice(0, 3);
+      for (const p of first) expect(p).toContain("Other reviewers cover the other files");
+      expect(first.filter((p) => p.includes("ui/src/a.ts"))).toHaveLength(1);
+      // 二回目は前の review からの差分だけを、一つの子が見て、前の直すべき所見が直ったかも確かめる。
+      expect(results[1]?.details).toMatchObject({ reviewers: 1, blocking: 0 });
+      expect(prompts[3]).toContain("An earlier review in this run already reviewed the working tree");
+      expect(prompts[3]).toContain("api/server/a.go:1 returns a stub");
+      expect(prompts[3]).not.toContain("Other reviewers");
+      // 三回目は何も変わっていないので、子を作らずに前の結果を返す。
+      expect(results[2]?.content[0]?.text).toContain("Nothing changed since the last review");
+      expect(prompts).toHaveLength(4);
+      expect((await h.harness.snapshot(ResultDoc, h.root.id, context))?.value).toMatchObject({ status: "done" });
+      expect(h.faux.getPendingResponseCount()).toBe(0);
+    } finally {
+      await h.close();
+    }
+  }, 60_000);
 });

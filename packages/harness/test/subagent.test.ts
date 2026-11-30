@@ -4,7 +4,7 @@ import { parseRigManifest } from "@formica/core";
 import { browserDir } from "@formica/sandbox";
 import { describe, expect, it } from "vitest";
 import { chartersLeft, createBrowserExtension } from "../src/extensions/browser.ts";
-import { blocking, createReviewExtension, parseFindings } from "../src/extensions/review.ts";
+import { blocking, createReviewExtension, parseFindings, reviewGroups } from "../src/extensions/review.ts";
 import { createSubagentExtension, structuredAnswer, WORK_IN_PARALLEL } from "../src/extensions/subagent.ts";
 import { fauxAssistantMessage, fauxToolCall, harnessWith } from "./helpers.ts";
 
@@ -214,5 +214,15 @@ describe("review extension", () => {
   it("treats an unreadable review as something to fix rather than a pass", () => {
     expect(blocking(parseFindings("looks fine to me"))).toHaveLength(1);
     expect(blocking(parseFindings('[{"priority":"P2","confidence":0.95,"problem":"x"}]'))).toHaveLength(1);
+  });
+
+  it("keeps a small change with one reviewer and splits a wide one by area into at most three", () => {
+    expect(reviewGroups(["a/x/1", "b/y/2"])).toEqual([["a/x/1", "b/y/2"]]);
+    const wide = ["api/s/1", "api/s/2", "api/s/3", "api/s/4", "ui/src/1", "ui/src/2", "docs/1", "README.md", "go.mod"];
+    const groups = reviewGroups(wide);
+    expect(groups.length).toBeLessThanOrEqual(3);
+    expect(groups.flat().sort()).toEqual([...wide].sort());
+    expect(groups.find((g) => g.includes("api/s/1"))).toEqual(expect.arrayContaining(["api/s/1", "api/s/2", "api/s/3", "api/s/4"]));
+    expect(reviewGroups(Array.from({ length: 9 }, (_, i) => `one/area/${i}`))).toHaveLength(1);
   });
 });

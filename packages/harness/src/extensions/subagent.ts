@@ -11,7 +11,7 @@ import {
 import type { Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import { arr, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
-import { SubagentDoc } from "../docs.ts";
+import { ChildKeyDoc, SubagentDoc } from "../docs.ts";
 import { answerText } from "../remote.ts";
 
 const text = (value: string) => [{ type: "text" as const, text: value }];
@@ -72,6 +72,75 @@ export async function runChild(
   const answerId = settled.answer;
   const entry = await api.commit((tx) => tx.entry(answerId), context);
   return { answer: answerText(entry) ?? "" };
+}
+
+export interface ChildBrief {
+  /** 子を見分ける名前。同じ呼び出しの中で重ならない。 */
+  readonly key: string;
+  readonly prompt: string;
+}
+
+export type ChildrenResult =
+  | { readonly sleep: readonly string[] }
+  | { readonly answers: readonly { readonly key: string; readonly answer?: string; readonly failed?: string }[] };
+
+/**
+ * 一つのツール呼び出しから、子の会話を並べて走らせ、みな答えるまで待つ。最初の実行で子をすべて作って頼み、どれかが答えるたびに起き、
+ * 答えていない子の signal でまた眠る。子は ChildKeyDoc の名前で見分けるので、起きたときに頼んだ中身を覚えておかなくてよい。
+ * モデルに subagent を並べて呼ばせるのを待たず、harness が分けられると知っている仕事を harness の側で並べる。
+ */
+export async function runChildren(api: ToolExecutionApi, briefs: readonly ChildBrief[], options: ChildOptions, context: Context): Promise<ChildrenResult> {
+  const keys = briefs.map((b) => b.key);
+  if (new Set(keys).size !== keys.length) throw new Error(`child keys repeat: ${keys.join(", ")}`);
+  if (api.wake === undefined) {
+    const children = await api.commit(async (tx) => {
+      const known = new Map<string, number>();
+      for (const c of (await tx.scanConversations({ ownerTaskId: api.taskId }, 50)).items) known.set((await tx.doc(ChildKeyDoc, c.id)).key, c.id);
+      const agent = await api.agent(context);
+      const ids: number[] = [];
+      for (const brief of briefs) {
+        const existing = known.get(brief.key);
+        if (existing !== undefined) {
+          ids.push(existing);
+          continue;
+        }
+        const created = await tx.createConversation({ ownership: { kind: "task", taskId: api.taskId } });
+        (await tx.doc(SubagentDoc, created.id)).parent = Number(api.conversationId);
+        (await tx.doc(ChildKeyDoc, created.id)).key = brief.key;
+        await configure(tx, created.id, {
+          extensions: agent.extensions.filter((e) => !options.withoutExtensions.includes(e.name)),
+          instructions: options.instructions,
+          ...(options.model === undefined ? {} : { model: options.model }),
+        });
+        ids.push(created.id);
+      }
+      return ids;
+    }, context);
+    for (const [i, brief] of briefs.entries()) {
+      const handle = await api.conversation(children[i]! as never, context);
+      if (handle === undefined) return { answers: [{ key: brief.key, failed: "the child conversation is gone" }] };
+      await api.commit(
+        (tx) => handle.submit(tx, { type: "input", content: brief.prompt, requestId: `child:${api.taskId}:${brief.key}`, notify: { taskId: api.taskId, key: brief.key } }),
+        context,
+      );
+    }
+    return { sleep: keys };
+  }
+  const states = await Promise.all(keys.map(async (key) => ({ key, state: await api.readSignal(SubmissionSettled, key, context) })));
+  const pending = states.filter((s) => s.state === undefined).map((s) => s.key);
+  if (pending.length > 0) return { sleep: pending };
+  const answers = [];
+  for (const { key, state } of states) {
+    const settled = state !== undefined && "value" in state ? state.value : undefined;
+    if (settled?.status !== "done" || !("answer" in settled) || settled.answer === undefined) {
+      answers.push({ key, failed: settled !== undefined && "reason" in settled ? String(settled.reason) : "no answer" });
+      continue;
+    }
+    const answerId = settled.answer;
+    const entry = await api.commit((tx) => tx.entry(answerId), context);
+    answers.push({ key, answer: answerText(entry) ?? "" });
+  }
+  return { answers };
 }
 
 /**

@@ -32,6 +32,17 @@ export const ReviewTreeDoc = defineDoc<{ trees: Record<string, string> }>({
  * subagent の子の会話の印。親の会話を持つ。子の会話は依頼の document を持たないので、rig は親から読み、ブラウザは
  * 親と分ける。0 は印の無い会話で、根の会話か subagent でない会話。
  */
+/** 一つのツール呼び出しが並べて作った子の会話の、どれかを見分ける名前。review が差分を領域ごとに分けた子に付ける。 */
+export const ChildKeyDoc = defineDoc<{ key: string }>({
+  kind: "formica.child-key",
+  version: 1,
+  scope: "conversation",
+  history: "latest",
+  fork: "initial",
+  initial: () => ({ key: "" }),
+  checkpointWhen: never,
+});
+
 export const SubagentDoc = defineDoc<{ parent: number }>({
   kind: "formica.subagent-child",
   version: 1,
