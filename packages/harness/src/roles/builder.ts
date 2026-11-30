@@ -60,7 +60,8 @@ export function afterBuild<P extends { builds: number; cost: number; index: numb
   if (result.status === "done" && typeof result.sha === "string" && typeof result.bundleKey === "string") {
     const skipped = Array.isArray(result.skipped) ? result.skipped.filter((s): s is string => typeof s === "string") : [];
     // 一件ごとに builder が書いた終わりの文章と、集めた証拠の置き場を残す。PR の本文と証拠のコメントに使う。
-    const summaries = [...(progress.summaries ?? [])];
+    // 穴のある配列は durable に書けない。証拠を残す前に始まった作業は summaries を持たないので、前の件の分を空の文で埋める。
+    const summaries = Array.from({ length: Math.max(next.index + 1, progress.summaries?.length ?? 0) }, (_, i) => progress.summaries?.[i] ?? "");
     summaries[next.index] = typeof result.summary === "string" ? result.summary : "";
     const evidence = typeof result.evidenceKey === "string" ? [...(progress.evidence ?? []), result.evidenceKey] : progress.evidence;
     return {

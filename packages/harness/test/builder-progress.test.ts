@@ -4,6 +4,14 @@ import { afterBuild, MAX_CONSECUTIVE_FAILURES } from "../src/roles/builder.ts";
 const start = { builds: 0, cost: 0, index: 0, failures: 0 };
 
 describe("builder progress", () => {
+  it("keeps the summaries a dense array when the work began before summaries were kept, since durable state refuses holes", () => {
+    // slidev-spot の #26 は、証拠を残す版の前に始まり、8 件目で summaries[7] だけを書いて穴を作り、checkpoint を書けずに止まった。
+    const passed = afterBuild({ ...start, index: 7, builds: 7 }, { status: "done", sha: "abc", bundleKey: "b", summary: "item 8" });
+    const summaries = (passed.progress as { summaries?: string[] }).summaries ?? [];
+    expect(summaries).toEqual(["", "", "", "", "", "", "", "item 8"]);
+    expect(Reflect.ownKeys(summaries)).toHaveLength(summaries.length + 1);
+  });
+
   it("moves to the next item when a run passes and retries the same item when it fails", () => {
     const passed = afterBuild(start, { status: "done", sha: "abc", bundleKey: "b" });
     expect(passed.progress).toMatchObject({ index: 1, failures: 0, last: { sha: "abc" } });
