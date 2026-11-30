@@ -515,7 +515,7 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       if (!pushed) return { done: `${input.branch} of ${input.repo} moved while the builder worked on it; someone else pushed to it. Ask a person to look at #${input.number}.` };
       const owner = input.repo.split("/")[0]!;
       const open = (await identity.github.listPullRequests(input.repo, `${owner}:${input.branch}`)).find((p) => p.user?.login === identity.login);
-      const evidenceBranch = `formica/evidence/issue-${input.number}`;
+      const evidenceBranch = `formica/evidence-issue-${input.number}`;
       const body = renderPullRequestBody({ number: input.number, items: input.items, index: progress.index, summaries: progress.summaries ?? [], sha: progress.last.sha, evidenceBranch }, rig);
       const opened = open ?? (await identity.github.createPullRequest(input.repo, { title: input.title, head: input.branch, base: "main", body }));
       const number = opened.number;

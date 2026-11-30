@@ -127,7 +127,7 @@ describe("the evidence a builder leaves on its pull request", () => {
         index: 2,
         summaries: ["Added /search with a form.\nTests cover empty queries.", "Cart keeps items <!-- formica:pushed -->"],
         sha: "b".repeat(40),
-        evidenceBranch: "formica/evidence/issue-4",
+        evidenceBranch: "formica/evidence-issue-4",
       },
       rig,
     );
@@ -144,7 +144,7 @@ describe("the evidence a builder leaves on its pull request", () => {
     expect(body).toContain("DB_PASSWORD=[redacted]");
     expect(body).not.toContain("hunter2-local");
     expect(body).not.toContain("<!--");
-    expect(body).toContain("formica/evidence/issue-4");
+    expect(body).toContain("formica/evidence-issue-4");
   });
 
   it("renders the evidence comment with screenshots inline and links to recordings and logs", () => {
@@ -153,7 +153,7 @@ describe("the evidence a builder leaves on its pull request", () => {
       { kind: "video", name: "1-session-1.webm", key: "k2", label: "browser session 1", bytes: 4096 },
       { kind: "log", name: "product.log", key: "k3", label: "product log", bytes: 5 },
     ];
-    const body = renderEvidence({ web: "https://github.com/acme/shop", branch: "formica/evidence/issue-4", commit: "c".repeat(40), dir: "bbbbbbbbbbbb", sha: "b".repeat(40), files, dropped: ["huge: over"] });
+    const body = renderEvidence({ web: "https://github.com/acme/shop", branch: "formica/evidence-issue-4", commit: "c".repeat(40), dir: "bbbbbbbbbbbb", sha: "b".repeat(40), files, dropped: ["huge: over"] });
     const at = `https://github.com/acme/shop/blob/${"c".repeat(40)}/bbbbbbbbbbbb`;
     expect(body.startsWith("<!-- formica:evidence -->\n")).toBe(true);
     expect(body).toContain(`![charter search](${at}/1-charter-search.png?raw=true)`);
@@ -165,7 +165,7 @@ describe("the evidence a builder leaves on its pull request", () => {
   it("pushes the evidence to its own orphan branch through a push the credential proxy lets the builder make", async () => {
     expect(pushRefusal("builder", Buffer.from(`0000`))).toBeUndefined();
     const pkt = (line: string) => `${(line.length + 4).toString(16).padStart(4, "0")}${line}`;
-    expect(pushRefusal("builder", Buffer.from(`${pkt(`${"0".repeat(40)} ${"b".repeat(40)} refs/heads/formica/evidence/issue-4\0report-status`)}0000PACK`))).toBeUndefined();
+    expect(pushRefusal("builder", Buffer.from(`${pkt(`${"0".repeat(40)} ${"b".repeat(40)} refs/heads/formica/evidence-issue-4\0report-status`)}0000PACK`))).toBeUndefined();
 
     const github = new MockGitHub({ token: "ghs_app", adminToken: "admin", webhookSecret: "whsec", appLogin: "formica[bot]", apps: { ghs_builder: "formica-builder[bot]" } });
     const seed = mkdtempSync(join(tmpdir(), "seed-"));
@@ -178,23 +178,23 @@ describe("the evidence a builder leaves on its pull request", () => {
       await objects.put("e/1/shot.png", Buffer.from("png-1"));
       await objects.put("e/1/product.log", "log-1");
       await objects.put("e/1/manifest.json", JSON.stringify({ sha: "1".repeat(40), files: [{ kind: "image", name: "shot.png", key: "e/1/shot.png", label: "charter home", bytes: 5 }, { kind: "log", name: "product.log", key: "e/1/product.log", label: "product log", bytes: 5 }], dropped: [] }));
-      const comment = await publishEvidence(git, objects, { repo: "acme/shop", branch: "formica/evidence/issue-4", sha: "1".repeat(40), keys: ["e/1/manifest.json"], web: "https://github.com/acme/shop" });
+      const comment = await publishEvidence(git, objects, { repo: "acme/shop", branch: "formica/evidence-issue-4", sha: "1".repeat(40), keys: ["e/1/manifest.json"], web: "https://github.com/acme/shop" });
       expect(comment).toMatch(/^<!-- formica:evidence -->/);
       expect(comment).toContain("/111111111111/1-shot.png?raw=true");
-      expect(github.fileOnBranch("acme/shop", "formica/evidence/issue-4", "111111111111/1-shot.png")).toBe("png-1");
-      expect(github.fileOnBranch("acme/shop", "formica/evidence/issue-4", "111111111111/product.log")).toBe("log-1");
+      expect(github.fileOnBranch("acme/shop", "formica/evidence-issue-4", "111111111111/1-shot.png")).toBe("png-1");
+      expect(github.fileOnBranch("acme/shop", "formica/evidence-issue-4", "111111111111/product.log")).toBe("log-1");
       // 次の head の証拠は前の commit の上に積み、前の dir を残す。
-      const second = await pushEvidence(git, objects, { repo: "acme/shop", branch: "formica/evidence/issue-4", dir: "222222222222", files: [{ name: "product.log", key: "e/1/product.log" }], readme: "# two\n", message: "two" });
-      expect(github.fileOnBranch("acme/shop", "formica/evidence/issue-4", "222222222222/README.md")).toBe("# two");
-      expect(github.fileOnBranch("acme/shop", "formica/evidence/issue-4", "111111111111/product.log")).toBe("log-1");
+      const second = await pushEvidence(git, objects, { repo: "acme/shop", branch: "formica/evidence-issue-4", dir: "222222222222", files: [{ name: "product.log", key: "e/1/product.log" }], readme: "# two\n", message: "two" });
+      expect(github.fileOnBranch("acme/shop", "formica/evidence-issue-4", "222222222222/README.md")).toBe("# two");
+      expect(github.fileOnBranch("acme/shop", "formica/evidence-issue-4", "111111111111/product.log")).toBe("log-1");
       const clone = mkdtempSync(join(tmpdir(), "evidence-"));
-      await run("git", ["clone", "-q", "--branch", "formica/evidence/issue-4", `${git.baseUrl}/acme/shop.git`, clone], { env: { ...process.env, GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "http.extraHeader", GIT_CONFIG_VALUE_0: `Authorization: Basic ${Buffer.from("x-access-token:ghs_builder").toString("base64")}` } });
+      await run("git", ["clone", "-q", "--branch", "formica/evidence-issue-4", `${git.baseUrl}/acme/shop.git`, clone], { env: { ...process.env, GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "http.extraHeader", GIT_CONFIG_VALUE_0: `Authorization: Basic ${Buffer.from("x-access-token:ghs_builder").toString("base64")}` } });
       // 製品の履歴を持たない orphan の branch で、main の README は入らない。
       const log = (await run("git", ["-C", clone, "log", "--format=%H %s"])).stdout.trim().split("\n");
       expect(log).toHaveLength(2);
       expect(log[0]).toBe(`${second} two`);
-      await expect(pushEvidence(git, objects, { repo: "acme/shop", branch: "formica/issue-4", dir: "x", files: [], readme: "", message: "m" })).rejects.toThrow(/formica\/evidence\//);
-      await expect(pushEvidence(git, objects, { repo: "acme/shop", branch: "formica/evidence/issue-4", dir: "../x", files: [], readme: "", message: "m" })).rejects.toThrow(/Not an evidence directory/);
+      await expect(pushEvidence(git, objects, { repo: "acme/shop", branch: "formica/issue-4", dir: "x", files: [], readme: "", message: "m" })).rejects.toThrow(/formica\/evidence-/);
+      await expect(pushEvidence(git, objects, { repo: "acme/shop", branch: "formica/evidence-issue-4", dir: "../x", files: [], readme: "", message: "m" })).rejects.toThrow(/Not an evidence directory/);
     } finally {
       await github.close();
     }

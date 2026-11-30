@@ -84,7 +84,7 @@ describe("what each role may write to GitHub when every role shares one App", ()
   it("lets only builder push, and only to formica/ branches", () => {
     expect(pushedRefs(push("refs/heads/formica/issue-3", "refs/heads/formica/issue-4"))).toEqual(["refs/heads/formica/issue-3", "refs/heads/formica/issue-4"]);
     expect(pushRefusal("builder", push("refs/heads/formica/issue-3"))).toBeUndefined();
-    expect(pushRefusal("builder", push("refs/heads/formica/evidence/issue-3"))).toBeUndefined();
+    expect(pushRefusal("builder", push("refs/heads/formica/evidence-issue-3"))).toBeUndefined();
     expect(pushRefusal("builder", push("refs/heads/formica/issue-3", "refs/heads/main"))).toMatch(/refs\/heads\/main/);
     expect(pushRefusal("builder", push("refs/tags/v1"))).toMatch(/refs\/tags\/v1/);
     expect(pushRefusal("pm", push("refs/heads/formica/issue-3"))).toMatch(/does not push/);

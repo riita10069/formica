@@ -85,7 +85,7 @@ export async function pushBundle(git: GitRemote, objects: ObjectStore, push: { r
 }
 
 /**
- * builder が動かした証拠を、PR とは別の formica/evidence/ の branch に commit して push する。branch は Issue ごとに一つで、push した
+ * builder が動かした証拠を、PR とは別の formica/evidence-issue-<番号> の branch に commit して push する。branch は Issue ごとに一つで、push した
  * head ごとに一つの dir を足していく。PR の branch に混ぜると、スクショと動画が製品のコードとして merge される。前の commit の上に
  * 積み、force では push しない。ほかの push と重なって断られたら、取り直して一度だけやり直す。
  */
@@ -94,7 +94,9 @@ export async function pushEvidence(
   objects: ObjectStore,
   push: { readonly repo: string; readonly branch: string; readonly dir: string; readonly files: readonly { readonly name: string; readonly key: string }[]; readonly readme: string; readonly message: string },
 ): Promise<string> {
-  if (!branchName(push.branch).startsWith("formica/evidence/")) throw new Error("evidence goes only to branches under formica/evidence/");
+  // GitHub の ruleset は refs/heads/formica/** を formica/ の一階層の名前にしか当てず、formica/evidence/issue-5 は App が作れない。
+  // 証拠の branch は formica/evidence-<名前> の一階層にする。
+  if (!/^formica\/evidence-[A-Za-z0-9._-]+$/.test(branchName(push.branch))) throw new Error("evidence goes only to branches named formica/evidence-<name>");
   if (!/^[A-Za-z0-9._-]{1,80}$/.test(push.dir) || push.dir.startsWith(".")) throw new Error(`Not an evidence directory: ${push.dir.slice(0, 80)}`);
   for (const file of push.files) if (!/^[A-Za-z0-9._-]{1,120}$/.test(file.name) || file.name.startsWith(".")) throw new Error(`Not an evidence file name: ${file.name.slice(0, 80)}`);
   const dir = await mkdtemp(join(tmpdir(), "formica-evidence-"));

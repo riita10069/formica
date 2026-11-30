@@ -37,7 +37,7 @@ describe("evidence through the credential proxy", () => {
       files.push({ kind: "video", name: "session-1.webm", key: "e/1/session-1.webm", label: "session", bytes: 300_000 });
       await objects.put("e/1/manifest.json", JSON.stringify({ sha: "1".repeat(40), files, dropped: [] }));
       const git = { baseUrl: `http://127.0.0.1:${port(proxy)}/git`, token: () => Promise.resolve("builder-sa") };
-      const comment = await publishEvidence(git, objects, { repo: "acme/shop", branch: "formica/evidence/issue-4", sha: "1".repeat(40), keys: ["e/1/manifest.json"], web: "https://github.com/acme/shop" });
+      const comment = await publishEvidence(git, objects, { repo: "acme/shop", branch: "formica/evidence-issue-4", sha: "1".repeat(40), keys: ["e/1/manifest.json"], web: "https://github.com/acme/shop" });
       expect(comment).toMatch(/^<!-- formica:evidence -->/);
     } finally {
       proxy.close();
