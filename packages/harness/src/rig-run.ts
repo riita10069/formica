@@ -108,9 +108,22 @@ export async function launchProduct(env: ExecutionEnv, rig: RigManifest, ctx: Co
 
 /** 周りの部品と製品を、動いていなければ起動する。restart なら製品は今のコードで起動し直す。ブラウザで歩き回る前に使う。 */
 export async function startProduct(env: ExecutionEnv, rig: RigManifest, restart: boolean, ctx: Context): Promise<void> {
-  await startServices(env, rig, ctx);
-  if (rig.launch !== undefined) await start(env, rig, rig.launch, "product", restart, ctx);
+  // 同じ sandbox で subagent が並んでブラウザを開くと、それぞれが製品を起こしにかかり、同じ port を取り合う。sandbox ごとに一つずつ
+  // 順に起こし、あとの呼び出しは動いている製品を見つけて何もしない。
+  const previous = starting.get(env.id) ?? Promise.resolve();
+  const next = previous.catch(() => undefined).then(async () => {
+    await startServices(env, rig, ctx);
+    if (rig.launch !== undefined) await start(env, rig, rig.launch, "product", restart, ctx);
+  });
+  starting.set(env.id, next);
+  try {
+    await next;
+  } finally {
+    if (starting.get(env.id) === next) starting.delete(env.id);
+  }
 }
+
+const starting = new Map<string, Promise<void>>();
 
 /**
  * judge が採点の間、製品を動かしておく。最初は今のコードで起動し直し、そのあとは動いていなければ起動する。sandbox を取り直すと
