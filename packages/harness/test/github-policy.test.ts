@@ -67,6 +67,11 @@ describe("what each role may write to GitHub when every role shares one App", ()
     expect(githubWriteRefusal("builder", "POST", "/repos/acme/web/pulls", JSON.stringify({ title: "x", head: "formica/issue-3" }))).toBeUndefined();
     expect(githubWriteRefusal("pm", "POST", "/repos/acme/web/pulls", JSON.stringify({ title: "x" }))).toMatch(/only builder/);
     expect(githubWriteRefusal("judge", "PUT", "/repos/acme/web/pulls/9/merge", "{}")).toMatch(/ruleset/);
+    // PR の本文を書き換えるのは builder だけ。証拠のコメントの印も builder だけが書く。
+    expect(githubWriteRefusal("builder", "PATCH", "/repos/acme/web/pulls/9", JSON.stringify({ body: "Closes #3" }))).toBeUndefined();
+    expect(githubWriteRefusal("judge", "PATCH", "/repos/acme/web/pulls/9", JSON.stringify({ body: "x" }))).toMatch(/only builder edits/);
+    expect(githubWriteRefusal("builder", "POST", "/repos/acme/web/issues/9/comments", JSON.stringify({ body: "<!-- formica:evidence -->" }))).toBeUndefined();
+    expect(githubWriteRefusal("judge", "POST", "/repos/acme/web/issues/9/comments", JSON.stringify({ body: "<!-- formica:evidence -->" }))).toMatch(/evidence/);
     expect(githubWriteRefusal("builder", "PATCH", "/repos/acme/web/git/refs/heads/main", "{}")).toMatch(/git push/);
     const auto = JSON.stringify({ query: "mutation($id: ID!) { enablePullRequestAutoMerge(input: { pullRequestId: $id, mergeMethod: SQUASH }) { pullRequest { number } } }" });
     expect(githubWriteRefusal("builder", "POST", "/graphql", auto)).toBeUndefined();
@@ -79,6 +84,7 @@ describe("what each role may write to GitHub when every role shares one App", ()
   it("lets only builder push, and only to formica/ branches", () => {
     expect(pushedRefs(push("refs/heads/formica/issue-3", "refs/heads/formica/issue-4"))).toEqual(["refs/heads/formica/issue-3", "refs/heads/formica/issue-4"]);
     expect(pushRefusal("builder", push("refs/heads/formica/issue-3"))).toBeUndefined();
+    expect(pushRefusal("builder", push("refs/heads/formica/evidence/issue-3"))).toBeUndefined();
     expect(pushRefusal("builder", push("refs/heads/formica/issue-3", "refs/heads/main"))).toMatch(/refs\/heads\/main/);
     expect(pushRefusal("builder", push("refs/tags/v1"))).toMatch(/refs\/tags\/v1/);
     expect(pushRefusal("pm", push("refs/heads/formica/issue-3"))).toMatch(/does not push/);

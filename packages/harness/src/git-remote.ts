@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -79,6 +79,55 @@ export async function pushBundle(git: GitRemote, objects: ObjectStore, push: { r
     // 続きから作ったときは、作り始めた head のままの branch だけを置き換える。作業の間にほかの人が積んだ commit を、黙って消さない。
     const force = push.expect === undefined ? "--force" : `--force-with-lease=refs/heads/${push.branch}:${commitSha(push.expect)}`;
     await run("git", ["-C", join(dir, "repo"), "push", "-q", force, remote(git, push.repo), `${sha}:refs/heads/${push.branch}`], { env });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * builder が動かした証拠を、PR とは別の formica/evidence/ の branch に commit して push する。branch は Issue ごとに一つで、push した
+ * head ごとに一つの dir を足していく。PR の branch に混ぜると、スクショと動画が製品のコードとして merge される。前の commit の上に
+ * 積み、force では push しない。ほかの push と重なって断られたら、取り直して一度だけやり直す。
+ */
+export async function pushEvidence(
+  git: GitRemote,
+  objects: ObjectStore,
+  push: { readonly repo: string; readonly branch: string; readonly dir: string; readonly files: readonly { readonly name: string; readonly key: string }[]; readonly readme: string; readonly message: string },
+): Promise<string> {
+  if (!branchName(push.branch).startsWith("formica/evidence/")) throw new Error("evidence goes only to branches under formica/evidence/");
+  if (!/^[A-Za-z0-9._-]{1,80}$/.test(push.dir) || push.dir.startsWith(".")) throw new Error(`Not an evidence directory: ${push.dir.slice(0, 80)}`);
+  for (const file of push.files) if (!/^[A-Za-z0-9._-]{1,120}$/.test(file.name) || file.name.startsWith(".")) throw new Error(`Not an evidence file name: ${file.name.slice(0, 80)}`);
+  const dir = await mkdtemp(join(tmpdir(), "formica-evidence-"));
+  try {
+    const env = await gitEnv(git, dir);
+    const repo = join(dir, "repo");
+    const g = (...args: string[]) => run("git", ["-C", repo, ...args], { env });
+    await run("git", ["init", "-q", repo], { env });
+    const attempt = async (): Promise<string> => {
+      // 前の証拠の上に積む。branch がまだ無ければ、製品の履歴を持たない orphan の commit から始める。
+      const fetched = await g("fetch", "-q", "--depth=1", remote(git, push.repo), `refs/heads/${push.branch}`).then(
+        () => true,
+        () => false,
+      );
+      if (fetched) await g("checkout", "-q", "--force", "--detach", "FETCH_HEAD");
+      else await g("checkout", "-q", "--orphan", `evidence-${Date.now()}`);
+      await rm(join(repo, push.dir), { recursive: true, force: true });
+      await mkdir(join(repo, push.dir), { recursive: true });
+      for (const file of push.files) {
+        const body = await objects.get(file.key);
+        if (body !== undefined) await writeFile(join(repo, push.dir, file.name), body);
+      }
+      await writeFile(join(repo, push.dir, "README.md"), push.readme);
+      await g("add", "-A", "--", push.dir);
+      await g("-c", "user.name=formica", "-c", "user.email=formica@users.noreply.github.com", "commit", "-q", "--allow-empty", "-m", push.message);
+      const sha = commitSha((await g("rev-parse", "HEAD")).stdout.trim());
+      await g("push", "-q", remote(git, push.repo), `${sha}:refs/heads/${push.branch}`);
+      return sha;
+    };
+    return await attempt().catch(async (error: unknown) => {
+      if (!/rejected|fetch first|non-fast-forward/i.test(String(error))) throw error;
+      return attempt();
+    });
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

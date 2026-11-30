@@ -39,6 +39,8 @@ const push = (list: string[], line: string) => {
 // rig の env の FORMICA_BROWSER_LOCALE で、製品ごとに既定を替えられる。
 const settings: { locale: string; colorScheme: "light" | "dark" } = { locale: process.env.FORMICA_BROWSER_LOCALE || "en-US", colorScheme: "light" };
 
+let recording = process.env.FORMICA_BROWSER_VIDEO === "1";
+
 async function current(): Promise<Page> {
   if (page !== undefined && !page.isClosed()) return page;
   browser ??= await chromium.launch({
@@ -48,15 +50,29 @@ async function current(): Promise<Page> {
     chromiumSandbox: false,
     args: ["--no-proxy-server", "--disable-dev-shm-usage"],
   });
-  context ??= await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: settings.locale, colorScheme: settings.colorScheme, serviceWorkers: "block" });
-  // 許していない host への要求は、送る前に止める。sandbox の外へは出られないが、出ようとしたことは落ちた要求として見せる。
-  await context.route("**/*", async (route) => {
-    const url = route.request().url();
-    if (hostAllowed(url, hosts)) return route.continue();
-    push(problems.failedRequests, `blocked ${url}`);
-    return route.abort("blockedbyclient");
+  // FORMICA_BROWSER_VIDEO=1 のときは、画面の動きを録る。builder は PR に、作ったものが動くところの動画を残す。動画は context を
+  // 閉じたときに書き出されるので、残す前に close する。
+  const open = async () => {
+    const video = recording ? { recordVideo: { dir: join(dir!, "videos"), size: { width: 1280, height: 800 } } } : {};
+    context ??= await browser!.newContext({ viewport: { width: 1280, height: 800 }, locale: settings.locale, colorScheme: settings.colorScheme, serviceWorkers: "block", ...video });
+    // 許していない host への要求は、送る前に止める。sandbox の外へは出られないが、出ようとしたことは落ちた要求として見せる。
+    await context.route("**/*", async (route) => {
+      const url = route.request().url();
+      if (hostAllowed(url, hosts)) return route.continue();
+      push(problems.failedRequests, `blocked ${url}`);
+      return route.abort("blockedbyclient");
+    });
+    return context.newPage();
+  };
+  page = await open().catch(async (error: unknown) => {
+    // 動画を書く ffmpeg が無いイメージでは、ページが一つも開かない。録るのをやめて開き直し、動画が無いだけで製品の確かめを落とさない。
+    if (!recording || !/ffmpeg/i.test(String(error))) throw error;
+    recording = false;
+    process.stderr.write(`video recording is off: ${String(error).split("\n")[0]}\n`);
+    await context?.close().catch(() => undefined);
+    context = undefined;
+    return open();
   });
-  page = await context.newPage();
   page.setDefaultTimeout(ACTION_MS);
   page.on("console", (m) => {
     if (m.type() === "error" || m.type() === "warning") push(problems.console, `${m.type()}: ${m.text()}`);
@@ -152,6 +168,8 @@ function target(p: Page, a: BrowserAction) {
 
 async function run(a: BrowserAction): Promise<Omit<BrowserReply, "problems">> {
   if (a.action === "close") {
+    // 動画は context を閉じたときに書き出される。browser ごと閉じる前に context を閉じ、録った動画を書き終えてから返す。
+    await context?.close().catch(() => undefined);
     await browser?.close();
     browser = undefined;
     context = undefined;
@@ -240,6 +258,7 @@ const touch = () => {
   if (busy === 0) idle = setTimeout(() => void shutdown(), IDLE_MS);
 };
 async function shutdown(): Promise<void> {
+  await context?.close().catch(() => undefined);
   await browser?.close().catch(() => undefined);
   server.close();
   rmSync(socket, { force: true });

@@ -38,6 +38,7 @@ export const MARK_OWNERS: Readonly<Record<string, readonly Role[]>> = {
   pushed: ["builder"],
   workpad: ["builder"],
   verified: ["builder"],
+  evidence: ["builder"],
   incidents: ["triage"],
   "harness-improved": ["outer", "meta"],
   "changes-requested": ["judge"],
@@ -131,6 +132,8 @@ export function githubWriteRefusal(role: Role, method: string, path: string, bod
   if (/^\/repos\/[^/]+\/[^/]+\/statuses\/[0-9a-f]{7,40}$/.test(p)) return role === "judge" ? undefined : "only judge writes commit statuses";
   if (/^\/repos\/[^/]+\/[^/]+\/pulls$/.test(p)) return role === "builder" || role === "meta" ? undefined : "only builder opens pull requests";
   if (/^\/repos\/[^/]+\/[^/]+\/pulls\/\d+\/merge$/.test(p)) return "pull requests are merged by the ruleset, not by a role";
+  // PR の本文を書き換えるのは、PR を開いた builder と Meta だけ。judge が本文を書き換えると、何を確かめた PR かの説明が変わる。
+  if (/^\/repos\/[^/]+\/[^/]+\/pulls\/\d+$/.test(p)) return role === "builder" || role === "meta" ? undefined : "only builder edits pull requests";
   if (/^\/repos\/[^/]+\/[^/]+\/git\/refs/.test(p) || /^\/repos\/[^/]+\/[^/]+\/contents\//.test(p)) return "branches change only through git push";
   return undefined;
 }

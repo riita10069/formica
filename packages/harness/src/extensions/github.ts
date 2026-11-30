@@ -50,6 +50,7 @@ export const MARKS = {
   pushed: "<!-- formica:pushed -->",
   workpad: "<!-- formica:workpad -->",
   verified: "<!-- formica:verified -->",
+  evidence: "<!-- formica:evidence -->",
 } as const;
 
 /**

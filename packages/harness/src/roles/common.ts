@@ -539,6 +539,7 @@ export type GitHubOutput = "github_push" | "github_create_pr" | "github_merge_pr
  */
 export const GITHUB_WRITES: Readonly<Record<string, GitHubOutput>> = {
   createPullRequest: "github_create_pr",
+  updatePullRequest: "github_create_pr",
   requestReviewers: "github_create_pr",
   mergePullRequest: "github_merge_pr",
   createIssue: "github_create_issue",

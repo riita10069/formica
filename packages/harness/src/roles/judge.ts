@@ -487,6 +487,8 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
           extensions: [
             defineExtension({ name: "formica.judge", tools: [readScenarios, runScenarios, probeTool, recordVerdict, finalChecks, recordReview, readTool, grepTool, findTool] }),
             // judge も自分の新しい sandbox のブラウザで製品を歩き回り、rig の charter を確かめて記録する。記録は承認の材料になる。
+            // judge のスクショ、動画、観察は、builder の証拠のように GitHub の branch やコメントには出さない。holdout の scenario の値を
+            // 入力した画面が写りうるので、出すと builder が次の試みで答えを読める。video も録らない。
             createBrowserExtension({
               rig: async (api, ctx) => (await load(api, ctx)).rig,
               onRecord: async (api, record, ctx) => {

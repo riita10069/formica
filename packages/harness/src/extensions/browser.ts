@@ -18,6 +18,8 @@ export interface BrowserOptions {
   readonly rig?: (api: ToolExecutionApi, context: Context) => Promise<RigManifest | undefined>;
   /** charter の記録を document にも残す。judge は判定の材料にする。 */
   readonly onRecord?: (api: ToolExecutionApi, record: ExplorationRecord, context: Context) => Promise<void>;
+  /** ブラウザの動きを動画に録る。builder だけが録り、PR の証拠に残す。judge の画面は holdout の値を写すので録らない。 */
+  readonly video?: boolean;
 }
 
 export interface ExplorationRecord {
@@ -132,7 +134,7 @@ export function createBrowserExtension(options: BrowserOptions = {}) {
       if (api.env === undefined) return { output: [{ type: "text" as const, text: "No sandbox for this conversation." }], isError: true };
       const rig = await rigOf(api, context);
       const scope = await browserScope(api, context);
-      const target = { ...browserTarget(rig ?? { probes: [] }), ...(scope === undefined ? {} : { scope }) };
+      const target = { ...browserTarget(rig ?? { probes: [] }), ...(scope === undefined ? {} : { scope }), ...(options.video === true ? { video: true } : {}) };
       // 開く前に、周りの部品と製品が動いていなければ起動する。relaunch なら今のコードで起動し直す。
       if (args.action === "open" && rig?.launch !== undefined) {
         try {

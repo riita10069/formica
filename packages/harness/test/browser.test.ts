@@ -2,11 +2,12 @@ import { execFileSync } from "node:child_process";
 import { createServer, type AddressInfo } from "node:net";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { parseRigManifest, type RigManifest } from "@formica/core";
-import { LocalDaemonProvider, SandboxRouter } from "@formica/sandbox";
+import { browserDir, LocalDaemonProvider, SandboxRouter } from "@formica/sandbox";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { browse, browserTarget, runBrowserProbe } from "../src/browser-run.ts";
 import { sh } from "../src/checks.ts";
 import { launchProduct, runDir, runPlaybookWithEvidence, runRigChecks } from "../src/rig-run.ts";
+import { closeRecordingBrowsers } from "../src/evidence.ts";
 
 // sandbox の中の Chromium は、手元では開発の shell の chromium を使う。sandbox のイメージは Playwright の Chromium を入れる。
 const previous = process.env.FORMICA_CHROMIUM;
@@ -118,6 +119,28 @@ describe("sandbox browser", () => {
       expect(outside.ok).toBe(false);
       expect(outside.error).toContain("outside the sandbox");
       expect(port).toBeGreaterThan(0);
+    } finally {
+      await browse(env, { action: "close" }, browserTarget(rig), context);
+      await sh(env, `for p in ${runDir(env)}/*.pid; do kill -TERM -- -$(cat $p) 2>/dev/null || kill $(cat $p) 2>/dev/null; done; true`, context);
+    }
+  }, 90_000);
+
+  it("records the playbook's browser session as a video only when asked, and writes it out when the browser closes", async () => {
+    const { env, rig } = await shop();
+    try {
+      // 録らない run では動画の置き場を作らない。
+      expect((await runPlaybookWithEvidence(env, rig, context)).failures).toEqual([]);
+      await browse(env, { action: "close" }, browserTarget(rig), context);
+      await sh(env, `sleep 1`, context);
+      expect((await sh(env, `ls ${browserDir(env.cwd)}/videos 2>/dev/null | wc -l`, context)).output.trim()).toBe("0");
+      // daemon を止めてから、録る run で起動し直す。動画を録るかは daemon を起動したときに決まる。
+      await sh(env, `pkill -f ${browserDir(env.cwd)} 2>/dev/null; sleep 1; true`, context);
+      expect((await runPlaybookWithEvidence(env, rig, context, true)).failures).toEqual([]);
+      await closeRecordingBrowsers(env, context);
+      const videos = Number((await sh(env, `find ${browserDir(env.cwd)}/videos -name '*.webm' -size +0 2>/dev/null | wc -l`, context)).output.trim());
+      // Playwright の ffmpeg が無い手元では、録るのをやめたことを log に残し、playbook はそのまま通す。
+      if (videos === 0) expect((await sh(env, `cat ${browserDir(env.cwd)}/browser.log`, context)).output).toContain("video recording is off");
+      else expect(videos).toBeGreaterThan(0);
     } finally {
       await browse(env, { action: "close" }, browserTarget(rig), context);
       await sh(env, `for p in ${runDir(env)}/*.pid; do kill -TERM -- -$(cat $p) 2>/dev/null || kill $(cat $p) 2>/dev/null; done; true`, context);

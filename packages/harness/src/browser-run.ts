@@ -12,6 +12,8 @@ export interface BrowserTarget {
   readonly hosts: readonly string[];
   /** 同じ作業ツリーのほかのブラウザと分ける名前。subagent の子の会話が、自分のブラウザで歩くのに使う。 */
   readonly scope?: string;
+  /** 画面の動きを動画に録るか。builder が PR に動くところを残すのに使う。judge は録らない。 */
+  readonly video?: boolean;
 }
 
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "::1"]);
@@ -30,7 +32,7 @@ export function browserTarget(rig: Pick<RigManifest, "probes">, base?: string): 
 export async function browse(env: ExecutionEnv, step: BrowserStep, target: BrowserTarget, context: Context): Promise<BrowserReply> {
   // 状態の置き場は harness が env.cwd から決めて渡す。cli が shell の cwd から決めると、symlink を辿った path になり、
   // record_exploration が探すスクショの置き場と食い違う。
-  const vars = `FORMICA_BROWSER_DIR=${quote(browserDir(env.cwd, target.scope))} FORMICA_BROWSER_BASE=${quote(target.base)} FORMICA_BROWSER_HOSTS=${quote(target.hosts.join(","))}`;
+  const vars = `FORMICA_BROWSER_DIR=${quote(browserDir(env.cwd, target.scope))} FORMICA_BROWSER_BASE=${quote(target.base)} FORMICA_BROWSER_HOSTS=${quote(target.hosts.join(","))}${target.video === true ? " FORMICA_BROWSER_VIDEO=1" : ""}`;
   const command = `c=${BROWSER_CLI_IMAGE}; [ -f "$c" ] || c=${quote(BROWSER_CLI_LOCAL)}; ${vars} node "$c" ${quote(JSON.stringify(step))}`;
   const result = await sh(env, command, context, undefined, 120);
   const line = result.output.trim().split("\n").at(-1) ?? "";

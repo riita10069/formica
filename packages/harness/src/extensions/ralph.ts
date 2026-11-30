@@ -13,13 +13,15 @@ import {
   type TaskRuntime,
   type YieldDecision,
 } from "@earendil-works/pi-durable";
-import { parseRigManifest, type ObjectStore } from "@formica/core";
+import { parseRigManifest, type ObjectStore, type RigManifest } from "@formica/core";
 import { obj, oneOf, opt } from "@earendil-works/pi-schema";
 import { snapshotWorktree } from "@formica/sandbox";
 import { createHash } from "node:crypto";
 import { sh, tail } from "../checks.ts";
 import { applicableRig, runPlaybook, runRigChecks, verifyRig } from "../rig-run.ts";
-import { chartersLeft, describeCharter } from "./browser.ts";
+import { chartersLeft, describeCharter, exploredSinceEdit } from "./browser.ts";
+import { closeRecordingBrowsers, collectEvidence, resetRecordings } from "../evidence.ts";
+import { answerText } from "../remote.ts";
 import { treeFingerprint } from "./review.ts";
 import { RequestDoc, ResultDoc, startOf, WorktreeDoc } from "../docs.ts";
 import { conversationCost } from "../usage.ts";
@@ -37,6 +39,42 @@ import { conversationCost } from "../usage.ts";
  * そのまま終わるので、afterRun はこの id を builder の最後の作業ツリーとして読む。onYield の確かめと、そこで起動した製品があとから
  * 作業ツリーに書いても、builder の変更と取り違えない。
  */
+/**
+ * 通した commit の証拠を集め、置き場の鍵を返す。charter の記録と playbook の手順が撮ったスクショ、録った動画、log、確かめの出力。
+ * charter の記録は今の作業ツリーで残したものだけを使う。subagent の子が残した記録も、子の道具の結果から読む。
+ */
+async function gatherEvidence(
+  runtime: Pick<TaskRuntime<unknown, unknown, unknown, object>, "entries">,
+  env: ExecutionEnv,
+  objects: ObjectStore,
+  input: { prefix: string; sha: string; rig: Pick<RigManifest, "env">; verified: { screenshots: readonly { step: string; path: string }[]; outputs: readonly { name: string; result: { output: string } }[] }; now?: string },
+  context: Context,
+): Promise<string> {
+  const explored = await exploredSinceEdit(runtime, context, input.now);
+  await closeRecordingBrowsers(env, context);
+  const screenshots = [
+    ...[...explored].flatMap(([charter, record]) => record.screenshots.map((path, i) => ({ label: `charter ${charter}${record.screenshots.length > 1 ? ` ${i + 1}` : ""}`, path }))),
+    ...input.verified.screenshots.map((s) => ({ label: `playbook ${s.step}`, path: s.path })),
+  ];
+  const checks = input.verified.outputs.map((c) => ({ name: c.name, output: c.result.output }));
+  const { key } = await collectEvidence(env, objects, { prefix: input.prefix, sha: input.sha, rig: input.rig, screenshots, checks }, context);
+  return key;
+}
+
+/**
+ * run の終わりに builder が書いた答えの文章。PR の本文に、一件ごとに何をしたかとして載せる。builder の sandbox の出力を書き写して
+ * いることがあるので、載せる側が引用にする。
+ */
+async function runSummary(runtime: Pick<TaskRuntime<unknown, unknown, unknown, object>, "entries">, context: Context): Promise<string | undefined> {
+  const { items } = await runtime.entries({ order: "descending" }, 200, undefined, context);
+  for (const entry of items) {
+    if (entry.kind === "pi.reset") break;
+    const text = answerText(entry)?.trim();
+    if (text !== undefined && text !== "") return text.length > 1500 ? `${text.slice(0, 1500)}…` : text;
+  }
+  return undefined;
+}
+
 export const RalphDoc = defineDoc<{ continues: number; tags: number; signature?: string; repeats?: number; seen?: string; run?: number; open?: boolean; interrupted?: boolean }>({
   kind: "formica.ralph",
   version: 1,
@@ -267,7 +305,7 @@ export function createRalphExtension(options: RalphOptions) {
         if (down === undefined && counts.continues < options.maxContinues) {
           let rig = await rigOf(runtime, context);
           if (env !== undefined && rig !== undefined) {
-            const verified = await verifyRig(env, rig, context);
+            const verified = await verifyRig(env, rig, context, { video: true });
             // when が当てはまらない charter も求めない。まだ無い機能の charter は、その機能ができるまで歩けない。
             rig = verified.rig;
             for (const failure of verified.checks) {
@@ -400,7 +438,9 @@ export function createRalphExtension(options: RalphOptions) {
           return;
         }
         const { now, unreviewed } = checkpoint;
-        const verified = await verifyRig(env, rig, context);
+        // builder の確かめの run は、playbook のブラウザの動きも録り、PR に動くところを残す。それまでに歩き回った長い動画は先に消す。
+        await resetRecordings(env, context).catch(() => undefined);
+        const verified = await verifyRig(env, rig, context, { video: true });
         const unexplored = await chartersLeft(runtime, verified.rig, context, now);
         const failures = [
           ...verified.checks,
@@ -431,6 +471,10 @@ export function createRalphExtension(options: RalphOptions) {
         const tagged = await sh(env, `git tag -f ${tag}`, context);
         if (tagged.exitCode !== 0) throw new Error(`could not tag the passing work: ${tail(tagged.output, 500)}`);
         const snapshot = await snapshotWorktree(env, options.objects, { workdir: env.cwd, prefix: `bundles/${options.sessionId}`, tag }, context);
+        // 通した commit の証拠を集める。集められなくても、通った作業は通ったものとして残す。証拠は PR を読む人のためのもので、
+        // 判定には使わない。
+        const evidence = await gatherEvidence(runtime, env, options.objects, { prefix: `bundles/${options.sessionId}/evidence/${snapshot.sha}`, sha: snapshot.sha, rig: verified.rig, verified, now }, context).catch(() => undefined);
+        const summary = await runSummary(runtime, context);
         await runtime.commit(async (tx) => {
           const doc = await tx.doc(WorktreeDoc, runtime.conversationId);
           doc.sha = snapshot.sha;
@@ -438,7 +482,16 @@ export function createRalphExtension(options: RalphOptions) {
           doc.tag = tag;
           doc.workdir = env.cwd;
           // when で外した確かめは、PR に残す確かめの証拠に通ったものとして書かない。
-          (await tx.doc(ResultDoc, runtime.conversationId)).value = { status: "done", sha: snapshot.sha, tag, bundleKey: snapshot.bundleKey, cost, ...(verified.skipped.length === 0 ? {} : { skipped: [...verified.skipped] }) };
+          (await tx.doc(ResultDoc, runtime.conversationId)).value = {
+            status: "done",
+            sha: snapshot.sha,
+            tag,
+            bundleKey: snapshot.bundleKey,
+            cost,
+            ...(verified.skipped.length === 0 ? {} : { skipped: [...verified.skipped] }),
+            ...(evidence === undefined ? {} : { evidenceKey: evidence }),
+            ...(summary === undefined ? {} : { summary }),
+          };
           const ralph = await tx.doc(RalphDoc, runtime.conversationId);
           ralph.tags = counts.tags + 1;
           ralph.continues = 0;
@@ -479,7 +532,7 @@ export function createRalphExtension(options: RalphOptions) {
         const steps = rig.playbook ?? [];
         let failures: string[];
         try {
-          failures = await runPlaybook(env, rig, context);
+          failures = await runPlaybook(env, rig, context, true);
         } catch (error) {
           failures = [`the product did not start: ${(error as Error).message}`];
         }

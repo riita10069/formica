@@ -63,6 +63,11 @@ export class GitHubClient {
     return this.#request<{ number: number; node_id?: string; html_url: string; head: { sha: string } }>("POST", `/repos/${repo}/pulls`, pr);
   }
 
+  /** PR の本文を書き換える。builder は push するたびに、plan の進み具合と試し方を今の head に合わせる。 */
+  updatePullRequest(repo: string, number: number, pr: { body: string }) {
+    return this.#request<{ number: number }>("PATCH", `/repos/${repo}/pulls/${number}`, pr);
+  }
+
   getPullRequest(repo: string, number: number) {
     return this.#request<{ number: number; node_id?: string; title?: string; body?: string | null; user?: { login?: string } | null; state: string; merged: boolean; head: { sha: string; ref: string }; requested_reviewers?: { login: string }[]; auto_merge?: unknown }>(
       "GET",

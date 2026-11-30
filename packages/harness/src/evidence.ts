@@ -1,0 +1,198 @@
+import type { Context } from "@earendil-works/chord/context";
+import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
+import type { ObjectStore, RigManifest } from "@formica/core";
+import { browserDir } from "@formica/sandbox";
+import { browse } from "./browser-run.ts";
+import { sh } from "./checks.ts";
+import { runDir } from "./rig-run.ts";
+
+/**
+ * builder が PR に残す、動かした証拠の上限。GitHub の一つの file は 100 MB まで置けるが、PR を開く人がすぐ読める大きさに抑え、
+ * 証拠の branch が push のたびに膨らみすぎないようにする。
+ */
+export const EVIDENCE_LIMITS = { maxBytes: 5 * 1024 * 1024, images: 20, videos: 2, logLines: 400 } as const;
+
+export type EvidenceKind = "image" | "video" | "log";
+
+/** 証拠の一つ。key はオブジェクトストアの置き場で、name は証拠の branch に置く file の名前。 */
+export interface EvidenceFile {
+  readonly name: string;
+  readonly kind: EvidenceKind;
+  readonly key: string;
+  readonly label: string;
+  readonly bytes: number;
+}
+
+/** 一つの run が通した commit の証拠。dropped は上限で外したものの説明。 */
+export interface EvidenceManifest {
+  readonly sha: string;
+  readonly files: readonly EvidenceFile[];
+  readonly dropped: readonly string[];
+}
+
+/** 秘密らしい env の名前。rig の env は秘密を置かない決まりだが、使い捨ての DB のパスワードのような値は入る。 */
+const SECRET_NAME = /PASSWORD|SECRET|TOKEN|KEY/i;
+
+/**
+ * log に出た、rig の env の秘密らしい値を伏せる。短すぎる値は、伏せると log のほかの文字まで消すので伏せない。rig の env に秘密を
+ * 置かない決まりが先にあり、これは製品が起動の log に接続の文字列を出したときの備え。
+ */
+export function redact(text: string, env: Readonly<Record<string, string>> | undefined): string {
+  let out = text;
+  const values = Object.entries(env ?? {})
+    .filter(([name, value]) => SECRET_NAME.test(name) && value.length >= 4)
+    .map(([, value]) => value)
+    // 長い値から伏せる。短い値が長い値の一部なら、先に伏せると長い値の残りが出る。
+    .sort((a, b) => b.length - a.length);
+  for (const value of values) out = out.split(value).join("[redacted]");
+  return out;
+}
+
+/** 終わりの n 行。 */
+export function lastLines(text: string, n: number): string {
+  const lines = text.split("\n");
+  if (lines.at(-1) === "") lines.pop();
+  return lines.length <= n ? lines.join("\n") : [`... (${lines.length - n} earlier lines omitted)`, ...lines.slice(-n)].join("\n");
+}
+
+/** 証拠の branch に置ける file の名前。 */
+export const fileName = (value: string): string => value.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[-.]+/, "").slice(0, 80) || "file";
+
+/**
+ * 動画を録っているブラウザを閉じ、録った動画を書き出させる。Playwright は context を閉じたときに動画を書くので、閉じずに読むと
+ * 空か書きかけの file になる。subagent の子の会話が自分の scope で開いたブラウザも閉じる。
+ */
+export async function closeRecordingBrowsers(env: ExecutionEnv, context: Context): Promise<void> {
+  const base = browserDir(env.cwd);
+  const listed = await sh(env, `for d in ${base} ${base}-*; do [ -d "$d/videos" ] && echo "$d"; done; true`, context);
+  for (const dir of listed.output.split("\n").map((l) => l.trim()).filter((l) => l.startsWith(base))) {
+    const scope = dir === base ? undefined : dir.slice(base.length + 1);
+    await browse(env, { action: "close" }, { base: "http://127.0.0.1", hosts: [], ...(scope === undefined ? {} : { scope }), video: true }, context);
+  }
+}
+
+/**
+ * それまでの動画を書き出させて消す。ブラウザの context は run の間ずっと使い続けるので、動画は builder が歩き回った全部を一つに
+ * 録り、すぐに上限を越える。最後の確かめの前に消し、PR には通した commit の playbook を流したところだけを残す。
+ */
+export async function resetRecordings(env: ExecutionEnv, context: Context): Promise<void> {
+  await closeRecordingBrowsers(env, context);
+  const base = browserDir(env.cwd);
+  await sh(env, `rm -rf ${base}/videos ${base}-*/videos`, context);
+}
+
+export interface EvidenceInput {
+  /** オブジェクトストアの置き場の頭。commit ごとに分ける。 */
+  readonly prefix: string;
+  readonly sha: string;
+  readonly rig: Pick<RigManifest, "env">;
+  /** charter と playbook の手順が撮ったスクショ。path は sandbox の中の場所。 */
+  readonly screenshots: readonly { readonly label: string; readonly path: string }[];
+  /** 確かめの出力。通ったものも含む。 */
+  readonly checks: readonly { readonly name: string; readonly output: string }[];
+}
+
+/**
+ * builder の sandbox から、通した commit の証拠を集めてオブジェクトストアに置く。スクショ、ブラウザの動画、製品と周りの部品の
+ * log の終わり、確かめの出力の終わり。log と出力は rig の env の秘密らしい値を伏せる。上限を越えたものは外し、外したことを残す。
+ * 集めた動画は消し、次の一件の run が前の件の動画を自分の証拠として出さないようにする。
+ *
+ * judge の sandbox からは集めない。judge の観察とスクショは holdout の scenario の値を写しうるので、builder の書ける置き場にも
+ * GitHub にも出さない。
+ */
+export async function collectEvidence(env: ExecutionEnv, objects: ObjectStore, input: EvidenceInput, context: Context): Promise<{ key: string; manifest: EvidenceManifest }> {
+  const files: EvidenceFile[] = [];
+  const dropped: string[] = [];
+  const names = new Set<string>();
+  const unique = (name: string) => {
+    let candidate = name;
+    for (let i = 2; names.has(candidate); i++) candidate = name.replace(/(\.[a-z0-9]+)?$/, `-${i}$1`);
+    names.add(candidate);
+    return candidate;
+  };
+  const putBinary = async (kind: EvidenceKind, path: string, label: string, name: string) => {
+    const read = await env.readBinaryFile(path, context).catch(() => undefined);
+    if (read?.ok !== true) return dropped.push(`${label}: could not read ${path}`);
+    if (read.value.byteLength > EVIDENCE_LIMITS.maxBytes) return dropped.push(`${label}: ${read.value.byteLength} bytes is over the ${EVIDENCE_LIMITS.maxBytes} byte limit`);
+    const file = unique(name);
+    const key = `${input.prefix}/${file}`;
+    await objects.put(key, read.value);
+    files.push({ name: file, kind, key, label, bytes: read.value.byteLength });
+  };
+  const putText = async (label: string, name: string, text: string) => {
+    const body = lastLines(redact(text, input.rig.env), EVIDENCE_LIMITS.logLines);
+    const file = unique(name);
+    const key = `${input.prefix}/${file}`;
+    await objects.put(key, body);
+    files.push({ name: file, kind: "log", key, label, bytes: Buffer.byteLength(body) });
+  };
+
+  const seen = new Set<string>();
+  for (const shot of input.screenshots) {
+    if (seen.has(shot.path)) continue;
+    seen.add(shot.path);
+    if (files.filter((f) => f.kind === "image").length >= EVIDENCE_LIMITS.images) {
+      dropped.push(`${shot.label}: over the ${EVIDENCE_LIMITS.images} screenshot limit`);
+      continue;
+    }
+    await putBinary("image", shot.path, shot.label, `${fileName(shot.label)}.png`);
+  }
+
+  // 新しい動画から残す。scope ごとのブラウザが、それぞれの context で一つずつ録る。
+  const base = browserDir(env.cwd);
+  const videos = await sh(env, `for f in ${base}/videos/*.webm ${base}-*/videos/*.webm; do [ -f "$f" ] && echo "$(stat -c %Y "$f") $f"; done; true`, context);
+  const listed = videos.output
+    .split("\n")
+    .map((l) => /^(\d+) (\/\S+\.webm)$/.exec(l.trim()))
+    .filter((m) => m !== null)
+    .sort((a, b) => Number(b[1]) - Number(a[1]))
+    .map((m) => m[2]!);
+  for (const [i, path] of listed.entries()) {
+    if (files.filter((f) => f.kind === "video").length >= EVIDENCE_LIMITS.videos) {
+      dropped.push(`video ${i + 1}: over the ${EVIDENCE_LIMITS.videos} video limit`);
+      continue;
+    }
+    await putBinary("video", path, `browser session ${i + 1}`, `session-${i + 1}.webm`);
+  }
+  if (listed.length > 0) await sh(env, `rm -rf ${base}/videos ${base}-*/videos`, context);
+
+  const dir = runDir(env);
+  const logs = await sh(env, `for f in ${dir}/*.log; do [ -f "$f" ] && basename "$f" .log; done; true`, context);
+  for (const name of logs.output.split("\n").map((l) => l.trim()).filter((l) => /^[A-Za-z0-9._-]+$/.test(l))) {
+    const read = await sh(env, `tail -n ${EVIDENCE_LIMITS.logLines} ${dir}/${name}.log`, context);
+    await putText(`${name} log`, `${fileName(name)}.log`, read.output);
+  }
+  for (const check of input.checks) await putText(`check ${check.name}`, `check-${fileName(check.name)}.log`, check.output);
+
+  const manifest: EvidenceManifest = { sha: input.sha, files, dropped };
+  const key = `${input.prefix}/manifest.json`;
+  await objects.put(key, JSON.stringify(manifest));
+  return { key, manifest };
+}
+
+/**
+ * 一件ごとの証拠を、PR に残す一つの束にまとめる。上限は束の全体で数え、あとの一件のものを先に残す。log は同じ名前ならあとの一件の
+ * ものだけを残す。製品の log は一件ごとに起動し直した最後のものなので、最後の一件のものが今のコードの log になる。
+ */
+export function mergeEvidence(manifests: readonly EvidenceManifest[]): { files: EvidenceFile[]; dropped: string[] } {
+  const files: EvidenceFile[] = [];
+  const dropped: string[] = [];
+  const names = new Set<string>();
+  const counts = { image: 0, video: 0, log: 0 };
+  const limit = { image: EVIDENCE_LIMITS.images, video: EVIDENCE_LIMITS.videos, log: Number.POSITIVE_INFINITY };
+  for (const [i, manifest] of [...manifests].reverse().entries()) {
+    dropped.push(...manifest.dropped);
+    for (const file of manifest.files) {
+      const name = file.kind === "log" ? file.name : `${manifests.length - i}-${file.name}`;
+      if (names.has(name)) continue;
+      if (counts[file.kind] >= limit[file.kind]) {
+        dropped.push(`${file.label}: over the ${file.kind} limit`);
+        continue;
+      }
+      names.add(name);
+      counts[file.kind]++;
+      files.push({ ...file, name });
+    }
+  }
+  return { files, dropped };
+}

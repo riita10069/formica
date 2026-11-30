@@ -555,6 +555,15 @@ export class MockGitHub {
         const names = git(bare, "diff", "--no-renames", "--name-only", `${pr.pull_request.base}...${pr.pull_request.head_sha}`).split("\n").filter((n) => n !== "");
         return { status: 200, body: names.map((filename) => ({ filename })) };
       }))
+      .on("PATCH", "/repos/:owner/:repo/pulls/:number", write((request, p, app) => {
+        const repo = `${p.owner}/${p.repo}`;
+        const pr = this.#issue(repo, Number(p.number));
+        if (pr.pull_request === undefined) return { status: 404, body: { message: "Not Found" } };
+        const { body } = request.json<{ body?: string }>();
+        if (typeof body === "string") pr.body = body;
+        this.#record("pull_request.update", repo, { number: pr.number, by: app.login });
+        return { status: 200, body: { number: pr.number } };
+      }))
       .on("GET", "/repos/:owner/:repo/pulls/:number", write((_r, p) => {
         const pr = this.#issue(`${p.owner}/${p.repo}`, Number(p.number));
         return {
