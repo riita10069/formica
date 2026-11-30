@@ -57,7 +57,8 @@ describe("subagent extension in Claude Code style", () => {
       };
       h.faux.setResponses([capture("", fauxToolCall("subagent", { task: "look around" })), capture("child answer"), fauxAssistantMessage("done")]);
       await (await h.root.submit({ type: "input", content: "go" }, context)).wait(context);
-      expect(WORK_IN_PARALLEL).toContain("one subagent per charter in one response");
+      expect(WORK_IN_PARALLEL).toContain("one main-model subagent per charter in one response");
+      expect(WORK_IN_PARALLEL).toContain("Delegate by default");
       expect(prompts[0]).toContain("Work in parallel with the subagent tool");
       expect(prompts[1]).not.toContain("Work in parallel with the subagent tool");
       expect(prompts[1]).toContain("Edit only the files your brief names");

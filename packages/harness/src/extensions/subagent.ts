@@ -138,10 +138,12 @@ export const CHILD_INSTRUCTIONS =
  * 子の会話には subagent が無いので、この節も入らない。
  */
 export const WORK_IN_PARALLEL = [
-  "Work in parallel with the subagent tool whenever pieces of work do not depend on each other; several subagent calls in one response run at the same time.",
-  'When several exploration charters are left, start one subagent per charter in one response (model "main"), each with the charter\'s full text, instead of walking them one by one.',
-  "Before you change more than about three areas of the code, send small-model subagents in one response to read those areas and report the facts you need.",
-  "Give each subagent that writes code its own files, and check what it changed before you finish.",
+  "Work in parallel with the subagent tool, the way a lead engineer hands work to teammates. Several subagent calls in one response run at the same time, so parallel work costs you no extra waiting. Delegate by default in these cases:",
+  "- Understanding: before you read or search more than about five files, or more than one area (for example server and UI), send small-model subagents in ONE response, one per area, each asked for the exact facts you need (file:line, function names, how the pieces connect). Do not read those files yourself first.",
+  "- Building: when the item has parts in different files (for example an API handler, its store, and the UI page that calls it), write the core part yourself and give each other part to its own main-model subagent in the same response, with the interface it must use and the files it owns.",
+  '- Checking: when several exploration charters are left, start one main-model subagent per charter in one response, each with the charter\'s full text, instead of walking them one by one. Each has its own browser and records the charter itself.',
+  "- Reviewing: when a diff spans several areas, ask one small-model subagent per area for problems, in one response.",
+  "Keep for yourself only what needs the whole picture: the design, edits to shared files, and the final verify. Check what each subagent changed before you finish.",
 ].join("\n");
 
 export function createSubagentExtension(options: { readonly model?: ModelRef } = {}) {
