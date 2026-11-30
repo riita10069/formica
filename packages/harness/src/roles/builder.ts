@@ -528,7 +528,11 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       await commentOnce(identity.github, input.repo, number, renderVerified(progress.last.sha, rig, progress.last.skipped), `verified:${progress.last.sha}`, identity.login);
       // 動かした証拠を別の branch に置き、スクショを並べたコメントで PR に残す。置けなくても、確かめた commit の push と judge への
       // 依頼は止めない。証拠は人が読むためのもので、merge の判断には使わない。
-      const evidence = await publishEvidence(identity.git, deps.objects, { repo: input.repo, branch: evidenceBranch, sha: progress.last.sha, keys: progress.evidence ?? [], web: opened.html_url.replace(/\/pull\/\d+$/, "") }).catch(() => undefined);
+      // 置けなかったわけは log に残す。slidev-spot の #30 では証拠が S3 にそろっていたのにコメントが付かず、わけも残らなかった。
+      const evidence = await publishEvidence(identity.git, deps.objects, { repo: input.repo, branch: evidenceBranch, sha: progress.last.sha, keys: progress.evidence ?? [], web: opened.html_url.replace(/\/pull\/\d+$/, "") }).catch((error: unknown) => {
+        deps.log?.("evidence not published", { repo: input.repo, number, sha: progress.last!.sha, keys: (progress.evidence ?? []).length, error: String(error).slice(0, 800) });
+        return undefined;
+      });
       if (evidence !== undefined) await commentOnce(identity.github, input.repo, number, evidence, `evidence:${progress.last.sha}`, identity.login);
       // judge には印のコメントで頼む。GitHub はレビューの依頼先に App の bot を受けず、422 で断る。
       // merge の判断は builder ではなく ruleset がする。CI と judge の approve がそろったら GitHub が merge する。
