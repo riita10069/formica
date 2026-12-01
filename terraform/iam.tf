@@ -1,5 +1,6 @@
 # 役割ごとの IAM role。EKS Pod Identity で、役割の ServiceAccount にだけ関連付ける。権限は trust.md の表のとおり最小にする。
-# sandbox の ServiceAccount には何も関連付けない。isolated-sandbox のモードでは guest から Pod Identity と IMDS が使えるため。
+# sandbox の ServiceAccount には何も関連付けない。isolated-sandbox の guest は Pod Identity の問い合わせを node に渡すため。guest の中で
+# 答える IMDS は iam/ に 404 を返し、node の role の認証情報は渡さない。
 locals {
   bucket_arn = { for k, v in aws_s3_bucket.this : k => v.arn }
 
@@ -36,6 +37,14 @@ locals {
     Effect   = "Allow"
     Action   = "s3:PutObject"
     Resource = "${local.bucket_arn["objects"]}/bases/judge/*"
+  }
+  # judge は止めた採点の作業領域を、holdout の置き場に新しいキーとして残す。scenario の値が写りうるので、builder や改善のループが
+  # 読める objects には置かない。上書きはできない。
+  judge_stopped = {
+    Effect    = "Allow"
+    Action    = "s3:PutObject"
+    Resource  = "${local.bucket_arn["holdout"]}/holdout/judge-stopped/*"
+    Condition = { StringEquals = { "s3:if-none-match" = "*" } }
   }
   # builder が読むのは、前の build の作業ツリーと、役割が取った土台の bundle だけ。イベントの本文の置き場も読めると、
   # 自動で merge された builder のコードが、信頼ポリシーを通らない送り手の文章を直接読める。
@@ -141,8 +150,8 @@ locals {
     # builder の process では Meta が自動で merge できるコードが動く。objects は読めるが、書けるのは自分の作業ツリーの bundle だけ。
     builder = { service_account = "formica-builder", statements = [local.bedrock, local.kms_use, local.read_fixed, local.builder_read, local.builder_bundles] }
     # triage は objects を読むだけで書かない。書けると、採点する Job が読む候補の bundle や plan を書き換えられる。
-    # judge が書けるのは、自分で取った PR の head の bundle だけ。
-    judge = { service_account = "formica-judge", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_read, local.read_holdout, local.judge_bases] }
+    # judge が書けるのは、自分で取った PR の head の bundle と、止めた採点の作業領域の包みだけ。
+    judge = { service_account = "formica-judge", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_read, local.read_holdout, local.judge_bases, local.judge_stopped] }
     outer = { service_account = "formica-outer", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw] }
     meta  = { service_account = "formica-meta", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw] }
     # web の proxy。AgentCore の検索とブラウザを呼べる唯一の role。

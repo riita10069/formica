@@ -59,20 +59,46 @@ spec:
               value: http://formica-registry-proxy.formica-registry-proxy.svc:3128
             - name: NO_PROXY
               value: localhost,127.0.0.1
+          # CPU と node の disk も上限を付ける。一つの sandbox のビルドや暴走したテストが、同じ node のほかの sandbox の CPU を
+          # 奪ったり、node の disk を埋めて kubelet に Pod を追い出させたりしないようにする。
           resources:
             requests:
               cpu: "1"
               memory: 2Gi
+              ephemeral-storage: 4Gi
             limits:
+              cpu: "4"
               memory: 4Gi
+              ephemeral-storage: 16Gi
           securityContext:
             allowPrivilegeEscalation: false
+            # イメージの中の toolchain、sandboxd、ブラウザを書き換えさせない。書けるのは作業領域と、下の emptyDir だけ。
+            readOnlyRootFilesystem: true
             capabilities:
               drop:
                 - ALL
           volumeMounts:
             - name: workspace
               mountPath: /workspace
+            # sandboxd の一時ファイル、作業ツリーの bundle、rig の process の log、ブラウザの状態と動画は /tmp に置く。
+            - name: tmp
+              mountPath: /tmp
+            - name: var-tmp
+              mountPath: /var/tmp
+            # HOME。npm、pnpm、corepack、go、pip の cache と git の設定は HOME の下に書く。
+            - name: home
+              mountPath: /home/sandbox
+      # 書ける場所の大きさは、container の ephemeral-storage の上限に収まるよう抑える。
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 6Gi
+        - name: var-tmp
+          emptyDir:
+            sizeLimit: 1Gi
+        - name: home
+          emptyDir:
+            sizeLimit: 8Gi
   volumeClaimTemplates:
     - metadata:
         name: workspace
@@ -141,9 +167,11 @@ rules:
     resources:
       - sandboxclaims
     verbs:
+      # patch は、claim を使った時刻の annotation を書き直すため。admission の policy が spec と label の変更を拒む。
       - get
       - create
       - delete
+      - patch
   - apiGroups:
       - agents.x-k8s.io
     resources:
@@ -190,3 +218,29 @@ spec:
   podSelector: {}
   policyTypes: [Egress]
   egress: []
+---
+# sandbox の namespace の container の大きさの上限。雛形が上限を書き漏らしても、claim から立つ Pod は node の CPU、メモリ、disk を
+# 際限なく使えない。作業領域の EBS も、雛形の大きさを越えて求めさせない。値は雛形の resources と volumeClaimTemplates に合わせる。
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: formica-sandbox-limits
+  namespace: formica-judge-sandbox
+spec:
+  limits:
+    - type: Container
+      default:
+        cpu: "4"
+        memory: 4Gi
+        ephemeral-storage: 16Gi
+      defaultRequest:
+        cpu: "1"
+        memory: 2Gi
+        ephemeral-storage: 4Gi
+      max:
+        cpu: "4"
+        memory: 4Gi
+        ephemeral-storage: 16Gi
+    - type: PersistentVolumeClaim
+      max:
+        storage: 20Gi

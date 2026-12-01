@@ -64,12 +64,23 @@ spec:
   matchConditions:
     - name: formica-service-accounts
       expression: request.userInfo.username.startsWith('system:serviceaccount:formica')
+  variables:
+    # 取ってよい warm pool の名前。formica の node と、instance の pools から render.mjs が足した製品ごとの pool だけ。render.mjs は
+    # この一行だけを書き換え、どの sandbox の namespace にも同じ名前の雛形を置く。名前を並べて許すので、formica の manifest に無い
+    # 雛形から取らせることはない。
+    - name: pools
+      expression: "['node']"
   validations:
     - expression: >-
         object.spec.all(k, k in ['warmPoolRef', 'lifecycle']) &&
-        has(object.spec.warmPoolRef) && object.spec.warmPoolRef.all(k, k == 'name') && object.spec.warmPoolRef.name == 'node' &&
+        has(object.spec.warmPoolRef) && object.spec.warmPoolRef.all(k, k == 'name') && object.spec.warmPoolRef.name in variables.pools &&
         (!has(object.spec.lifecycle) || (object.spec.lifecycle.all(k, k == 'shutdownPolicy') && object.spec.lifecycle.shutdownPolicy == 'Retain'))
-      message: formica claims a sandbox from the node warm pool only, as the template shapes it
+      message: formica claims a sandbox only from the warm pools formica defines, as the template shapes it
+    # 役割は使い終えた時刻の annotation だけを書き直す。label は後片付けが claim を探す目印なので、作ったあとは替えさせない。
+    - expression: >-
+        request.operation != 'UPDATE' ||
+        ((has(object.metadata.labels) == has(oldObject.metadata.labels)) && (!has(object.metadata.labels) || object.metadata.labels == oldObject.metadata.labels))
+      message: formica may not relabel a sandbox claim
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
@@ -77,6 +88,74 @@ metadata:
   name: formica-sandbox-claims
 spec:
   policyName: formica-sandbox-claims
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: In
+          values: [formica-sandbox, formica-judge-sandbox, formica-meta-sandbox, formica-evaluation-sandbox, formica-scorer-sandbox]
+---
+# sandbox の namespace に立つ Pod は、雛形が決めた隔離の形のものだけを許す。雛形は formica の manifest にしか無いが、agent-sandbox の
+# controller、Auto Mode、ほかの mutating webhook が Pod を書き換えても、Nitro Sandbox の外の runc で動く Pod、root で動く Pod、
+# node の disk や container runtime の socket や host の namespace に届く Pod は立てさせない。作る利用者は問わない。controller が
+# 作る Pod も、人が kubectl で作る Pod も同じ形を求める。
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: formica-sandbox-pods
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      # Pod の spec のうち確かめる欄は作ったあとに変えられない。変えられるのは ephemeral container だけなので、その subresource の
+      # 更新も見る。Pod の label や status の更新は見ないので、この policy より前に立った Pod の更新も止めない。
+      - apiGroups: [""]
+        apiVersions: ["*"]
+        operations: [CREATE]
+        resources: [pods]
+      - apiGroups: [""]
+        apiVersions: ["*"]
+        operations: [UPDATE]
+        resources: [pods/ephemeralcontainers]
+  variables:
+    - name: containers
+      expression: "object.spec.containers + (has(object.spec.initContainers) ? object.spec.initContainers : [])"
+  validations:
+    - expression: "has(object.spec.runtimeClassName) && object.spec.runtimeClassName == 'isolated-sandbox'"
+      message: a sandbox pod runs only in the isolated-sandbox runtime class
+    - expression: "has(object.spec.securityContext) && has(object.spec.securityContext.runAsNonRoot) && object.spec.securityContext.runAsNonRoot == true"
+      message: a sandbox pod sets runAsNonRoot
+    - expression: >-
+        variables.containers.all(c,
+          has(c.securityContext) &&
+          has(c.securityContext.allowPrivilegeEscalation) && c.securityContext.allowPrivilegeEscalation == false &&
+          has(c.securityContext.readOnlyRootFilesystem) && c.securityContext.readOnlyRootFilesystem == true &&
+          has(c.securityContext.capabilities) && has(c.securityContext.capabilities.drop) && 'ALL' in c.securityContext.capabilities.drop &&
+          (!has(c.securityContext.capabilities.add) || size(c.securityContext.capabilities.add) == 0) &&
+          (!has(c.securityContext.privileged) || c.securityContext.privileged == false) &&
+          (!has(c.securityContext.runAsNonRoot) || c.securityContext.runAsNonRoot == true) &&
+          (!has(c.securityContext.runAsUser) || c.securityContext.runAsUser != 0))
+      message: every sandbox container drops all capabilities, may not escalate, and has a read-only root filesystem
+    # debug の ephemeral container は securityContext を書かずに足せるので、一つも許さない。
+    - expression: "!has(object.spec.ephemeralContainers) || size(object.spec.ephemeralContainers) == 0"
+      message: a sandbox pod takes no ephemeral containers
+    - expression: >-
+        (!has(object.spec.hostNetwork) || object.spec.hostNetwork == false) &&
+        (!has(object.spec.hostPID) || object.spec.hostPID == false) &&
+        (!has(object.spec.hostIPC) || object.spec.hostIPC == false) &&
+        variables.containers.all(c, !has(c.ports) || c.ports.all(p, !has(p.hostPort) || p.hostPort == 0))
+      message: a sandbox pod shares no host namespace and opens no host port
+    # hostPath を一つも許さないので、containerd や docker の socket も、node の disk も載せられない。
+    - expression: "!has(object.spec.volumes) || object.spec.volumes.all(v, !has(v.hostPath))"
+      message: a sandbox pod mounts no hostPath, so no container runtime socket and no node disk
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: formica-sandbox-pods
+spec:
+  policyName: formica-sandbox-pods
   validationActions: [Deny]
   matchResources:
     namespaceSelector:

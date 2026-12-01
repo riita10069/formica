@@ -14,7 +14,7 @@ import { AgentCoreBrowserFetcher, AgentCoreWebSearch, DirectoryObjectStore, Even
 import { AlarmQueuePoller, Connector, GitHubClient, OutlookDeltaPoller, SlackClient, SlackSocketMode, slackBody, startWebhookServer } from "@formica/connectors";
 import { fetchRefusal, FileSecretSource, modelLimitsFor, parseFixedLayerRules, PrefixedObjectStore, textOf, type Bus, type FormicaEvent, type FixedLayerRules, type ObjectStore, type Role } from "@formica/core";
 import { loadPolicySchema, TrustPolicy, type ToolDescriptor } from "@formica/policy";
-import { AgentSandboxProvider, kubeObjects, LocalDaemonProvider, ScopedSandboxProvider, type SandboxProvider } from "@formica/sandbox";
+import { AgentSandboxProvider, auditToStdout, kubeObjects, LocalDaemonProvider, ScopedSandboxProvider, type SandboxProvider } from "@formica/sandbox";
 import { createPool, createSchemaExclusively, dropEvaluationSchema, grantCandidate, PostgresConfigRegistry, waitForSchema } from "@formica/storage-postgres";
 import { TOOL_CATALOG } from "./catalog.ts";
 import { loadSkills } from "./skills.ts";
@@ -537,6 +537,7 @@ async function main(): Promise<void> {
               });
         const score = await runScorer({
           ...common,
+          sandboxAudit: auditToStdout,
           // Job は四時間で殺される。そのあとの Bedrock の記録の待ちと合わせて間に合うよう、二時間半で待つのをやめ、finally で schema と sandbox を片付ける。
           deadline: Date.now() + Number(process.env.FORMICA_SCORE_WAIT_MS ?? 150 * 60_000),
           signal: stop.signal,
@@ -774,6 +775,8 @@ async function main(): Promise<void> {
     sandboxes,
     // 雛形を書かなければ、formica の node の雛形を使う。sandbox の admission が許す名前で、rig の無い仕事もこれで動く。
     sandboxPool: agent.sandbox?.pool ?? "node",
+    // 重い sandbox で流したすべての command を、モデルの選ぶツールが止められない harness の側で Pod の log に残す。
+    sandboxAudit: auditToStdout,
     ...(agent.sandbox?.idleSeconds === undefined ? {} : { sandboxIdleMs: agent.sandbox.idleSeconds * 1000 }),
     // 役割は自分の GitHub App の名で読み書きする。トークンはこの役割の Pod にだけつながる Secret にある。
     ...(github === undefined || config.githubLogin === undefined

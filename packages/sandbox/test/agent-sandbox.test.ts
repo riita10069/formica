@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AgentSandboxProvider, claimName, UNASSIGNED_CLAIM_MS, type KubeObject, type KubeObjects } from "../src/index.ts";
+import { AgentSandboxProvider, claimName, LAST_USED_ANNOTATION, UNASSIGNED_CLAIM_MS, type KubeObject, type KubeObjects } from "../src/index.ts";
 
 /** Agent Sandbox の controller の代わりに、claim に Sandbox を割り当てて Ready にする偽の API。 */
 class FakeKube implements KubeObjects {
@@ -28,8 +28,9 @@ class FakeKube implements KubeObjects {
   mergePatch(_group: string, plural: string, name: string, patch: object): Promise<void> {
     this.patches.push({ name, patch });
     const current = this.objects.get(`${plural}/${name}`)!;
-    const spec = { ...current.spec, ...(patch as { spec: object }).spec };
-    this.objects.set(`${plural}/${name}`, { ...current, spec });
+    const spec = { ...current.spec, ...(patch as { spec?: object }).spec };
+    const annotations = { ...current.metadata.annotations, ...(patch as { metadata?: { annotations?: Record<string, string> } }).metadata?.annotations };
+    this.objects.set(`${plural}/${name}`, { ...current, metadata: { ...current.metadata, annotations }, spec });
     return Promise.resolve();
   }
 
@@ -113,6 +114,27 @@ describe("AgentSandboxProvider", () => {
     api.objects.set(`sandboxclaims/${claimName("never:1")}`, { metadata: { name: claimName("never:1"), creationTimestamp: old }, spec: {}, status: {} });
     await expect(provider(api).pause("never:1")).resolves.toBeUndefined();
     expect(api.objects.has(`sandboxclaims/${claimName("never:1")}`)).toBe(false);
+  });
+
+  it("stamps the claim with the time it was last used when it claims and pauses, so the operator does not collect a held claim", async () => {
+    const api = new FakeKube();
+    const sandboxes = provider(api);
+    const handle = await sandboxes.claim("held:1", { pool: "p" });
+    expect(handle.claim).toBe(claimName("held:1"));
+    const stamp = () => api.objects.get(`sandboxclaims/${claimName("held:1")}`)?.metadata.annotations?.[LAST_USED_ANNOTATION];
+    const created = stamp();
+    expect(Date.parse(created ?? "")).toBeGreaterThan(Date.now() - 60_000);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await sandboxes.pause("held:1");
+    const paused = stamp();
+    expect(Date.parse(paused ?? "")).toBeGreaterThan(Date.parse(created ?? ""));
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await sandboxes.claim("held:1", { pool: "p" });
+    expect(Date.parse(stamp() ?? "")).toBeGreaterThan(Date.parse(paused ?? ""));
+    // 書き直せなくても、sandbox は使える。
+    api.mergePatch = (_group, plural, name, patch) => (plural === "sandboxclaims" ? Promise.reject(new Error("forbidden")) : FakeKube.prototype.mergePatch.call(api, _group, plural, name, patch));
+    await expect(sandboxes.claim("held:1", { pool: "p" })).resolves.toMatchObject({ key: "held:1" });
+    await expect(sandboxes.pause("held:1")).resolves.toBeUndefined();
   });
 
   it("derives DNS-safe, stable names from any key", () => {

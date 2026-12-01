@@ -23,7 +23,7 @@ import type { RoleRuntime } from "../worker.ts";
 import { incidentKeys, MARKS, pushedByBuilder } from "../extensions/github.ts";
 import { askFirstPathsOf, SPEC_DIGEST_LINE, specDigest } from "./spec.ts";
 import { productTenetsKey, TENETS_FILE } from "../extensions/tenets.ts";
-import { asSession, assertOutput, githubExtension, issueKey, loadRig, openRole, outputRefusal, rigFor, type RoleDeps } from "./common.ts";
+import { asSession, assertOutput, githubExtension, issueKey, loadRig, openRole, outputRefusal, releaseStopped, rigFor, type RoleDeps } from "./common.ts";
 import { createBrowserExtension, describeCharter } from "../extensions/browser.ts";
 import { deskSession } from "./planner.ts";
 import { WAITING_MARK } from "./pm.ts";
@@ -567,9 +567,14 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
         context,
       );
       return asSession(opened, {
+        // 止めた採点の作業領域は、消す前に包んで holdout の置き場に新しいキーで残す。judge の sandbox には holdout の scenario の値を
+        // 入れた画面や probe の結果が残りうるので、builder や改善のループが読める objects の置き場には置かない。holdout を読めるのは
+        // judge と採点する Job だけ。holdout が無ければ包まずに消す。
         abort: async (_reason, ctx) => {
           await opened.root.abort(ctx, { background: true });
-          await deps.router.release(session.sessionId);
+          const holdout = deps.holdout;
+          if (holdout === undefined) await deps.router.release(session.sessionId);
+          else await releaseStopped(deps, session.sessionId, { prefix: `holdout/judge-stopped/${session.sessionId}`, put: (key, body) => holdout.putIfAbsent(key, body) }, ctx);
         },
         close: async () => {
           // judge の sandbox は一回の採点のためのものなので、session を手放すときに消す。

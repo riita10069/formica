@@ -5,9 +5,10 @@ metadata:
   name: formica-sandbox-user
   namespace: formica-sandbox
 rules:
+  # patch は、claim を使った時刻の annotation を書き直すため。admission の policy が spec と label の変更を拒む。
   - apiGroups: [extensions.agents.x-k8s.io]
     resources: [sandboxclaims]
-    verbs: [get, create, delete]
+    verbs: [get, create, delete, patch]
   - apiGroups: [agents.x-k8s.io]
     resources: [sandboxes]
     verbs: [get, patch]

@@ -92,8 +92,8 @@ resource "aws_iam_role" "auto_node" {
 }
 
 # Auto Mode の node の role には、cluster に入ってイメージを pull するのに要る最小の権限だけを持たせる。ENI は Auto Mode が cluster の
-# role で作り替えるので、node の role は持たない。Nitro Sandbox の guest は IMDS に届くことがあるので、node の role から取れる権限で
-# VPC の network を作り替えられないようにする。
+# role で作り替えるので、node の role は持たない。Nitro Sandbox の guest で答える IMDS は node の role を返さないが、node の IMDS に
+# 届く道が見つかっても、node の role から取れる権限で VPC の network を作り替えられないようにしておく。
 resource "aws_iam_role_policy_attachment" "auto_node" {
   for_each   = toset(["AmazonEKSWorkerNodeMinimalPolicy", "AmazonEC2ContainerRegistryPullOnly"])
   role       = aws_iam_role.auto_node.name

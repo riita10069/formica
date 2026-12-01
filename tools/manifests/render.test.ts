@@ -97,7 +97,11 @@ describe("render", () => {
     expect(pools).toContain("automountServiceAccountToken: false");
     expect(readFileSync(join(out, "kustomization.yaml"), "utf8")).toContain("  - judge-sandbox/pools.yaml");
     // sandbox の claim の admission も、足した pool から取ることを許す。
-    expect(readFileSync(join(out, "sandbox/admission.yaml"), "utf8")).toContain("object.spec.warmPoolRef.name in ['node', 'web']");
+    // 許すのは formica の node と instance の pools の名前だけで、ほかの名前の雛形からは取らせない。
+    const admission = readFileSync(join(out, "sandbox/admission.yaml"), "utf8");
+    expect(admission).toContain(`expression: "['node', 'web']"`);
+    expect(admission).toContain("object.spec.warmPoolRef.name in variables.pools");
+    expect(admission.match(/expression: "\[[^\]]*\]"/g)).toEqual([`expression: "['node', 'web']"`]);
     expect(() => (addPools as (o: string, p: unknown) => string[])(out, { web: "acme/web:latest" })).toThrow(/fixed tag/);
     expect(() => (addPools as (o: string, p: unknown) => string[])(out, { node: "acme/web:1" })).toThrow(/other than node/);
   });

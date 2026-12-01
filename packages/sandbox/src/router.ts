@@ -20,6 +20,8 @@ export function trackUse<T>(env: unknown, run: () => Promise<T>): Promise<T> {
 interface HeavyEntry {
   readonly env: RemoteExecutionEnv;
   readonly connection: Connection;
+  /** provider が名乗った sandbox の名前。監査の記録に載せる。 */
+  readonly claim?: string;
   lastUsed: number;
   /** 実行中の呼び出しの数。長いビルドの途中で pause しないよう、0 でなければ sweep から外す。 */
   inflight: number;
@@ -45,7 +47,35 @@ export interface RouterOptions {
    * 開けないので、眠らせている最中に別の Pod が使い始めることはない。渡さなければ眠らせない。
    */
   readonly reserve?: (key: string) => Promise<(() => Promise<void>) | undefined>;
+  /**
+   * 重い sandbox で流したすべての command の記録を受け取る。harness は JSON の一行にして Pod の標準出力に書く。sandbox の中の
+   * process は自分の命令の記録を消せず、モデルが選ぶツールも記録を止められない。
+   */
+  readonly audit?: (record: ExecAudit) => void;
 }
+
+/** 重い sandbox で流した一つの command の記録。 */
+export interface ExecAudit {
+  readonly event: "sandbox.exec";
+  readonly at: string;
+  /** router の key。役割の session の ID。 */
+  readonly session: string;
+  readonly claim?: string;
+  readonly command: string | readonly string[];
+  readonly cwd: string;
+  /** command が終わった exit code。起動できなかったときや打ち切られたときは無い。 */
+  readonly exitCode?: number;
+  readonly error?: string;
+  readonly durationMs: number;
+}
+
+/** 記録に載せる command の長さの上限。ファイルの中身を heredoc で書く command も、記録の一行を膨らませすぎない。 */
+export const AUDIT_COMMAND_CHARS = 4000;
+
+/** 記録を JSON の一行にして、この process の標準出力に書く。Pod の log として cluster の log の収集に載る。 */
+export const auditToStdout = (record: ExecAudit): void => {
+  process.stdout.write(`${JSON.stringify(record)}\n`);
+};
 
 /**
  * ツール呼び出しを、軽い sandbox と重い sandbox のどちらかに振り分ける。Pi Durable の env 関数は
@@ -149,7 +179,7 @@ export class SandboxRouter {
       ...(this.#options.onLog === undefined ? {} : { onLog: this.#options.onLog }),
     });
     const env = new RemoteExecutionEnv({ connection, id: `heavy:${key}`, cwd: handle.workdir });
-    const entry: HeavyEntry = { env, connection, lastUsed: this.#now(), inflight: 0, broken: false };
+    const entry: HeavyEntry = { env, connection, lastUsed: this.#now(), inflight: 0, broken: false, ...(handle.claim === undefined ? {} : { claim: handle.claim }) };
     try {
       if (prepare !== undefined) await prepare(this.#guard(key, entry));
     } catch (error) {
@@ -187,6 +217,29 @@ export class SandboxRouter {
       if (entry.broken) this.#options.onLog?.(`sandbox ${key} is gone (${reasonOf(failure)}); the next call claims a new one`);
     };
     const touch = () => (entry.lastUsed = this.#now());
+    const audit = this.#options.audit;
+    // exec は始めた時刻と終わり方を記録する。記録の失敗で command の結果を変えない。
+    const record = (args: unknown[], started: number, settled: { ok?: boolean; value?: { exitCode?: number }; error?: unknown } | undefined, thrown?: unknown) => {
+      if (audit === undefined) return;
+      try {
+        const [command, options] = args as [string | readonly string[], { cwd?: string } | undefined];
+        const exitCode = settled?.ok === true ? settled.value?.exitCode : undefined;
+        const failure = thrown ?? (settled?.ok === false ? settled.error : undefined);
+        audit({
+          event: "sandbox.exec",
+          at: new Date(started).toISOString(),
+          session: key,
+          ...(entry.claim === undefined ? {} : { claim: entry.claim }),
+          command: typeof command === "string" ? command.slice(0, AUDIT_COMMAND_CHARS) : command.map((a) => String(a).slice(0, AUDIT_COMMAND_CHARS)),
+          cwd: options?.cwd ?? entry.env.cwd,
+          ...(exitCode === undefined ? {} : { exitCode }),
+          ...(failure === undefined ? {} : { error: reasonOf(failure) }),
+          durationMs: Date.now() - started,
+        });
+      } catch {
+        // 記録を受け取る側の誤りは、ツールの呼び出しに返さない。
+      }
+    };
     const done = () => {
       entry.inflight = Math.max(0, entry.inflight - 1);
       touch();
@@ -211,6 +264,7 @@ export class SandboxRouter {
         if (typeof value !== "function") return value;
         return (...args: unknown[]) => {
           touch();
+          const started = Date.now();
           const result = (value as (...a: unknown[]) => unknown).apply(target, args);
           if (!(result instanceof Promise)) return result;
           // 呼び出しが終わるまでを使っている時間に数え、終わったときにも使った時刻を進める。
@@ -218,12 +272,14 @@ export class SandboxRouter {
           return result.then(
             async (settled: unknown) => {
               done();
+              if (property === "exec") record(args, started, settled as never);
               const failed = settled as { ok?: boolean; error?: unknown };
               if (failed.ok === false) await check(failed.error);
               return settled;
             },
             async (error: unknown) => {
               done();
+              if (property === "exec") record(args, started, undefined, error);
               await check(error);
               throw error;
             },
@@ -405,6 +461,17 @@ export class SandboxRouter {
     entry?.connection.close();
     this.#unsettled.delete(key);
     await this.#remove(key);
+  }
+
+  /**
+   * この Pod がつないでいる重い sandbox があれば、その env で run を流して結果を返す。無いか壊れていれば流さずに undefined を返す。
+   * 止めた run の作業領域を消す前に包むのに使う。眠った sandbox を包むためだけに起こすと、消す前に数分待つので起こさない。
+   */
+  async ifLive<T>(key: string, run: (env: ExecutionEnv) => Promise<T>): Promise<T | undefined> {
+    await this.#claiming.get(key)?.catch(() => undefined);
+    const entry = this.#heavy.get(key);
+    if (entry === undefined || entry.broken) return undefined;
+    return run(this.#guard(key, entry));
   }
 
   close(_context: Context): Promise<void> {

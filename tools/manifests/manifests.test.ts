@@ -219,6 +219,105 @@ describe("the deploy manifests", () => {
     expect(JSON.stringify(pod)).not.toMatch(/secretKeyRef|"secret":|projected/);
   });
 
+  const sandboxNamespaces = ["formica-sandbox", "formica-judge-sandbox", "formica-meta-sandbox", "formica-evaluation-sandbox", "formica-scorer-sandbox"];
+  type SandboxPod = {
+    containers: { securityContext: Record<string, unknown> & { capabilities: { drop: string[] } }; resources: { requests: Record<string, string>; limits: Record<string, string> }; volumeMounts: { name: string; mountPath: string }[] }[];
+    volumes: { name: string; emptyDir?: { sizeLimit: string }; hostPath?: unknown }[];
+  };
+  const sandboxPod = (ns: string) => (find("SandboxTemplate", "node-toolchain", ns) as { spec: { podTemplate: { spec: SandboxPod } } }).spec.podTemplate.spec;
+
+  it("give every sandbox a read-only image, and writable room only on the workspace and bounded emptyDirs", () => {
+    for (const ns of sandboxNamespaces) {
+      const pod = sandboxPod(ns);
+      const container = pod.containers[0]!;
+      expect(container.securityContext.readOnlyRootFilesystem, ns).toBe(true);
+      // sandboxd、作業ツリーの bundle、rig の log、ブラウザは /tmp に、package manager の cache と git の設定は HOME に書く。
+      const mounts = Object.fromEntries(container.volumeMounts.map((m) => [m.mountPath, m.name]));
+      expect(mounts, ns).toEqual({ "/workspace": "workspace", "/tmp": "tmp", "/var/tmp": "var-tmp", "/home/sandbox": "home" });
+      const sizes = Object.fromEntries(pod.volumes.map((v) => [v.name, v.emptyDir?.sizeLimit]));
+      expect(sizes, ns).toEqual({ tmp: "6Gi", "var-tmp": "1Gi", home: "8Gi" });
+      // emptyDir の合計は container の ephemeral-storage の上限に収まる。
+      const gi = (v: string) => Number(v.replace(/Gi$/, ""));
+      expect(Object.values(sizes).reduce((a, v) => a + gi(v!), 0)).toBeLessThanOrEqual(gi(container.resources.limits["ephemeral-storage"]!));
+    }
+    // イメージの HOME は emptyDir で覆う場所と同じ。
+    expect(readFileSync(fileURLToPath(new URL("../../images/sandbox/Dockerfile", import.meta.url)), "utf8")).toMatch(/^ENV HOME=\/home\/sandbox$/m);
+  });
+
+  it("bound every sandbox's CPU, memory and node disk, in the template and in each namespace's LimitRange", () => {
+    for (const ns of sandboxNamespaces) {
+      const { resources } = sandboxPod(ns).containers[0]!;
+      expect(resources.requests, ns).toEqual({ cpu: "1", memory: "2Gi", "ephemeral-storage": "4Gi" });
+      expect(resources.limits, ns).toEqual({ cpu: "4", memory: "4Gi", "ephemeral-storage": "16Gi" });
+      const range = find("LimitRange", "formica-sandbox-limits", ns) as { spec: { limits: { type: string; max?: Record<string, string>; default?: Record<string, string>; defaultRequest?: Record<string, string> }[] } } | undefined;
+      const container = range?.spec.limits.find((l) => l.type === "Container");
+      // 雛形の値が LimitRange の上限を越えると、claim の Pod は立たない。
+      expect(container?.max, ns).toEqual(resources.limits);
+      expect(container?.default, ns).toEqual(resources.limits);
+      expect(container?.defaultRequest, ns).toEqual(resources.requests);
+      const pvc = range?.spec.limits.find((l) => l.type === "PersistentVolumeClaim");
+      const workspace = (find("SandboxTemplate", "node-toolchain", ns) as { spec: { volumeClaimTemplates: { spec: { resources: { requests: { storage: string } } } }[] } }).spec.volumeClaimTemplates[0]!;
+      expect(pvc?.max?.storage, ns).toBe(workspace.spec.resources.requests.storage);
+    }
+  });
+
+  it("refuse any pod in a sandbox namespace that leaves Nitro Sandbox, runs as root, keeps capabilities, writes its image, or reaches the host", () => {
+    const policy = find("ValidatingAdmissionPolicy", "formica-sandbox-pods") as { spec: { failurePolicy: string; matchConditions?: unknown; matchConstraints: { resourceRules: { operations: string[]; resources: string[] }[] }; validations: { expression: string }[] } };
+    expect(policy.spec.failurePolicy).toBe("Fail");
+    // 作る利用者を問わない。agent-sandbox の controller が作る Pod も同じ形を求める。
+    expect(policy.spec.matchConditions).toBeUndefined();
+    expect(policy.spec.matchConstraints.resourceRules).toEqual([
+      { apiGroups: [""], apiVersions: ["*"], operations: ["CREATE"], resources: ["pods"] },
+      { apiGroups: [""], apiVersions: ["*"], operations: ["UPDATE"], resources: ["pods/ephemeralcontainers"] },
+    ]);
+    const rules = policy.spec.validations.map((v) => v.expression).join("\n");
+    for (const needle of [
+      "object.spec.runtimeClassName == 'isolated-sandbox'",
+      "object.spec.securityContext.runAsNonRoot == true",
+      "c.securityContext.allowPrivilegeEscalation == false",
+      "c.securityContext.readOnlyRootFilesystem == true",
+      "'ALL' in c.securityContext.capabilities.drop",
+      "size(c.securityContext.capabilities.add) == 0",
+      "object.spec.hostNetwork == false",
+      "object.spec.hostPID == false",
+      "object.spec.hostIPC == false",
+      "!has(v.hostPath)",
+      "size(object.spec.ephemeralContainers) == 0",
+    ]) expect(rules, needle).toContain(needle);
+    const binding = find("ValidatingAdmissionPolicyBinding", "formica-sandbox-pods") as { spec: { policyName: string; validationActions: string[]; matchResources: { namespaceSelector: { matchExpressions: { values: string[] }[] } } } };
+    expect(binding.spec.validationActions).toEqual(["Deny"]);
+    expect(binding.spec.matchResources.namespaceSelector.matchExpressions[0]!.values.sort()).toEqual([...sandboxNamespaces].sort());
+    // formica の雛形は、この policy が求める形をすべて満たす。
+    for (const ns of sandboxNamespaces) {
+      const pod = sandboxPod(ns) as SandboxPod & { runtimeClassName: string; securityContext: { runAsNonRoot: boolean } };
+      expect(pod.runtimeClassName).toBe("isolated-sandbox");
+      expect(pod.securityContext.runAsNonRoot).toBe(true);
+      expect(pod.containers[0]!.securityContext).toMatchObject({ allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: ["ALL"] } });
+      expect(pod.volumes.some((v) => v.hostPath !== undefined)).toBe(false);
+    }
+  });
+
+  it("let no sandbox reach the node's metadata service or Pod Identity agent, IPv4 or IPv6", () => {
+    // guest の中で答える IMDS は NetworkPolicy の外にある。node の IMDS と Pod Identity の agent への道は、egress で許さない。
+    for (const ns of sandboxNamespaces) {
+      const policies = all.filter((d) => d.kind === "NetworkPolicy" && d.metadata?.namespace === ns);
+      expect(policies.length, ns).toBeGreaterThan(0);
+      for (const p of policies) {
+        const text = JSON.stringify(p.spec);
+        expect(text, `${ns}/${p.metadata?.name}`).not.toMatch(/169\.254\.|fd00:ec2|0\.0\.0\.0\/0|::\/0/);
+      }
+    }
+  });
+
+  it("let the operator only list and delete sandbox claims in the sandbox namespaces", () => {
+    for (const ns of sandboxNamespaces) {
+      const role = find("Role", "formica-operator", ns) as unknown as { rules: unknown[] } | undefined;
+      expect(role?.rules, ns).toEqual([{ apiGroups: ["extensions.agents.x-k8s.io"], resources: ["sandboxclaims"], verbs: ["delete", "list"] }]);
+      const binding = find("RoleBinding", "formica-operator", ns) as unknown as { subjects: { name: string; namespace: string }[] } | undefined;
+      expect(binding?.subjects, ns).toEqual([{ kind: "ServiceAccount", name: "formica-operator", namespace: "formica" }]);
+    }
+  });
+
   it("let sandboxes reach only DNS and the package registry proxy", () => {
     const policy = find("NetworkPolicy", "sandbox-isolation", "formica-sandbox") as { spec: { ingress: unknown[]; egress: { to: { podSelector?: { matchLabels: Record<string, string> }; ipBlock?: { cidr: string } }[] }[] } };
     expect(policy.spec.ingress).toEqual([]);
@@ -236,7 +335,8 @@ describe("the deploy manifests", () => {
     expect(template("formica-judge-sandbox")).toEqual(template("formica-sandbox"));
     expect(template("formica-meta-sandbox")).toEqual(template("formica-sandbox"));
     // 流す Job と採点する Job は、互いの sandbox の namespace に何もできない。
-    const subjects = (ns: string) => all.filter((d) => d.kind === "RoleBinding" && d.metadata?.namespace === ns).flatMap((d) => (d as unknown as { subjects: { name: string }[] }).subjects.map((x) => x.name));
+    // operator の claim の後片付けの binding は、下の試験が別に確かめる。
+    const subjects = (ns: string) => all.filter((d) => d.kind === "RoleBinding" && d.metadata?.namespace === ns && d.metadata?.name !== "formica-operator").flatMap((d) => (d as unknown as { subjects: { name: string }[] }).subjects.map((x) => x.name));
     expect(subjects("formica-evaluation-sandbox")).toEqual(["formica-evaluation-runner", "formica-evaluation-scorer"]);
     // 採点する Job が流す側の namespace でできるのは、残った claim を探して消すことだけ。
     const cleanup = find("Role", "formica-evaluation-sandbox-cleanup", "formica-evaluation-sandbox") as unknown as { rules: { resources: string[]; verbs: string[] }[] };
