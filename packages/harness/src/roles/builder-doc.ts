@@ -76,6 +76,10 @@ export async function readRuns(objects: ObjectStore, key: string): Promise<numbe
 export interface Blocked {
   readonly reason: string;
   readonly after: number;
+  /** push を断られた作業の進み具合。plan のすべての件が通ったあとなら、取り直したときに作り直さず、そのまま push する。 */
+  readonly progress?: unknown;
+  /** 進み具合を作った plan の件数。plan が変わっていれば、進み具合は使わない。 */
+  readonly items?: number;
 }
 
 export const blockedKey = (repo: string, number: number) => `bundles/builder-blocked/${repo}/${number}.json`;
@@ -85,7 +89,8 @@ export async function readBlocked(objects: ObjectStore, repo: string, number: nu
     const body = textOf(await objects.get(blockedKey(repo, number)));
     if (body === undefined) return undefined;
     const parsed = JSON.parse(body) as Partial<Blocked>;
-    return typeof parsed.reason === "string" && typeof parsed.after === "number" ? { reason: parsed.reason, after: parsed.after } : undefined;
+    if (typeof parsed.reason !== "string" || typeof parsed.after !== "number") return undefined;
+    return { reason: parsed.reason, after: parsed.after, ...(parsed.progress === undefined ? {} : { progress: parsed.progress }), ...(typeof parsed.items === "number" ? { items: parsed.items } : {}) };
   } catch (error) {
     if ((error as { name?: string }).name === "AccessDenied" || (error as { name?: string }).name === "NoSuchKey") return undefined;
     throw error;

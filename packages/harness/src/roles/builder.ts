@@ -315,7 +315,7 @@ export function nextWorkStep(rules: FixedLayerRules, index: number, items: numbe
   return reason === undefined ? { step: "run" } : { step: "stop", reason };
 }
 
-type WorkInput = { repo: string; number: number; title: string; branch: string; from: string; items: PlanItem[]; spentBefore: number; buildsBefore: number; fromSha?: string };
+type WorkInput = { repo: string; number: number; title: string; branch: string; from: string; items: PlanItem[]; spentBefore: number; buildsBefore: number; fromSha?: string; resume?: WorkMemo };
 type WorkMemo = { index: number; builds: number; failures: number; cost: number; infra?: number; base?: Snapshot; last?: Snapshot; summaries?: string[]; evidence?: string[] };
 
 const COLLEAGUE =
@@ -527,25 +527,25 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
     name: "formica.work-issue",
     role: "builder",
     services: () => session.services,
-    initialMemo: () => ({ index: 0, builds: 0, failures: 0, cost: 0 }),
+    // 前の作業が plan をすべて通したのに push を断られたなら、その進み具合から始め、作り直さずに push する。
+    initialMemo: (input) => (input.resume === undefined ? { index: 0, builds: 0, failures: 0, cost: 0 } : { ...input.resume, builds: 0, cost: 0 }),
     // 作業が終われば、push の許しも終える。終えられなくても期限で切れる。
     next: async (input, memo, reply, taskId, context) => {
       // 作業が一歩進むたびに許しを足し直す。許しを入れる前から走っていた作業も、期限の 12 時間より長い作業も、最後の push で
       // 断られないようにする。足せなくても進め、push のときに proxy が断る。
       await grantPush(input).catch((error: unknown) => deps.log?.("could not renew the push grant", { repo: input.repo, issue: input.number, error: String(error) }));
-      const step = await workStep(input, memo, reply, taskId, context).catch(async (error: unknown) => {
-        // GitHub が断り続ける push なら、人が答えるまでこの Issue を取り直さないよう印を残す。
-        if (permanentFailure(error)) {
-          const after = Math.max(0, ...(await identity.github.issueComments(input.repo, input.number)).map((c) => c.id));
-          await deps.objects.put(blockedKey(input.repo, input.number), JSON.stringify({ reason: String(error).split("\n")[0]!.replace(/^Error: /, "").slice(0, 400), after })).catch((lost: unknown) => deps.log?.("could not record the blocked push", { repo: input.repo, issue: input.number, error: String(lost) }));
-        }
-        throw error;
-      });
+      const step = await workStep(input, memo, reply, taskId, context);
       if ("done" in step) await endPush(input).catch((error: unknown) => deps.log?.("could not end the push grant", { repo: input.repo, issue: input.number, error: String(error) }));
       return step;
     },
     ...(deps.log === undefined ? {} : { log: deps.log }),
   });
+
+  const block = async (input: WorkInput, error: unknown, kept: { readonly progress: WorkMemo; readonly items: number }) => {
+    const after = Math.max(0, ...(await identity.github.issueComments(input.repo, input.number)).map((c) => c.id));
+    const reason = String(error).split("\n")[0]!.replace(/^Error: /, "").slice(0, 400);
+    await deps.objects.put(blockedKey(input.repo, input.number), JSON.stringify({ reason, after, ...kept })).catch((lost: unknown) => deps.log?.("could not record the blocked push", { repo: input.repo, issue: input.number, error: String(lost) }));
+  };
 
   const workStep = async (input: WorkInput, memo: JsonValue, reply: DeskReply | undefined, taskId: number, _context: Context): Promise<DeskStep> => {
       let progress = memo as unknown as WorkMemo;
@@ -616,9 +616,13 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       if (foreign !== undefined) return { done: foreign };
       // 開いた PR の head から続けたときは、その head のままの branch だけを置き換える。作業の間に書き込める協力者や人の Code
       // Owner が積んだ commit を、force push で黙って消さない。main から作ったときは、閉じた PR の前の branch を置き換える。
+      const done = progress;
       const pushed = await pushBundle(identity.git, deps.objects, { repo: input.repo, bundleKey: progress.last.bundleKey, sha: progress.last.sha, branch: input.branch, ...(input.fromSha === undefined ? {} : { expect: input.fromSha }) }).then(
         () => true,
-        (error: unknown) => {
+        async (error: unknown) => {
+          // GitHub が断り続ける push なら、人が答えるまでこの Issue を取り直さないよう印を残す。通した進み具合も残し、取り直したときに
+          // plan を最初から作り直さない。slidev-spot の #40 は、8 件を通したあとの push を App の権限で断られた。
+          if (permanentFailure(error)) await block(input, error, { progress: { ...done, summaries: [...(done.summaries ?? [])] }, items: input.items.length });
           if (input.fromSha !== undefined && /stale info|rejected/i.test(String(error))) return false;
           throw error;
         },
@@ -709,7 +713,8 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
   };
 
   const begin = async (api: ToolExecutionApi, ctx: Context, input: Omit<WorkInput, "spentBefore" | "buildsBefore">) => {
-    const ready = await preflight(api, ctx, input.repo, input.number, input.items.length);
+    const left = input.resume === undefined ? input.items.length : input.items.length - input.resume.index;
+    const ready = await preflight(api, ctx, input.repo, input.number, left);
     if (ready.kind === "over") await tellOver(input.repo, input.number, ready);
     if (ready.kind !== "ready") return ready.reason;
     const { key, attempt, record, spent } = ready;
@@ -725,7 +730,7 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       current.current = { key, task };
       current.running = { ...(current.running ?? {}), [key]: task };
       // 回数は始めるたびに plan の件数だけ見込んで足す。作業が途中で終わっても、同じ Issue に使える回数は増えない。
-      current.issues[key] = withTask(record, task, input.items.length, attempt);
+      current.issues[key] = withTask(record, task, left, attempt);
     }, ctx);
     return undefined;
   };
@@ -776,7 +781,11 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       const resuming = (await api.snapshot(BuilderDoc, ctx))?.issues[issueKey(args.repo, args.number)] !== undefined;
       const claim = await claimIssue(identity.github, args.repo, args.number, identity.login, resuming);
       if (!claim.took) return { output: text(claim.message), isError: true };
-      const started = await begin(api, ctx, { repo: args.repo, number: args.number, title: `Implement #${args.number}`, branch: `formica/issue-${args.number}`, from: from.ref, ...(from.sha === undefined ? {} : { fromSha: from.sha }), items: plan });
+      // 人が答えて止めが解けたら、断られた push の進み具合が同じ plan のものなら、そこから続ける。
+      const resume = blocked !== undefined && blocked.items === plan.length && from.sha === undefined ? resumable(blocked.progress, plan.length) : undefined;
+      const started = await begin(api, ctx, { repo: args.repo, number: args.number, title: `Implement #${args.number}`, branch: `formica/issue-${args.number}`, from: from.ref, ...(from.sha === undefined ? {} : { fromSha: from.sha }), items: plan, ...(resume === undefined ? {} : { resume }) });
+      // 始めたら止めの印を消す。残すと、あとで plan を作り直した同じ件数の作業が、古い進み具合から始まる。
+      if (started === undefined && blocked !== undefined) await deps.objects.put(blockedKey(args.repo, args.number), JSON.stringify({ cleared: true })).catch(() => undefined);
       if (started !== undefined) {
         // 名乗ったあとで始められなくなったら、持つ印を外して手を引く。
         await identity.github.releaseIssue(args.repo, args.number, LABELS.held);
@@ -875,4 +884,12 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
   );
   await patrol.start(opened.harness, opened.root.id, context);
   return asSession(opened);
+}
+
+/** 止めの印に残した進み具合が、plan をすべて通して push だけが残ったものなら、その進み具合。 */
+export function resumable(progress: unknown, items: number): WorkMemo | undefined {
+  if (typeof progress !== "object" || progress === null) return undefined;
+  const p = progress as Partial<WorkMemo>;
+  if (p.index !== items || typeof p.last?.sha !== "string" || typeof p.last.bundleKey !== "string") return undefined;
+  return { index: items, builds: 0, failures: 0, cost: 0, last: p.last, ...(p.base === undefined ? {} : { base: p.base }), ...(Array.isArray(p.summaries) ? { summaries: p.summaries.map(String) } : {}), ...(Array.isArray(p.evidence) ? { evidence: p.evidence.map(String) } : {}) };
 }

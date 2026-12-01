@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { afterBuild, MAX_CONSECUTIVE_FAILURES } from "../src/roles/builder.ts";
+import { afterBuild, MAX_CONSECUTIVE_FAILURES, resumable } from "../src/roles/builder.ts";
 import { MemoryObjectStore } from "@formica/core";
 import { answeredSince, blockedKey, readBlocked } from "../src/roles/builder-doc.ts";
 
@@ -79,5 +79,21 @@ describe("a push GitHub keeps refusing", () => {
     expect(answeredSince(blocked!, [{ id: 9, login: "riita10069" }, { id: 11, login: "formica-bot[bot]" }], trusted)).toBe(false);
     expect(answeredSince(blocked!, [{ id: 12, login: "riita10069", edited: true }], trusted)).toBe(false);
     expect(answeredSince(blocked!, [{ id: 12, login: "riita10069" }], trusted)).toBe(true);
+  });
+});
+
+describe("resuming a refused push", () => {
+  it("resumes only the progress of a plan that passed every item, and keeps the bundle and the evidence", () => {
+    const last = { sha: "e985da7", bundleKey: "bundles/b" };
+    expect(resumable({ index: 8, builds: 9, failures: 0, cost: 11, last, summaries: ["a"], evidence: ["e"] }, 8)).toEqual({ index: 8, builds: 0, failures: 0, cost: 0, last, summaries: ["a"], evidence: ["e"] });
+    expect(resumable({ index: 7, builds: 9, failures: 0, cost: 11, last }, 8)).toBeUndefined();
+    expect(resumable({ index: 8, builds: 9, failures: 0, cost: 11 }, 8)).toBeUndefined();
+    expect(resumable(undefined, 8)).toBeUndefined();
+  });
+
+  it("reads a cleared mark as no mark", async () => {
+    const objects = new MemoryObjectStore();
+    await objects.put(blockedKey("acme/shop", 40), JSON.stringify({ cleared: true }));
+    expect(await readBlocked(objects, "acme/shop", 40)).toBeUndefined();
   });
 });
