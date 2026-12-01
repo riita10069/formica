@@ -26,6 +26,11 @@ describe("steady", () => {
     expect(trailingRepeats([call("read", { path: "a", limit: 1 }), call("read", { limit: 1, path: "a" })])).toEqual({ name: "read", count: 2 });
     expect(trailingRepeats([call("read", { path: "a" }), call("grep", { pattern: "x" }), call("read", { path: "a" })])).toEqual({ name: "read", count: 1 });
     expect(trailingRepeats([])).toBeUndefined();
+    // 見回りごとの user の発言をまたいでは数えない。何も変わらない見回りが同じ一覧を読むのは正しい動き (riita10069/formica#6)。
+    const patrol = { role: "user", content: "Patrol: list the issues" } as unknown as Message;
+    const list = () => call("github_list_issues", { repo: "acme/shop" });
+    expect(trailingRepeats([patrol, list(), patrol, list(), patrol, list(), patrol, list()])).toEqual({ name: "github_list_issues", count: 1 });
+    expect(trailingRepeats([patrol, list(), list(), list()])).toEqual({ name: "github_list_issues", count: 3 });
   });
 
   it("cuts a huge result before the model sees it, and tells a model that repeats itself to change course", async () => {

@@ -55,10 +55,25 @@ function stable(value: unknown): string {
  * 末尾から数えて、同じ道具を同じ引数で続けて呼んだ回数。ほかの呼び出しが挟まれば数え直す。モデルが新しい情報を得ないまま
  * 同じことを繰り返していることを見つけるため。
  */
+/**
+ * 今の run の messages。最後の user の発言より後だけを見る。見回りは 15 分ごとに同じ一覧を読むのが正しい動きで、run をまたいで
+ * 数えると、何も変わらない見回りのたびに「同じ呼び出しを繰り返した」と割り込んでいた。
+ */
+function currentRun(messages: readonly Message[]): readonly Message[] {
+  let start = 0;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i]!.role === "user") {
+      start = i + 1;
+      break;
+    }
+  }
+  return messages.slice(start);
+}
+
 export function trailingRepeats(messages: readonly Message[]): { readonly name: string; readonly count: number } | undefined {
   const calls: string[] = [];
   const names: string[] = [];
-  for (const message of messages) {
+  for (const message of currentRun(messages)) {
     if (message.role !== "assistant") continue;
     for (const part of message.content as Part[]) {
       if (part.type !== "toolCall") continue;
@@ -77,7 +92,7 @@ export function trailingRepeats(messages: readonly Message[]): { readonly name: 
  * 末尾から数えて、同じ道具の誤りが続いた回数。引数を変えながら同じ失敗を繰り返していることを見つける。成功が挟まれば数え直す。
  */
 export function trailingErrors(messages: readonly Message[]): { readonly name: string; readonly count: number } | undefined {
-  const results = messages.filter((m) => m.role === "toolResult") as unknown as { toolName: string; isError?: boolean }[];
+  const results = currentRun(messages).filter((m) => m.role === "toolResult") as unknown as { toolName: string; isError?: boolean }[];
   const last = results.at(-1);
   if (last === undefined || last.isError !== true) return undefined;
   let count = 0;
@@ -122,11 +137,17 @@ export async function nudgeStreak(api: Pick<HookApi, "entries">, context: Contex
   return { own, total };
 }
 
-/** 最後のツールの結果に注意書きを足した messages。この request にだけ付け、記録は変えない。 */
+/**
+ * 最後のツールの結果に注意書きを足した messages。この request にだけ付け、記録は変えない。記録に無い注意書きを見たモデルは、あとで
+ * 記録を見返して自分が作り話をしたと思い込み、正しかった報告を訂正し続けた (riita10069/formica#6)。注意書きに、記録には残らない
+ * ことを書き添える。
+ */
+export const REMINDER_ORIGIN = "(formica added this note to this request only; it is not part of the tool's stored result, so it will not appear when the result is read back.)";
+
 function remind(messages: readonly Message[], note: string): readonly Message[] | undefined {
   const last = messages.at(-1);
   if (last?.role !== "toolResult") return undefined;
-  const content = [...(last.content as Part[]), { type: "text", text: note }];
+  const content = [...(last.content as Part[]), { type: "text", text: `${note} ${REMINDER_ORIGIN}` }];
   return [...messages.slice(0, -1), { ...last, content } as Message];
 }
 
