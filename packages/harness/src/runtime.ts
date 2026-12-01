@@ -8,7 +8,7 @@ import type { ModelRef } from "@earendil-works/pi-durable";
 import type { SlackClient } from "@formica/connectors";
 import type { Bus, ConfigRegistry, FixedLayerRules, ObjectStore, Role } from "@formica/core";
 import { quote, type TrustPolicy } from "@formica/policy";
-import { SandboxRouter, type SandboxProvider } from "@formica/sandbox";
+import { SandboxRouter, type RouterOptions, type SandboxProvider } from "@formica/sandbox";
 import { isStopped } from "@formica/core";
 import {
   migrate,
@@ -75,6 +75,8 @@ export interface FormicaOptions {
   readonly sandboxes: SandboxProvider;
   readonly sandboxPool: string;
   readonly sandboxIdleMs?: number;
+  /** 重い sandbox で流した command の記録を受け取る。本番では Pod の標準出力に書く。 */
+  readonly sandboxAudit?: RouterOptions["audit"];
   /** 役割ごとの GitHub App。役割はこの名で GitHub を読み書きする。本番では process は一つの役割だけを持つ。 */
   readonly identities?: Readonly<Partial<Record<Role, NonNullable<RoleDeps["identity"]>>>>;
   /** 役割ごとに、役割の会話と作業の session のどちらを受け持つか。評価の Job で、judge と QA を二つの process に分ける。 */
@@ -228,6 +230,7 @@ export async function startFormica(options: FormicaOptions): Promise<Formica> {
     provider: options.sandboxes,
     pool: options.sandboxPool,
     idleMs: options.sandboxIdleMs ?? 10 * 60_000,
+    ...(options.sandboxAudit === undefined ? {} : { audit: options.sandboxAudit }),
     ...(options.log === undefined ? {} : { onLog: (text: string) => options.log?.(text) }),
     // 手放した sandbox は、その session の lease を眠らせる間だけ取れたときに眠らせる。
     reserve: async (key) => {

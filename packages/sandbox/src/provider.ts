@@ -20,6 +20,8 @@ export interface ClaimOptions {
 
 export interface SandboxHandle {
   readonly key: string;
+  /** 監査の記録に載せる sandbox の名前。Agent Sandbox では SandboxClaim の名前。 */
+  readonly claim?: string;
   /** sandbox の中の作業ディレクトリ。 */
   readonly workdir: string;
   /** sandbox の中で sandboxd (pi-env の daemon) を標準入出力につないで起動する command。 */

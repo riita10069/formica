@@ -211,3 +211,61 @@ export function mergeEvidence(manifests: readonly EvidenceManifest[]): { files: 
   const last = [...manifests].reverse().find((m) => m.provenance !== undefined || m.lockfiles !== undefined);
   return { files, dropped, ...(last?.provenance === undefined ? {} : { provenance: last.provenance }), ...(last?.lockfiles === undefined ? {} : { lockfiles: last.lockfiles }) };
 }
+
+/** 止めた run の作業領域を包むときの上限。大きすぎる作業領域は包まず、git の状態と差分の頭だけを残す。 */
+export const STOPPED_ARCHIVE_LIMITS = { maxBytes: 32 * 1024 * 1024, diffBytes: 1024 * 1024, seconds: 120 } as const;
+
+/**
+ * 止めた run の sandbox を消す前に、作業領域と rig の process の log を tar.gz にして置き場に残す。sandbox を消すと作業領域の EBS も
+ * 消え、止まる直前に何が起きていたかを後から確かめられなくなる。node_modules と .git の objects と .gitignore に書かれたものは
+ * 包まない。commit は作業ツリーの bundle に残り、依存は入れ直せる。上限を越えたら tar は置かず、git の状態と差分の頭を置く。
+ * put は置き場に書く関数で、builder は自分の bundle の置き場に、judge は holdout の置き場に新しいキーとして書く。
+ */
+export async function archiveStoppedWorkspace(
+  env: ExecutionEnv,
+  put: (key: string, body: Uint8Array | string) => Promise<unknown>,
+  prefix: string,
+  context: Context,
+  now: Date = new Date(),
+): Promise<string> {
+  const stamp = now.toISOString().replace(/[:.]/g, "-");
+  const path = `/tmp/formica-stopped-${stamp}.tar.gz`;
+  const logs = runDir(env);
+  // 包む file の一覧。git のリポジトリなら、追跡している file と .gitignore に書かれていない新しい file、.git の objects の外を包む。
+  // tar の --exclude-vcs-ignores は dist/ のような書き方を読まないので、git に選ばせる。rig の process の log は絶対の path で足し、
+  // tar が頭の / を外して tmp/formica-run/ の下に置く。
+  const list = [
+    `if git rev-parse --git-dir >/dev/null 2>&1; then git ls-files -z -co --exclude-standard; find .git -path .git/objects -prune -o -type f -print0; else find . -path ./node_modules -prune -o -type f -print0; fi | grep -zEv '(^|/)node_modules/'`,
+    `[ -d ${logs} ] && find ${logs} -type f -print0`,
+  ];
+  const packed = await sh(
+    env,
+    [
+      `rm -f ${path}`,
+      // 失敗の理由は tar の終わりの行に出る。
+      `{ ${list.join("; ")}; } | tar -czf ${path} --null --no-recursion -T - 2>&1 | grep -v 'Removing leading' | tail -n 5`,
+      `stat -c %s ${path}`,
+    ].join("; "),
+    context,
+    env.cwd,
+    STOPPED_ARCHIVE_LIMITS.seconds,
+  );
+  const bytes = Number(packed.output.trim().split("\n").at(-1));
+  try {
+    if (Number.isFinite(bytes) && bytes > 0 && bytes <= STOPPED_ARCHIVE_LIMITS.maxBytes) {
+      const read = await env.readBinaryFile(path, context);
+      if (read.ok) {
+        const key = `${prefix}/stopped-${stamp}.tar.gz`;
+        await put(key, read.value);
+        return key;
+      }
+    }
+    const status = await sh(env, `git status --short | head -n 400; echo; git diff HEAD | head -c ${STOPPED_ARCHIVE_LIMITS.diffBytes}`, context, env.cwd, 60);
+    const reason = Number.isFinite(bytes) ? `${bytes} bytes, over the ${STOPPED_ARCHIVE_LIMITS.maxBytes} byte limit` : lastLines(packed.output, 5);
+    const key = `${prefix}/stopped-${stamp}.txt`;
+    await put(key, `The workspace archive was not kept (${reason}).\n\n${status.output}`);
+    return key;
+  } finally {
+    await sh(env, `rm -f ${path}`, context).catch(() => undefined);
+  }
+}

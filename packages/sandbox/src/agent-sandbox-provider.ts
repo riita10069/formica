@@ -7,6 +7,11 @@ export const SANDBOX_GROUP = "agents.x-k8s.io";
 export const API_VERSION = "v1beta1";
 /** Agent Sandbox が SandboxClaim に付ける、割り当てた Sandbox の名前の annotation。 */
 const POD_NAME_ANNOTATION = "agents.x-k8s.io/pod-name";
+/**
+ * claim を最後に使った時刻の annotation。取ったときと眠らせたときに書き直す。operator は、この時刻から長く使われていない claim を
+ * 残ったものとみなして消す。operator/internal/controller/sandbox_gc.go と同じ名前にする。
+ */
+export const LAST_USED_ANNOTATION = "formica.dev/last-used";
 
 /** provider が使う Kubernetes の API の範囲。テストでは envtest の API server か偽物を渡す。 */
 /** sandbox が割り当てられないまま、これだけ過ぎた claim は、この先も割り当てられないとみなして消す。 */
@@ -68,7 +73,7 @@ export class AgentSandboxProvider implements SandboxProvider {
           name,
           namespace: this.#options.namespace,
           labels: { "app.kubernetes.io/managed-by": "formica", ...options.labels },
-          annotations: { "formica.dev/sandbox-key": key },
+          annotations: { "formica.dev/sandbox-key": key, [LAST_USED_ANNOTATION]: new Date().toISOString() },
         },
         spec: {
           warmPoolRef: { name: options.pool },
@@ -77,6 +82,7 @@ export class AgentSandboxProvider implements SandboxProvider {
         },
       });
     }
+    else await this.#touch(name);
     const sandbox = await this.#waitForSandbox(name);
     const current = await api.get(SANDBOX_GROUP, "sandboxes", sandbox);
     if (current?.spec?.operatingMode === "Suspended") {
@@ -87,6 +93,7 @@ export class AgentSandboxProvider implements SandboxProvider {
     const { namespace, container, daemonPath, workdir } = this.#options;
     return {
       key,
+      claim: name,
       workdir,
       daemonCommand: () => Promise.resolve([process.execPath, bridge, namespace, pod, container, "--", daemonPath]),
     };
@@ -109,6 +116,16 @@ export class AgentSandboxProvider implements SandboxProvider {
       throw new Error(`the claim for ${key} has no sandbox yet`);
     }
     await this.#options.api.mergePatch(SANDBOX_GROUP, "sandboxes", sandbox, { spec: { operatingMode: "Suspended" } });
+    // 眠らせた claim は、眠らせた時刻から数えて古くなる。眠ったまま何日も待つ session の claim も、使った時刻が新しいうちは消されない。
+    await this.#touch(claimName(key));
+  }
+
+  /**
+   * 使った時刻を書き直す。書けなくても sandbox は使えるので投げない。書けなければ operator は作った時刻から数えるので、最大の年齢を
+   * 越えて使い続けた claim が消され、次の呼び出しが新しい sandbox を git bundle から戻す。
+   */
+  async #touch(claim: string): Promise<void> {
+    await this.#options.api.mergePatch(CLAIM_GROUP, "sandboxclaims", claim, { metadata: { annotations: { [LAST_USED_ANNOTATION]: new Date().toISOString() } } }).catch(() => undefined);
   }
 
   async release(key: string): Promise<void> {

@@ -45,6 +45,7 @@ import { createContextExtension } from "../extensions/context.ts";
 import type { LspServerConfig } from "../extensions/lsp.ts";
 import { createReviewExtension } from "../extensions/review.ts";
 import { createSubagentExtension } from "../extensions/subagent.ts";
+import { archiveStoppedWorkspace } from "../evidence.ts";
 import { ProvisionExtension } from "../sandbox-env.ts";
 import { createEnvFactory } from "../sandbox-env.ts";
 import type { OpenedSession, SessionContext } from "../worker.ts";
@@ -493,6 +494,25 @@ export async function openRole(session: SessionContext, deps: RoleDeps, spec: Ro
 }
 
 /** OpenedRole を worker が扱う OpenedSession にする。 */
+/**
+ * 止めた run の sandbox を、作業領域を包んで置き場に残してから消す。包めなくても消す。消さずに残すと、止めた task の sandbox が
+ * 動き続けるか、次の task が前の作業領域を受け取る。この Pod がつないでいない sandbox は起こさずに消す。
+ */
+export async function releaseStopped(
+  deps: Pick<RoleDeps, "router" | "log">,
+  sessionId: string,
+  archive: { readonly prefix: string; readonly put: (key: string, body: Uint8Array | string) => Promise<unknown> },
+  context: Context,
+): Promise<void> {
+  try {
+    const key = await deps.router.ifLive(sessionId, (env) => archiveStoppedWorkspace(env, archive.put, archive.prefix, context));
+    deps.log?.(key === undefined ? "stopped sandbox was not connected; released without an archive" : "archived the stopped sandbox", { sessionId, ...(key === undefined ? {} : { key }) });
+  } catch (error) {
+    deps.log?.("could not archive the stopped sandbox", { sessionId, error: String(error).slice(0, 800) });
+  }
+  await deps.router.release(sessionId);
+}
+
 export function asSession(opened: OpenedRole, extra: Partial<OpenedSession> = {}): OpenedSession {
   return {
     harness: opened.harness,

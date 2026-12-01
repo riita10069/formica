@@ -27,7 +27,7 @@ import { createBrowserExtension } from "../extensions/browser.ts";
 import type { RoleRuntime } from "../worker.ts";
 import { attemptRecord, budgetedTasks, BuilderDoc, legacyRunsKey, readRuns, runsKey, withTask } from "./builder-doc.ts";
 import { attemptOf } from "./pm.ts";
-import { asSession, assertOutput, githubExtension, issueKey, openRole, outputRefusal, rigFor, type RoleDeps } from "./common.ts";
+import { asSession, assertOutput, githubExtension, issueKey, openRole, outputRefusal, releaseStopped, rigFor, type RoleDeps } from "./common.ts";
 import { issueOfBranch, reviewVerdict } from "./judge.ts";
 import { deskSession, parsePlan, type PlanItem } from "./planner.ts";
 
@@ -472,10 +472,11 @@ export function builderRole(deps: RoleDeps & { readonly lsp?: readonly LspServer
         context,
       );
       return asSession(opened, {
-        // task が止められたら、会話を止めてから sandbox を消す。
+        // task が止められたら、会話を止めてから sandbox を消す。消す前に作業領域を builder の bundle の置き場に包んで残し、止まる
+        // 直前の状態を後から確かめられるようにする。置き場は builder の IAM が書ける bundles/builder-* の下。
         abort: async (_reason, ctx) => {
           await opened.root.abort(ctx, { background: true });
-          await deps.router.release(session.sessionId);
+          await releaseStopped(deps, session.sessionId, { prefix: `bundles/${session.sessionId}/evidence/stopped`, put: (key, body) => deps.objects.put(key, body) }, ctx);
         },
       });
     },

@@ -48,3 +48,75 @@ subjects:
   - kind: ServiceAccount
     name: formica-operator
     namespace: formica
+---
+# operator は sandbox の namespace で、長く使われていない formica の SandboxClaim を探して消すことだけができる。Pod にも Sandbox にも
+# 触れず、claim を作ることもできない。operator/internal/controller/sandbox_gc.go を見る。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: formica-operator
+  namespace: formica-sandbox
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: formica-operator
+subjects:
+  - kind: ServiceAccount
+    name: formica-operator
+    namespace: formica
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: formica-operator
+  namespace: formica-judge-sandbox
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: formica-operator
+subjects:
+  - kind: ServiceAccount
+    name: formica-operator
+    namespace: formica
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: formica-operator
+  namespace: formica-meta-sandbox
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: formica-operator
+subjects:
+  - kind: ServiceAccount
+    name: formica-operator
+    namespace: formica
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: formica-operator
+  namespace: formica-evaluation-sandbox
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: formica-operator
+subjects:
+  - kind: ServiceAccount
+    name: formica-operator
+    namespace: formica
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: formica-operator
+  namespace: formica-scorer-sandbox
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: formica-operator
+subjects:
+  - kind: ServiceAccount
+    name: formica-operator
+    namespace: formica

@@ -149,12 +149,14 @@ export function addPools(outDir, pools, rules) {
     writeFileSync(target, `# instance の pools から render.mjs が書き出した、製品ごとの sandbox の雛形。\n${out.join("\n---\n")}\n`);
     written.push(relative(outDir, target));
   }
-  // sandbox の claim の admission は、名指した pool からしか取らせない。足した pool の名前も許す。
+  // sandbox の claim の admission は、名指した pool からしか取らせない。足した pool の名前も許す。名前は上で小文字と - だけに
+  // 限っているので、CEL の文字列にそのまま書ける。
   const admission = join(outDir, "sandbox/admission.yaml");
   const allowed = ["node", ...entries.map(([pool]) => pool)].map((p) => `'${p}'`).join(", ");
   const policy = readFileSync(admission, "utf8");
-  if (!policy.includes("object.spec.warmPoolRef.name == 'node'")) throw new Error("sandbox/admission.yaml no longer names the node warm pool; update addPools");
-  writeFileSync(admission, policy.replace("object.spec.warmPoolRef.name == 'node'", `object.spec.warmPoolRef.name in [${allowed}]`));
+  const poolsLine = /^( {6}expression: )"\['node'\]"$/m;
+  if (!poolsLine.test(policy)) throw new Error("sandbox/admission.yaml no longer lists the node warm pool in its pools variable; update addPools");
+  writeFileSync(admission, policy.replace(poolsLine, `$1"[${allowed}]"`));
   const kustomization = join(outDir, "kustomization.yaml");
   writeFileSync(kustomization, readFileSync(kustomization, "utf8").replace(/^resources:\n/m, `resources:\n${written.map((w) => `  - ${w}`).join("\n")}\n`));
   return written;
