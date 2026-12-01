@@ -103,6 +103,11 @@ spec:
       targetPort: 3128
 ---
 # proxy に届くのは sandbox の Pod だけ。proxy は 443 の外にだけ出る。
+# builder、judge、Meta の sandbox は同じ名前の一覧を使う。sandbox を取るたびに sandbox-env.ts が rig の setup を流し、judge も
+# 自分の新しい sandbox で PR の head の依存を lockfile から入れ直して確かめるので、builder と同じ registry が要る。Meta の sandbox
+# も formica の rig の setup で npm の package を入れる。送り元の namespace ごとに一覧を分けるには、namespace ごとに squid の
+# 待ち受けの port を分けて NetworkPolicy で結び付けることになるが、どの namespace でも要る名前が同じなので分けない。評価と採点の
+# sandbox はここに届かない。
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
