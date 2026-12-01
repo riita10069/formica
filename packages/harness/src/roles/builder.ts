@@ -731,7 +731,9 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
     role: "builder",
     loop: "inner",
     rules: deps.rules,
-    prompt: "Patrol: check your open pull requests for requested changes or failed CI, then, if you hold no issue, take one open issue that carries formica:ready, formica:planned and formica:scenarios and has no formica:held label and no assignee.",
+    // 受け持つ Issue は WIP の上限まで並べる。「持っていなければ一つ取る」と言うと、上限を上げても一つずつしか取らなかった。
+    prompt:
+      "Patrol: check your open pull requests for requested changes or failed CI, then take open issues that carry formica:ready, formica:planned and formica:scenarios and have no formica:held label and no assignee, one start_issue call each, until start_issue says you are at the WIP limit. Take an issue labeled formica:urgent first.",
     ...(deps.log === undefined ? {} : { log: deps.log }),
   });
   const opened = await openRole(
