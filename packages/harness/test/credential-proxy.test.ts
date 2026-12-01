@@ -1,3 +1,4 @@
+import { gzipSync } from "node:zlib";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
@@ -69,6 +70,12 @@ describe("the credential proxy", () => {
     const main = `${pkt(`${"0".repeat(40)} ${"a".repeat(40)} refs/heads/main\0report-status`)}0000PACK`;
     expect((await fetch(`${p.base}/git/acme/web.git/git-receive-pack`, { method: "POST", headers: { authorization: basic }, body: main })).status).toBe(403);
     expect(p.git.seen).toHaveLength(1);
+    // gzip で送られた要求も、解いてから確かめる。
+    const zipped = gzipSync(Buffer.from(main));
+    expect((await fetch(`${p.base}/git/acme/web.git/git-receive-pack`, { method: "POST", headers: { authorization: basic, "content-encoding": "gzip" }, body: zipped })).status).toBe(403);
+    // 大きな push の前に git が送る、flush だけの確かめの要求は通す。
+    expect((await fetch(`${p.base}/git/acme/web.git/git-receive-pack`, { method: "POST", headers: { authorization: basic }, body: "0000" })).status).toBe(200);
+    expect(p.git.seen).toHaveLength(2);
   });
 
   it("refuses anyone who is not a formica role, and a role without the credential for that service", async () => {

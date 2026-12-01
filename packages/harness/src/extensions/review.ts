@@ -1,10 +1,10 @@
-import { defineExtension, defineTool, SubmissionSettled, type ModelRef } from "@earendil-works/pi-durable";
+import { defineExtension, defineTool, SubmissionSettled, ToolResultEntry, type ModelRef, type ToolExecutionApi } from "@earendil-works/pi-durable";
 import { obj, opt, str } from "@earendil-works/pi-schema";
 import type { Context } from "@earendil-works/chord/context";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { sh } from "../checks.ts";
-import { ReviewTreeDoc, startOf } from "../docs.ts";
-import { runChild } from "./subagent.ts";
+import { ChildKeyDoc, ReviewTreeDoc, startOf } from "../docs.ts";
+import { runChildren } from "./subagent.ts";
 
 const text = (value: string) => [{ type: "text" as const, text: value }];
 
@@ -56,58 +56,160 @@ export async function treeFingerprint(env: ExecutionEnv, context: Context): Prom
 }
 
 /**
+ * review を子に分けるときの塊。変わったファイルが少なければ一つの子に全部を見せる。多ければ、上の二階層のディレクトリを一つの領域とし、
+ * 大きい領域から軽い塊に入れて、多くて max の塊に分ける。同じ領域のファイルは同じ子が見るので、呼び出しの食い違いを見落としにくい。
+ */
+export function reviewGroups(files: readonly string[], max = 3, min = 8): string[][] {
+  if (files.length < min) return [files.slice()];
+  const areas = new Map<string, string[]>();
+  for (const file of files) {
+    const parts = file.split("/");
+    const area = parts.length > 2 ? parts.slice(0, 2).join("/") : parts.length === 2 ? parts[0]! : ".";
+    areas.set(area, [...(areas.get(area) ?? []), file]);
+  }
+  if (areas.size < 2) return [files.slice()];
+  const bins: string[][] = Array.from({ length: Math.min(max, areas.size) }, () => []);
+  for (const group of [...areas.values()].sort((a, b) => b.length - a.length)) bins.reduce((light, bin) => (bin.length < light.length ? bin : light)).push(...group);
+  return bins.filter((bin) => bin.length > 0);
+}
+
+interface PreviousReview {
+  readonly tree: string;
+  readonly start?: string;
+  readonly findings: readonly Finding[];
+  readonly blocking: number;
+}
+
+/** この会話の最後の review の結果。会話の reset より前は見ない。 */
+async function previousReview(api: Pick<ToolExecutionApi, "commit" | "conversationId">, context: Context): Promise<PreviousReview | undefined> {
+  return api.commit(async (tx) => {
+    const { items } = (await tx.scanEntries({ conversationId: api.conversationId, order: "descending" }, 500)) as unknown as { items: readonly { kind?: string }[] };
+    for (const entry of items) {
+      if (entry.kind === "pi.reset") return undefined;
+      if (!ToolResultEntry.is(entry as never)) continue;
+      const result = (entry as { model?: { toolName?: string; isError?: boolean; details?: { tree?: unknown; start?: unknown; findings?: unknown; blocking?: unknown } }[] }).model?.[0];
+      if (result?.toolName !== "review" || result.isError === true) continue;
+      const d = result.details;
+      if (typeof d?.tree !== "string") return undefined;
+      return {
+        tree: d.tree,
+        ...(typeof d.start === "string" ? { start: d.start } : {}),
+        findings: Array.isArray(d.findings) ? (d.findings as Finding[]) : [],
+        blocking: typeof d.blocking === "number" ? d.blocking : 0,
+      };
+    }
+    return undefined;
+  }, context);
+}
+
+const CHILD_KEY = /^review-(\d+)$/;
+
+/**
  * review の extension。優先度と確信度を付けたレビューを子の会話で行い、judge に渡す前に自分で直させる。
  * 仮置きの実装で済ませる、という Ralph の失敗をここで拾う。Oh My Pi の review を作り直した。
+ *
+ * slidev-spot の #26 の builder は、一つの run で review を 22 回呼び、その待ちに 44 分を使った。どの review も run の頭からの差分を
+ * 全部読み直し、コメントを一行直したあとでも二分かかった。この run で前に review した作業ツリーがあれば、そこからの差分だけを見せ、
+ * 前の review の直すべき所見が直ったかを確かめさせる。差分が大きければ、領域ごとの子を並べて同時に review させる。
  */
 export function createReviewExtension(options: { readonly model?: ModelRef } = {}) {
   const review = defineTool({
     name: "review",
-    description: "Review the current working-tree changes in a child conversation. Returns prioritized findings to fix before finishing.",
+    description:
+      "Review the current working-tree changes in child conversations. Returns prioritized findings to fix before finishing. After the first review in a run, a review looks only at what changed since the previous one and checks that its blocking findings are fixed.",
     parameters: obj({ focus: opt(str()) }),
     replay: "safe",
     execute: async (args, api, context) => {
       // この run が始まった commit から見せる。builder が sandbox で自分で commit した変更も、git diff HEAD には出ない。
       const start = await startOf(api, context).catch(() => undefined);
-      // 子の review を始める前の作業ツリーを残す。review が見たのはこの作業ツリーで、子が走る間に変わった中身は見ていない。
-      if (api.wake === undefined && api.env !== undefined) {
-        const before = await treeFingerprint(api.env, context).catch(() => undefined);
+      const childOptions = {
+        instructions: REVIEW_INSTRUCTIONS,
+        withoutExtensions: ["formica.subagent", "formica.review", "formica.ralph", "formica.todo", "formica.config"],
+        ...(options.model === undefined ? {} : { model: options.model }),
+      };
+      const focus = args.focus === undefined ? "" : ` Focus on: ${args.focus}.`;
+      if (api.wake === undefined) {
+        // 子の review を始める前の作業ツリーを残す。review が見たのはこの作業ツリーで、子が走る間に変わった中身は見ていない。
+        const before = api.env === undefined ? undefined : await treeFingerprint(api.env, context).catch(() => undefined);
         if (before !== undefined) {
           await api.commit(async (tx) => {
             (await tx.doc(ReviewTreeDoc, api.conversationId)).trees[String(api.taskId)] = before;
           }, context);
         }
+        // 同じ run の前の review から、作業ツリーの差分だけを見せる。run の始まりが違う review は、別の run のものなので使わない。
+        const previous = before === undefined ? undefined : await previousReview(api, context).catch(() => undefined);
+        const since = previous !== undefined && start !== undefined && previous.start === start ? previous : undefined;
+        if (since !== undefined && since.tree === before) {
+          return {
+            output: text(
+              [
+                "Nothing changed since the last review, so its findings stand.",
+                since.blocking === 0 ? "No blocking findings." : `${since.blocking} finding(s) must be fixed before finishing.`,
+              ].join("\n"),
+            ),
+            details: { findings: since.findings as never, blocking: since.blocking, tree: before, ...(start === undefined ? {} : { start }) },
+          };
+        }
+        const from = since?.tree ?? (start === undefined ? "HEAD" : `${start}^{tree}`);
+        const listed = api.env === undefined || before === undefined ? "" : (await sh(api.env, `git diff --name-only ${from} ${before}`, context)).output.trim();
+        const files = listed === "" ? [] : listed.split("\n");
+        const groups = files.length === 0 ? [[]] : reviewGroups(files);
+        const earlier = since === undefined ? [] : blocking(since.findings);
+        const prompt = (group: readonly string[]) => {
+          const scope =
+            since !== undefined
+              ? `An earlier review in this run already reviewed the working tree as git tree ${since.tree}. Review only what changed since then: run git diff ${since.tree} ${before}, which includes new untracked files, and read the changed parts in full context.` +
+                (earlier.length === 0 ? "" : ` Also check that these findings of the earlier review are fixed, and report any that are not: ${earlier.map((f) => `${f.file ?? ""}${f.line === undefined ? "" : `:${f.line}`} ${f.problem}`).join("; ")}.`)
+              : `Review the changes${start === undefined ? "" : ` since commit ${start}: run git diff ${start} as well, since commits made in this run are part of the change`}.`;
+          const part = groups.length > 1 ? ` Other reviewers cover the other files at the same time; review only these files, reading the rest only to check how they are called: ${group.join(", ")}.` : "";
+          return `${scope}${part}${focus}`;
+        };
+        const started = await runChildren(api, groups.map((group, i) => ({ key: `review-${i}`, prompt: prompt(group) })), childOptions, context);
+        if ("sleep" in started) return { sleep: { signals: started.sleep.map((key) => SubmissionSettled.key(key)) } };
+        return finish(started.answers);
       }
-      const result = await runChild(
-        api,
-        `Review the changes${start === undefined ? "" : ` since commit ${start}: run git diff ${start} as well, since commits made in this run are part of the change`}${args.focus === undefined ? "" : `, with a focus on: ${args.focus}`}.`,
-        {
-          instructions: REVIEW_INSTRUCTIONS,
-          withoutExtensions: ["formica.subagent", "formica.review", "formica.ralph", "formica.todo", "formica.config"],
-          ...(options.model === undefined ? {} : { model: options.model }),
-        },
-        context,
-      );
-      if (result.sleep === true) return { sleep: { signals: [SubmissionSettled.key("answered")] } };
-      if (result.failed !== undefined) return { output: text(`The review did not finish: ${result.failed}`), isError: true };
-      const findings = parseFindings(result.answer ?? "");
-      // 見た作業ツリーを残す。ralph はこれと終わりの作業ツリーを比べる。子が走る間に作業ツリーが変わっていれば、そのことも返す。
-      const tree = (await api.snapshot(ReviewTreeDoc, api.conversationId, context))?.trees[String(api.taskId)];
-      const after = tree === undefined || api.env === undefined ? undefined : await treeFingerprint(api.env, context).catch(() => undefined);
-      const moved = tree !== undefined && after !== undefined && after !== tree;
-      const toFix = blocking(findings);
-      const lines = findings.map(
-        (f) => `${f.priority} (${f.confidence.toFixed(2)}) ${f.file ?? ""}${f.line === undefined ? "" : `:${f.line}`} ${f.problem}${f.fix === undefined ? "" : ` -> ${f.fix}`}`,
-      );
-      return {
-        output: text(
-          [
-            toFix.length === 0 ? "No blocking findings." : `${toFix.length} finding(s) must be fixed before finishing.`,
-            ...lines,
-            ...(moved ? ["Files changed while the review ran, so the review did not see them; call review again once nothing else writes to the working tree."] : []),
-          ].join("\n"),
-        ),
-        details: { findings: findings as never, blocking: toFix.length, ...(tree === undefined ? {} : { tree }) },
-      };
+      // 起きたときは、最初の実行が作った子を名前で数え直す。
+      const keys = await api.commit(async (tx) => {
+        const found: string[] = [];
+        for (const c of (await tx.scanConversations({ ownerTaskId: api.taskId }, 50)).items) {
+          const key = (await tx.doc(ChildKeyDoc, c.id)).key;
+          if (CHILD_KEY.test(key)) found.push(key);
+        }
+        return found;
+      }, context);
+      if (keys.length === 0) return { output: text("The review did not finish: its reviewers are gone"), isError: true };
+      const settled = await runChildren(api, keys.map((key) => ({ key, prompt: "" })), childOptions, context);
+      if ("sleep" in settled) return { sleep: { signals: settled.sleep.map((key) => SubmissionSettled.key(key)) } };
+      return finish(settled.answers);
+
+      async function finish(answers: readonly { readonly key: string; readonly answer?: string; readonly failed?: string }[]) {
+        const failed = answers.find((a) => a.failed !== undefined);
+        if (failed !== undefined) return { output: text(`The review did not finish: ${failed.failed}`), isError: true };
+        const findings = answers.flatMap((a) => parseFindings(a.answer ?? ""));
+        // 見た作業ツリーを残す。ralph はこれと終わりの作業ツリーを比べる。子が走る間に作業ツリーが変わっていれば、そのことも返す。
+        const tree = (await api.snapshot(ReviewTreeDoc, api.conversationId, context))?.trees[String(api.taskId)];
+        const after = tree === undefined || api.env === undefined ? undefined : await treeFingerprint(api.env, context).catch(() => undefined);
+        const moved = tree !== undefined && after !== undefined && after !== tree;
+        const toFix = blocking(findings);
+        const lines = findings.map(
+          (f) => `${f.priority} (${f.confidence.toFixed(2)}) ${f.file ?? ""}${f.line === undefined ? "" : `:${f.line}`} ${f.problem}${f.fix === undefined ? "" : ` -> ${f.fix}`}`,
+        );
+        return {
+          output: text(
+            [
+              toFix.length === 0 ? "No blocking findings." : `${toFix.length} finding(s) must be fixed before finishing.`,
+              ...lines,
+              // 直さなくてよい指摘を直すと、作業ツリーが変わってもう一度 review が要る。slidev-spot の #2 の builder は、そのたびに
+              // 出る小さな指摘を直し続け、一つの件に一時間を使った。直すかどうかを、もう一度の review の手間と比べて決めさせる。
+              ...(toFix.length === 0 && findings.length > 0
+                ? ["None of these must be fixed. You can finish now. Any change after this review needs another review, so fix one only if it is worth another round."]
+                : []),
+              ...(moved ? ["Files changed while the review ran, so the review did not see them; call review again once nothing else writes to the working tree."] : []),
+            ].join("\n"),
+          ),
+          details: { findings: findings as never, blocking: toFix.length, reviewers: answers.length, ...(tree === undefined ? {} : { tree }), ...(start === undefined ? {} : { start }) },
+        };
+      }
     },
   });
   return defineExtension({ name: "formica.review", tools: [review] });

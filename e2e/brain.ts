@@ -41,6 +41,9 @@ const SPEC = (heard: { repo: string; number: number }) => ({
   userStories: ["As a clerk, I type part of a product name and see the matching products."],
   requirements: ["The CLI has a search command that prints every product whose name contains the query, one per line."],
   successCriteria: ["Searching finds every matching product and nothing else."],
+  // 固定層の例の lint/spec.rego は、雛形の節をすべて求める。
+  intent: "Clerks find a product without scrolling the whole catalog.",
+  boundaries: { always: ["Keep the existing commands working."], askFirst: ["Changing the format of the product data."], never: ["Add a network dependency."] },
 });
 
 const SCENARIO = `Feature: Product search

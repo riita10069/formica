@@ -1,4 +1,5 @@
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
+import { ToolResultEntry, type Extension } from "@earendil-works/pi-durable";
 import { getOrThrow } from "@earendil-works/pi-durable/env";
 import { MemoryObjectStore } from "@formica/core";
 import { LocalDaemonProvider, SandboxRouter, snapshotWorktree, type SandboxProvider } from "@formica/sandbox";
@@ -9,9 +10,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import { sh } from "../src/checks.ts";
 import { RequestDoc, ResultDoc, SandboxDoc, WorktreeDoc } from "../src/docs.ts";
 import { CodingExtension } from "../src/extensions/coding.ts";
-import { createRalphExtension, failureSignature, RalphDoc, SAME_FAILURE_LIMIT } from "../src/extensions/ralph.ts";
+import { createRalphExtension, failureSignature, INTERRUPTED_NOTE, RalphDoc, SAME_FAILURE_LIMIT } from "../src/extensions/ralph.ts";
 import { createReviewExtension, treeFingerprint } from "../src/extensions/review.ts";
 import { createBrowserExtension } from "../src/extensions/browser.ts";
+import { createSubagentExtension } from "../src/extensions/subagent.ts";
+import { browserDir } from "@formica/sandbox";
 import { browse, browserTarget } from "../src/browser-run.ts";
 import { runDir } from "../src/rig-run.ts";
 import { execFileSync } from "node:child_process";
@@ -32,7 +35,7 @@ const rig = {
 };
 
 /** 土台のリポジトリを作って bundle にし、builder の session に依頼が届いた状態を作る。 */
-async function builder(maxContinues: number, manifest: object = rig, provider: SandboxProvider = new LocalDaemonProvider()) {
+async function builder(maxContinues: number, manifest: object = rig, provider: SandboxProvider = new LocalDaemonProvider(), more: readonly Extension[] = []) {
   const objects = new MemoryObjectStore();
   const sessionId = `builder-${Math.random().toString(36).slice(2)}`;
   const router = new SandboxRouter({ provider, pool: "node", idleMs: 60_000 });
@@ -41,7 +44,7 @@ async function builder(maxContinues: number, manifest: object = rig, provider: S
   await sh(seed.env, "git init -q . && echo start > app.txt && git add . && git -c user.name=x -c user.email=x@x commit -qm base", context);
   const base = await snapshotWorktree(seed.env, objects, { workdir: seed.env.cwd, prefix: "base" }, context);
   const h = await harnessWith({
-    extensions: [CodingExtension, createReviewExtension(), createBrowserExtension(), createRalphExtension({ objects, sessionId, maxContinues })],
+    extensions: [CodingExtension, createReviewExtension(), createBrowserExtension(), createRalphExtension({ objects, sessionId, maxContinues }), ...more],
     extra: { env: createEnvFactory({ router, objects, sessionId, defaultMode: "heavy" }) },
   });
   await h.root.commit(async (tx) => {
@@ -303,6 +306,34 @@ describe("ralph extension", () => {
     }
   });
 
+  it("keeps the worktree of a run the sandbox interrupted, and tells the next run its changes are still there", async () => {
+    const { h, router, sessionId } = await builder(5);
+    try {
+      h.faux.setResponses([write("right"), review, fauxAssistantMessage("[]"), fauxAssistantMessage("done")]);
+      await (await h.root.submit({ type: "input", content: "make app.txt say right" }, context)).wait(context);
+      await h.root.waitForIdle(context);
+      // 次の run は一時間の作業を残したまま、sandbox との接続が切れて基盤の故障で終わった。
+      const { env } = await router.heavy(sessionId);
+      await sh(env, "echo work > half.txt", context);
+      await h.root.commit(async (tx) => {
+        Object.assign(await tx.doc(RalphDoc, h.root.id), { run: 999_999, open: true, interrupted: true });
+      }, context);
+      const note = fauxAssistantMessage(fauxToolCall("write", { path: "notes.txt", content: "more\n" }), { stopReason: "toolUse" });
+      h.faux.setResponses([note, note, review, fauxAssistantMessage("[]"), fauxAssistantMessage("done")]);
+      await (await h.root.submit({ type: "input", content: "add notes" }, context)).wait(context);
+      await h.root.waitForIdle(context);
+      const text = JSON.stringify((await h.root.entries({ order: "ascending" }, 1000, undefined, context)).items);
+      expect(text).toContain(INTERRUPTED_NOTE);
+      expect(text).not.toContain("the working tree was reset to the last passing commit");
+      expect((await h.harness.snapshot(ResultDoc, h.root.id, context))?.value).toMatchObject({ status: "done", tag: "ralph-2" });
+      // 残っていた作業は、次の run の変更と一緒に commit される。
+      expect((await sh(env, "git show --name-only --format= ralph-2 | sort", context)).output.trim()).toBe("half.txt\nnotes.txt");
+      expect((await h.harness.snapshot(RalphDoc, h.root.id, context))?.interrupted).toBeUndefined();
+    } finally {
+      await h.close();
+    }
+  });
+
   it("also resets that worktree when the next run answers before calling any tool", async () => {
     const { h, router, sessionId } = await builder(5);
     try {
@@ -445,6 +476,8 @@ describe("ralph extension", () => {
       const result = (await h.harness.snapshot(ResultDoc, h.root.id, context))?.value as { status?: string; infra?: boolean; reason?: string } | undefined;
       expect(result, JSON.stringify(result)).toMatchObject({ status: "failed", infra: true });
       expect(result?.reason).toContain("403");
+      // 作業ツリーは同じ volume に残るので、次の run の始めに戻さない印を残す。
+      expect((await h.harness.snapshot(RalphDoc, h.root.id, context))?.interrupted).toBe(true);
     } finally {
       await h.close();
     }
@@ -496,6 +529,69 @@ describe("ralph extension", () => {
       await h.close();
     }
   }, 120_000);
+
+  it("asks for walk_charters, which walks every charter at the same time, one helper with its own browser each, and counts what they recorded", async () => {
+    process.env.FORMICA_CHROMIUM ??= execFileSync("sh", ["-c", "command -v chromium"], { encoding: "utf8" }).trim();
+    const port = 20000 + Math.floor(Math.random() * 20000);
+    const web = {
+      ...rig,
+      env: { PORT: String(port) },
+      launch: { command: `node -e 'require("http").createServer((q, r) => r.end("<title>Shop</title><h1>" + require("fs").readFileSync("app.txt", "utf8") + "</h1>")).listen(${port}, "127.0.0.1")'`, ready: `curl -s -m 2 http://127.0.0.1:${port}/ | grep -q Shop`, timeoutSeconds: 20 },
+      probes: [{ name: "web", kind: "browser", baseUrl: `http://127.0.0.1:${port}` }],
+      explore: [
+        { name: "home-page", goal: "The home page shows what app.txt says" },
+        { name: "title", goal: "The tab title reads Shop" },
+      ],
+    };
+    const { h, router, sessionId } = await builder(5, web, undefined, [createSubagentExtension()]);
+    // 子は、任された charter を自分の会話の中身から読み、ブラウザで開いてスクショを撮り、記録して答える。二つの子が並んで流れるので、
+    // どの子がどの応答を受けても同じに動くよう、応答は子の会話の中身から決める。
+    const walker = (c: unknown) => {
+      const messages = (c as { messages: { role: string }[] }).messages;
+      const brief = JSON.stringify(messages.find((m) => m.role === "user"));
+      const charter = brief.includes("Charter title") ? "title" : "home-page";
+      const step = messages.filter((m) => m.role === "toolResult").length;
+      if (step === 0) return fauxAssistantMessage(fauxToolCall("browser", { action: "open", url: "/" }), { stopReason: "toolUse" });
+      if (step === 1) return fauxAssistantMessage(fauxToolCall("browser", { action: "screenshot", name: charter }), { stopReason: "toolUse" });
+      if (step === 2) return fauxAssistantMessage(fauxToolCall("record_exploration", { charter, verdict: "passed", observed: `Walked ${charter} and it looks right.`, screenshots: [charter] }), { stopReason: "toolUse" });
+      return fauxAssistantMessage(`walked ${charter}`);
+    };
+    try {
+      h.faux.setResponses([
+        write("right"),
+        review,
+        fauxAssistantMessage("[]"),
+        // charter を歩かずに終わろうとする。Ralph は二つの charter を示し、subagent に分けるよう言う。
+        fauxAssistantMessage("done"),
+        // 製品を自分で起動してから、charter ごとに subagent を一つの応答で頼む。
+        fauxAssistantMessage(fauxToolCall("browser", { action: "open", url: "/" }), { stopReason: "toolUse" }),
+        fauxAssistantMessage(fauxToolCall("walk_charters", { charters: ["home-page", "title"], context: "No sign-in is needed." }), { stopReason: "toolUse" }),
+        ...Array.from({ length: 8 }, () => walker),
+        fauxAssistantMessage("done"),
+        fauxAssistantMessage("done"),
+      ]);
+      await (await h.root.submit({ type: "input", content: "make app.txt say right" }, context)).wait(context);
+      await h.root.waitForIdle(context);
+      const { items } = await h.root.entries({ order: "ascending" }, 1000, undefined, context);
+      const text = JSON.stringify(items);
+      expect(text).toContain("call it once with home-page, title");
+      expect(text).toContain("## Charter home-page\\nwalked home-page");
+      // charter は一度だけ示される。子の記録で、二つとも歩いたと数えられた。
+      expect(text.split("Charter title: The tab title reads Shop\\nTake").length - 1).toBe(1);
+      expect((await h.harness.snapshot(ResultDoc, h.root.id, context))?.value).toMatchObject({ status: "done" });
+      // 子のスクショは、それぞれの子のブラウザの置き場にある。
+      const { env } = await router.heavy(sessionId);
+      const shots = (await sh(env, `ls -d ${browserDir(env.cwd)}-c*/shots/*.png`, context)).output.trim().split("\n").sort();
+      expect(shots).toHaveLength(2);
+      expect(new Set(shots.map((s) => s.replace(/\/shots\/.*$/, ""))).size).toBe(2);
+    } finally {
+      const { env } = await router.heavy(sessionId);
+      const scopes = (await sh(env, `ls -d ${browserDir(env.cwd)}-c* 2>/dev/null | sed 's|.*-||'; true`, context)).output.trim().split("\n").filter((s) => s !== "");
+      for (const scope of [undefined, ...scopes]) await browse(env, { action: "close" }, { ...browserTarget(web as never), ...(scope === undefined ? {} : { scope }) }, context);
+      await sh(env, `kill -TERM -- -$(cat ${runDir(env)}/product.pid) 2>/dev/null; true`, context);
+      await h.close();
+    }
+  }, 180_000);
 });
 
 describe("treeFingerprint", () => {
@@ -513,4 +609,55 @@ describe("treeFingerprint", () => {
     await sh(env, "echo tw0 > dist/app.js", context);
     expect(await treeFingerprint(env, context)).not.toBe(changed);
   });
+});
+
+describe("review over a run", () => {
+  it("splits a wide change across reviewers that run together, then reviews only what changed since, and skips a review when nothing changed", async () => {
+    const { h } = await builder(5);
+    try {
+      const prompts: string[] = [];
+      const answer = (text: string) => (c: unknown) => {
+        prompts.push(JSON.stringify(c));
+        return fauxAssistantMessage(text);
+      };
+      const bash = (command: string) => fauxAssistantMessage(fauxToolCall("bash", { command }), { stopReason: "toolUse" });
+      const files = ["api/server/a.go", "api/server/b.go", "api/server/c.go", "ui/src/a.ts", "ui/src/b.ts", "ui/src/c.ts", "docs/guide/a.md", "docs/guide/b.md", "docs/guide/c.md"];
+      const finding = JSON.stringify([{ priority: "P1", confidence: 0.9, file: "api/server/a.go", line: 1, problem: "returns a stub" }]);
+      h.faux.setResponses([
+        bash(`echo right > app.txt && for f in ${files.join(" ")}; do mkdir -p $(dirname $f) && echo one > $f; done`),
+        review,
+        answer(finding),
+        answer("[]"),
+        answer("[]"),
+        bash("echo two > api/server/a.go"),
+        review,
+        answer("[]"),
+        review,
+        fauxAssistantMessage("done"),
+      ]);
+      await (await h.root.submit({ type: "input", content: "make app.txt say right" }, context)).wait(context);
+      await h.root.waitForIdle(context);
+      const results = (await h.root.entries({ order: "ascending" }, 1000, undefined, context)).items
+        .filter((entry) => ToolResultEntry.is(entry))
+        .map((entry) => entry.model?.[0] as { toolName: string; content: { text: string }[]; details?: { reviewers?: number; blocking?: number } })
+        .filter((m) => m.toolName === "review");
+      // 一回目は三つの領域を三つの子が同時に見る。どの子も自分のファイルだけを見るよう頼まれる。
+      expect(results[0]?.details).toMatchObject({ reviewers: 3, blocking: 1 });
+      const first = prompts.slice(0, 3);
+      for (const p of first) expect(p).toContain("Other reviewers cover the other files");
+      expect(first.filter((p) => p.includes("ui/src/a.ts"))).toHaveLength(1);
+      // 二回目は前の review からの差分だけを、一つの子が見て、前の直すべき所見が直ったかも確かめる。
+      expect(results[1]?.details).toMatchObject({ reviewers: 1, blocking: 0 });
+      expect(prompts[3]).toContain("An earlier review in this run already reviewed the working tree");
+      expect(prompts[3]).toContain("api/server/a.go:1 returns a stub");
+      expect(prompts[3]).not.toContain("Other reviewers");
+      // 三回目は何も変わっていないので、子を作らずに前の結果を返す。
+      expect(results[2]?.content[0]?.text).toContain("Nothing changed since the last review");
+      expect(prompts).toHaveLength(4);
+      expect((await h.harness.snapshot(ResultDoc, h.root.id, context))?.value).toMatchObject({ status: "done" });
+      expect(h.faux.getPendingResponseCount()).toBe(0);
+    } finally {
+      await h.close();
+    }
+  }, 60_000);
 });

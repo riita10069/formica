@@ -20,6 +20,9 @@ export const LABELS = {
   // builder が Issue を持っている合図。GitHub は App の bot を Issue に割り当てられないので、割り当ての代わりにこのラベルで持つ。
   // PM は動かない Issue からこれを外して builder を降ろす。
   held: "formica:held",
+  // セキュリティの修正や障害の対応のように、ほかの仕事を待たずに進める Issue の印。triage の App か信頼する人が付ける。
+  // PM の WIP の数えに入れず、builder も同時に受け持つ上限を越えて取る。
+  urgent: "formica:urgent",
 } as const;
 
 /** 合図のラベルを出す役割。合図として数えるのは、この役割の App が付けたものだけ。 */
@@ -32,6 +35,7 @@ export const SIGNAL_OWNERS: Readonly<Record<(typeof LABELS)[keyof typeof LABELS]
   [LABELS.gaveUp]: "pm",
   [LABELS.lowConfidence]: "planner",
   [LABELS.held]: "builder",
+  [LABELS.urgent]: "triage",
 };
 
 /** 役割ごとに付け外ししてよいラベル。ほかの役割の合図を勝手に立てたり倒したりさせない。 */
@@ -40,7 +44,24 @@ export const SIGNAL_OWNERS: Readonly<Record<(typeof LABELS)[keyof typeof LABELS]
 // 確かめの要らない gave-up だけ。gave-up も、付けた人で WIP の数えを決めるので、汎用の道具は signal で付ける。
 export const LABELS_BY_ROLE: Readonly<Partial<Record<Role, readonly string[]>>> = {
   pm: [LABELS.gaveUp],
+  triage: [LABELS.urgent],
 };
+
+/**
+ * 緊急の Issue か。formica:urgent は、triage の App か信頼する人が付けたときだけ数える。Issue に書き込める人なら誰でもラベルを
+ * 付けられるので、付けた人を見ないと、誰でも WIP の上限を外せる。
+ */
+export async function isUrgent(
+  github: { labelers?(repo: string, number: number): Promise<Readonly<Record<string, string>>> },
+  repo: string,
+  issue: { readonly number: number; readonly labels?: readonly { readonly name: string }[] },
+  triage: string | undefined,
+  trusted: (login: string) => boolean,
+): Promise<boolean> {
+  if (!(issue.labels ?? []).some((l) => l.name === LABELS.urgent) || github.labelers === undefined) return false;
+  const by = (await github.labelers(repo, issue.number))[LABELS.urgent];
+  return by !== undefined && (by === triage || trusted(by));
+}
 
 /** 役割が Issue に残す、形の決まったコメントの印。役割はこの印と書き手の login で、ほかの役割の成果を見つける。 */
 export const MARKS = {
@@ -50,6 +71,7 @@ export const MARKS = {
   pushed: "<!-- formica:pushed -->",
   workpad: "<!-- formica:workpad -->",
   verified: "<!-- formica:verified -->",
+  evidence: "<!-- formica:evidence -->",
 } as const;
 
 /**

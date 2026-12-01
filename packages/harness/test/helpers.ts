@@ -19,8 +19,14 @@ export async function harnessWith(options: {
   readonly extensions: readonly Extension[];
   readonly env?: (conversationId: number) => ExecutionEnv | Promise<ExecutionEnv>;
   readonly extra?: Partial<HarnessOptions>;
+  /** 偽の provider の名前とモデル。extension にモデルを渡す試験は、harness を立てる前に名前を決める。最初のモデルが根の会話のモデル。 */
+  readonly provider?: string;
+  readonly models?: readonly string[];
 }) {
-  const faux = fauxProvider({ provider: `faux-${Math.random().toString(36).slice(2)}` });
+  const faux = fauxProvider({
+    provider: options.provider ?? `faux-${Math.random().toString(36).slice(2)}`,
+    ...(options.models === undefined ? {} : { models: options.models.map((id) => ({ id })) }),
+  });
   const models = createModels();
   models.setProvider(faux.provider);
   const registry = createRegistry();

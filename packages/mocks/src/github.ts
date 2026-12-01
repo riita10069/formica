@@ -555,6 +555,15 @@ export class MockGitHub {
         const names = git(bare, "diff", "--no-renames", "--name-only", `${pr.pull_request.base}...${pr.pull_request.head_sha}`).split("\n").filter((n) => n !== "");
         return { status: 200, body: names.map((filename) => ({ filename })) };
       }))
+      .on("PATCH", "/repos/:owner/:repo/pulls/:number", write((request, p, app) => {
+        const repo = `${p.owner}/${p.repo}`;
+        const pr = this.#issue(repo, Number(p.number));
+        if (pr.pull_request === undefined) return { status: 404, body: { message: "Not Found" } };
+        const { body } = request.json<{ body?: string }>();
+        if (typeof body === "string") pr.body = body;
+        this.#record("pull_request.update", repo, { number: pr.number, by: app.login });
+        return { status: 200, body: { number: pr.number } };
+      }))
       .on("GET", "/repos/:owner/:repo/pulls/:number", write((_r, p) => {
         const pr = this.#issue(`${p.owner}/${p.repo}`, Number(p.number));
         return {
@@ -619,7 +628,10 @@ export class MockGitHub {
       }))
       .on("GET", "/repos/:owner/:repo/issues/:number", write((_r, p) => {
         const repo = `${p.owner}/${p.repo}`;
-        return { status: 200, body: this.#issuePayload(repo, this.#issue(repo, Number(p.number))) };
+        // GitHub と同じく、無い Issue は 404 で答える。spec の lint は、依存する Issue があるかをこれで確かめる。
+        const issue = this.#issues.get(repo)?.find((i) => i.number === Number(p.number));
+        if (issue === undefined) return { status: 404, body: { message: "Not Found" } };
+        return { status: 200, body: this.#issuePayload(repo, issue) };
       }))
       .on("GET", "/repos/:owner/:repo/issues/:number/events", write((request, p) => {
         const issue = this.#issue(`${p.owner}/${p.repo}`, Number(p.number));
@@ -700,6 +712,10 @@ export class MockGitHub {
         const pr = this.#issue(repo, Number(p.number));
         if (pr.pull_request === undefined || pr.state !== "open") return { status: 422, body: { message: "Pull request is not open" } };
         const { event, body, commit_id } = request.json<{ event: "APPROVE" | "REQUEST_CHANGES" | "COMMENT"; body?: string; commit_id?: string }>();
+        // 本物と同じく、自分の PR には approve も変更の依頼も付けられない。一つの App ですべての役割を動かすと、judge は builder と同じ名になる。
+        if (event !== "COMMENT" && pr.user.login === app.login) {
+          return { status: 422, body: { message: "Unprocessable Entity", errors: [event === "APPROVE" ? "Review Can not approve your own pull request" : "Review Can not request changes on your own pull request"] } };
+        }
         const state = event === "APPROVE" ? "APPROVED" : event === "REQUEST_CHANGES" ? "CHANGES_REQUESTED" : "COMMENTED";
         const review = { id: this.#nextComment++, user: app, state, body: body ?? "", commit_id: commit_id ?? pr.pull_request.head_sha } as const;
         pr.pull_request.reviews = [...(pr.pull_request.reviews ?? []), review];

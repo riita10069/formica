@@ -4,11 +4,11 @@ import { commentOnce, latestMarked, MARKS, signal } from "../src/extensions/gith
 import { describe, expect, it } from "vitest";
 import { noticeText } from "../src/notices.ts";
 import { readRuns, runsKey } from "../src/roles/builder-doc.ts";
-import { dependenciesOf, foreignPullRequest, itemHandoff, movedSinceChecked, nextWorkStep, runsShort, unheldRefusal, openDependency, renderVerified, renderWorkpad, startPoint, startRefusal } from "../src/roles/builder.ts";
+import { dependenciesOf, foreignPullRequest, itemHandoff, movedSinceChecked, nextWorkStep, runsShort, countedBuilds, unheldRefusal, openDependency, renderVerified, renderWorkpad, startPoint, startRefusal } from "../src/roles/builder.ts";
 import { headMoved, issueOfBranch } from "../src/roles/judge.ts";
 import { deskSession, parsePlan, renderPlan, waitsForBetterSpec } from "../src/roles/planner.ts";
 import { attemptRecord, budgetedTasks, withTask } from "../src/roles/builder-doc.ts";
-import { askFirstOf, compareCritiques, humanFiles, countsAsReview, judgeRounds, LIMIT_MARK, stopAtReviewLimit, explorationEvidence, NEEDS_CODEOWNERS_MARK, ownedByCodeOwners, finalVerdict, NEEDS_HUMAN_MARK, reviewDecision } from "../src/roles/judge.ts";
+import { askFirstOf, compareCritiques, humanFiles, countsAsReview, judgeRounds, LIMIT_MARK, stopAtReviewLimit, explorationEvidence, NEEDS_CODEOWNERS_MARK, ownedByCodeOwners, finalVerdict, UNOBSERVABLE_LINE, staleForRig, CHANGES_MARK, NEEDS_HUMAN_MARK, reviewDecision } from "../src/roles/judge.ts";
 import { exampleRules } from "../../core/test/rules.ts";
 import { triageDecision } from "../src/roles/triage.ts";
 import { attemptOf, HARNESS_IMPROVED_MARK, improvedSinceWaiting, judgeHolds, overWip, progressOf, takeOutOfReady, WAITING_MARK } from "../src/roles/pm.ts";
@@ -107,16 +107,29 @@ describe("the signals the roles leave each other on GitHub", () => {
     expect(triageDecision(policy, { ...issue, author: "alice" }, "feature", undefined, undefined)).toEqual({});
   });
 
-  it("let the judge approve only when the scenarios pass, nothing is broken and the tenets are upheld", () => {
+  it("let the judge approve only when the scenarios pass, nothing is broken and no cited violation of the tenets holds", () => {
     const good = { total: 2, satisfaction: 1, checksPassed: true, checksFailed: [], tenets: "upheld", tenetsReasons: [] };
     expect(finalVerdict(good, 0.9).passed).toBe(true);
     // どれか一つでも欠ければ、approve しない。記録が無いときも通らない側に倒れる。
     const low = finalVerdict({ ...good, satisfaction: 0.5, critique: "- the search probe did not observe what the scenario expects" }, 0.9);
     expect([low.passed, low.critique.includes("search probe")]).toEqual([false, true]);
     expect(finalVerdict({ ...good, checksPassed: false, checksFailed: ["the test check failed"] }, 0.9)).toMatchObject({ passed: false, critique: "- the test check failed" });
-    const broken = finalVerdict({ ...good, tenets: "broken", tenetsReasons: ["It adds a channel for agents to talk to each other directly."] }, 0.9);
-    // builder が読む講評には、judge のモデルが書いた理由を載せない。言い換えた scenario の値を運べるので、決まった文にする。
-    expect([broken.passed, broken.critique.includes("talk to each other"), broken.critique.includes("breaks formica's tenets")]).toEqual([false, false, true]);
+    // 場面を用意できなかった review は、rig が変わったときだけ同じ head を採点し直す。書き換えた review と approve は数えない。
+    const unsetBody = `${CHANGES_MARK}\nReviewed abc against the fixed layer v (rig aaaaaaaaaaaa). 15 scenario(s) could not be set up in the judge's sandbox; the fixed layer's rig or playbook needs a way to set them up.`;
+    expect([staleForRig({ body: unsetBody }, "aaaaaaaaaaaa"), staleForRig({ body: unsetBody }, "bbbbbbbbbbbb"), staleForRig({ body: unsetBody, edited: true }, "bbbbbbbbbbbb")]).toEqual([false, true, false]);
+    expect(staleForRig({ body: unsetBody.replace(" (rig aaaaaaaaaaaa)", "") }, "bbbbbbbbbbbb")).toBe(true);
+    expect(staleForRig({ body: `${CHANGES_MARK}\nReviewed abc (rig aaaaaaaaaaaa). Satisfaction 0.5.` }, "bbbbbbbbbbbb")).toBe(false);
+    // 場面を用意できなかった scenario は、人が読む要約に数と、固定層の欠けだと書く。
+    const unset = finalVerdict({ ...good, satisfaction: 0.5, unobservable: 1, critique: `- ${UNOBSERVABLE_LINE}` }, 0.9);
+    expect([unset.passed, unset.summary.includes("1 scenario(s) could not be set up in the judge's sandbox"), unset.critique.includes("not a fault of the product")]).toEqual([false, true, true]);
+    // 引用の無い broken は止めない。builder が読む講評には、judge のモデルが書いた理由を載せず、印の文だけを書く。
+    const uncited = finalVerdict({ ...good, tenets: "broken", tenetsReasons: ["It adds a channel for agents to talk to each other directly."] }, 0.9);
+    expect([uncited.passed, uncited.critique.includes("talk to each other"), uncited.summary.includes("Tenets and constitution: flagged (uncited).")]).toEqual([true, false, true]);
+    const flaggedAndLow = finalVerdict({ ...good, satisfaction: 0.5, tenets: "broken", tenetsReasons: ["It adds a channel for agents to talk to each other directly."] }, 0.9);
+    expect(flaggedAndLow.critique).toContain("- the judge flagged a possible tenet concern without a citation (this does not block approval)");
+    // 確かめた指摘は、ファイルと行と決まりの名前の組だけを講評に載せ、approve を止める。理由も引用も載せない。
+    const pointed = finalVerdict({ ...good, tenets: "broken", tenetsReasons: ["the license says MIT"], tenetsViolations: [{ file: "ui/package.json", line: 3, rule: "constitution 9" }] }, 0.9);
+    expect([pointed.passed, pointed.critique, pointed.summary.includes("Tenets and constitution: broken.")]).toEqual([false, "- ui/package.json:3 breaks constitution 9", true]);
     const unreviewed = finalVerdict({ total: 2, satisfaction: 1 }, 0.9);
     expect([unreviewed.passed, unreviewed.critique.includes("not reviewed against the tenets")]).toEqual([false, true]);
   });
@@ -153,7 +166,7 @@ describe("the signals the roles leave each other on GitHub", () => {
     const approve = reviewDecision(good, rules, "acme/shop", ["cli.js", "test.js"], sha);
     expect(approve).toMatchObject({ event: "APPROVE", status: "success" });
     expect(approve.body).toContain(`Reviewed ${"a".repeat(12)} against the fixed layer test.`);
-    expect(approve.body).toContain("Checks and playbook: passed.");
+    expect(approve.body).toContain("Automated checks: passed.");
     expect(approve.body).toContain("Changed files: 2.");
     // 人間の承認が要るパスに触れば、確かめが通っても approve せず、judge の status だけを付ける。
     const human = reviewDecision(good, rules, "acme/shop", ["cli.js", ".github/workflows/ci.yml"], sha, undefined, "# owners\n/.github/ @acme/maintainers\n");
@@ -419,6 +432,13 @@ describe("WIP と依存", () => {
     // ready にしようとしている Issue そのものは数えない。別のリポジトリの同じ番号は数える。
     expect(await overWip(github, repos, 2, "acme/shop", 1)).toBeUndefined();
     expect(await overWip(github, repos, 2, "acme/api", 1)).toMatch(/already ready/);
+    // 緊急の Issue は、triage の App か信頼する人が付けたときだけ WIP に数えない。ほかの人が付けた印は数える。
+    const urgent = {
+      listIssues: () => Promise.resolve([{ number: 6, labels: [{ name: "formica:urgent" }] }, { number: 7, labels: [{ name: "formica:urgent" }] }]),
+      labelers: (_r: string, n: number) => Promise.resolve(n === 6 ? { "formica:urgent": "formica-triage[bot]" } : { "formica:urgent": "mallory" }),
+    };
+    expect(await overWip(urgent, ["acme/shop"], 1, "acme/shop", 3, undefined, () => false, "formica-triage[bot]")).toMatch(/1 issues are already ready/);
+    expect(await overWip(urgent, ["acme/shop"], 2, "acme/shop", 3, undefined, () => false, "formica-triage[bot]")).toBeUndefined();
     // 諦めた Issue と harness の改善を待つ Issue は、ready のまま開いていても数えない。
     const idle = { listIssues: () => Promise.resolve([{ number: 4, labels: [{ name: "formica:gave-up" }] }, { number: 5, labels: [{ name: "formica:blocked" }] }]) };
     expect(await overWip(idle, ["acme/shop"], 1, "acme/shop", 6)).toBeUndefined();
@@ -564,6 +584,11 @@ describe("講評の回数の上限", () => {
       },
     };
     expect(await judgeRounds(identity as never, { pm: "formica-pm[bot]", builder: "formica-builder[bot]" }, "acme/shop", 1, "formica/issue-1")).toBe(3);
+    // 場面を用意できない講評のあとで rig が変われば、その回は数えない。書き換えた講評は数える。
+    const unset = "<!-- formica:changes-requested -->\nReviewed x (rig aaaaaaaaaaaa). 2 scenario(s) could not be set up in the judge's sandbox.";
+    reviews[5] = [{ user: { login: judge }, state: "COMMENTED", body: unset }, { user: { login: judge }, state: "COMMENTED", body: unset, edited: true }];
+    expect(await judgeRounds(identity as never, { pm: "formica-pm[bot]", builder: "formica-builder[bot]" }, "acme/shop", 1, "formica/issue-1", "aaaaaaaaaaaa")).toBe(2);
+    expect(await judgeRounds(identity as never, { pm: "formica-pm[bot]", builder: "formica-builder[bot]" }, "acme/shop", 1, "formica/issue-1", "bbbbbbbbbbbb")).toBe(1);
   });
 
   it("に届いたら採点をやめ、そのことをレビューに一度だけ書く", async () => {
@@ -755,6 +780,18 @@ describe("builder が始める前の run の残り", () => {
     expect(runsShort(exampleRules, limit - 2, 2)).toBeUndefined();
     expect(runsShort(exampleRules, limit - 2, 3)).toMatch(/has 2 builder run\(s\) left and the work has 3 item\(s\)/);
     expect(runsShort(exampleRules, limit + 1, 1)).toMatch(/has 0 builder run/);
+  });
+});
+
+describe("builder が始める前に数える、使った run の数", () => {
+  it("は、終わった作業が実際に回した数で数え、途中で手放した作業の回さなかった件を数えない", () => {
+    // plan が六件の作業を三回回して手放した。見込みの六ではなく三で数える。
+    expect(countedBuilds(6, [3])).toBe(3);
+    expect(countedBuilds(12, [3, 4])).toBe(7);
+    // 回した数が残っていない作業があれば、見込みより少なくは数えない。
+    expect(countedBuilds(6, [undefined])).toBe(6);
+    expect(countedBuilds(12, [3, undefined])).toBe(12);
+    expect(countedBuilds(0, [])).toBe(0);
   });
 });
 

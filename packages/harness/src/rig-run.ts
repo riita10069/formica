@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
 import type { Context } from "@earendil-works/chord/context";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
-import { execCommand, type BrowserStep, type Launch, type Probe, type RigManifest } from "@formica/core";
+import { execCommand, touchedRig, type BrowserStep, type Launch, type Probe, type RigManifest } from "@formica/core";
 import { browserTarget, installPlaybook, runBrowserProbe } from "./browser-run.ts";
-import { runChecks, sh, tail } from "./checks.ts";
+import { runChecks, sh, tail, type CommandResult } from "./checks.ts";
 
 /** probe 一回の上限の秒数。probe は動いている製品を一度観察するだけなので、長く待たない。 */
 export const PROBE_TIMEOUT_SECONDS = 30;
@@ -42,7 +42,7 @@ export async function runProbe(
   args: readonly string[],
   context: Context,
   rig: Pick<RigManifest, "env"> & Partial<Pick<RigManifest, "probes">> = {},
-  browser: { readonly actions?: readonly BrowserStep[]; readonly screenshot?: string } = {},
+  browser: { readonly actions?: readonly BrowserStep[]; readonly screenshot?: string; readonly video?: boolean } = {},
 ): Promise<ProbeResult> {
   if (probe.kind === "exec") {
     const command = execCommand(probe.command, args, quote);
@@ -50,7 +50,7 @@ export async function runProbe(
     return { exitCode: result.exitCode, status: undefined, output: result.output };
   }
   if (probe.kind === "browser") {
-    const target = browserTarget({ probes: rig.probes ?? [probe] }, probe.baseUrl);
+    const target = { ...browserTarget({ probes: rig.probes ?? [probe] }, probe.baseUrl), ...(browser.video === true ? { video: true } : {}) };
     const seen = await runBrowserProbe(env, target, args[0] ?? "/", browser.actions ?? [], context, browser.screenshot);
     return { exitCode: seen.exitCode, status: undefined, output: seen.output, problems: seen.problems, ...(seen.screenshot === undefined ? {} : { screenshot: seen.screenshot }) };
   }
@@ -95,6 +95,13 @@ async function start(env: ExecutionEnv, rig: RigManifest, launch: Launch, name: 
     if (Date.now() > deadline) throw new Error(`${name} did not become ready: ${tail((await sh(env, `cat ${log}`, ctx)).output, 1000)}`);
     await new Promise((resolve) => setTimeout(resolve, 200));
   }
+  // ready に答えたのが、いま起動した process か。前の process が止まらずに port を持ったままだと、新しい process は port を取れずに
+  // 終わり、ready には前の process が答える。slidev-spot の judge は、起動し直すたびに DATA_DIR が空になるのに、前に上げた資料が
+  // 見え続け、確かめを二つ落とした。
+  // port を取れなかった process が終わるまでの間に、前の process が ready に答えることがあるので、少し待ってから見る。
+  if ((await sh(env, `sleep 1; kill -0 "$(cat ${pid})" 2>/dev/null`, ctx)).exitCode !== 0) {
+    throw new Error(`${name} exited right after it started, and something else answers its ready check, so an earlier process may still hold its port: ${tail((await sh(env, `cat ${log}`, ctx)).output, 1000)}`);
+  }
 }
 
 /**
@@ -108,9 +115,22 @@ export async function launchProduct(env: ExecutionEnv, rig: RigManifest, ctx: Co
 
 /** 周りの部品と製品を、動いていなければ起動する。restart なら製品は今のコードで起動し直す。ブラウザで歩き回る前に使う。 */
 export async function startProduct(env: ExecutionEnv, rig: RigManifest, restart: boolean, ctx: Context): Promise<void> {
-  await startServices(env, rig, ctx);
-  if (rig.launch !== undefined) await start(env, rig, rig.launch, "product", restart, ctx);
+  // 同じ sandbox で subagent が並んでブラウザを開くと、それぞれが製品を起こしにかかり、同じ port を取り合う。sandbox ごとに一つずつ
+  // 順に起こし、あとの呼び出しは動いている製品を見つけて何もしない。
+  const previous = starting.get(env.id) ?? Promise.resolve();
+  const next = previous.catch(() => undefined).then(async () => {
+    await startServices(env, rig, ctx);
+    if (rig.launch !== undefined) await start(env, rig, rig.launch, "product", restart, ctx);
+  });
+  starting.set(env.id, next);
+  try {
+    await next;
+  } finally {
+    if (starting.get(env.id) === next) starting.delete(env.id);
+  }
 }
+
+const starting = new Map<string, Promise<void>>();
 
 /**
  * judge が採点の間、製品を動かしておく。最初は今のコードで起動し直し、そのあとは動いていなければ起動する。sandbox を取り直すと
@@ -136,7 +156,7 @@ export async function startServices(env: ExecutionEnv, rig: RigManifest, ctx: Co
  * rig の確かめを、rig の env を付けて流す。単体テストは周りの部品を待たずに先に流し、すぐに結果を返す。結合テストは周りの部品を
  * 起動してから流す。単体テストが落ちていれば、結合テストは流さない。
  */
-export async function runRigChecks(env: ExecutionEnv, rig: RigManifest, ctx: Context) {
+export async function runRigChecks(env: ExecutionEnv, rig: RigManifest, ctx: Context, seen?: { name: string; result: CommandResult }[]) {
   const command = (c: RigManifest["checks"][number]) => ({ ...c, command: withEnv(rig, c.command, playbookDir(env)) });
   const unit = rig.checks.filter((c) => c.level !== "integration");
   const integration = rig.checks.filter((c) => c.level === "integration");
@@ -144,24 +164,24 @@ export async function runRigChecks(env: ExecutionEnv, rig: RigManifest, ctx: Con
   // 単体テストだけの rig でも、周りの部品は今までどおり先に起動する。単体テストの command が部品を使う rig が、すでにあるため。
   if (integration.length === 0) {
     await startServices(env, rig, ctx);
-    return runChecks(env, unit.map(command), ctx);
+    return runChecks(env, unit.map(command), ctx, seen);
   }
-  const failed = await runChecks(env, unit.map(command), ctx);
+  const failed = await runChecks(env, unit.map(command), ctx, seen);
   if (failed.length > 0) return failed;
   await startServices(env, rig, ctx);
-  return runChecks(env, integration.map(command), ctx);
+  return runChecks(env, integration.map(command), ctx, seen);
 }
 
 /**
  * rig の動作確認の手順を流し、通らなかった手順の理由を返す。製品を起動してから、手順ごとに probe で観察する。builder は仕上げの前に、
  * judge は最終確認で、同じ手順を流す。
  */
-export async function runPlaybook(env: ExecutionEnv, rig: RigManifest, context: Context): Promise<string[]> {
-  return (await runPlaybookWithEvidence(env, rig, context)).failures;
+export async function runPlaybook(env: ExecutionEnv, rig: RigManifest, context: Context, video = false): Promise<string[]> {
+  return (await runPlaybookWithEvidence(env, rig, context, video)).failures;
 }
 
 /** 動作確認の手順を流し、通らなかった手順の理由と、browser の手順が撮ったスクショを返す。スクショは PR と講評の証拠になる。 */
-export async function runPlaybookWithEvidence(env: ExecutionEnv, rig: RigManifest, context: Context): Promise<{ failures: string[]; screenshots: { step: string; path: string }[] }> {
+export async function runPlaybookWithEvidence(env: ExecutionEnv, rig: RigManifest, context: Context, video = false): Promise<{ failures: string[]; screenshots: { step: string; path: string }[] }> {
   const steps = rig.playbook ?? [];
   if (steps.length === 0) return { failures: [], screenshots: [] };
   await launchProduct(env, rig, context);
@@ -173,7 +193,7 @@ export async function runPlaybookWithEvidence(env: ExecutionEnv, rig: RigManifes
       failures.push(`${step.name}: the rig has no probe ${step.probe}`);
       continue;
     }
-    const seen = await runProbe(env, probe, step.args ?? [], context, rig, { ...(step.actions === undefined ? {} : { actions: step.actions }), ...(step.screenshot === undefined ? {} : { screenshot: step.screenshot }) });
+    const seen = await runProbe(env, probe, step.args ?? [], context, rig, { ...(step.actions === undefined ? {} : { actions: step.actions }), ...(step.screenshot === undefined ? {} : { screenshot: step.screenshot }), ...(video ? { video } : {}) });
     if (seen.screenshot !== undefined) screenshots.push({ step: step.name, path: seen.screenshot });
     const reasons: string[] = [];
     // browser の操作が途中で落ちたら、期待する終了コードを書いていなくても落ちとする。
@@ -234,11 +254,27 @@ export async function applicableRig(env: ExecutionEnv, rig: RigManifest, context
  * 理由がモデルにも講評にも届かない。builder の verify と hook、judge の最終確認が同じものを使う。when が当てはまらない確かめと
  * 手順は流さず、外したものと、当てはまるものだけを残した rig を一緒に返す。
  */
-export async function verifyRig(env: ExecutionEnv, rig: RigManifest, context: Context) {
-  const applicable = await applicableRig(env, rig, context);
-  const checks = await runRigChecks(env, applicable.rig, context).catch((error: unknown) => [
+export async function verifyRig(
+  env: ExecutionEnv,
+  rig: RigManifest,
+  context: Context,
+  options: {
+    readonly video?: boolean;
+    /** 変えたファイル。渡せば、touches のある playbook の手順と charter は、当たるものだけを流して求める。 */
+    readonly changed?: readonly string[];
+    /** false なら playbook の手順を流さない。judge は回帰を自動テストに任せ、変更の確かめは scenario と charter で行う。 */
+    readonly playbook?: boolean;
+  } = {},
+) {
+  const whenApplied = await applicableRig(env, rig, context);
+  const touched = options.changed === undefined ? { rig: whenApplied.rig, skipped: [] } : touchedRig(whenApplied.rig, options.changed);
+  const withoutPlaybook = options.playbook === false ? { ...touched.rig, playbook: [] } : touched.rig;
+  const applicable = { rig: withoutPlaybook, skipped: [...whenApplied.skipped, ...touched.skipped] };
+  // 通った確かめの出力も残す。builder は commit の証拠として、確かめが何を流して何を出したかを PR に載せる。
+  const outputs: { name: string; result: CommandResult }[] = [];
+  const checks = await runRigChecks(env, applicable.rig, context, outputs).catch((error: unknown) => [
     { name: "services", result: { command: "start the rig's services", exitCode: 1, output: (error as Error).message } },
   ]);
-  const playbook = await runPlaybook(env, applicable.rig, context).catch((error: unknown) => [`(launch): the product did not start: ${(error as Error).message}`]);
-  return { checks, playbook, skipped: applicable.skipped, rig: applicable.rig };
+  const seen = await runPlaybookWithEvidence(env, applicable.rig, context, options.video === true).catch((error: unknown) => ({ failures: [`(launch): the product did not start: ${(error as Error).message}`], screenshots: [] as { step: string; path: string }[] }));
+  return { checks, playbook: seen.failures, screenshots: seen.screenshots, outputs, skipped: applicable.skipped, rig: applicable.rig };
 }

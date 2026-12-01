@@ -13,13 +13,15 @@ import {
   type TaskRuntime,
   type YieldDecision,
 } from "@earendil-works/pi-durable";
-import { parseRigManifest, type ObjectStore } from "@formica/core";
+import { parseRigManifest, type ObjectStore, type RigManifest } from "@formica/core";
 import { obj, oneOf, opt } from "@earendil-works/pi-schema";
 import { snapshotWorktree } from "@formica/sandbox";
 import { createHash } from "node:crypto";
 import { sh, tail } from "../checks.ts";
 import { applicableRig, runPlaybook, runRigChecks, verifyRig } from "../rig-run.ts";
-import { chartersLeft, describeCharter } from "./browser.ts";
+import { chartersLeft, describeCharter, exploredSinceEdit } from "./browser.ts";
+import { closeRecordingBrowsers, collectEvidence, resetRecordings } from "../evidence.ts";
+import { answerText } from "../remote.ts";
 import { treeFingerprint } from "./review.ts";
 import { RequestDoc, ResultDoc, startOf, WorktreeDoc } from "../docs.ts";
 import { conversationCost } from "../usage.ts";
@@ -37,7 +39,43 @@ import { conversationCost } from "../usage.ts";
  * そのまま終わるので、afterRun はこの id を builder の最後の作業ツリーとして読む。onYield の確かめと、そこで起動した製品があとから
  * 作業ツリーに書いても、builder の変更と取り違えない。
  */
-export const RalphDoc = defineDoc<{ continues: number; tags: number; signature?: string; repeats?: number; seen?: string; run?: number; open?: boolean }>({
+/**
+ * 通した commit の証拠を集め、置き場の鍵を返す。charter の記録と playbook の手順が撮ったスクショ、録った動画、log、確かめの出力。
+ * charter の記録は今の作業ツリーで残したものだけを使う。subagent の子が残した記録も、子の道具の結果から読む。
+ */
+async function gatherEvidence(
+  runtime: Pick<TaskRuntime<unknown, unknown, unknown, object>, "entries">,
+  env: ExecutionEnv,
+  objects: ObjectStore,
+  input: { prefix: string; sha: string; rig: Pick<RigManifest, "env">; verified: { screenshots: readonly { step: string; path: string }[]; outputs: readonly { name: string; result: { output: string } }[] }; now?: string },
+  context: Context,
+): Promise<string> {
+  const explored = await exploredSinceEdit(runtime, context, input.now);
+  await closeRecordingBrowsers(env, context);
+  const screenshots = [
+    ...[...explored].flatMap(([charter, record]) => record.screenshots.map((path, i) => ({ label: `charter ${charter}${record.screenshots.length > 1 ? ` ${i + 1}` : ""}`, path }))),
+    ...input.verified.screenshots.map((s) => ({ label: `playbook ${s.step}`, path: s.path })),
+  ];
+  const checks = input.verified.outputs.map((c) => ({ name: c.name, output: c.result.output }));
+  const { key } = await collectEvidence(env, objects, { prefix: input.prefix, sha: input.sha, rig: input.rig, screenshots, checks }, context);
+  return key;
+}
+
+/**
+ * run の終わりに builder が書いた答えの文章。PR の本文に、一件ごとに何をしたかとして載せる。builder の sandbox の出力を書き写して
+ * いることがあるので、載せる側が引用にする。
+ */
+async function runSummary(runtime: Pick<TaskRuntime<unknown, unknown, unknown, object>, "entries">, context: Context): Promise<string | undefined> {
+  const { items } = await runtime.entries({ order: "descending" }, 200, undefined, context);
+  for (const entry of items) {
+    if (entry.kind === "pi.reset") break;
+    const text = answerText(entry)?.trim();
+    if (text !== undefined && text !== "") return text.length > 1500 ? `${text.slice(0, 1500)}…` : text;
+  }
+  return undefined;
+}
+
+export const RalphDoc = defineDoc<{ continues: number; tags: number; signature?: string; repeats?: number; seen?: string; run?: number; open?: boolean; interrupted?: boolean }>({
   kind: "formica.ralph",
   version: 1,
   scope: "conversation",
@@ -91,9 +129,18 @@ export async function sandboxFault(env: Parameters<typeof sh>[0], context: Conte
   return probe.exitCode === -1 ? tail(probe.output, 600) : undefined;
 }
 
+/** 基盤の故障で止まった run の続きを始めるときに builder に伝える文。 */
+export const INTERRUPTED_NOTE =
+  "The last run was interrupted by an infrastructure fault; your uncommitted changes from it are still in the working tree. Check them with git status and continue.";
+
+/**
+ * sandbox が命令を流せずに run を終える。作業ツリーは同じ sandbox の volume に残っているので、次の run の始めに最後に通った commit へ
+ * 戻さないよう、interrupted の印を残す。戻すと、formica の deploy で sandbox との接続が切れただけで、一時間の作業を捨てていた。
+ */
 async function failInfra(runtime: AnyRuntime, reason: string, cost: number, context: Context): Promise<void> {
   await runtime.commit(async (tx) => {
     (await tx.doc(ResultDoc, runtime.conversationId)).value = { status: "failed", infra: true, reason: `the sandbox could not run commands: ${reason}`, cost };
+    (await tx.doc(RalphDoc, runtime.conversationId)).interrupted = true;
     return { status: "terminal", outcome: { status: "completed", result: null } };
   }, context);
 }
@@ -127,6 +174,17 @@ async function resetToStart(runtime: AnyRuntime, env: ExecutionEnv, context: Con
  * 作業ツリーの今の id と、この run が始まった commit の tree の id。rig の確かめを流す前に取り、harness が流した確かめの書き込みを
  * builder の変更と取り違えない。始まりの commit を知らなければ HEAD と比べる。
  */
+/**
+ * この run で変えたファイル。始まりの commit と今の作業ツリーの tree を比べる。playbook の手順と charter は、touches が当たる
+ * ものだけを流して求める。画面に触れない項目のたびに全部の charter を歩くと、slidev-spot では一つの Issue に一時間を使った。
+ * 比べられなければ undefined を返し、全部を流す。
+ */
+async function changedFiles(env: ExecutionEnv, start: string | undefined, now: string | undefined, context: Context): Promise<string[] | undefined> {
+  if (start === undefined || now === undefined) return undefined;
+  const diff = await sh(env, `git diff --name-only ${start} ${now}`, context);
+  return diff.exitCode === 0 ? diff.output.split("\n").map((l) => l.trim()).filter((l) => l !== "") : undefined;
+}
+
 async function treeState(env: ExecutionEnv | undefined, context: Context, start?: string): Promise<{ readonly now?: string; readonly head?: string }> {
   const now = env === undefined ? undefined : await treeFingerprint(env, context).catch(() => undefined);
   if (env === undefined || now === undefined) return {};
@@ -182,12 +240,14 @@ export function createRalphExtension(options: RalphOptions) {
         const run = (await runtime.snapshot(LiveDoc, runtime.conversationId, context))?.run?.first as number | undefined;
         const stored = await runtime.snapshot(RalphDoc, runtime.conversationId, context);
         let reset: string | undefined;
-        if (run !== undefined && stored?.run !== run && stored?.open === true) {
+        // 前の run が基盤の故障で止まったなら、作業ツリーは同じ volume に残っている。戻さずに続けさせる。
+        const resumed = run !== undefined && stored?.run !== run && stored?.open === true && stored.interrupted === true;
+        if (run !== undefined && stored?.run !== run && stored?.open === true && !resumed) {
           const env = await runtime.env(context).catch(() => undefined);
           if (env !== undefined) reset = await resetToStart(runtime, env, context);
         }
         // 会話は commit の外で開く。commit の中で開くと、その会話の書き込みを待って止まる。
-        const root = reset === undefined ? undefined : await runtime.conversation(runtime.conversationId, context);
+        const root = reset === undefined && !resumed ? undefined : await runtime.conversation(runtime.conversationId, context);
         await runtime.commit(async (tx) => {
           const doc = await tx.doc(RalphDoc, runtime.conversationId);
           if (run !== undefined && doc.run !== run) {
@@ -197,7 +257,9 @@ export function createRalphExtension(options: RalphOptions) {
             doc.signature = "";
             doc.repeats = 0;
             delete doc.seen;
+            delete doc.interrupted;
           }
+          if (resumed) await root?.submit(tx, { type: "input", content: INTERRUPTED_NOTE, whenBusy: "steer" });
           if (reset !== undefined) {
             await root?.submit(tx, {
               type: "input",
@@ -232,7 +294,7 @@ export function createRalphExtension(options: RalphOptions) {
         // builder が残した作業ツリーは、rig の確かめを流す前に読む。確かめや製品が作業ツリーに書くファイルを、builder の変更と取り違えない。
         // 道具を一度も呼ばずに答えた新しい run は Begin を通らない。前の run が afterRun を経ずに終わっていれば、ここで作業ツリーを
         // 戻し、やり直させる。
-        if (fresh && stored.open === true && env !== undefined && down === undefined) {
+        if (fresh && stored.open === true && stored.interrupted !== true && env !== undefined && down === undefined) {
           const reset = await resetToStart(runtime, env, context);
           if (reset !== undefined) {
             await runtime.commit(async (tx) => {
@@ -254,7 +316,8 @@ export function createRalphExtension(options: RalphOptions) {
         if (down === undefined && counts.continues < options.maxContinues) {
           let rig = await rigOf(runtime, context);
           if (env !== undefined && rig !== undefined) {
-            const verified = await verifyRig(env, rig, context);
+            const changed = await changedFiles(env, await startOf(runtime, context), state.now, context);
+            const verified = await verifyRig(env, rig, context, { video: true, ...(changed === undefined ? {} : { changed }) });
             // when が当てはまらない charter も求めない。まだ無い機能の charter は、その機能ができるまで歩けない。
             rig = verified.rig;
             for (const failure of verified.checks) {
@@ -271,7 +334,9 @@ export function createRalphExtension(options: RalphOptions) {
           if (rig !== undefined) {
             const left = await chartersLeft(runtime, rig, context, state.now);
             if (left.length > 0) shapes.push(`charters left: ${left.map((c) => c.name).join(", ")}`);
-            if (left.length > 0) reasons.push(`Explore the product for these charters with the browser tool (or probe), look at your screenshots, and record each with record_exploration:\n\n${left.map((c) => describeCharter(c, rig)).join("\n\n")}`);
+            // charter は互いに関わらないので、subagent で並べて歩かせる。子はそれぞれ自分のブラウザを持ち、記録は親の結果に載る。
+            const parallel = ` If you have the walk_charters tool, call it once with ${left.map((c) => c.name).join(", ")}: it walks every charter at the same time, one helper with its own browser per charter, and they record the charters themselves.`;
+            if (left.length > 0) reasons.push(`Explore the product for these charters with the browser tool (or probe), look at your screenshots, and record each with record_exploration.${parallel}\n\n${left.map((c) => describeCharter(c, rig)).join("\n\n")}`);
           }
           const pending = await reviewPending(runtime, env, state, context);
           if (pending !== undefined) {
@@ -287,6 +352,7 @@ export function createRalphExtension(options: RalphOptions) {
             doc.continues = 0;
             doc.signature = "";
             doc.repeats = 0;
+            delete doc.interrupted;
           }
           if (run !== undefined) {
             doc.run = run;
@@ -369,6 +435,7 @@ export function createRalphExtension(options: RalphOptions) {
             ralph.repeats = 0;
             delete ralph.seen;
             ralph.open = false;
+            delete ralph.interrupted;
             return { status: "terminal", outcome: { status: "completed", result: null } };
           }, context);
           return;
@@ -383,7 +450,10 @@ export function createRalphExtension(options: RalphOptions) {
           return;
         }
         const { now, unreviewed } = checkpoint;
-        const verified = await verifyRig(env, rig, context);
+        // builder の確かめの run は、playbook のブラウザの動きも録り、PR に動くところを残す。それまでに歩き回った長い動画は先に消す。
+        await resetRecordings(env, context).catch(() => undefined);
+        const changed = await changedFiles(env, await startOf(runtime, context), now, context);
+        const verified = await verifyRig(env, rig, context, { video: true, ...(changed === undefined ? {} : { changed }) });
         const unexplored = await chartersLeft(runtime, verified.rig, context, now);
         const failures = [
           ...verified.checks,
@@ -414,6 +484,10 @@ export function createRalphExtension(options: RalphOptions) {
         const tagged = await sh(env, `git tag -f ${tag}`, context);
         if (tagged.exitCode !== 0) throw new Error(`could not tag the passing work: ${tail(tagged.output, 500)}`);
         const snapshot = await snapshotWorktree(env, options.objects, { workdir: env.cwd, prefix: `bundles/${options.sessionId}`, tag }, context);
+        // 通した commit の証拠を集める。集められなくても、通った作業は通ったものとして残す。証拠は PR を読む人のためのもので、
+        // 判定には使わない。
+        const evidence = await gatherEvidence(runtime, env, options.objects, { prefix: `bundles/${options.sessionId}/evidence/${snapshot.sha}`, sha: snapshot.sha, rig: verified.rig, verified, now }, context).catch(() => undefined);
+        const summary = await runSummary(runtime, context);
         await runtime.commit(async (tx) => {
           const doc = await tx.doc(WorktreeDoc, runtime.conversationId);
           doc.sha = snapshot.sha;
@@ -421,7 +495,16 @@ export function createRalphExtension(options: RalphOptions) {
           doc.tag = tag;
           doc.workdir = env.cwd;
           // when で外した確かめは、PR に残す確かめの証拠に通ったものとして書かない。
-          (await tx.doc(ResultDoc, runtime.conversationId)).value = { status: "done", sha: snapshot.sha, tag, bundleKey: snapshot.bundleKey, cost, ...(verified.skipped.length === 0 ? {} : { skipped: [...verified.skipped] }) };
+          (await tx.doc(ResultDoc, runtime.conversationId)).value = {
+            status: "done",
+            sha: snapshot.sha,
+            tag,
+            bundleKey: snapshot.bundleKey,
+            cost,
+            ...(verified.skipped.length === 0 ? {} : { skipped: [...verified.skipped] }),
+            ...(evidence === undefined ? {} : { evidenceKey: evidence }),
+            ...(summary === undefined ? {} : { summary }),
+          };
           const ralph = await tx.doc(RalphDoc, runtime.conversationId);
           ralph.tags = counts.tags + 1;
           ralph.continues = 0;
@@ -429,6 +512,7 @@ export function createRalphExtension(options: RalphOptions) {
           ralph.repeats = 0;
           delete ralph.seen;
           ralph.open = false;
+          delete ralph.interrupted;
           return { status: "terminal", outcome: { status: "completed", result: null } };
         }, context);
       }
@@ -461,7 +545,7 @@ export function createRalphExtension(options: RalphOptions) {
         const steps = rig.playbook ?? [];
         let failures: string[];
         try {
-          failures = await runPlaybook(env, rig, context);
+          failures = await runPlaybook(env, rig, context, true);
         } catch (error) {
           failures = [`the product did not start: ${(error as Error).message}`];
         }

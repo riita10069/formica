@@ -16,6 +16,7 @@ formica がこのリポジトリを開発するときに、人間だけが書く
   rigs/<owner>__<repo>.json  製品ごとの確かめ方。pool、env、services、単体と結合の checks、launch、probes、playbook、探索の charter
   playbooks/<owner>__<repo>/ rig の files が sandbox に入れる結合テストと E2E の script、周りの部品の twin、データ、手作業のテストの手順書
   adoption/                  Outer と Meta の採用条件の Rego と、その試験
+  lint/                      置かなくてもよい。PM の spec、planner の plan、judge の tenets の指摘を確かめる Rego と、その試験
   promptfoo/                 prompt を変えたときに流す評価
   inspect/                   ベンチマークの点を並べて見る Inspect AI の task
   rulesets/                  製品のリポジトリに入れる GitHub の ruleset

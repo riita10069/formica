@@ -41,10 +41,12 @@ export async function runChecks(
   env: ExecutionEnv,
   checks: readonly { readonly name: string; readonly command: string; readonly timeoutSeconds?: number }[],
   context: Context,
+  seen?: { name: string; result: CommandResult }[],
 ): Promise<{ name: string; result: CommandResult }[]> {
   const failures: { name: string; result: CommandResult }[] = [];
   for (const check of checks) {
     const result = await sh(env, check.command, context, undefined, check.timeoutSeconds);
+    seen?.push({ name: check.name, result });
     if (result.exitCode !== 0) failures.push({ name: check.name, result });
   }
   return failures;

@@ -13,6 +13,7 @@ export const TOOL_CATALOG: readonly ToolDescriptor[] = [
   { name: "recall", group: "common", location: "harness", readsHoldout: false },
   { name: "retain", group: "common", location: "harness", readsHoldout: false },
   { name: "subagent", group: "common", location: "harness", readsHoldout: false },
+  { name: "walk_charters", group: "common", location: "harness", readsHoldout: false },
   // GitHub の道具。どの役割も読め、書き込みは役割ごとに道具を持たせたうえで、信頼ポリシーの出力の決まりで確かめる。
   { name: "github_list_issues", group: "common", location: "harness", readsHoldout: false },
   { name: "github_read", group: "common", location: "harness", readsHoldout: false },
@@ -61,6 +62,9 @@ export const TOOL_CATALOG: readonly ToolDescriptor[] = [
   { name: "append_scenario", group: "qa", location: "harness", readsHoldout: false },
   { name: "append_steps", group: "qa", location: "harness", readsHoldout: false },
   { name: "report_missing_probe", group: "qa", location: "harness", readsHoldout: false },
+  // QA が自分で残した、probe の足りない振る舞いのメモだけを読む。scenario は読まないので、holdout を読む道具には数えない。
+  { name: "read_missing_probes", group: "qa", location: "harness", readsHoldout: false },
+  { name: "revisit_missing_probes", group: "qa", location: "harness", readsHoldout: false },
   { name: "write_scenarios", group: "qa", location: "harness", readsHoldout: false },
   { name: "write_regression", group: "qa", location: "harness", readsHoldout: false },
   // triage の道具。

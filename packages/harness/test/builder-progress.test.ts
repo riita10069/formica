@@ -4,6 +4,14 @@ import { afterBuild, MAX_CONSECUTIVE_FAILURES } from "../src/roles/builder.ts";
 const start = { builds: 0, cost: 0, index: 0, failures: 0 };
 
 describe("builder progress", () => {
+  it("keeps the summaries a dense array when the work began before summaries were kept, since durable state refuses holes", () => {
+    // slidev-spot の #26 は、証拠を残す版の前に始まり、8 件目で summaries[7] だけを書いて穴を作り、checkpoint を書けずに止まった。
+    const passed = afterBuild({ ...start, index: 7, builds: 7 }, { status: "done", sha: "abc", bundleKey: "b", summary: "item 8" });
+    const summaries = (passed.progress as { summaries?: string[] }).summaries ?? [];
+    expect(summaries).toEqual(["", "", "", "", "", "", "", "item 8"]);
+    expect(Reflect.ownKeys(summaries)).toHaveLength(summaries.length + 1);
+  });
+
   it("moves to the next item when a run passes and retries the same item when it fails", () => {
     const passed = afterBuild(start, { status: "done", sha: "abc", bundleKey: "b" });
     expect(passed.progress).toMatchObject({ index: 1, failures: 0, last: { sha: "abc" } });
@@ -17,11 +25,31 @@ describe("builder progress", () => {
     const code = afterBuild(stuck, { status: "failed", reason: "test: 1 failing" });
     expect(code.replan).toBe("the plan stopped making progress at item 1");
     expect(code.infra).toBeUndefined();
-    // 確かめの命令そのものを流せなかった run は、plan を割っても直らない。
-    const sandbox = afterBuild(stuck, { status: "failed", infra: true, reason: "test: exec into formica-sandbox/p failed: Unexpected server response: 403" });
+    // 確かめの命令そのものを流せなかった run が続けば、plan を割っても直らない。
+    const sandbox = afterBuild({ ...start, infra: MAX_CONSECUTIVE_FAILURES - 1 }, { status: "failed", infra: true, reason: "test: exec into formica-sandbox/p failed: Unexpected server response: 403" });
     expect(sandbox.replan).toBeUndefined();
     expect(sandbox.infra).toContain("the sandbox could not run commands at item 1");
     expect(sandbox.infra).toContain("403");
+  });
+});
+
+describe("builder progress after a sandbox fault", () => {
+  it("does not count a run the sandbox interrupted as a failure or a builder run, and stops only when the faults repeat", () => {
+    const stuck = { ...start, builds: 4, failures: MAX_CONSECUTIVE_FAILURES - 1 };
+    const once = afterBuild(stuck, { status: "failed", infra: true, reason: "Connection closed" });
+    expect([once.replan, once.infra]).toEqual([undefined, undefined]);
+    expect(once.progress).toMatchObject({ builds: 4, failures: MAX_CONSECUTIVE_FAILURES - 1, infra: 1 });
+    let p = once.progress;
+    let stop: string | undefined;
+    for (let i = 1; i < MAX_CONSECUTIVE_FAILURES && stop === undefined; i++) {
+      const r = afterBuild(p, { status: "failed", infra: true, reason: "Connection closed" });
+      p = r.progress;
+      stop = r.infra;
+    }
+    expect(stop).toContain("Connection closed");
+    expect(p.builds).toBe(4);
+    // 作業の run が一度でも回れば、基盤の故障の数えは初めからになる。
+    expect(afterBuild({ ...start, infra: 2 }, { status: "done", sha: "a", bundleKey: "b" }).progress.infra).toBe(0);
   });
 });
 

@@ -28,9 +28,10 @@ RUN if [ "${TARGETARCH}" = "arm64" ]; then arch=arm64; else arch=x64; fi \
 COPY --from=daemon /pkg /opt/formica/pkg
 COPY packages/sandbox/src/browser /opt/formica/pkg/packages/sandbox/src/browser
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/playwright
+# ffmpeg は builder のブラウザが動画を録るのに使う。無ければ daemon は録らずに開き直す。
 RUN apt-get update \
   && apt-get install -y --no-install-recommends fonts-noto-cjk \
-  && node /opt/formica/pkg/packages/sandbox/node_modules/playwright-core/cli.js install --with-deps --only-shell chromium \
+  && node /opt/formica/pkg/packages/sandbox/node_modules/playwright-core/cli.js install --with-deps --only-shell chromium ffmpeg \
   && chmod -R a+rX /opt/playwright /opt/formica \
   && rm -rf /var/lib/apt/lists/*
 # builder の lsp の extension が openProcess で動かす言語サーバー。Agent の YAML の lsp の command と同じものを、版を固定して入れる。

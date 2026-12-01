@@ -1,4 +1,4 @@
-import type { GitHubClient } from "@formica/connectors";
+import { GitHubError, type GitHubClient } from "@formica/connectors";
 import { createHash } from "node:crypto";
 import type { Context } from "@earendil-works/chord/context";
 import { defineDoc, defineExtension, defineTask, defineTool, section, type ToolExecutionApi } from "@earendil-works/pi-durable";
@@ -7,13 +7,14 @@ import { type FixedLayerRules, isStopped, textOf } from "@formica/core";
 import { DESK_TIMEOUT_MS } from "../desk.ts";
 import { createPatrol } from "../colleague.ts";
 import { createContextExtension } from "../extensions/context.ts";
-import { carriesMark, commentOnce, exposureOfAuthor, heldByBuilder, LABELS, latestMarked, MARKS, pushedByBuilder, signal, signaledBy } from "../extensions/github.ts";
+import { carriesMark, commentOnce, exposureOfAuthor, heldByBuilder, isUrgent, LABELS, latestMarked, MARKS, pushedByBuilder, signal, signaledBy } from "../extensions/github.ts";
+import { evaluateLint, formatFindings, parseMarkdown, referencedIssues } from "../lint.ts";
 import { withRetries } from "../phases.ts";
 import type { RoleRuntime } from "../worker.ts";
 import { waitsForBetterSpec } from "./planner.ts";
 import { ASK_FIRST_PATH, leaksScenarios, renderSpec, slackPostFacts, SlackDoc, specTexts, summarizeSignals, writesHeadings } from "./spec.ts";
 import { asSession, githubExtension, openRole, outputRefusal, type RoleDeps } from "./common.ts";
-import { issueOfBranch, LIMIT_MARK, NEEDS_CODEOWNERS_MARK, NEEDS_HUMAN_MARK } from "./judge.ts";
+import { issueOfBranch, LIMIT_MARK, NEEDS_CODEOWNERS_MARK, NEEDS_HUMAN_MARK, reviewVerdict } from "./judge.ts";
 import { nextHour, nextWeekday } from "./schedule.ts";
 
 const text = (value: string) => [{ type: "text" as const, text: value }];
@@ -135,7 +136,8 @@ export function harnessWaitTools(deps: RoleDeps, identity: NonNullable<RoleDeps[
       const issue = await identity.github.getIssue(args.repo, args.number);
       if (issue.labels.some((l) => l.name === LABELS.ready)) {
         const products = deps.rules().allowlist.repos.filter((r) => r !== deps.formicaRepo);
-        const over = await overWip(identity.github, products, deps.rules().wip.maxRunningTasks, args.repo, args.number, identity.login, (login) => deps.policy().isTrusted({ kind: "person", github: login }));
+        const trusted = (login: string) => deps.policy().isTrusted({ kind: "person", github: login });
+        const over = (await isUrgent(identity.github, args.repo, issue, deps.colleagues?.triage, trusted)) ? undefined : await overWip(identity.github, products, deps.rules().wip.maxRunningTasks, args.repo, args.number, identity.login, trusted, deps.colleagues?.triage);
         if (over !== undefined) return { output: text(`#${args.number} stays blocked for now: ${over}`), isError: true };
       }
       await identity.github.removeLabel(args.repo, args.number, LABELS.blocked);
@@ -183,6 +185,7 @@ export async function overWip(
   number: number,
   pm?: string,
   trusted: (login: string) => boolean = () => false,
+  triage?: string,
 ): Promise<string | undefined> {
   let open = 0;
   // 諦めた Issue と、harness の改善を待つ Issue は、ready のまま開いていても誰も進めないので数えない。数えないのは、その合図を
@@ -202,6 +205,8 @@ export async function overWip(
   for (const allowed of repos) {
     for (const i of await github.listIssues(allowed, { state: "open", labels: [LABELS.ready] })) {
       if (i.pull_request !== undefined || (allowed === repo && i.number === number) || (await idle(allowed, i))) continue;
+      // 緊急の Issue は WIP の枠を使わない。セキュリティの修正や障害の対応が、ほかの仕事の枠を埋めない。
+      if (await isUrgent(github, allowed, i, triage, trusted)) continue;
       open++;
     }
   }
@@ -249,7 +254,7 @@ export async function judgeHolds(
   const asked = all.findIndex((r) => mine.includes(r) && ((r.body ?? "").startsWith(NEEDS_HUMAN_MARK) || (r.body ?? "").startsWith(NEEDS_CODEOWNERS_MARK)));
   // 数えるのは、builder が直しの依頼として受けるのと同じく、信頼する人か formica の役割が書いたまま誰も書き換えていない
   // レビューだけ。信頼しない人の変更の依頼で人を待っていないとみなすと、builder は何も直さないまま外されて取り直しを繰り返す。
-  const changed = all.slice(asked + 1).some((r) => r.commit_id === head && r.state === "CHANGES_REQUESTED" && r.edited !== true && counts(r.user?.login ?? undefined));
+  const changed = all.slice(asked + 1).some((r) => r.commit_id === head && reviewVerdict(r) === "changes" && r.edited !== true && counts(r.user?.login ?? undefined));
   if (asked !== -1 && !changed) return "human";
   // 講評の回数の上限は PR ごとに一度だけ書かれ、上限のあとに push された head には judge はもう何も書かない。今の head のレビューだけを
   // 見ると、上限のあとに印を付けて push し続ける builder を、進んでいると数えて外せなくなる。上限の印は PR のどの head のものでも数える。
@@ -456,6 +461,12 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
             if (restored === "lost") return { output: text(`#${args.number} waits for a human: your last spec was edited after it was planned and there is no copy to restore.`), isError: true };
             return { output: text(`Restored your last spec on #${args.number}, which someone had edited.`) };
           }
+          // 固定層に lint/spec.rego があれば、載せる前に本文を確かめる。deny は書かずに返し、warn は書いたうえで知らせる。
+          // 決まりが評価できなければ書かない。通すと、人間が置いた決まりが効いていないことに誰も気づかない。
+          const linted = await lintSpec(identity.github, deps, args.repo, args.number, body, args.dependsOn ?? []).catch((error: unknown) => error as Error);
+          if (linted instanceof Error) return { output: text(`The spec of #${args.number} was not written: the fixed layer's spec lint failed. A person must fix the policy. ${linted.message}`), isError: true };
+          if (linted?.deny.length) return { output: text(`The spec of #${args.number} was not written; the fixed layer's spec lint refused it:\n${formatFindings(linted.deny)}${linted.warn.length > 0 ? `\nWarnings:\n${formatFindings(linted.warn)}` : ""}`), isError: true };
+          const warned = linted?.warn.length ? `\nThe fixed layer's spec lint warns:\n${formatFindings(linted.warn)}` : "";
           const plan = specToWrite(await identity.github.issueComments(args.repo, args.number), identity.login, body);
           // 書き戻すための写しは、Issue に載った本文だけにする。載る前に写すと、コメントが失敗したときに一度も載っていない spec を
           // 見回りが plan のあとに書き戻し、plan と scenario が別の spec から立つ。コメントを書いた直後に落ちてやり直したときは、
@@ -487,7 +498,7 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
           await keep();
           // 新しい spec を書いたら合図を外し、planner に立て直させる。
           if (clarifying) await identity.github.removeLabel(args.repo, args.number, LABELS.lowConfidence);
-          return { output: text(`Wrote the spec of #${args.number}. Mark it ready with mark_ready when the WIP limit allows.`) };
+          return { output: text(`Wrote the spec of #${args.number}. Mark it ready with mark_ready when the WIP limit allows.${warned}`) };
         },
       });
 
@@ -518,7 +529,9 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
           if (!triaged && target.user?.login !== identity.login) return { output: text(`#${args.number} is not triaged by formica's triage.`), isError: true };
           // WIP は製品の仕事の数。formica 自身のリポジトリの Issue は builder が取らないので数えない。
           const products = deps.rules().allowlist.repos.filter((r) => r !== deps.formicaRepo);
-          const over = await overWip(identity.github, products, deps.rules().wip.maxRunningTasks, args.repo, args.number, identity.login, (login) => deps.policy().isTrusted({ kind: "person", github: login }));
+          // 緊急の Issue は WIP の上限を越えても ready にする。
+          const trusted = (login: string) => deps.policy().isTrusted({ kind: "person", github: login });
+          const over = (await isUrgent(identity.github, args.repo, target, deps.colleagues?.triage, trusted)) ? undefined : await overWip(identity.github, products, deps.rules().wip.maxRunningTasks, args.repo, args.number, identity.login, trusted, deps.colleagues?.triage);
           if (over !== undefined) return { output: text(over), isError: true };
           await signal(identity.github, args.repo, args.number, LABELS.ready, identity.login);
           return { output: text(`Marked #${args.number} ready.`) };
@@ -661,4 +674,34 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
       return asSession(opened);
     },
   };
+}
+
+/**
+ * spec の本文を固定層の lint/spec.rego で確かめる。本文は Issue に載るコメントそのものなので、決まりが指す行はコメントの行と
+ * そろう。名指した Issue があるかは GitHub に聞いて input に入れ、Rego からは外を呼ばせない。lint/spec.rego が無ければ undefined。
+ */
+export async function lintSpec(github: Pick<GitHubClient, "getIssue">, deps: Pick<RoleDeps, "fixed" | "rules">, repo: string, number: number, body: string, dependsOn: readonly number[]) {
+  const budget = deps.rules().budgets.task;
+  return evaluateLint(deps.fixed, "spec", {
+    repo,
+    issue: number,
+    text: body,
+    blocks: parseMarkdown(body),
+    dependsOn: [...dependsOn],
+    references: await Promise.all(
+      referencedIssues(body)
+        .slice(0, 30)
+        .map(async (n) => {
+          try {
+            await github.getIssue(repo, n);
+            return { number: n, exists: true };
+          } catch (error) {
+            // 無い Issue だけを無いとする。ほかの失敗は投げ、spec を書かない。
+            if (error instanceof GitHubError && (error.status === 404 || error.status === 410)) return { number: n, exists: false };
+            throw error;
+          }
+        }),
+    ),
+    budget: { maxBuilderRuns: budget.maxBuilderRuns, maxCostUsd: budget.maxCostUsd },
+  });
 }

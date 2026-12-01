@@ -101,6 +101,14 @@ describe("Inner Loop on the mocks", () => {
       const pr = factory.github.issues("acme/shop").find((i) => i.pull_request !== undefined)!;
       const verified = pr.comments.find((c) => c.user.login === MOCK_LOGINS.builder && c.body.startsWith("<!-- formica:verified -->"));
       expect(verified?.body).toContain("lists-products (list): expected exit 0, output contains \"running shoe\"");
+      // PR の本文は plan の一件ごとの進み具合と試し方を書き、動かした証拠は別の branch に置いてコメントで並べる。
+      expect(pr.body).toMatch(/^Closes #\d+\n/);
+      expect(pr.body).toContain("## What this pull request does");
+      expect(pr.body).toMatch(/1\. \[x\] /);
+      expect(pr.body).toContain("## How to try it");
+      const evidence = pr.comments.find((c) => c.user.login === MOCK_LOGINS.builder && c.body.startsWith("<!-- formica:evidence -->"));
+      expect(evidence?.body).toContain("### Logs");
+      expect(evidence?.body).toMatch(/\/blob\/[0-9a-f]{40}\/[0-9a-f]{12}\/check-/);
       // spec には受け入れ条件が入らず、QA の知らせにも scenario の文面は入らない。judge のレビューも講評だけで、落ちた scenario
       // の文面を builder に渡さない。
       expect(comments.join("\n")).not.toMatch(/Given|Scenario:|running shoe/);

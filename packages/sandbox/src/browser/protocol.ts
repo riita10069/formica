@@ -1,8 +1,12 @@
 // sandbox の中のブラウザに送る操作と、その答え。harness の browser の道具と、rig の browser の probe が同じ形を使う。
 import { createHash } from "node:crypto";
 
-/** ブラウザの状態の置き場。作業ツリーごとに一つで、同じ sandbox のほかの作業ツリーのブラウザと取り違えない。 */
-export const browserDir = (cwd: string): string => `/tmp/formica-browser/${createHash("sha256").update(cwd).digest("hex").slice(0, 16)}`;
+/**
+ * ブラウザの状態の置き場。作業ツリーごとに一つで、同じ sandbox のほかの作業ツリーのブラウザと取り違えない。scope を渡すと、
+ * 同じ作業ツリーでも別のブラウザになる。subagent の子の会話は、それぞれ自分のブラウザで charter を並べて歩く。
+ */
+export const browserDir = (cwd: string, scope?: string): string =>
+  `/tmp/formica-browser/${createHash("sha256").update(cwd).digest("hex").slice(0, 16)}${scope === undefined || scope === "" ? "" : `-${scope.replace(/[^A-Za-z0-9_-]/g, "")}`}`;
 
 /** 一つの操作。ref は snapshot が要素に振った番号で、selector と text より先に使う。 */
 export interface BrowserAction {
@@ -35,6 +39,10 @@ export interface BrowserAction {
   readonly name?: string;
   readonly fullPage?: boolean;
   readonly ms?: number;
+  /** open で、この言葉の設定 (en-US や ja-JP) のブラウザで開く。変えると、新しい context で開き直す。 */
+  readonly locale?: string;
+  /** open で、明るい色か暗い色の設定のブラウザで開く。変えると、新しい context で開き直す。 */
+  readonly colorScheme?: "light" | "dark";
 }
 
 /** ページの中で操作できる要素。 */

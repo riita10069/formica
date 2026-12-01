@@ -1,4 +1,4 @@
-import { parseFixedLayerRules, parseRigManifest, textOf, type ObjectStore } from "@formica/core";
+import { parseFixedLayerRules, parseRigManifest, textOf, unlistedPlaybookFiles, type ObjectStore } from "@formica/core";
 import { loadPolicySchema, TrustPolicy } from "@formica/policy";
 import { loadRules } from "./extensions/rules.ts";
 import { CASE_SCENARIOS } from "./loops/scorer.ts";
@@ -41,6 +41,12 @@ export async function checkFixedLayer(fixed: ObjectStore, options: { readonly fo
     }
   }
   for (const doc of ["vision.md", "constitution.md", "tenets.md", "adoption/outer.rego", "adoption/meta.rego", "prices.json"]) await required(doc);
+  // lint/ は置かなくてもよい。置いたときは、harness が読む名前の Rego だけにする。ほかの名前のファイルは harness が読まず、
+  // 書いた人の思う決まりが効かない。中身の試験と検査は validate-fixed-layer が opa で流す。
+  for (const key of await fixed.list("lint/")) {
+    const name = key.slice("lint/".length);
+    if (!/^[\w.-]+\.rego$/.test(name)) problems.push(`${key}: lint/ holds only Rego files named like spec.rego, plan.rego, review.rego and their _test.rego`);
+  }
   // 書き込みの決まりは、壊れていれば harness が読み直しのたびに捨てる。置く前に、どの決まりが読めないかを示す。
   try {
     await loadRules(fixed);
@@ -72,6 +78,7 @@ export async function checkFixedLayer(fixed: ObjectStore, options: { readonly fo
       for (const file of rig.files ?? []) {
         if ((await text(playbookKey(repo, file))) === undefined) problems.push(`${key} names ${file}, but ${playbookKey(repo, file)} is missing`);
       }
+      for (const path of unlistedPlaybookFiles(rig)) problems.push(`${key} runs $FORMICA_PLAYBOOK/${path}, but files does not list it, so no sandbox gets it`);
     } catch (error) {
       problems.push(`${key}: ${(error as Error).message}`);
     }

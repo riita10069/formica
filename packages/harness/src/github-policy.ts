@@ -20,6 +20,8 @@ export const LABEL_OWNERS: Readonly<Record<string, readonly Role[]>> = {
   "formica:held": ["builder"],
   // triage が formica 自身の不具合の Issue に付ける。合図ではない。
   "formica:bug": ["triage"],
+  // 緊急の Issue の印。triage が付ける。人は自分の名で付ける。
+  "formica:urgent": ["triage"],
 };
 
 /** 外すときに持ち主のほかに許す役割。PM は spec を直したら planner の low-confidence を外し、動かない Issue の held を外す。 */
@@ -38,9 +40,11 @@ export const MARK_OWNERS: Readonly<Record<string, readonly Role[]>> = {
   pushed: ["builder"],
   workpad: ["builder"],
   verified: ["builder"],
+  evidence: ["builder"],
   incidents: ["triage"],
   "harness-improved": ["outer", "meta"],
   "changes-requested": ["judge"],
+  approved: ["judge"],
   "needs-human": ["judge"],
   "needs-codeowners": ["judge"],
   "judge-limit": ["judge"],
@@ -130,6 +134,8 @@ export function githubWriteRefusal(role: Role, method: string, path: string, bod
   if (/^\/repos\/[^/]+\/[^/]+\/statuses\/[0-9a-f]{7,40}$/.test(p)) return role === "judge" ? undefined : "only judge writes commit statuses";
   if (/^\/repos\/[^/]+\/[^/]+\/pulls$/.test(p)) return role === "builder" || role === "meta" ? undefined : "only builder opens pull requests";
   if (/^\/repos\/[^/]+\/[^/]+\/pulls\/\d+\/merge$/.test(p)) return "pull requests are merged by the ruleset, not by a role";
+  // PR の本文を書き換えるのは、PR を開いた builder と Meta だけ。judge が本文を書き換えると、何を確かめた PR かの説明が変わる。
+  if (/^\/repos\/[^/]+\/[^/]+\/pulls\/\d+$/.test(p)) return role === "builder" || role === "meta" ? undefined : "only builder edits pull requests";
   if (/^\/repos\/[^/]+\/[^/]+\/git\/refs/.test(p) || /^\/repos\/[^/]+\/[^/]+\/contents\//.test(p)) return "branches change only through git push";
   return undefined;
 }
@@ -152,6 +158,9 @@ export function pushedRefs(body: Buffer): string[] {
 /** git の push が許されているか。push できるのは builder と Meta だけで、formica/ の branch だけ。 */
 export function pushRefusal(role: Role, body: Buffer): string | undefined {
   if (role !== "builder" && role !== "meta") return `the ${role} role does not push`;
+  // pack が http.postBuffer より大きいと、git は先に flush の pkt-line だけの要求で、名乗りが通るかを確かめる。ref を一つも
+  // 書き換えないので通す。断ると、大きな push はどれも始まらない。
+  if (body.toString("ascii") === "0000") return undefined;
   const refs = pushedRefs(body);
   if (refs.length === 0) return "the push names no branch";
   const outside = refs.find((ref) => !/^refs\/heads\/formica\/[A-Za-z0-9._/-]+$/.test(ref) || ref.includes(".."));
