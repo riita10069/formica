@@ -78,7 +78,9 @@ export async function pushBundle(git: GitRemote, objects: ObjectStore, push: { r
     await run("git", ["-C", join(dir, "repo"), "fetch", "-q", join(dir, "work.bundle"), sha], { env });
     // 続きから作ったときは、作り始めた head のままの branch だけを置き換える。作業の間にほかの人が積んだ commit を、黙って消さない。
     const force = push.expect === undefined ? "--force" : `--force-with-lease=refs/heads/${push.branch}:${commitSha(push.expect)}`;
-    await run("git", ["-C", join(dir, "repo"), "push", "-q", force, remote(git, push.repo), `${sha}:refs/heads/${push.branch}`], { env });
+    await run("git", ["-C", join(dir, "repo"), "push", "-q", force, remote(git, push.repo), `${sha}:refs/heads/${push.branch}`], { env }).catch((error: unknown) => {
+      throw new Error(`${explainPushRefusal(String(error))}${String(error)}`, { cause: error });
+    });
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -133,4 +135,14 @@ export async function pushEvidence(
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+}
+
+/** GitHub が push を断った理由のうち、人が設定を変えないと通らないものを、何を変えればよいかの一文にする。 */
+export function explainPushRefusal(message: string): string {
+  const workflow = /create or update workflow `([^`]+)`/.exec(message);
+  if (workflow !== null) {
+    return `GitHub refused the push because the builder's GitHub App has no "workflows" permission, and the branch changes ${workflow[1]}. Retrying will not help. A human has to either grant the App "Workflows: write", or add that workflow file themselves and let the builder build on top of it.\n`;
+  }
+  if (/\bGH013\b/.test(message)) return "GitHub refused the push under a repository ruleset. Retrying will not help until a human changes the ruleset or the branch.\n";
+  return "";
 }
