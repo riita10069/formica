@@ -18,7 +18,7 @@ import { AgentSandboxProvider, kubeObjects, LocalDaemonProvider, ScopedSandboxPr
 import { createPool, createSchemaExclusively, dropEvaluationSchema, grantCandidate, PostgresConfigRegistry, waitForSchema } from "@formica/storage-postgres";
 import { TOOL_CATALOG } from "./catalog.ts";
 import { loadSkills } from "./skills.ts";
-import { flag, parseAgentConfig, parseProcessConfig, parseRequiredStatuses, parseServeConfig, parseStoreLocation, type ProcessConfig, type StoreLocation } from "./config.ts";
+import { denylistRefusals, flag, parseAgentConfig, parseProcessConfig, parseRequiredStatuses, parseSandboxImages, parseServeConfig, parseStoreLocation, type ProcessConfig, type StoreLocation } from "./config.ts";
 import { OpaAdoption } from "./loops/adoption.ts";
 import { BedrockInvocationLogMeter, meteredCost, parsePrices } from "./loops/usage-meter.ts";
 import { checkSchemaVersion, clearRun, markRunFailed, readRunReport, REPORTED, spendWatch, stopReason, watchStopMark } from "./loops/run-marks.ts";
@@ -436,6 +436,12 @@ async function main(): Promise<void> {
   // モデルは Pod Identity の認証情報で Amazon Bedrock を呼ぶ。API キーは持たない。
   models.setProvider(amazonBedrockProvider());
   const roles: Role[] = [agent.role];
+  // 固定層の denylist は、MCP のサーバーを起こす前と skill を読む前に確かめる。MCP の道具の一覧は信頼ポリシーを読むのに要るので、
+  // 規則だけを先に一度読む。起動してから断ると、断ったサーバーの process がもう動いている。
+  const startRules = parseFixedLayerRules(textOf(await fixed.get("rules.json")) ?? "");
+  const sandboxImages = parseSandboxImages(process.env.FORMICA_SANDBOX_IMAGES);
+  const refusals = denylistRefusals(startRules, agent, sandboxImages, [config.jobs?.image, config.jobs?.scorerImage]);
+  if (refusals.length > 0) throw new Error(`the fixed layer's denylist refuses this Agent: ${refusals.join("; ")}`);
   const mcp =
     agent.mcp === undefined || agent.mcp.length === 0
       ? undefined
@@ -793,7 +799,7 @@ async function main(): Promise<void> {
     ...(agent.lsp === undefined ? {} : { lsp: agent.lsp }),
     ...(agent.extensions === undefined ? {} : { selectedExtensions: agent.extensions }),
     // skill は起動するときに読み、読めなければ起動しない。宣言が無ければ役割の既定の skill を読む。
-    skills: loadSkills(agent.role, agent.skills),
+    skills: loadSkills(agent.role, agent.skills, undefined, startRules),
     ...(agent.maxTurns === undefined ? {} : { maxTurns: agent.maxTurns }),
     ...(agent.harness === undefined ? {} : { harness: agent.harness }),
     ...(mcp === undefined ? {} : { extraExtensions: [mcp.extension] }),

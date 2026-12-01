@@ -31,7 +31,7 @@ func TestAgentDeclaresSkillsAndHarnessSettings(t *testing.T) {
 
 	agent.Spec.Skills = []formicav1alpha1.AgentSkill{
 		{Name: "karpathy-guidelines"},
-		{Name: "house-style", ConfigMap: &formicav1alpha1.SkillConfigMap{Name: "acme-skills", Key: "house.md"}},
+		{Name: "house-style", ConfigMap: &formicav1alpha1.SkillConfigMap{Name: "acme-skills", Key: "house.md"}, Sha256: strings.Repeat("a", 64)},
 	}
 	agent.Spec.MaxTurns = ptr.To[int32](80)
 	agent.Spec.Harness = &formicav1alpha1.HarnessSettings{Retries: ptr.To[int32](5), CacheRetention: "short"}
@@ -47,7 +47,7 @@ func TestAgentDeclaresSkillsAndHarnessSettings(t *testing.T) {
 	if err := json.Unmarshal([]byte(text), &parsed); err != nil {
 		t.Fatal(err)
 	}
-	if len(parsed.Skills) != 2 || parsed.Skills[0]["name"] != "karpathy-guidelines" || parsed.Skills[0]["path"] != "" || parsed.Skills[1]["path"] != skillsMountPath+"/house-style/SKILL.md" {
+	if len(parsed.Skills) != 2 || parsed.Skills[0]["name"] != "karpathy-guidelines" || parsed.Skills[0]["path"] != "" || parsed.Skills[1]["path"] != skillsMountPath+"/house-style/SKILL.md" || parsed.Skills[1]["sha256"] != strings.Repeat("a", 64) || parsed.Skills[0]["sha256"] != "" {
 		t.Fatalf("skills = %v", parsed.Skills)
 	}
 	if parsed.MaxTurns != 80 || parsed.Harness["retries"] != float64(5) || parsed.Harness["cacheRetention"] != "short" {
