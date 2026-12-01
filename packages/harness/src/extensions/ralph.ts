@@ -332,7 +332,7 @@ export function createRalphExtension(options: RalphOptions) {
           }
           // 探索の charter は、最後に書き換えたあとにブラウザや probe で歩き回り、通ったと記録したものだけを済とする。
           if (rig !== undefined) {
-            const left = await chartersLeft(runtime, rig, context, state.now);
+            const left = await chartersLeft(runtime, rig, context, state.now, env === undefined ? undefined : (tree) => changedFiles(env, tree, state.now, context));
             if (left.length > 0) shapes.push(`charters left: ${left.map((c) => c.name).join(", ")}`);
             // charter は互いに関わらないので、subagent で並べて歩かせる。子はそれぞれ自分のブラウザを持ち、記録は親の結果に載る。
             const parallel = ` If you have the walk_charters tool, call it once with ${left.map((c) => c.name).join(", ")}: it walks every charter at the same time, one helper with its own browser per charter, and they record the charters themselves.`;
@@ -454,7 +454,7 @@ export function createRalphExtension(options: RalphOptions) {
         await resetRecordings(env, context).catch(() => undefined);
         const changed = await changedFiles(env, await startOf(runtime, context), now, context);
         const verified = await verifyRig(env, rig, context, { video: true, ...(changed === undefined ? {} : { changed }) });
-        const unexplored = await chartersLeft(runtime, verified.rig, context, now);
+        const unexplored = await chartersLeft(runtime, verified.rig, context, now, (tree) => changedFiles(env, tree, now, context));
         const failures = [
           ...verified.checks,
           // 動作確認の手順が通らない作業ツリーは、通ったものとして残さない。

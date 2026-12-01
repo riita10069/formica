@@ -2,7 +2,7 @@ import type { Context } from "@earendil-works/chord/context";
 import { defineExtension, defineTool, ToolResultEntry, type TaskRuntime, type ToolExecutionApi } from "@earendil-works/pi-durable";
 import { arr, bool, int, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import { browserDir } from "@formica/sandbox";
-import { BROWSER_ACTIONS, parseRigManifest, type BrowserStep, type Charter, type RigManifest } from "@formica/core";
+import { BROWSER_ACTIONS, matchesGlob, parseRigManifest, type BrowserStep, type Charter, type RigManifest } from "@formica/core";
 import { browse, browserTarget, describeReply, readScreenshot } from "../browser-run.ts";
 import { RequestDoc, SubagentDoc } from "../docs.ts";
 import { startProduct } from "../rig-run.ts";
@@ -89,11 +89,55 @@ export async function exploredSinceEdit(api: EntryReader, context: Context, now?
   return found;
 }
 
-/** まだ通ったと記録されていない charter。 */
-export async function chartersLeft(api: EntryReader, rig: Pick<RigManifest, "explore">, context: Context, now?: string): Promise<Charter[]> {
+/** charter ごとの、最後の記録が通ったときの作業ツリー。最後の記録が落ちていれば入れない。会話の reset より前は見ない。 */
+async function lastPassedTrees(api: EntryReader, context: Context): Promise<Map<string, string>> {
+  const last = new Map<string, string | undefined>();
+  const { items } = await api.entries({ order: "descending" }, 1000, undefined, context);
+  for (const entry of items) {
+    if (entry.kind === "pi.reset") break;
+    if (!ToolResultEntry.is(entry)) continue;
+    const result = entry.model?.[0] as { toolName?: string; isError?: boolean; details?: { charter?: string; verdict?: string; tree?: string; explorations?: unknown } } | undefined;
+    if (result?.isError === true) continue;
+    const records =
+      result?.toolName === "record_exploration" ? [result.details]
+      : result?.toolName === "subagent" || result?.toolName === "walk_charters" ? ((result.details?.explorations as (typeof result.details)[] | undefined) ?? [])
+      : [];
+    for (const d of Array.isArray(records) ? records : []) {
+      if (typeof d?.charter !== "string" || last.has(d.charter)) continue;
+      last.set(d.charter, d.verdict === "passed" ? d.tree : undefined);
+    }
+  }
+  return new Map([...last].filter((e): e is [string, string] => e[1] !== undefined));
+}
+
+/**
+ * まだ通ったと記録されていない charter。touchedSince を渡すと、前の作業ツリーで通った charter は、そのあとに変えたファイルが
+ * charter の touches に一つも当たらなければ通ったままとみなす。サーバのファイルを一つ直すたびに画面の charter まで歩き直すと、
+ * slidev-spot の #6 では一時間に walk_charters を七回呼んだ。
+ */
+export async function chartersLeft(
+  api: EntryReader,
+  rig: Pick<RigManifest, "explore">,
+  context: Context,
+  now?: string,
+  touchedSince?: (tree: string) => Promise<readonly string[] | undefined>,
+): Promise<Charter[]> {
   if ((rig.explore ?? []).length === 0) return [];
   const explored = await exploredSinceEdit(api, context, now);
-  return (rig.explore ?? []).filter((c) => explored.get(c.name)?.verdict !== "passed");
+  const left = (rig.explore ?? []).filter((c) => explored.get(c.name)?.verdict !== "passed");
+  if (touchedSince === undefined || now === undefined || left.length === 0) return left;
+  const passed = await lastPassedTrees(api, context);
+  const still: Charter[] = [];
+  for (const charter of left) {
+    const tree = passed.get(charter.name);
+    if (tree === undefined || charter.touches === undefined || charter.touches.length === 0) {
+      still.push(charter);
+      continue;
+    }
+    const changed = await touchedSince(tree);
+    if (changed === undefined || changed.some((file) => charter.touches!.some((glob) => matchesGlob(file, glob)))) still.push(charter);
+  }
+  return still;
 }
 
 /**
