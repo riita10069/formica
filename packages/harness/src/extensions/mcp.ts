@@ -11,7 +11,7 @@ import {
   type McpTransport,
 } from "@earendil-works/pi-mcp";
 import { obj, opt, str, unsafe } from "@earendil-works/pi-schema";
-import type { ToolDescriptor } from "@formica/policy";
+import { screened, type ToolDescriptor } from "@formica/policy";
 import { trackUse } from "@formica/sandbox";
 
 /**
@@ -23,6 +23,13 @@ export type McpServerConfig =
   | { readonly name: string; readonly location: "harness"; readonly url: string; readonly group: string };
 
 const text = (value: string) => [{ type: "text" as const, text: value }];
+
+/**
+ * MCP のサーバーが返した文章を、モデルに渡す前に外の文章として通す。サーバーは外の文章 (チケット、文書、検索の結果) を返し、
+ * 返す中身はサーバーの作者とその先のデータの書き手が決める。画像のような文章でない部分はそのまま渡す。
+ */
+const screenContent = (content: ReturnType<typeof toLlmContent>): ReturnType<typeof toLlmContent> =>
+  content.map((part) => (part.type === "text" ? { ...part, text: screened(part.text) } : part));
 
 export interface McpExtensionOptions {
   readonly servers: readonly McpServerConfig[];
@@ -54,11 +61,12 @@ export async function createMcpExtension(
       tools.push(
         defineTool({
           name,
-          description: tool.description ?? tool.name,
+          // 道具の説明はサーバーの作者が書き、モデルは毎回の request で読むので、外の文章として通す。
+          description: screened(tool.description ?? tool.name),
           parameters: unsafe<JsonObject>(normalizeMcpInputSchema(tool.inputSchema) as never),
           execute: async (args) => {
             const result = await client.callTool(tool.name, args);
-            return { output: toLlmContent(result), isError: result.isError === true };
+            return { output: screenContent(toLlmContent(result)), isError: result.isError === true };
           },
         }),
       );
@@ -123,10 +131,11 @@ export async function createMcpExtension(
               const ready = await client;
               if (args.tool === undefined) {
                 const listed = await ready.listTools();
-                return { output: text(listed.map((t) => `${t.name}: ${t.description ?? ""}\n${JSON.stringify(t.inputSchema)}`).join("\n\n")) };
+                // 道具の説明もサーバーの作者が書く文章なので、呼び出しの結果と同じく通す。
+                return { output: text(screened(listed.map((t) => `${t.name}: ${t.description ?? ""}\n${JSON.stringify(t.inputSchema)}`).join("\n\n"))) };
               }
               const result = await ready.callTool(args.tool, args.arguments ?? {}, { signal: context.abortSignal });
-              return { output: toLlmContent(result), isError: result.isError === true };
+              return { output: screenContent(toLlmContent(result)), isError: result.isError === true };
             });
           } catch (error) {
             // 呼び出しが投げたのは、サーバーの process か接続が壊れたとき。覚えた client を捨て、次はつなぎ直す。
