@@ -6,6 +6,8 @@ import (
 	"flag"
 	"os"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
+	"strings"
+	"time"
 
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
@@ -21,8 +23,9 @@ import (
 )
 
 func main() {
-	var metricsAddr, probeAddr, watchNamespace, clusterName, roleARNs, temporalAddress, temporalPrefix, temporalPermissions, harnessImage, evaluatorImage string
+	var metricsAddr, probeAddr, watchNamespace, clusterName, roleARNs, temporalAddress, temporalPrefix, temporalPermissions, harnessImage, evaluatorImage, stopURL, sandboxNamespaces string
 	var leaderElection bool
+	var stopInterval time.Duration
 	// metrics は既定では loopback にだけ出す。health probe は kubelet が Pod の IP に来るので Pod の中で待ち受けるが、Service は作らない。
 	flag.StringVar(&metricsAddr, "metrics-bind-address", "127.0.0.1:8080", "metrics endpoint")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "health probe endpoint")
@@ -37,6 +40,10 @@ func main() {
 	flag.StringVar(&temporalAddress, "temporal-address", "", "the Temporal frontend the harnesses take their sessions from")
 	flag.StringVar(&temporalPrefix, "temporal-namespace-prefix", "formica", "the prefix of the per-role Temporal namespaces")
 	flag.StringVar(&temporalPermissions, "temporal-permissions-namespace", "temporal", "the namespace of the Temporal server, where the operator writes who may use which Temporal namespace")
+	// 固定層の stop.all を、固定層を読む認証の proxy から読む。入っていれば役割の Deployment を 0 にし、sandbox の claim を消す。
+	flag.StringVar(&stopURL, "stop-url", "", "the credential proxy's /fixed-layer/stop, which shows the fixed layer's stop switch; empty to not watch it")
+	flag.DurationVar(&stopInterval, "stop-interval", 15*time.Second, "how often to read the stop switch")
+	flag.StringVar(&sandboxNamespaces, "sandbox-namespaces", "formica-sandbox,formica-judge-sandbox,formica-meta-sandbox", "the namespaces whose formica SandboxClaims are deleted while the fixed layer stops all")
 	opts := zap.Options{}
 	opts.BindFlags(flag.CommandLine)
 	flag.Parse()
@@ -68,7 +75,16 @@ func main() {
 		}
 		reconciler.PodIdentity = identity
 	}
-	if temporalAddress != "" {
+	if stopURL != "" {
+		reconciler.Stop = controller.NewStopSwitch(stopURL, stopInterval)
+		for _, namespace := range strings.Split(sandboxNamespaces, ",") {
+			if namespace = strings.TrimSpace(namespace); namespace != "" {
+				reconciler.SandboxNamespaces = append(reconciler.SandboxNamespaces, namespace)
+			}
+		}
+	}
+	// cache は formica の namespace しか見ないので、Temporal と sandbox の namespace には cache を通さない client で書く。
+	if temporalAddress != "" || stopURL != "" {
 		direct, err := client.New(mgr.GetConfig(), client.Options{Scheme: mgr.GetScheme()})
 		if err != nil {
 			ctrl.Log.Error(err, "could not create the client for the Temporal namespace")

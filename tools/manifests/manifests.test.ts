@@ -236,7 +236,14 @@ describe("the deploy manifests", () => {
     expect(template("formica-judge-sandbox")).toEqual(template("formica-sandbox"));
     expect(template("formica-meta-sandbox")).toEqual(template("formica-sandbox"));
     // 流す Job と採点する Job は、互いの sandbox の namespace に何もできない。
-    const subjects = (ns: string) => all.filter((d) => d.kind === "RoleBinding" && d.metadata?.namespace === ns).flatMap((d) => (d as unknown as { subjects: { name: string }[] }).subjects.map((x) => x.name));
+    // operator は、固定層の stop.all が入ったときに役割の sandbox の claim を探して消すことだけができる。ほかの部品の数には入れない。
+    const bound = (ns: string) => all.filter((d) => d.kind === "RoleBinding" && d.metadata?.namespace === ns).flatMap((d) => (d as unknown as { subjects: { name: string }[] }).subjects.map((x) => x.name));
+    const subjects = (ns: string) => bound(ns).filter((name) => name !== "formica-operator");
+    for (const ns of ["formica-sandbox", "formica-judge-sandbox", "formica-meta-sandbox"]) {
+      expect(bound(ns), ns).toContain("formica-operator");
+      const role = find("Role", "formica-operator", ns) as unknown as { rules: { resources: string[]; verbs: string[] }[] };
+      expect(role.rules, ns).toEqual([{ apiGroups: ["extensions.agents.x-k8s.io"], resources: ["sandboxclaims"], verbs: ["delete", "list"] }]);
+    }
     expect(subjects("formica-evaluation-sandbox")).toEqual(["formica-evaluation-runner", "formica-evaluation-scorer"]);
     // 採点する Job が流す側の namespace でできるのは、残った claim を探して消すことだけ。
     const cleanup = find("Role", "formica-evaluation-sandbox-cleanup", "formica-evaluation-sandbox") as unknown as { rules: { resources: string[]; verbs: string[] }[] };
@@ -510,9 +517,9 @@ describe("the deploy manifests", () => {
     // Slack の bot の token を持つのは、Slack に書く triage と PM のディレクトリだけ。
     const slack = volumes.filter((v) => (v.projected?.sources ?? []).some((x) => x.secret.name === "formica-slack")).map((v) => v.name);
     expect(slack.sort()).toEqual(["pm", "triage"]);
-    // proxy に届くのは役割の harness だけ。
+    // proxy に届くのは役割の harness と、停止スイッチを読む operator だけ。operator は名乗らないので、書き込みも読み取りも通らない。
     const policy = find("NetworkPolicy", "formica-credentials", "formica") as { spec: { ingress: { from: { podSelector: { matchLabels: Record<string, string> } }[] }[] } };
-    expect(policy.spec.ingress[0]!.from).toEqual([{ podSelector: { matchLabels: { "app.kubernetes.io/component": "harness" } } }]);
+    expect(policy.spec.ingress[0]!.from).toEqual([{ podSelector: { matchLabels: { "app.kubernetes.io/component": "harness" } } }, { podSelector: { matchLabels: { "app.kubernetes.io/name": "formica-operator" } } }]);
     // 採点する Job の App のトークンは、採点する Job の Secret にだけある。
     const users = all.filter((d) => JSON.stringify(d).includes("github-scorer"));
     expect(users.map((d) => `${d.kind}/${d.metadata?.namespace}/${d.metadata?.name}`)).toEqual(["ExternalSecret/formica-evaluation/formica-database"]);

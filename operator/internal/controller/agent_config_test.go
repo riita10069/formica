@@ -77,7 +77,7 @@ func TestAgentDeclaresSkillsAndHarnessSettings(t *testing.T) {
 	// ConfigMap の skill だけを、Pod に読み取り専用で mount する。
 	agent.Spec.Skills = []formicav1alpha1.AgentSkill{{Name: "karpathy-guidelines"}, {Name: "house-style", ConfigMap: &formicav1alpha1.SkillConfigMap{Name: "acme-skills"}}}
 	deployment := &appsv1.Deployment{}
-	mutateDeployment(deployment, agent, "formica-builder", false, TemporalConfig{})
+	mutateDeployment(deployment, agent, "formica-builder", false, TemporalConfig{}, false)
 	var found bool
 	for _, volume := range deployment.Spec.Template.Spec.Volumes {
 		if volume.Name != "skills" {

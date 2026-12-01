@@ -82,6 +82,48 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: formica-operator
+  namespace: formica-judge-sandbox
+rules:
+- apiGroups:
+  - extensions.agents.x-k8s.io
+  resources:
+  - sandboxclaims
+  verbs:
+  - delete
+  - list
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: formica-operator
+  namespace: formica-meta-sandbox
+rules:
+- apiGroups:
+  - extensions.agents.x-k8s.io
+  resources:
+  - sandboxclaims
+  verbs:
+  - delete
+  - list
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: formica-operator
+  namespace: formica-sandbox
+rules:
+- apiGroups:
+  - extensions.agents.x-k8s.io
+  resources:
+  - sandboxclaims
+  verbs:
+  - delete
+  - list
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: formica-operator
   namespace: temporal
 rules:
 - apiGroups:
