@@ -529,6 +529,9 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
     initialMemo: () => ({ index: 0, builds: 0, failures: 0, cost: 0 }),
     // 作業が終われば、push の許しも終える。終えられなくても期限で切れる。
     next: async (input, memo, reply, taskId, context) => {
+      // 作業が一歩進むたびに許しを足し直す。許しを入れる前から走っていた作業も、期限の 12 時間より長い作業も、最後の push で
+      // 断られないようにする。足せなくても進め、push のときに proxy が断る。
+      await grantPush(input).catch((error: unknown) => deps.log?.("could not renew the push grant", { repo: input.repo, issue: input.number, error: String(error) }));
       const step = await workStep(input, memo, reply, taskId, context);
       if ("done" in step) await endPush(input).catch((error: unknown) => deps.log?.("could not end the push grant", { repo: input.repo, issue: input.number, error: String(error) }));
       return step;
