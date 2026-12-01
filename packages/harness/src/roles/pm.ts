@@ -445,19 +445,31 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
           // QA が scenario を書いたあとは、低い確信度の plan のあとでも spec を変えない。scenario は holdout に書いて書き換えられず、
           // scenarios の合図があると QA は書き直さないので、spec だけを変えると、builder は新しい spec で作り、judge は古い spec の
           // scenario で採点する。直すには人が scenario を見直して合図を外す。
-          if (clarifying && scenarios) {
+          // ただし builder がまだ取っていない Issue なら、spec を書き直してよい。シナリオは spec の digest ごとの置き場に書くので、
+          // 新しい spec には QA が新しい置き場に書き、judge は plan の元の spec の置き場を読む。書き直したら planned と scenarios の合図を
+          // 外し、planner と QA に立て直させる。slidev-spot の #40 では、planner と builder が直しを求めた spec を PM が書き直せず、
+          // 決めたことをコメントに残すしかなかった。
+          const held = labels.includes(LABELS.held) && (await signaledBy(identity.github, args.repo, args.number, LABELS.held, deps.colleagues?.builder));
+          const kept = (await api.snapshot(PmDoc, ctx))?.specBodies?.[issueKeyOf];
+          // 書き換えられた spec の書き戻しは一度だけ流す。二度目は一度目が書き戻したあとの spec を見て、別の答えを返す。
+          const restored = planned || scenarios ? await restoreSpec(args.repo, args.number, api, ctx) : undefined;
+          let respec = false;
+          if ((planned || scenarios) && !held && kept !== undefined && kept !== body && restored === "intact") {
+            const open = await identity.github.listPullRequests(args.repo, `${args.repo.split("/")[0]!}:formica/issue-${args.number}`);
+            if (open.length > 0) return { output: text(`#${args.number} has an open pull request; its spec cannot change while the judge reviews it.`), isError: true };
+            respec = true;
+          }
+          if (!respec && clarifying && scenarios) {
             return { output: text(`QA already wrote the holdout scenarios of #${args.number} from its current spec, so the spec cannot change. Ask a person on the issue, or label it ${LABELS.gaveUp} with github_label and say why.`), isError: true };
           }
-          if (!clarifying && (planned || scenarios)) {
+          if (!respec && !clarifying && (planned || scenarios)) {
             // plan が立ったあとに最後の spec を誰かが書き換えていれば、ほかの役割は spec が無いとして止まる。PM が最後に書いた本文を
             // doc から読み、そのまま書き戻す。モデルが渡した中身は使わない。書き換えられた spec はモデルからも読めず、会話から消えて
             // いれば同じ中身を渡せないからだ。本文が残っていなければ、止まった理由を Issue に書く。
             // 最後の spec を消されると、ほかの役割は一つ前の版を読む。doc に残した本文と違えば、消されたか書き換えられたとみなして戻す。
-            const restored = await restoreSpec(args.repo, args.number, api, ctx);
             // 流し直した write_spec が、もう載せて写しにした spec と同じなら、書けたと返す。誤りと返すと、モデルは書けなかったと思う。
-            const kept = (await api.snapshot(PmDoc, ctx))?.specBodies?.[issueKeyOf];
             if (restored === "intact" && kept === body) return { output: text(`Wrote the spec of #${args.number}. Mark it ready with mark_ready when the WIP limit allows.`) };
-            if (restored === "intact") return { output: text(`#${args.number} is already planned; its spec cannot change now.`), isError: true };
+            if (restored === "intact") return { output: text(`#${args.number} is held by the builder; its spec cannot change while it is built. Release it first if the spec must change.`), isError: true };
             if (restored === "lost") return { output: text(`#${args.number} waits for a human: your last spec was edited after it was planned and there is no copy to restore.`), isError: true };
             return { output: text(`Restored your last spec on #${args.number}, which someone had edited.`) };
           }
@@ -498,6 +510,13 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
           await keep();
           // 新しい spec を書いたら合図を外し、planner に立て直させる。
           if (clarifying) await identity.github.removeLabel(args.repo, args.number, LABELS.lowConfidence);
+          // 計画もシナリオもある Issue の spec を書き直したら、両方の合図を外す。planner は新しい spec から計画を、QA は新しい digest
+          // の置き場にシナリオを書き直す。外さないと、builder が古い計画で作り始める。
+          if (respec) {
+            if (planned) await identity.github.removeLabel(args.repo, args.number, LABELS.planned);
+            if (scenarios) await identity.github.removeLabel(args.repo, args.number, LABELS.scenarios);
+            return { output: text(`Rewrote the spec of #${args.number}. The planner plans it and QA writes its scenarios again from this spec.${warned}`) };
+          }
           return { output: text(`Wrote the spec of #${args.number}. Mark it ready with mark_ready when the WIP limit allows.${warned}`) };
         },
       });

@@ -29,6 +29,9 @@ const REMOVERS: Readonly<Record<string, readonly Role[]>> = {
   "formica:low-confidence": ["pm"],
   // PM は動かない Issue から builder を降ろす。
   "formica:held": ["pm"],
+  // PM は builder が取る前の Issue の spec を書き直したとき、計画とシナリオを立て直させる。
+  "formica:planned": ["pm"],
+  "formica:scenarios": ["pm"],
 };
 
 /** 印のコメントと、それを書いてよい役割。 */
