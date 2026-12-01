@@ -12,13 +12,13 @@ import { SQSClient } from "@aws-sdk/client-sqs";
 import { checkFixedLayer } from "./fixed-check.ts";
 import { AgentCoreBrowserFetcher, AgentCoreWebSearch, DirectoryObjectStore, EventBridgeSqsBus, NatsJetStreamBus, S3ObjectStore, SqsAlarmSource } from "@formica/adapters";
 import { AlarmQueuePoller, Connector, GitHubClient, OutlookDeltaPoller, SlackClient, SlackSocketMode, slackBody, startWebhookServer } from "@formica/connectors";
-import { fetchRefusal, FileSecretSource, modelLimitsFor, parseFixedLayerRules, PrefixedObjectStore, textOf, type Bus, type FormicaEvent, type FixedLayerRules, type ObjectStore, type Role } from "@formica/core";
+import { fetchRefusal, FileSecretSource, fixedLayerVersion, modelLimitsFor, parseFixedLayerRules, PrefixedObjectStore, textOf, type Bus, type FormicaEvent, type FixedLayerRules, type ObjectStore, type Role } from "@formica/core";
 import { loadPolicySchema, TrustPolicy, type ToolDescriptor } from "@formica/policy";
 import { AgentSandboxProvider, kubeObjects, LocalDaemonProvider, ScopedSandboxProvider, type SandboxProvider } from "@formica/sandbox";
-import { createPool, createSchemaExclusively, dropEvaluationSchema, grantCandidate, PostgresConfigRegistry, waitForSchema } from "@formica/storage-postgres";
+import { createPool, createSchemaExclusively, dropEvaluationSchema, grantCandidate, PostgresAuditLog, PostgresConfigRegistry, PostgresGrantStore, PostgresSessionDirectory, waitForSchema } from "@formica/storage-postgres";
 import { TOOL_CATALOG } from "./catalog.ts";
 import { loadSkills } from "./skills.ts";
-import { flag, parseAgentConfig, parseProcessConfig, parseRequiredStatuses, parseServeConfig, parseStoreLocation, type ProcessConfig, type StoreLocation } from "./config.ts";
+import { flag, parseAgentConfig, parseProcessConfig, parseRequiredStatuses, parseServeConfig, parseStoreLocation, verifiedDatabaseUrl, type ProcessConfig, type StoreLocation } from "./config.ts";
 import { OpaAdoption } from "./loops/adoption.ts";
 import { BedrockInvocationLogMeter, meteredCost, parsePrices } from "./loops/usage-meter.ts";
 import { checkSchemaVersion, clearRun, markRunFailed, readRunReport, REPORTED, spendWatch, stopReason, watchStopMark } from "./loops/run-marks.ts";
@@ -30,6 +30,8 @@ import { KubeJobRunner } from "./loops/jobs.ts";
 import { prepareCandidate } from "./loops/candidate.ts";
 import { decideMeta, decideOuter, regressionsRunBy, reportScorerStatus, runScorer, type RunnerReport } from "./loops/scorer.ts";
 import { startFormica } from "./runtime.ts";
+import { healthzOf, markReady, waitForDependencies, watchReadiness, type Dependency } from "./readiness.ts";
+import { sessionGitRemote, sessionHeaders } from "./session-scope.ts";
 import { createMcpExtension } from "./extensions/mcp.ts";
 import { droppedDeclarations, unsupportedExtensions } from "./roles/common.ts";
 import { CREDENTIAL_PROXY_AUDIENCE, startCredentialProxy } from "./credential-proxy.ts";
@@ -53,16 +55,22 @@ async function fixedLayer(fixed: ObjectStore, tools: readonly ToolDescriptor[]) 
   const schema = await loadPolicySchema();
   let rules: FixedLayerRules | undefined;
   let policy: TrustPolicy | undefined;
+  let version: string | undefined;
   const load = async () => {
-    const nextRules = parseFixedLayerRules(textOf(await fixed.get("rules.json")) ?? "");
+    const rulesText = textOf(await fixed.get("rules.json")) ?? "";
+    const nextRules = parseFixedLayerRules(rulesText);
     const policies = textOf(await fixed.get("policy/trust.cedar")) ?? "";
     const nextPolicy = TrustPolicy.load({ policies, schema, rules: nextRules, tools });
+    // 読んだ規則と信頼ポリシーの中身から版を決める。session と監査の記録は、この版でどの決まりの下で動いたかに辿れる。
+    const nextVersion = fixedLayerVersion(rulesText, policies);
+    if (version !== undefined && nextVersion !== version) log("the fixed layer changed", { from: version, to: nextVersion });
     rules = nextRules;
     policy = nextPolicy;
+    version = nextVersion;
   };
   await load();
   setInterval(() => void load().catch((error: unknown) => log("could not reload the fixed layer", { error: String(error) })), 60_000).unref();
-  return { rules: () => rules!, policy: () => policy! };
+  return { rules: () => rules!, policy: () => policy!, version: () => version! };
 }
 
 function bus(config: ProcessConfig): Promise<Bus> | undefined {
@@ -195,6 +203,14 @@ async function main(): Promise<void> {
     const serve = parseServeConfig(process.env);
     const env = (name: string) => (process.env[name] === undefined || process.env[name] === "" ? undefined : process.env[name]);
     const upstreams = { ...(env("FORMICA_GITHUB_URL") === undefined ? {} : { github: env("FORMICA_GITHUB_URL")! }), ...(env("FORMICA_GIT_URL") === undefined ? {} : { git: env("FORMICA_GIT_URL")! }), ...(env("FORMICA_SLACK_URL") === undefined ? {} : { slack: env("FORMICA_SLACK_URL")! }) };
+    // 停止スイッチは harness と同じ固定層から、同じ読み方で読む。読めなければ起動しない。
+    const layer = env("FORMICA_FIXED") === undefined ? undefined : await fixedLayer(store(parseStoreLocation(env("FORMICA_FIXED")!)), TOOL_CATALOG);
+    // 監査の記録と push の許しと取り消しは、役割と同じ schema の表にある。データベースを渡さない手元の起動だけ、確かめずに動く。
+    const databaseUrl = env("DATABASE_URL") ?? (env("DATABASE_URL_FILE") === undefined ? undefined : readFileSync(env("DATABASE_URL_FILE")!, "utf8").trim());
+    const schema = env("FORMICA_SCHEMA") ?? "formica";
+    const proxyPool = databaseUrl === undefined ? undefined : createPool({ connectionString: verifiedDatabaseUrl(databaseUrl), max: 10 });
+    if (layer === undefined) log("the credential proxy runs without the fixed layer; the stop switch is not checked here");
+    if (proxyPool === undefined) log("the credential proxy runs without the database; writes are not audited and pushes are not checked against grants");
     await startCredentialProxy({
       upstreams,
       secrets: (role) => new FileSecretSource(join(serve.secretsDir, role)),
@@ -203,9 +219,11 @@ async function main(): Promise<void> {
       host: serve.bindHost,
       ...(env("FORMICA_ROLE_NAMESPACE") === undefined ? {} : { namespace: env("FORMICA_ROLE_NAMESPACE")! }),
       ...(env("FORMICA_GITHUB_REPOSITORIES") === undefined ? {} : { repositories: env("FORMICA_GITHUB_REPOSITORIES")!.split(",").map((r) => r.trim()).filter((r) => r !== "") }),
+      ...(layer === undefined ? {} : { rules: layer.rules, policyVersion: layer.version }),
+      ...(proxyPool === undefined ? {} : { audit: new PostgresAuditLog(proxyPool, schema), grants: new PostgresGrantStore(proxyPool, schema) }),
       log,
     });
-    log("credential proxy started", { upstreams: Object.keys(upstreams) });
+    log("credential proxy started", { upstreams: Object.keys(upstreams), fixedLayer: layer !== undefined, database: proxyPool !== undefined });
     return;
   }
   if (argv[0] === "web-proxy") {
@@ -356,6 +374,77 @@ async function main(): Promise<void> {
     if (stoppedByMark && runStore !== undefined && (await stopReason(runStore)) === REPORTED) process.exit(0);
     if (code !== 0) await failRun(new Error(`the candidate exited with ${code}`));
     process.exit(code);
+  }
+  if (argv[0] === "respond") {
+    // respond <session の ID> [--reason <理由>]。人が一つの session を始末する。push の許しを取り消し、認証の proxy にその session の
+    // 要求を断らせ、session を止めて重い sandbox を消す。開いている PR には隔離の印を付けて閉じ、merge された PR と push した commit を
+    // 出す。GitHub には人の token で名乗る。役割の App では隔離の印を付けられない。
+    const sessionId = argv[1];
+    if (sessionId === undefined || sessionId.startsWith("--")) throw new Error("usage: respond <session-id> [--reason <reason>]");
+    const env = (name: string) => (process.env[name] === undefined || process.env[name] === "" ? undefined : process.env[name]);
+    const databaseUrl = env("DATABASE_URL") ?? (env("DATABASE_URL_FILE") === undefined ? undefined : readFileSync(env("DATABASE_URL_FILE")!, "utf8").trim());
+    if (databaseUrl === undefined) throw new Error("respond needs DATABASE_URL or DATABASE_URL_FILE");
+    const schema = env("FORMICA_SCHEMA") ?? "formica";
+    const respondPool = createPool({ connectionString: verifiedDatabaseUrl(databaseUrl), max: 4 });
+    const { respond, respondGitHub } = await import("./respond.ts");
+    const { claimName, CLAIM_GROUP } = await import("@formica/sandbox");
+    const tokenFile = env("FORMICA_RESPOND_GITHUB_TOKEN_FILE");
+    const githubToken = tokenFile === undefined ? env("GITHUB_TOKEN") : readFileSync(tokenFile, "utf8").trim();
+    const temporalAddress = env("FORMICA_TEMPORAL_ADDRESS");
+    const temporal = temporalAddress === undefined ? undefined : await (async () => {
+      const { Client, Connection } = await import("@temporalio/client");
+      const { namespaceOf, SessionOps } = await import("@formica/orchestration");
+      const temporalToken = env("FORMICA_TEMPORAL_TOKEN_FILE");
+      const connection = await Connection.connect({ address: temporalAddress, ...(temporalToken === undefined ? {} : { apiKey: readFileSync(temporalToken, "utf8").trim(), tls: false }) });
+      return { connection, ops: (role: string) => new SessionOps(new Client({ connection, namespace: namespaceOf(role, env("FORMICA_TEMPORAL_NAMESPACE_PREFIX")) })) };
+    })();
+    // session の重い sandbox の claim は、session の ID から名前が決まる。役割ごとの sandbox の namespace を順に見る。
+    const namespaces = (env("FORMICA_SANDBOX_NAMESPACES") ?? "formica-sandbox,formica-judge-sandbox,formica-meta-sandbox").split(",").map((n) => n.trim()).filter((n) => n !== "");
+    const directory = new PostgresSessionDirectory(respondPool, schema);
+    try {
+      const report = await respond(sessionId, {
+        sessions: directory,
+        grants: new PostgresGrantStore(respondPool, schema),
+        audit: new PostgresAuditLog(respondPool, schema),
+        ...(temporal === undefined ? {} : { abort: (id: string, role: Role, why: string) => temporal.ops(role).stop(id, why).then(() => undefined) }),
+        ...(env("FORMICA_RESPOND_SANDBOXES") === "false"
+          ? {}
+          : {
+              deleteSandbox: async (id: string) => {
+                const deleted: string[] = [];
+                for (const namespace of namespaces) {
+                  const api = kubeObjects(namespace);
+                  if ((await api.get(CLAIM_GROUP, "sandboxclaims", claimName(id))) === undefined) continue;
+                  await api.delete(CLAIM_GROUP, "sandboxclaims", claimName(id));
+                  deleted.push(namespace);
+                }
+                return deleted;
+              },
+            }),
+        ...(githubToken === undefined ? {} : { github: respondGitHub(env("FORMICA_GITHUB_URL") ?? "https://api.github.com", () => Promise.resolve(githubToken)) }),
+        ...(flag(argv, "reason") === undefined ? {} : { reason: flag(argv, "reason")! }),
+        log,
+      });
+      process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+    } finally {
+      await temporal?.connection.close();
+      await respondPool.end();
+    }
+    return;
+  }
+  if (argv[0] === "audit-verify") {
+    // 監査の記録の鎖を初めから確かめる。最後の hash を外に写しておけば、鎖ごと作り直されたことにも気づける。
+    const databaseUrl = process.env.DATABASE_URL ?? (process.env.DATABASE_URL_FILE === undefined ? undefined : readFileSync(process.env.DATABASE_URL_FILE, "utf8").trim());
+    if (databaseUrl === undefined) throw new Error("audit-verify needs DATABASE_URL or DATABASE_URL_FILE");
+    const verifyPool = createPool({ connectionString: verifiedDatabaseUrl(databaseUrl), max: 2 });
+    try {
+      const result = await new PostgresAuditLog(verifyPool, process.env.FORMICA_SCHEMA ?? "formica").verify();
+      process.stdout.write(`${JSON.stringify(result)}\n`);
+      if (!result.ok) process.exitCode = 1;
+    } finally {
+      await verifyPool.end();
+    }
+    return;
   }
   const config = parseProcessConfig(argv, process.env);
   const secrets = new FileSecretSource(config.secretsDir);
@@ -739,7 +828,23 @@ async function main(): Promise<void> {
   const holdout = config.holdout === undefined ? undefined : store(config.holdout);
   const github = config.github;
   const temporal = config.temporal;
+  // 認証の proxy を通すときは、要求ごとにどの session のものかを proxy に伝える。proxy はそれを監査の記録に残し、取り消された
+  // session を断る。git は頭を足せないので、接続の道に session を入れる。
+  const viaProxy = process.env.FORMICA_CREDENTIAL_TOKEN_FILE !== undefined && process.env.FORMICA_CREDENTIAL_TOKEN_FILE !== "";
+  const proxyHeaders = viaProxy ? { headers: sessionHeaders } : {};
+  // 依る proxy がどれも答えるまで session を開かない。答えないまま開くと、書けないまま仕事を始めて途中で落ち、試し直しを繰り返す。
+  const dependencies: Dependency[] = [
+    ...(viaProxy && github !== undefined ? [{ name: "the credential proxy", url: healthzOf(github.apiUrl) }] : []),
+    ...(viaProxy && config.slackUrl !== undefined && (github === undefined || new URL(config.slackUrl).origin !== new URL(github.apiUrl).origin) ? [{ name: "the credential proxy for Slack", url: healthzOf(config.slackUrl) }] : []),
+    ...(process.env.FORMICA_WEB_URL === undefined || process.env.FORMICA_WEB_URL === "" ? [] : [{ name: "the web proxy", url: healthzOf(process.env.FORMICA_WEB_URL) }]),
+    ...(agent.mcp ?? []).flatMap((server) => ("url" in server ? [{ name: `the MCP proxy for ${server.name}`, url: healthzOf(server.url), accept: (status: number) => status < 500 }] : [])),
+  ];
+  const readyFile = process.env.FORMICA_READY_FILE;
+  if (readyFile !== undefined && readyFile !== "") markReady(readyFile, false);
+  await waitForDependencies(dependencies, { signal: stop.signal, log });
+  const unwatchReadiness = readyFile === undefined || readyFile === "" ? undefined : watchReadiness(readyFile, dependencies, { log });
   const formica = await startFormica({
+    policyVersion: layer.version,
     ...(temporal === undefined
       ? {}
       : {
@@ -782,13 +887,13 @@ async function main(): Promise<void> {
           identities: {
             [agent.role]: {
               login: config.githubLogin,
-              github: new GitHubClient({ baseUrl: github.apiUrl, token: roleCredential(secrets, "github-token") }),
-              git: { baseUrl: github.gitUrl, token: roleCredential(secrets, "github-token") },
+              github: new GitHubClient({ baseUrl: github.apiUrl, token: roleCredential(secrets, "github-token"), ...proxyHeaders }),
+              git: viaProxy ? sessionGitRemote({ baseUrl: github.gitUrl, token: roleCredential(secrets, "github-token") }) : { baseUrl: github.gitUrl, token: roleCredential(secrets, "github-token") },
             },
           },
         }),
     logins: config.githubLogins,
-    ...(config.slackUrl === undefined ? {} : { slack: new SlackClient({ baseUrl: config.slackUrl, token: roleCredential(secrets, "slack-bot-token") }) }),
+    ...(config.slackUrl === undefined ? {} : { slack: new SlackClient({ baseUrl: config.slackUrl, token: roleCredential(secrets, "slack-bot-token"), ...proxyHeaders }) }),
     ...(agent.role === "triage" ? { bus: (await bus(config))! } : {}),
     ...(agent.lsp === undefined ? {} : { lsp: agent.lsp }),
     ...(agent.extensions === undefined ? {} : { selectedExtensions: agent.extensions }),
@@ -826,8 +931,9 @@ async function main(): Promise<void> {
         }),
     log,
   });
-  log("formica started", { role: agent.role, holder: config.holder });
+  log("formica started", { role: agent.role, holder: config.holder, policyVersion: layer.version() });
   await formica.run(stop.signal);
+  unwatchReadiness?.();
   await mcp?.close();
   await pool.end();
 }

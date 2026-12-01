@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { CandidateKind } from "./candidates.ts";
 
 /**
@@ -155,6 +156,17 @@ export function needsHumanReview(rules: FixedLayerRules, repo: string, files: re
 }
 
 export const isStopped = (rules: FixedLayerRules, loop: Loop): boolean => rules.stop.all || rules.stop[loop];
+
+/** 役割が動くループ。停止スイッチは、このループか all で止まる。 */
+export const loopOf = (role: string): Loop => (role === "outer" ? "outer" : role === "meta" ? "meta" : "inner");
+
+/**
+ * 固定層の版の印。読んだ規則と信頼ポリシーの文字列の hash で、session と監査の記録に残す。rules.json の version は人が書く
+ * もので、書き換え忘れると別の決まりが同じ版を名乗るので、中身から決める。
+ */
+export function fixedLayerVersion(rulesText: string, policyText: string): string {
+  return createHash("sha256").update(rulesText).update("\0").update(policyText).digest("hex").slice(0, 16);
+}
 
 /** 固定層の JSON を読む。schema は CUE で検証済みだが、harness も最低限の形を確かめてから使う。 */
 export function parseFixedLayerRules(text: string): FixedLayerRules {

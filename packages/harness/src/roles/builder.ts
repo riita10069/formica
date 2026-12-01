@@ -8,7 +8,7 @@ import type { GitHubClient } from "@formica/connectors";
 import { quote } from "@formica/policy";
 import { ciConclusion } from "../ci.ts";
 import { createPatrol } from "../colleague.ts";
-import { createDeskTask, working } from "../desk.ts";
+import { createDeskTask, working, type DeskReply, type DeskStep } from "../desk.ts";
 import { CodingExtension } from "../extensions/coding.ts";
 import { createTodoExtension } from "../extensions/todo.ts";
 import { createContextExtension } from "../extensions/context.ts";
@@ -33,6 +33,9 @@ import { deskSession, parsePlan, type PlanItem } from "./planner.ts";
 const text = (value: string) => [{ type: "text" as const, text: value }];
 
 type Snapshot = { sha: string; bundleKey: string; skipped?: string[] };
+
+/** push の許しの期限。作業を終えたときと手放したときに終えるが、終えられずに残っても、この時間で切れる。 */
+export const PUSH_GRANT_TTL_MS = 12 * 60 * 60_000;
 
 /** 連続してこれだけ build が通らなければ、plan が古くなったとみなして作業をやめる。 */
 export const MAX_CONSECUTIVE_FAILURES = 3;
@@ -427,16 +430,57 @@ export function builderRole(deps: RoleDeps & { readonly lsp?: readonly LspServer
   };
 }
 
+/**
+ * 持った Issue の branch と証拠の branch にだけ push を許す。認証の proxy は生きている許しのある ref にだけ push を通すので、
+ * builder の process のコードが書き換わっても、持っていない Issue の branch には push できない。足したときと終えたときは、
+ * 監査の記録に残す。
+ */
+export function pushGrants(options: { readonly deps: Pick<RoleDeps, "grants" | "audit" | "policyVersion" | "log">; readonly sessionId: string }) {
+  const { deps, sessionId } = options;
+  const refs = (input: { readonly branch: string; readonly number: number }) => [`refs/heads/${input.branch}`, `refs/heads/formica/evidence-issue-${input.number}`];
+  const audit = (kind: "grant" | "revoke", repo: string, detail: Record<string, unknown>) => {
+    const version = deps.policyVersion?.();
+    void deps.audit
+      ?.append({ sessionId, role: "builder", kind, subject: repo, detail, ...(version === undefined ? {} : { policyVersion: version }) })
+      .catch((error: unknown) => deps.log?.("could not write the audit log", { kind, repo, error: String(error) }));
+  };
+  return {
+    refs,
+    grant: async (input: { readonly repo: string; readonly branch: string; readonly number: number }) => {
+      if (deps.grants === undefined) return;
+      await deps.grants.grant({ sessionId, role: "builder", repo: input.repo, refPrefixes: refs(input), ttlMs: PUSH_GRANT_TTL_MS });
+      audit("grant", input.repo, { refs: refs(input), issue: input.number });
+    },
+    end: async (input: { readonly repo: string; readonly branch: string; readonly number: number }) => {
+      if (deps.grants === undefined) return;
+      let ended = 0;
+      for (const ref of refs(input)) ended += await deps.grants.end({ sessionId, repo: input.repo, refPrefix: ref });
+      if (ended > 0) audit("revoke", input.repo, { refs: refs(input), issue: input.number });
+    },
+  };
+}
+
 async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: RoleDeps, context: Context) {
   const identity = deps.identity;
   if (identity === undefined) throw new Error("builder needs its GitHub App");
+
+  const { grant: grantPush, end: endPush } = pushGrants({ deps, sessionId: session.sessionId });
 
   const Work = createDeskTask<WorkInput>({
     name: "formica.work-issue",
     role: "builder",
     services: () => session.services,
     initialMemo: () => ({ index: 0, builds: 0, failures: 0, cost: 0 }),
-    next: async (input, memo, reply, taskId) => {
+    // 作業が終われば、push の許しも終える。終えられなくても期限で切れる。
+    next: async (input, memo, reply, taskId, context) => {
+      const step = await workStep(input, memo, reply, taskId, context);
+      if ("done" in step) await endPush(input).catch((error: unknown) => deps.log?.("could not end the push grant", { repo: input.repo, issue: input.number, error: String(error) }));
+      return step;
+    },
+    ...(deps.log === undefined ? {} : { log: deps.log }),
+  });
+
+  const workStep = async (input: WorkInput, memo: JsonValue, reply: DeskReply | undefined, taskId: number, _context: Context): Promise<DeskStep> => {
       let progress = memo as unknown as WorkMemo;
       // 実際に回した run の数を残す。次に始めるときの予算の数えに使う。
       const ran = (builds: number) => deps.objects.put(runsKey(session.sessionId, input.repo, input.number, taskId), String(builds));
@@ -538,9 +582,7 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       // merge の判断は builder ではなく ruleset がする。CI と judge の approve がそろったら GitHub が merge する。
       if (pr.node_id !== undefined && (pr.auto_merge === null || pr.auto_merge === undefined)) await identity.github.enableAutoMerge(pr.node_id);
       return { done: `Pushed ${progress.last.sha.slice(0, 12)} to ${input.branch} so the judge reviews ${input.repo}#${number}.` };
-    },
-    ...(deps.log === undefined ? {} : { log: deps.log }),
-  });
+  };
 
   const allowed = (repo: string) => {
     const rules = deps.rules();
@@ -603,6 +645,12 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
     if (ready.kind === "over") await tellOver(input.repo, input.number, ready);
     if (ready.kind !== "ready") return ready.reason;
     const { key, attempt, record, spent } = ready;
+    // push の許しは作業を始める前に足す。足せなければ始めない。始めても、最後の push を認証の proxy が断る。
+    try {
+      await grantPush(input);
+    } catch (error) {
+      return `The push grant for ${key} could not be recorded, so the work was not started: ${String(error).slice(0, 300)}`;
+    }
     await api.commit(async (tx) => {
       const current = await tx.doc(BuilderDoc);
       const task = await tx.createTask(Work, { ...input, spentBefore: spent, buildsBefore: record.builds }, { ownership: { kind: "conversation" }, conversationId: api.conversationId, background: true });
@@ -720,6 +768,8 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       const assignRefusal = outputRefusal(deps, "builder", "github_assign", args.repo);
       if (assignRefusal !== undefined) return { output: text(assignRefusal), isError: true };
       await identity.github.releaseIssue(args.repo, args.number, LABELS.held);
+      // 手放した Issue の branch には、もう push させない。
+      await endPush({ repo: args.repo, branch: `formica/issue-${args.number}`, number: args.number }).catch((error: unknown) => deps.log?.("could not end the push grant", { repo: args.repo, issue: args.number, error: String(error) }));
       if (outputRefusal(deps, "builder", "github_comment", args.repo) === undefined) {
         await identity.github.createIssueComment(args.repo, args.number, `The builder released this issue: ${args.reason}`);
       }

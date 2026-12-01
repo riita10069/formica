@@ -1,6 +1,7 @@
 export {
   AgentSandboxProvider,
   claimName,
+  CLAIM_GROUP,
   UNASSIGNED_CLAIM_MS,
   type AgentSandboxOptions,
   type KubeObject,

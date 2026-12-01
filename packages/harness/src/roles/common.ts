@@ -26,12 +26,12 @@ import type {
   Role,
   RoleConfig,
 } from "@formica/core";
-import { modelLimitsFor, parseRigManifest, textOf, type RigManifest } from "@formica/core";
+import { modelLimitsFor, parseRigManifest, textOf, type AuditSink, type RigManifest } from "@formica/core";
 import type { GitHubClient, SlackClient } from "@formica/connectors";
 import type { TrustPolicy } from "@formica/policy";
 import type { SandboxRouter } from "@formica/sandbox";
 import { createGitHubExtension, type GitHubExtensionOptions } from "../extensions/github.ts";
-import { createGuardExtension } from "../extensions/guard.ts";
+import { createGuardExtension, type GuardOptions } from "../extensions/guard.ts";
 import { createSteadyExtension } from "../extensions/steady.ts";
 import { createRateExtension, type CallWindow } from "../extensions/rate.ts";
 import { createTenetsExtension, productTenetsKey } from "../extensions/tenets.ts";
@@ -127,6 +127,12 @@ export interface RoleDeps {
   readonly budget?: "production" | "evaluation";
   /** Pod の名前。LLM の呼び出しの記録に残す。 */
   readonly holder?: string;
+  /** 足すことしかできない監査の記録。guard の判定と、builder の push の許しを残す。 */
+  readonly audit?: AuditSink;
+  /** 作業に結び付けた push の許し。builder は Issue を持ったときに足し、手放したときに終える。認証の proxy はこれを見て push を通す。 */
+  readonly grants?: PushGrants;
+  /** 今読んでいる固定層の版。監査の記録の行に残す。 */
+  readonly policyVersion?: () => string | undefined;
   /**
    * Agent の YAML で選んだ extension の名前。選べる extension のうち、ここに無いものは入れない。
    * guard と設定の節と返事の task は、選ばなくても必ず入れる。省けば役割の既定のすべてを入れる。
@@ -150,6 +156,12 @@ export interface RoleDeps {
   /** Harness の timer。テストで時計を進めるために差し替える。 */
   readonly setTimer?: SetTimer;
   readonly log?: (message: string, fields?: Record<string, unknown>) => void;
+}
+
+/** builder が書く push の許し。PostgresGrantStore の一部で、テストでは手元の偽物に替える。 */
+export interface PushGrants {
+  grant(input: { readonly sessionId: string; readonly role: string; readonly repo: string; readonly refPrefixes: readonly string[]; readonly ttlMs: number }): Promise<void>;
+  end(input: { readonly sessionId: string; readonly repo?: string; readonly refPrefix?: string }): Promise<number>;
 }
 
 export interface RoleSpec {
@@ -370,6 +382,21 @@ async function fixedInstructions(deps: RoleDeps, role: Role, colleague = false):
 }
 
 /**
+ * guard の判定を監査の記録に書く関数。記録に書けなくても判定は変えず、書けなかったことを log に残す。記録の置き場が無ければ
+ * undefined。
+ */
+export function toolDecisionAudit(deps: Pick<RoleDeps, "audit" | "policyVersion" | "log">, sessionId: string, role: Role): GuardOptions["audit"] {
+  const audit = deps.audit;
+  if (audit === undefined) return undefined;
+  return (entry) => {
+    const version = deps.policyVersion?.();
+    void audit
+      .append({ sessionId, role, kind: "tool_decision", subject: entry.tool, detail: { allowed: entry.allowed, reasons: entry.reasons, errors: entry.errors }, ...(version === undefined ? {} : { policyVersion: version }) })
+      .catch((error: unknown) => deps.log?.("could not write the audit log", { sessionId, tool: entry.tool, error: String(error) }));
+  };
+}
+
+/**
  * 役割の Harness を開く。registry はこの session のもので、返事の task、役割の extension、設定の節、最後に guard を入れる。
  * Outer Loop が設定の新しい版を有効にすると、refresh が registry の設定の節を入れ替える。再起動はしない。
  */
@@ -405,7 +432,9 @@ export async function openRole(session: SessionContext, deps: RoleDeps, spec: Ro
   let config = fixedPrompt === undefined ? (current?.data ?? DEFAULT_CONFIGS[spec.role]) : { ...DEFAULT_CONFIGS[spec.role], instructions: fixedPrompt, skills: [] };
   const declared = deps.skills ?? loadSkills(spec.role, undefined);
   registry.install(configExtension(config, declared));
-  registry.install(createGuardExtension({ role: spec.role, loop: spec.loop, policy: deps.policy, rules: deps.rules }));
+  // guard の判定は、通したものも断ったものも監査の記録に残す。
+  const audit = toolDecisionAudit(deps, session.sessionId, spec.role);
+  registry.install(createGuardExtension({ role: spec.role, loop: spec.loop, policy: deps.policy, rules: deps.rules, ...(audit === undefined ? {} : { audit }) }));
   // 書き込みの決まりは guard のあとに置く。信頼ポリシーが通した書き込みだけを、決まりで確かめる。
   let writingRules = chosen("rules") ? await writingRulesOf(deps, spec.role) : [];
   let rulesReadAt = (deps.now ?? Date.now)();

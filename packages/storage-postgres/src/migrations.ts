@@ -187,6 +187,97 @@ const DESIRED_REPLICAS_V21 = [
 }, DESIRED_REPLICAS_V20);
 
 /**
+ * 監査の記録の一行を、鎖の hash にかける文字列にする。jsonb の文字列は鍵の順が決まっているので、同じ行はいつも同じ文字列になる。
+ * 確かめる側も同じ式で行から作り直し、どれか一つの列が書き換わっていれば hash が合わなくなる。
+ */
+export const AUDIT_CANONICAL = `jsonb_build_array(id, to_char(at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'), session_id, role, kind, subject, detail, policy_version)::text`;
+
+/** 鎖の最初の行の前の hash。 */
+export const AUDIT_GENESIS = "0".repeat(64);
+
+/**
+ * 監査の記録と、push の許しと、取り消しの表。記録は足すことしかできない。UPDATE と DELETE と TRUNCATE は trigger が断り、表の
+ * 持ち主の formica_app からも権限を外す。行の id と時刻と前の hash は、書き手が何を渡しても trigger が決め直し、一つの行の
+ * 頭の表を FOR UPDATE で取って順に並べる。頭の表には誰も触れず、trigger だけが持ち主の名で書く。advisory lock にしないのは、
+ * 鍵がコードに書いた値で、builder の利用者でも取って持ち続けられ、ほかの役割の記録を止められるため。縛られた利用者の行は、
+ * 役割をその利用者の役割に書き換える。builder の process が judge の名で記録を残せないようにする。
+ */
+const AUDIT_V22 = [
+  `CREATE TABLE audit_head (id boolean PRIMARY KEY DEFAULT true CHECK (id), seq bigint NOT NULL, hash text NOT NULL)`,
+  `INSERT INTO audit_head (id, seq, hash) VALUES (true, 0, '${AUDIT_GENESIS}')`,
+  `CREATE TABLE audit_log (
+    id bigint PRIMARY KEY,
+    at timestamptz NOT NULL,
+    session_id text,
+    role text NOT NULL,
+    kind text NOT NULL,
+    subject text NOT NULL DEFAULT '',
+    detail jsonb NOT NULL DEFAULT '{}'::jsonb,
+    policy_version text,
+    prev_hash text NOT NULL,
+    hash text NOT NULL
+  )`,
+  `CREATE INDEX audit_log_by_session ON audit_log (session_id, id)`,
+  `CREATE INDEX audit_log_by_kind ON audit_log (kind, id)`,
+  `CREATE FUNCTION audit_chain() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path FROM CURRENT AS $fn$
+   DECLARE
+     v_seq bigint; v_prev text; v_role text; v_canonical text;
+   BEGIN
+     SELECT seq, hash INTO v_seq, v_prev FROM audit_head WHERE id FOR UPDATE;
+     SELECT c.role INTO v_role FROM confined_users c WHERE c.usename = session_user;
+     IF v_role IS NOT NULL THEN NEW.role := v_role; END IF;
+     NEW.id := v_seq + 1;
+     NEW.at := clock_timestamp();
+     NEW.prev_hash := v_prev;
+     NEW.subject := coalesce(NEW.subject, '');
+     NEW.detail := coalesce(NEW.detail, '{}'::jsonb);
+     v_canonical := jsonb_build_array(NEW.id, to_char(NEW.at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'), NEW.session_id, NEW.role, NEW.kind, NEW.subject, NEW.detail, NEW.policy_version)::text;
+     NEW.hash := encode(sha256(convert_to(v_prev || v_canonical, 'UTF8')), 'hex');
+     UPDATE audit_head SET seq = NEW.id, hash = NEW.hash WHERE id;
+     RETURN NEW;
+   END
+   $fn$`,
+  `CREATE TRIGGER audit_log_chained BEFORE INSERT ON audit_log FOR EACH ROW EXECUTE FUNCTION audit_chain()`,
+  `CREATE FUNCTION audit_append_only() RETURNS trigger LANGUAGE plpgsql AS $fn$
+   BEGIN
+     RAISE EXCEPTION 'audit_log is append-only; % is refused', TG_OP;
+   END
+   $fn$`,
+  `CREATE TRIGGER audit_log_no_update BEFORE UPDATE OR DELETE ON audit_log FOR EACH ROW EXECUTE FUNCTION audit_append_only()`,
+  `CREATE TRIGGER audit_log_no_truncate BEFORE TRUNCATE ON audit_log FOR EACH STATEMENT EXECUTE FUNCTION audit_append_only()`,
+  `REVOKE ALL ON audit_head FROM PUBLIC`,
+  `REVOKE UPDATE, DELETE, TRUNCATE ON audit_log FROM PUBLIC`,
+  `REVOKE UPDATE, DELETE, TRUNCATE ON audit_log FROM CURRENT_USER`,
+  // 作業に結び付けた push の許し。builder は Issue を持ったときに足し、手放したときに revoked_at を書く。認証の proxy は、
+  // 生きている許しのある ref にだけ push を通す。
+  `CREATE TABLE grants (
+    id bigserial PRIMARY KEY,
+    session_id text NOT NULL,
+    role text NOT NULL,
+    repo text NOT NULL,
+    ref_prefix text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    expires_at timestamptz NOT NULL,
+    revoked_at timestamptz
+  )`,
+  `CREATE INDEX grants_live ON grants (role, repo) WHERE revoked_at IS NULL`,
+  `CREATE INDEX grants_by_session ON grants (session_id)`,
+  // 人が取り消した session と役割。認証の proxy は取り消された呼び手の要求を断る。
+  `CREATE TABLE revocations (
+    id bigserial PRIMARY KEY,
+    kind text NOT NULL CHECK (kind IN ('session', 'role')),
+    subject text NOT NULL,
+    reason text NOT NULL,
+    at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    lifted_at timestamptz
+  )`,
+  // session がどの固定層の版の下で開かれたか。開くたびに書き直す。
+  `ALTER TABLE sessions ADD COLUMN policy_version text`,
+  // LLM の呼び出しがどの session のものか。
+  `ALTER TABLE llm_calls ADD COLUMN session_id text`,
+];
+
+/**
  * formica の schema の履歴。一度入れた版は書き換えず、変えるときは版を足す。
  * どの表も session_id を先頭の列に持ち、一つの database に多くの session を置く。
  * session ごとに schema を分けないのは、task ごとに session ができるので schema が際限なく増えるため。
@@ -527,6 +618,12 @@ export const MIGRATIONS: readonly { readonly version: number; readonly statement
     version: 21,
     statements: [DESIRED_REPLICAS_V21],
   },
+  {
+    // 境界の記録と、作業に結び付けた push の許しと、取り消し。どの書き込みがどの session からどの固定層の版の下で出たかを、
+    // あとで人が辿れるようにする。
+    version: 22,
+    statements: AUDIT_V22,
+  },
 ];
 
 /**
@@ -615,9 +712,12 @@ export async function grantCandidate(client: PoolClient, schema: string, user = 
     // session と mailbox の行で書き換えてよいのは、眠りと閉じたかどうかと、受け取りの記録の列だけ。名前を書き換えられると、
     // これから作られる judge の session の名前を先に名乗れる。
     await client.query(`REVOKE UPDATE, DELETE ON ${name}.sessions, ${name}.mailbox FROM ${who}`);
-    await client.query(`GRANT UPDATE (active, wake_at, status) ON ${name}.sessions TO ${who}`);
+    await client.query(`GRANT UPDATE (active, wake_at, status, policy_version) ON ${name}.sessions TO ${who}`);
     await client.query(`GRANT UPDATE (attempts, last_error, dead_at, acked_at) ON ${name}.mailbox TO ${who}`);
     await client.query(`GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA ${name} TO ${who}`);
+    // 監査の記録は評価の schema でも足すことしかさせない。
+    await client.query(`REVOKE ALL ON ${name}.audit_head FROM ${who}`);
+    await client.query(`REVOKE UPDATE, DELETE, TRUNCATE ON ${name}.audit_log FROM ${who}`);
     // 採点する Job の judge と QA の作業の session も同じ schema で動き、その会話には holdout の scenario が入る。候補の利用者には、
     // judge と QA の作業の session の行を読ませも書かせもしない。依頼を送るための mailbox への追加と session を作ることだけは許す。
     // PR と Issue を見つけて作業を頼む judge と QA の役割の会話は、評価される側の process が動かすので、候補の利用者が使える。
@@ -765,7 +865,7 @@ async function confineInTransaction(client: PoolClient, schema: string, confined
   // session の名前を先に名乗り、その依頼を自分で拾って止められる。
   await client.query(`REVOKE UPDATE ON ${name}.sessions FROM ${who}`);
   await client.query(`GRANT SELECT, INSERT ON ${name}.sessions TO ${who}`);
-  await client.query(`GRANT UPDATE (active, wake_at, status) ON ${name}.sessions TO ${who}`);
+  await client.query(`GRANT UPDATE (active, wake_at, status, policy_version) ON ${name}.sessions TO ${who}`);
   await opened("sessions");
   await policy("sessions", "see", `FOR SELECT TO ${who} USING (true)`);
   await policy("sessions", "wake", `FOR UPDATE TO ${who} USING (role = '${role}') WITH CHECK (role = '${role}')`);
@@ -806,6 +906,19 @@ async function confineInTransaction(client: PoolClient, schema: string, confined
   }
   await client.query(`REVOKE ALL ON ${name}.scaling_limits FROM ${who}`);
   await client.query(`GRANT SELECT ON ${name}.scaling_limits TO ${who}`);
+  // 監査の記録は足すだけで、読ませない。役割の名は trigger がこの利用者の役割に書き換えるので、ほかの役割を騙れない。
+  await client.query(`REVOKE ALL ON ${name}.audit_log, ${name}.audit_head FROM ${who}`);
+  await client.query(`GRANT INSERT ON ${name}.audit_log TO ${who}`);
+  // push の許しは、この役割の session のものだけを足し、手放すときに revoked_at だけを書ける。取り消しの表には触れさせない。
+  // 自分で取り消しを外せると、人が止めた session がまた push できる。取り消された session の許しを足しても、proxy が取り消しを
+  // 見て断る。
+  await client.query(`REVOKE ALL ON ${name}.grants, ${name}.revocations FROM ${who}`);
+  await client.query(`GRANT SELECT, INSERT ON ${name}.grants TO ${who}`);
+  await client.query(`GRANT UPDATE (revoked_at) ON ${name}.grants TO ${who}`);
+  await opened("grants");
+  await policy("grants", "see", `FOR SELECT TO ${who} USING (role = '${role}')`);
+  await policy("grants", "write", `FOR INSERT TO ${who} WITH CHECK (role = '${role}' AND revoked_at IS NULL AND ${mine("grants.session_id")})`);
+  await policy("grants", "end", `FOR UPDATE TO ${who} USING (role = '${role}') WITH CHECK (role = '${role}' AND revoked_at IS NOT NULL)`);
   await client.query(`GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA ${name} TO ${who}`);
 }
 
@@ -853,5 +966,8 @@ export async function shareSchema(client: PoolClient, schema: string, users: rea
     await client.query(`GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA ${name} TO ${who}`);
     // 本番の schema の設定の版の表は使わせない。設定の版は Outer の改善役が持つ別の schema にある。
     await client.query(`REVOKE ALL ON ${name}.config_versions FROM ${who}`);
+    // 監査の記録は足すことと読むことだけ。push の許しと取り消しは、builder と人のためのもので、Outer の改善役は触れない。
+    await client.query(`REVOKE ALL ON ${name}.audit_head, ${name}.grants, ${name}.revocations FROM ${who}`);
+    await client.query(`REVOKE UPDATE, DELETE, TRUNCATE ON ${name}.audit_log FROM ${who}`);
   }
 }

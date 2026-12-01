@@ -8,16 +8,19 @@ import WebSocket from "ws";
 export class SlackClient {
   readonly #baseUrl: string;
   readonly #token: () => Promise<string>;
+  readonly #headers: () => Readonly<Record<string, string>>;
 
-  constructor(options: { readonly baseUrl: string; readonly token: () => Promise<string> }) {
+  /** headers は要求ごとに足す頭。harness は、どの session の要求かを認証の proxy に伝えるのに使う。 */
+  constructor(options: { readonly baseUrl: string; readonly token: () => Promise<string>; readonly headers?: () => Readonly<Record<string, string>> }) {
     this.#baseUrl = options.baseUrl.replace(/\/$/, "");
     this.#token = options.token;
+    this.#headers = options.headers ?? (() => ({}));
   }
 
   async call<T extends { ok: boolean; error?: string }>(method: string, body: Record<string, unknown>, token?: string): Promise<T> {
     const response = await fetch(`${this.#baseUrl}/${method}`, {
       method: "POST",
-      headers: { authorization: `Bearer ${token ?? (await this.#token())}`, "content-type": "application/json; charset=utf-8" },
+      headers: { ...this.#headers(), authorization: `Bearer ${token ?? (await this.#token())}`, "content-type": "application/json; charset=utf-8" },
       body: JSON.stringify(body),
     });
     const result = (await response.json()) as T;

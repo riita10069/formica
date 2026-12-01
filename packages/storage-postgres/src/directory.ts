@@ -74,6 +74,12 @@ export class PostgresSessionDirectory implements SessionDirectory {
     return result.rows.map(toInfo);
   }
 
+  /** session のどの task が持つかによらず、session が持つ作業の session。respond が、取り消す session の作業も止めるのに使う。 */
+  async ownedBySession(sessionId: string): Promise<readonly SessionInfo[]> {
+    const result = await this.#pool.query<SessionRow>(`SELECT session_id, role, owner, status FROM ${this.#sessions} WHERE owner->>'sessionId' = $1 ORDER BY session_id`, [sessionId]);
+    return result.rows.map(toInfo);
+  }
+
   /** session が開いているか閉じたか。無い session は undefined。 */
   async status(sessionId: string): Promise<"open" | "closed" | undefined> {
     const result = await this.#pool.query<{ status: "open" | "closed" }>(`SELECT status FROM ${this.#sessions} WHERE session_id = $1`, [sessionId]);
@@ -98,6 +104,17 @@ export class PostgresSessionDirectory implements SessionDirectory {
       [role, limit, after],
     );
     return result.rows.map((row) => row.session_id);
+  }
+
+  /** session がどの固定層の版の下で開かれたかを残す。開くたびに書き直し、どの実行もそのときの決まりに辿れるようにする。 */
+  async stampPolicy(sessionId: string, version: string): Promise<void> {
+    await this.#pool.query(`UPDATE ${this.#sessions} SET policy_version = $2 WHERE session_id = $1 AND policy_version IS DISTINCT FROM $2`, [sessionId, version]);
+  }
+
+  /** session が最後に開かれたときの固定層の版。 */
+  async policyOf(sessionId: string): Promise<string | undefined> {
+    const result = await this.#pool.query<{ policy_version: string | null }>(`SELECT policy_version FROM ${this.#sessions} WHERE session_id = $1`, [sessionId]);
+    return result.rows[0]?.policy_version ?? undefined;
   }
 
   async close(sessionId: string): Promise<void> {

@@ -1,6 +1,6 @@
 import { namespaceOf, repoOfDesk, runRoleWorker } from "@formica/orchestration";
 import { temporalWaits } from "./waits.ts";
-import { LeaseManager, ScalingStore } from "@formica/storage-postgres";
+import { LeaseManager, PostgresAuditLog, PostgresGrantStore, ScalingStore } from "@formica/storage-postgres";
 import { driveActivities } from "./orchestrated.ts";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { Models } from "@earendil-works/pi-ai";
@@ -33,6 +33,7 @@ import { PlannerDoc } from "./roles/planner.ts";
 import type { InnerResult } from "./roles/outer.ts";
 import { guardGitHub, type RoleDeps } from "./roles/common.ts";
 import { Worker, type RoleRuntime } from "./worker.ts";
+import { currentSession } from "./session-scope.ts";
 
 /** 常駐する session の ID。GitHub で協働する役割は、どれも一つの会話を持つ。 */
 export const WELL_KNOWN_SESSIONS: Readonly<Record<(typeof COLLEAGUE_ROLES)[number], string>> = Object.fromEntries(COLLEAGUE_ROLES.map((role) => [role, colleagueSession(role)])) as never;
@@ -123,6 +124,8 @@ export interface FormicaOptions {
   readonly loops?: { readonly evaluations: Evaluations; readonly formicaRepo: string };
   /** モデルの上限のうち、どちらの分を使うか。評価の Job は固定層の evaluationShare の分だけを使う。省けば本番。 */
   readonly budget?: "production" | "evaluation";
+  /** 今読んでいる固定層の版。session の行と監査の記録に残す。 */
+  readonly policyVersion?: () => string | undefined;
 }
 
 export interface Formica {
@@ -235,10 +238,15 @@ export async function startFormica(options: FormicaOptions): Promise<Formica> {
       return lease === undefined ? undefined : () => leases.release(lease);
     },
   });
-  const scaling = new ScalingStore(options.pool, options.schema);
+  // LLM の呼び出しの行にも、どの session の呼び出しかを残す。
+  const scaling = new ScalingStore(options.pool, options.schema, currentSession);
   const orchestration = options.orchestration;
   const deps: RoleDeps = {
     callWindow: scaling,
+    // 境界の出来事は、足すことしかできない監査の記録に残す。push の許しは、認証の proxy が同じ表から読む。
+    audit: new PostgresAuditLog(options.pool, options.schema),
+    grants: new PostgresGrantStore(options.pool, options.schema),
+    ...(options.policyVersion === undefined ? {} : { policyVersion: options.policyVersion }),
     ...(options.budget === undefined ? {} : { budget: options.budget }),
     // 役割の会話は well-known の session で動くので、期限が来た知らせはその session に届ける。
     ...(orchestration === undefined ? {} : { waits: (role: Role) => temporalWaits(orchestration, role, (WELL_KNOWN_SESSIONS as Partial<Record<Role, string>>)[role] ?? role) }),
@@ -290,6 +298,7 @@ export async function startFormica(options: FormicaOptions): Promise<Formica> {
         // builder のコードが何をしても、その Issue の作業は続かない。
         ...(role === "builder" && options.identities?.builder !== undefined ? { released: releasedDesk(options.identities.builder, () => options.rules().allowlist.repos) } : {}),
         ...(options.capacity === undefined ? {} : { capacity: options.capacity }),
+        ...(options.policyVersion === undefined ? {} : { policyVersion: options.policyVersion }),
         ...(options.pollMs === undefined ? {} : { pollMs: options.pollMs }),
         ...(options.idleGraceMs === undefined ? {} : { idleGraceMs: options.idleGraceMs }),
         ...(options.leaseTtlMs === undefined ? {} : { leaseTtlMs: options.leaseTtlMs }),
