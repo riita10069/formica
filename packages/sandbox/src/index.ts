@@ -2,6 +2,7 @@ export {
   AgentSandboxProvider,
   claimName,
   LAST_USED_ANNOTATION,
+  CLAIM_GROUP,
   UNASSIGNED_CLAIM_MS,
   type AgentSandboxOptions,
   type KubeObject,

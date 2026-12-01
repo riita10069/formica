@@ -28,10 +28,13 @@ export interface ModelLimit {
 export class ScalingStore {
   readonly #pool: Pool;
   readonly #schema: string;
+  readonly #session: () => string | undefined;
 
-  constructor(pool: Pool, schema: string) {
+  /** session は、今の呼び出しがどの session のものかを返す。LLM の呼び出しの行に残し、使ったお金を session に辿れるようにする。 */
+  constructor(pool: Pool, schema: string, session: () => string | undefined = () => undefined) {
     this.#pool = pool;
     this.#schema = quoteIdent(schema);
+    this.#session = session;
   }
 
   async report(load: WorkerLoad): Promise<void> {
@@ -106,8 +109,8 @@ export class ScalingStore {
         return undefined;
       }
       const inserted = await client.query<{ id: string }>(
-        `INSERT INTO ${this.#schema}.llm_calls (model, role, holder, reserved) VALUES ($1, $2, $3, $4) RETURNING id`,
-        [call.model, call.role, call.holder, estimate],
+        `INSERT INTO ${this.#schema}.llm_calls (model, role, holder, reserved, session_id) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+        [call.model, call.role, call.holder, estimate, this.#session() ?? null],
       );
       await client.query("COMMIT");
       return Number(inserted.rows[0]!.id);

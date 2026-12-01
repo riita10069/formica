@@ -10,7 +10,7 @@ export {
   type SessionOwner,
 } from "./directory.ts";
 export type { Actor, EventRefs, EventSource, FormicaEvent } from "./events.ts";
-export { codeownersPattern, DEFAULT_EVALUATION_SHARE, deniedImage, deniedMcpServer, deniedSkill, globPattern, imageDigest, isStopped, modelLimitsFor, needsHumanReview, parseFixedLayerRules, type Denylist, type FixedLayerRules, type Loop, type ScalingRules } from "./fixed-layer.ts";
+export { codeownersPattern, DEFAULT_EVALUATION_SHARE, deniedImage, deniedMcpServer, deniedSkill, globPattern, imageDigest, isStopped, modelLimitsFor, needsHumanReview, parseFixedLayerRules, type Denylist, type FixedLayerRules, type Loop, type ScalingRules, fixedLayerVersion, loopOf } from "./fixed-layer.ts";
 export type { JsonValue } from "./json.ts";
 export { deniedPackages, isLockfile, lockedPackages, LOCKFILE_PATTERN } from "./lockfiles.ts";
 export { MemoryBus, MemoryObjectStore } from "./memory.ts";
@@ -21,3 +21,4 @@ export { BROWSER_ACTIONS, describeProbe, execCommand, parseRigManifest, probeAri
 export { PrefixedObjectStore, textOf, type ObjectStore } from "./objects.ts";
 export { FileSecretSource, type SecretSource } from "./secrets.ts";
 export { domainMatches, fetchRefusal, htmlText, type WebFetcher, type WebPage, type WebSearch, type WebSearchResult } from "./web.ts";
+export { EMITTED_BY, QUARANTINE_LABEL, SECURITY_EVENT_KINDS, SECURITY_EVENTS, type AuditRecord, type AuditSink, type SecurityComponent, type SecurityEventKind } from "./security-events.ts";

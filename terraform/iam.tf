@@ -181,6 +181,8 @@ locals {
     meta  = { service_account = "formica-meta", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw] }
     # web の proxy。AgentCore の検索とブラウザを呼べる唯一の role。
     web = { service_account = "formica-web", statements = [local.kms_use, local.read_fixed, local.web, local.browser] }
+    # 認証の proxy は固定層の停止スイッチを読むだけ。GitHub と Slack の秘密は Secret で持ち、AWS の権限には頼らない。
+    credentials = { service_account = "formica-credentials", statements = [local.kms_use, local.read_fixed] }
     # dispatcher は固定層の scaling の上限を読むだけ。session の中身にも置き場にも触れない。
     dispatcher = { service_account = "formica-dispatcher", statements = [local.kms_use, local.read_fixed] }
     connector = {

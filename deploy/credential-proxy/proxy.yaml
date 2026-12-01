@@ -60,6 +60,11 @@ spec:
             - { name: FORMICA_GITHUB_URL, value: "http://mock-github.formica-mocks.svc:8080" }
             - { name: FORMICA_GIT_URL, value: "http://mock-github.formica-mocks.svc:8080" }
             - { name: FORMICA_SLACK_URL, value: "http://mock-slack.formica-mocks.svc:8080/api" }
+            # 停止スイッチは harness と同じ固定層から読む。止まったループの役割の書き込みは、harness が何をしてもここで止める。
+            - { name: FORMICA_FIXED, value: "s3://${FIXED_BUCKET}" }
+            - { name: AWS_REGION, value: "${AWS_REGION}" }
+            # 監査の記録と、builder の push の許しと、人が取り消した session と役割は、役割と同じ schema の表にある。
+            - { name: DATABASE_URL_FILE, value: /var/run/formica/database/database-url }
             - { name: HOME, value: /tmp }
           ports:
             - containerPort: 8080
@@ -82,6 +87,7 @@ spec:
             - { name: judge, mountPath: /var/run/formica/secrets/judge, readOnly: true }
             - { name: outer, mountPath: /var/run/formica/secrets/outer, readOnly: true }
             - { name: meta, mountPath: /var/run/formica/secrets/meta, readOnly: true }
+            - { name: database, mountPath: /var/run/formica/database, readOnly: true }
             - { name: tmp, mountPath: /tmp }
       volumes:
         - name: triage
@@ -126,6 +132,8 @@ spec:
             defaultMode: 0400
             sources:
                 - secret: { name: formica-github-meta }
+        - name: database
+          secret: { secretName: formica-database, defaultMode: 0400 }
         - name: tmp
           emptyDir: {}
 ---
@@ -142,7 +150,8 @@ spec:
     - port: 8080
       targetPort: 8080
 ---
-# proxy に届くのは役割の harness だけ。sandbox、connector、dispatcher は届かない。
+# proxy に届くのは役割の harness と、停止スイッチを読む operator だけ。sandbox、connector、dispatcher は届かない。operator は名乗らない
+# ので、/fixed-layer/stop のほかは 401 で断られる。
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -158,5 +167,8 @@ spec:
         - podSelector:
             matchLabels:
               app.kubernetes.io/component: harness
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: formica-operator
       ports:
         - { protocol: TCP, port: 8080 }

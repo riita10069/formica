@@ -26,10 +26,13 @@ export class GitHubClient {
   readonly #token: () => Promise<string>;
   readonly #sleep: (ms: number) => Promise<void>;
   readonly #now: () => number;
+  readonly #headers: () => Readonly<Record<string, string>>;
 
-  constructor(options: { readonly baseUrl: string; readonly token: () => Promise<string>; readonly sleep?: (ms: number) => Promise<void>; readonly now?: () => number }) {
+  /** headers は要求ごとに足す頭。harness は、どの session の要求かを認証の proxy に伝えるのに使う。 */
+  constructor(options: { readonly baseUrl: string; readonly token: () => Promise<string>; readonly sleep?: (ms: number) => Promise<void>; readonly now?: () => number; readonly headers?: () => Readonly<Record<string, string>> }) {
     this.#baseUrl = options.baseUrl.replace(/\/$/, "");
     this.#token = options.token;
+    this.#headers = options.headers ?? (() => ({}));
     this.#sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
     this.#now = options.now ?? Date.now;
   }
@@ -39,6 +42,7 @@ export class GitHubClient {
       const response = await fetch(`${this.#baseUrl}${path}`, {
         method,
         headers: {
+          ...this.#headers(),
           authorization: `Bearer ${await this.#token()}`,
           accept: "application/vnd.github+json",
           "content-type": "application/json",

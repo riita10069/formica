@@ -44,6 +44,8 @@ export function startWebProxy(options: {
   const server = createServer((request, response) => {
     void (async () => {
       const path = new URL(request.url ?? "/", "http://proxy").pathname;
+      // 役割の harness は、session を開く前にここが答えるかを確かめる。名乗りは要らず、何も読まない。
+      if (request.method === "GET" && path === "/healthz") return void response.writeHead(200).end("ok");
       if (request.method !== "POST" || (path !== "/search" && path !== "/fetch")) return reply(response, 404, { error: "not found" });
       const header = request.headers.authorization ?? "";
       const caller = header.startsWith("Bearer ") ? await options.verifier.verify(header.slice(7)).catch(() => undefined) : undefined;

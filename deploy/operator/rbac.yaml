@@ -51,6 +51,7 @@ subjects:
 ---
 # operator は sandbox の namespace で、長く使われていない formica の SandboxClaim を探して消すことだけができる。Pod にも Sandbox にも
 # 触れず、claim を作ることもできない。operator/internal/controller/sandbox_gc.go を見る。
+# 固定層の停止スイッチが入ったときも、同じ権限で役割の sandbox の claim を消す (operator/internal/controller/stop.go)。
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:

@@ -26,7 +26,8 @@ spec:
           image: ${IMAGE_OPERATOR}
           # Agent の ServiceAccount に役割の IAM role を、EKS Capabilities の ACK の PodIdentityAssociation で関連付ける。
           # Temporal の frontend を渡し、役割の harness は session を Temporal から受ける。権限の対応は temporal の namespace に書く。
-          args: ["--leader-elect=true", "--cluster-name=${CLUSTER_NAME}", '--agent-role-arns=${AGENT_ROLE_ARNS}', "--temporal-address=temporal-frontend.temporal.svc:7233", "--temporal-permissions-namespace=temporal", "--harness-image=${IMAGE_HARNESS}", "--evaluator-image=${IMAGE_EVALUATOR}"]
+          # 固定層の stop.all は、固定層を読む認証の proxy から読み、入っていれば役割を 0 にして sandbox の claim を消す。
+          args: ["--leader-elect=true", "--cluster-name=${CLUSTER_NAME}", '--agent-role-arns=${AGENT_ROLE_ARNS}', "--temporal-address=temporal-frontend.temporal.svc:7233", "--temporal-permissions-namespace=temporal", "--harness-image=${IMAGE_HARNESS}", "--evaluator-image=${IMAGE_EVALUATOR}", "--stop-url=http://formica-credentials.formica.svc:8080/fixed-layer/stop"]
           ports:
             - name: health
               containerPort: 8081
