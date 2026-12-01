@@ -166,7 +166,7 @@ describe("the signals the roles leave each other on GitHub", () => {
     const approve = reviewDecision(good, rules, "acme/shop", ["cli.js", "test.js"], sha);
     expect(approve).toMatchObject({ event: "APPROVE", status: "success" });
     expect(approve.body).toContain(`Reviewed ${"a".repeat(12)} against the fixed layer test.`);
-    expect(approve.body).toContain("Checks and playbook: passed.");
+    expect(approve.body).toContain("Automated checks: passed.");
     expect(approve.body).toContain("Changed files: 2.");
     // 人間の承認が要るパスに触れば、確かめが通っても approve せず、judge の status だけを付ける。
     const human = reviewDecision(good, rules, "acme/shop", ["cli.js", ".github/workflows/ci.yml"], sha, undefined, "# owners\n/.github/ @acme/maintainers\n");

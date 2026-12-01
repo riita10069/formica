@@ -79,6 +79,11 @@ export interface Charter extends Applies {
   readonly file?: string;
   /** 少なくとも撮るスクショの数。既定は一枚。 */
   readonly screenshots?: number;
+  /**
+   * この charter が確かめる画面や振る舞いにかかわるファイルの glob。書けば、変えたファイルが一つでも当たるときだけ歩く。builder は
+   * その作業で変えたファイル、judge は PR が変えたファイルで決める。書かなければ、when が当てはまる限りいつも歩く。
+   */
+  readonly touches?: readonly string[];
 }
 
 /** ブラウザの一つの操作。sandbox の中のブラウザに、そのまま渡す。 */
@@ -112,6 +117,8 @@ export interface Launch {
 
 export interface PlaybookStep extends Applies {
   readonly name: string;
+  /** charter の touches と同じ。変えたファイルが一つでも当たるときだけ流す。書かなければいつも流す。 */
+  readonly touches?: readonly string[];
   /** 流す probe の名前。 */
   readonly probe: string;
   /** exec の probe では {0}、{1} に入る値。http の probe では [path, method, body] で、method の既定は GET。browser の probe では [path]。 */
@@ -168,6 +175,47 @@ export function describeProbe(probe: Probe): string {
     return `${probe.name} (exec): runs \`${probe.command}\` in the repository; needs at least ${min} argument(s) for {0}, {1}, and passes every further argument separately in place of {*}, so give a command and its arguments as separate args`;
   }
   return `${probe.name} (exec): runs \`${probe.command}\` in the repository; needs ${max} argument(s), which fill {0}, {1} in order`;
+}
+
+/** ファイルの path が glob に当たるか。`**` はディレクトリをまたぎ、`*` と `?` は一つのディレクトリの中だけに当たる。 */
+export function matchesGlob(path: string, glob: string): boolean {
+  let pattern = "";
+  for (let i = 0; i < glob.length; i++) {
+    const c = glob[i]!;
+    if (c === "*" && glob[i + 1] === "*") {
+      const slash = glob[i + 2] === "/";
+      pattern += slash ? "(?:.*/)?" : ".*";
+      i += slash ? 2 : 1;
+    } else if (c === "*") pattern += "[^/]*";
+    else if (c === "?") pattern += "[^/]";
+    else pattern += c.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+  }
+  return new RegExp(`^${pattern}$`).test(path);
+}
+
+/**
+ * 変えたファイルにかかわる手順と charter。touches の無いものはいつも残す。touches のあるものは、変えたファイルが一つでも
+ * 当たるときだけ残し、外したものは理由を添えて返す。画面に触れない変更のたびに全部の charter を歩くと、それだけで一つの Issue に
+ * 一時間を使う。
+ */
+export function touchedBy<T extends { readonly name: string; readonly touches?: readonly string[] }>(list: readonly T[], changed: readonly string[], kind: string): { readonly kept: T[]; readonly skipped: string[] } {
+  const kept: T[] = [];
+  const skipped: string[] = [];
+  for (const entry of list) {
+    if (entry.touches === undefined || entry.touches.length === 0 || changed.some((file) => entry.touches!.some((glob) => matchesGlob(file, glob)))) kept.push(entry);
+    else skipped.push(`${kind} ${entry.name} (touches none of the changed files: ${entry.touches.join(", ")})`);
+  }
+  return { kept, skipped };
+}
+
+/** 変えたファイルにかかわる playbook の手順と charter だけを残した rig。外したものは理由を添えて返す。 */
+export function touchedRig(rig: RigManifest, changed: readonly string[]): { readonly rig: RigManifest; readonly skipped: string[] } {
+  const playbook = rig.playbook === undefined ? undefined : touchedBy(rig.playbook, changed, "playbook step");
+  const explore = rig.explore === undefined ? undefined : touchedBy(rig.explore, changed, "charter");
+  return {
+    rig: { ...rig, ...(playbook === undefined ? {} : { playbook: playbook.kept }), ...(explore === undefined ? {} : { explore: explore.kept }) },
+    skipped: [...(playbook?.skipped ?? []), ...(explore?.skipped ?? [])],
+  };
 }
 
 /**

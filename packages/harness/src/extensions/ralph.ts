@@ -174,6 +174,17 @@ async function resetToStart(runtime: AnyRuntime, env: ExecutionEnv, context: Con
  * 作業ツリーの今の id と、この run が始まった commit の tree の id。rig の確かめを流す前に取り、harness が流した確かめの書き込みを
  * builder の変更と取り違えない。始まりの commit を知らなければ HEAD と比べる。
  */
+/**
+ * この run で変えたファイル。始まりの commit と今の作業ツリーの tree を比べる。playbook の手順と charter は、touches が当たる
+ * ものだけを流して求める。画面に触れない項目のたびに全部の charter を歩くと、slidev-spot では一つの Issue に一時間を使った。
+ * 比べられなければ undefined を返し、全部を流す。
+ */
+async function changedFiles(env: ExecutionEnv, start: string | undefined, now: string | undefined, context: Context): Promise<string[] | undefined> {
+  if (start === undefined || now === undefined) return undefined;
+  const diff = await sh(env, `git diff --name-only ${start} ${now}`, context);
+  return diff.exitCode === 0 ? diff.output.split("\n").map((l) => l.trim()).filter((l) => l !== "") : undefined;
+}
+
 async function treeState(env: ExecutionEnv | undefined, context: Context, start?: string): Promise<{ readonly now?: string; readonly head?: string }> {
   const now = env === undefined ? undefined : await treeFingerprint(env, context).catch(() => undefined);
   if (env === undefined || now === undefined) return {};
@@ -305,7 +316,8 @@ export function createRalphExtension(options: RalphOptions) {
         if (down === undefined && counts.continues < options.maxContinues) {
           let rig = await rigOf(runtime, context);
           if (env !== undefined && rig !== undefined) {
-            const verified = await verifyRig(env, rig, context, { video: true });
+            const changed = await changedFiles(env, await startOf(runtime, context), state.now, context);
+            const verified = await verifyRig(env, rig, context, { video: true, ...(changed === undefined ? {} : { changed }) });
             // when が当てはまらない charter も求めない。まだ無い機能の charter は、その機能ができるまで歩けない。
             rig = verified.rig;
             for (const failure of verified.checks) {
@@ -440,7 +452,8 @@ export function createRalphExtension(options: RalphOptions) {
         const { now, unreviewed } = checkpoint;
         // builder の確かめの run は、playbook のブラウザの動きも録り、PR に動くところを残す。それまでに歩き回った長い動画は先に消す。
         await resetRecordings(env, context).catch(() => undefined);
-        const verified = await verifyRig(env, rig, context, { video: true });
+        const changed = await changedFiles(env, await startOf(runtime, context), now, context);
+        const verified = await verifyRig(env, rig, context, { video: true, ...(changed === undefined ? {} : { changed }) });
         const unexplored = await chartersLeft(runtime, verified.rig, context, now);
         const failures = [
           ...verified.checks,

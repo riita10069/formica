@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { Context } from "@earendil-works/chord/context";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
-import { execCommand, type BrowserStep, type Launch, type Probe, type RigManifest } from "@formica/core";
+import { execCommand, touchedRig, type BrowserStep, type Launch, type Probe, type RigManifest } from "@formica/core";
 import { browserTarget, installPlaybook, runBrowserProbe } from "./browser-run.ts";
 import { runChecks, sh, tail, type CommandResult } from "./checks.ts";
 
@@ -254,8 +254,22 @@ export async function applicableRig(env: ExecutionEnv, rig: RigManifest, context
  * 理由がモデルにも講評にも届かない。builder の verify と hook、judge の最終確認が同じものを使う。when が当てはまらない確かめと
  * 手順は流さず、外したものと、当てはまるものだけを残した rig を一緒に返す。
  */
-export async function verifyRig(env: ExecutionEnv, rig: RigManifest, context: Context, options: { readonly video?: boolean } = {}) {
-  const applicable = await applicableRig(env, rig, context);
+export async function verifyRig(
+  env: ExecutionEnv,
+  rig: RigManifest,
+  context: Context,
+  options: {
+    readonly video?: boolean;
+    /** 変えたファイル。渡せば、touches のある playbook の手順と charter は、当たるものだけを流して求める。 */
+    readonly changed?: readonly string[];
+    /** false なら playbook の手順を流さない。judge は回帰を自動テストに任せ、変更の確かめは scenario と charter で行う。 */
+    readonly playbook?: boolean;
+  } = {},
+) {
+  const whenApplied = await applicableRig(env, rig, context);
+  const touched = options.changed === undefined ? { rig: whenApplied.rig, skipped: [] } : touchedRig(whenApplied.rig, options.changed);
+  const withoutPlaybook = options.playbook === false ? { ...touched.rig, playbook: [] } : touched.rig;
+  const applicable = { rig: withoutPlaybook, skipped: [...whenApplied.skipped, ...touched.skipped] };
   // 通った確かめの出力も残す。builder は commit の証拠として、確かめが何を流して何を出したかを PR に載せる。
   const outputs: { name: string; result: CommandResult }[] = [];
   const checks = await runRigChecks(env, applicable.rig, context, outputs).catch((error: unknown) => [

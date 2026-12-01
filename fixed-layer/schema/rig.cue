@@ -52,6 +52,8 @@ package formica
 	file?:        #PlaybookFile
 	screenshots?: int & >=1 & <=20
 	when?:        #When
+	// 確かめる画面や振る舞いにかかわるファイルの glob。変えたファイルが一つでも当たるときだけ歩く。
+	touches?: [...string & !=""]
 }
 
 #BrowserStep: {
@@ -92,6 +94,8 @@ package formica
 	actions?: [...#BrowserStep]
 	screenshot?: string & =~"^[A-Za-z0-9_-]{1,64}$"
 	when?:       #When
+	// charter の touches と同じ。変えたファイルが一つでも当たるときだけ流す。
+	touches?: [...string & !=""]
 	expect: {
 		exitCode?:        int
 		status?:          int & >=100 & <600

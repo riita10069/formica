@@ -381,7 +381,8 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
 
       const finalChecks = defineTool({
         name: "run_final_checks",
-        description: "Run the rig's checks and the fixed layer's playbook on the pull request's head in this fresh sandbox, to see that nothing is broken.",
+        description:
+          "Run the rig's automated checks on the pull request's head in this fresh sandbox, to see that nothing is broken; regressions are theirs to catch. It also says which charters touch the files this pull request changes; walk those.",
         parameters: obj({}),
         execute: async (_args, api, ctx) => {
           if (api.env === undefined) return { output: [{ type: "text", text: "No sandbox" }], isError: true };
@@ -390,7 +391,11 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
           // 製品が起動しなかったことも落ちとして書く。builder に届く講評には決まった一文だけを載せ、起動の記録は判定の記録に
           // 残す。起動の記録は builder の作った製品が書くので、先に流した scenario の値を製品が覚えて符号にして書けば、holdout の
           // 値が講評で builder に届く。
-          const verified = await verifyRig(api.env, rig, ctx);
+          // 回帰は rig の自動テストに任せ、playbook の手順は流さない。judge の確かめは、PR の意図と変えたところに向ける。charter も
+          // 変えたファイルに touches が当たるものだけを求める。前は PR のたびに playbook と全部の charter を流していた。
+          const changed = (await api.snapshot(RequestDoc, api.conversationId, ctx))?.data.changed;
+          const files = Array.isArray(changed) ? changed.filter((f): f is string => typeof f === "string") : undefined;
+          const verified = await verifyRig(api.env, rig, ctx, { playbook: false, ...(files === undefined ? {} : { changed: files }) });
           const { failures, logs } = finalCheckFailures(verified);
           await api.commit(async (tx) => {
             const result = await tx.doc(ResultDoc, api.conversationId);
@@ -405,7 +410,7 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
           const skipped = verified.skipped.length === 0 ? "" : `\nSkipped because their when does not hold on this head: ${verified.skipped.join("; ")}.`;
           const charters = (verified.rig.explore ?? []).map((c) => c.name);
           const explore = charters.length === 0 ? "" : `\nCharters that apply: ${charters.join(", ")}.`;
-          return { output: [{ type: "text", text: `${failures.length === 0 ? "Every check and playbook step passed." : failures.join("\n")}${skipped}${explore}` }] };
+          return { output: [{ type: "text", text: `${failures.length === 0 ? "Every automated check passed." : failures.join("\n")}${skipped}${explore}` }] };
         },
       });
 
@@ -667,7 +672,7 @@ export function finalVerdict(result: Readonly<Record<string, JsonValue | undefin
   const passed = scenarios > 0 && satisfaction >= threshold && checks && tenets && unexplored.length === 0;
   const summary = [
     `Satisfaction ${satisfaction.toFixed(2)} on ${scenarios} acceptance scenario(s); the threshold is ${threshold}.`,
-    `Checks and playbook: ${checks ? "passed" : "not passed"}.`,
+    `Automated checks: ${checks ? "passed" : "not passed"}.`,
     `Tenets and constitution: ${tenetsState}.`,
     ...(charters.length === 0 ? [] : [`Exploration: ${charters.length - unexplored.length} of ${charters.length} charter(s) passed.`]),
     // 人が読む要約にも出す。直すのは builder ではなく、固定層を書く人。
@@ -1094,6 +1099,8 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
         // で確かめる。鍵は triage の App が立てた Issue の本文からだけ読む。
         // 本文がほかの人に書き換えられていれば、鍵を読まない。書き込める人なら Issue の本文を書き換えられる。
         const incidents = await incidentsOfIssue(identity.github, input.repo, input.issue, deps.colleagues?.triage);
+        // PR が変えたファイル。judge は、変更にかかわる charter だけを歩く。
+        const changed = await identity.github.pullRequestFiles(input.repo, input.number);
         return {
           ask: {
             sessionId: deskSession("judge", input.repo, input.number, taskId),
@@ -1102,7 +1109,7 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
             // で採点しない。digest の無い前の版の plan では、digest で分けない置き場を読む。
             // repo を渡すと、作業の session の system prompt には採点する製品の tenets だけが入る。渡さないと allowlist のすべての製品の
             // tenets が並び、ほかの製品の tenets に反するという理由で採点を落とせてしまう。
-            data: { repo: input.repo, rig: rig as unknown as JsonValue, base: head as unknown as JsonValue, scenarioPrefix: taskPrefix(input.repo, issueKey(input.repo, input.issue), await planSpecDigest(identity.github, input.repo, input.issue, deps.colleagues?.planner)), incidents },
+            data: { repo: input.repo, rig: rig as unknown as JsonValue, base: head as unknown as JsonValue, changed: [...changed], scenarioPrefix: taskPrefix(input.repo, issueKey(input.repo, input.issue), await planSpecDigest(identity.github, input.repo, input.issue, deps.colleagues?.planner)), incidents },
           },
           memo: head.sha,
         };
