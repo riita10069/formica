@@ -17,12 +17,24 @@ data:
   squid.conf: |
     http_port 3128
     # proxy.golang.org は module の zip を storage.googleapis.com への redirect で渡すので、その名前も通す。通さないと go get が
-    # .info と .mod だけ取れて zip で止まる。CONNECT は名前でしか絞れず、storage.googleapis.com のほかの bucket にも届く。
-    # sandbox は秘密を持たないので、そこから出せるのは製品のリポジトリの中身だけになる。
-    acl registries dstdomain registry.npmjs.org .pypi.org files.pythonhosted.org proxy.golang.org sum.golang.org storage.googleapis.com crates.io static.crates.io index.crates.io
+    # .info と .mod だけ取れて zip で止まる。storage.googleapis.com は /proxy-golang-org-prod/ の path だけに絞りたいが、sandbox は
+    # HTTPS を CONNECT で通すので、squid に見えるのは名前と port だけで path は TLS の中にある。path で絞るには ssl_bump で TLS を
+    # 開き、sandbox に proxy の CA を信頼させる必要があり、proxy が package の中身を書き換えられる立場になるので選ばない。
+    # そのため storage.googleapis.com のほかの bucket にも届く。sandbox は秘密を持たないので、そこから出せるのは製品のリポジトリの
+    # 中身だけになる。
+    # -n は、宛先が IP のときに逆引きした名前で比べない。付けないと、PTR を自分で決められる IP の持ち主が x.pypi.org のような名前を
+    # 返し、許した名前のふりをして通れる。
+    acl registries dstdomain -n registry.npmjs.org .pypi.org files.pythonhosted.org proxy.golang.org sum.golang.org storage.googleapis.com crates.io static.crates.io index.crates.io
+    # 名前ではなく IP で宛先を書いた要求。package registry は名前で引くので、IP で来る要求は許した名前の外へ出ようとするものだけ。
+    acl ip_literal dstdom_regex -n ^[0-9.]+$ ^\[?[0-9a-fA-F:]*:[0-9a-fA-F:.]*\]?$
+    # VPC の中、node の上、IMDS と Pod Identity の agent、loopback には届かせない。許した名前の DNS の答えが内側の IP を指しても
+    # 断るよう、名前を引いた結果の IP で比べ、許す規則より先に置く。VPC の CIDR もこの範囲に入る。
+    acl private_dst dst 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 127.0.0.0/8 100.64.0.0/10 0.0.0.0/8 fc00::/7 fe80::/10 ::1
     acl SSL_ports port 443
     acl CONNECT method CONNECT
     http_access deny CONNECT !SSL_ports
+    http_access deny ip_literal
+    http_access deny private_dst
     http_access allow registries
     http_access deny all
     cache deny all
@@ -130,7 +142,11 @@ spec:
       ports:
         - { protocol: UDP, port: 53 }
         - { protocol: TCP, port: 53 }
-    - ports:
+    # 外の 443 だけ。squid の設定が壊れて内側の宛先を断れなくなっても、VPC の中の Aurora や VPC endpoint、node の上の
+    # IMDS と Pod Identity の agent には NetworkPolicy の側でも届かせない。
+    - to:
+        - ipBlock: { cidr: 0.0.0.0/0, except: ["${VPC_CIDR}", 169.254.0.0/16] }
+      ports:
         - { protocol: TCP, port: 443 }
 ---
 # proxy のほかの Pod は外へ出られない。

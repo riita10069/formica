@@ -123,11 +123,30 @@ describe("the deploy manifests", () => {
 
   it("let the VPC's DNS answer every name the registry proxy lets the sandbox reach, including where proxy.golang.org sends module zips", () => {
     const conf = String((find("ConfigMap", "formica-registry-proxy", "formica-registry-proxy") as { data: Record<string, string> }).data["squid.conf"]);
-    const names = /acl registries dstdomain (.+)/.exec(conf)![1]!.trim().split(/\s+/);
+    const names = /acl registries dstdomain -n (.+)/.exec(conf)![1]!.trim().split(/\s+/);
     expect(names).toContain("storage.googleapis.com");
     const variables = readFileSync(fileURLToPath(new URL("../../terraform/variables.tf", import.meta.url)), "utf8");
     const allowed = /variable "allowed_domains"[\s\S]*?default = \[([\s\S]*?)\n {2}\]/.exec(variables)![1]!;
     for (const name of names) expect(allowed, name).toContain(name.startsWith(".") ? `"*${name}."` : `"${name}."`);
+  });
+
+  it("keep the registry proxy off private and link-local destinations and IP literals, before any name is allowed", () => {
+    const conf = String((find("ConfigMap", "formica-registry-proxy", "formica-registry-proxy") as { data: Record<string, string> }).data["squid.conf"]);
+    const private_ = /acl private_dst dst (.+)/.exec(conf)![1]!.trim().split(/\s+/);
+    for (const cidr of ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "127.0.0.0/8", "fc00::/7", "fe80::/10"]) expect(private_, cidr).toContain(cidr);
+    expect(conf).toMatch(/acl ip_literal dstdom_regex -n /);
+    const access = conf.split("\n").filter((l) => l.startsWith("http_access "));
+    const at = (rule: string) => access.indexOf(rule);
+    expect(at("http_access deny ip_literal")).toBeGreaterThanOrEqual(0);
+    expect(at("http_access deny private_dst")).toBeGreaterThanOrEqual(0);
+    expect(at("http_access deny ip_literal")).toBeLessThan(at("http_access allow registries"));
+    expect(at("http_access deny private_dst")).toBeLessThan(at("http_access allow registries"));
+    expect(access.at(-1)).toBe("http_access deny all");
+    // NetworkPolicy の側でも、proxy が外へ出る 443 から VPC の中と link-local を外す。
+    const policy = find("NetworkPolicy", "formica-registry-proxy", "formica-registry-proxy") as { spec: { egress: { to?: { ipBlock?: { cidr: string; except?: string[] } }[]; ports?: { port: number }[] }[] } };
+    const https = policy.spec.egress.filter((r) => r.ports?.some((p) => p.port === 443));
+    expect(https).toHaveLength(1);
+    expect(https[0]!.to).toEqual([{ ipBlock: { cidr: "0.0.0.0/0", except: ["${VPC_CIDR}", "169.254.0.0/16"] } }]);
   });
 
   it("bound the connections of the users whose code nobody reviews, so they cannot use up Aurora for production", () => {
