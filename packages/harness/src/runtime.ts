@@ -109,6 +109,7 @@ export interface FormicaOptions {
   readonly selectedExtensions?: readonly string[];
   /** Agent の YAML で宣言した skill、turn の上限、Harness の設定の上書き。 */
   readonly skills?: RoleDeps["skills"];
+  readonly sandboxImages?: RoleDeps["sandboxImages"];
   readonly maxTurns?: number;
   readonly harness?: RoleDeps["harness"];
   readonly extraExtensions?: RoleDeps["extraExtensions"];
@@ -261,6 +262,7 @@ export async function startFormica(options: FormicaOptions): Promise<Formica> {
     ...(options.slack === undefined ? {} : { slack: options.slack }),
     ...(options.selectedExtensions === undefined ? {} : { selectedExtensions: options.selectedExtensions }),
     ...(options.skills === undefined ? {} : { skills: options.skills }),
+    ...(options.sandboxImages === undefined ? {} : { sandboxImages: options.sandboxImages }),
     ...(options.maxTurns === undefined ? {} : { maxTurns: options.maxTurns }),
     ...(options.harness === undefined ? {} : { harness: options.harness }),
     ...(options.extraExtensions === undefined ? {} : { extraExtensions: options.extraExtensions }),

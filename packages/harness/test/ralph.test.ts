@@ -1,7 +1,7 @@
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { ToolResultEntry, type Extension } from "@earendil-works/pi-durable";
 import { getOrThrow } from "@earendil-works/pi-durable/env";
-import { MemoryObjectStore } from "@formica/core";
+import { MemoryObjectStore, textOf } from "@formica/core";
 import { LocalDaemonProvider, SandboxRouter, snapshotWorktree, type SandboxProvider } from "@formica/sandbox";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -10,7 +10,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { sh } from "../src/checks.ts";
 import { RequestDoc, ResultDoc, SandboxDoc, WorktreeDoc } from "../src/docs.ts";
 import { CodingExtension } from "../src/extensions/coding.ts";
-import { createRalphExtension, failureSignature, INTERRUPTED_NOTE, RalphDoc, SAME_FAILURE_LIMIT } from "../src/extensions/ralph.ts";
+import { createRalphExtension, failureSignature, INTERRUPTED_NOTE, RalphDoc, SAME_FAILURE_LIMIT, type RalphOptions } from "../src/extensions/ralph.ts";
+import { exampleRules } from "../../core/test/rules.ts";
 import { createReviewExtension, treeFingerprint } from "../src/extensions/review.ts";
 import { createBrowserExtension } from "../src/extensions/browser.ts";
 import { createSubagentExtension } from "../src/extensions/subagent.ts";
@@ -35,7 +36,7 @@ const rig = {
 };
 
 /** 土台のリポジトリを作って bundle にし、builder の session に依頼が届いた状態を作る。 */
-async function builder(maxContinues: number, manifest: object = rig, provider: SandboxProvider = new LocalDaemonProvider(), more: readonly Extension[] = []) {
+async function builder(maxContinues: number, manifest: object = rig, provider: SandboxProvider = new LocalDaemonProvider(), more: readonly Extension[] = [], ralph: Partial<RalphOptions> = {}, request: Record<string, unknown> = {}) {
   const objects = new MemoryObjectStore();
   const sessionId = `builder-${Math.random().toString(36).slice(2)}`;
   const router = new SandboxRouter({ provider, pool: "node", idleMs: 60_000 });
@@ -44,14 +45,14 @@ async function builder(maxContinues: number, manifest: object = rig, provider: S
   await sh(seed.env, "git init -q . && echo start > app.txt && git add . && git -c user.name=x -c user.email=x@x commit -qm base", context);
   const base = await snapshotWorktree(seed.env, objects, { workdir: seed.env.cwd, prefix: "base" }, context);
   const h = await harnessWith({
-    extensions: [CodingExtension, createReviewExtension(), createBrowserExtension(), createRalphExtension({ objects, sessionId, maxContinues }), ...more],
+    extensions: [CodingExtension, createReviewExtension(), createBrowserExtension(), createRalphExtension({ objects, sessionId, maxContinues, ...ralph }), ...more],
     extra: { env: createEnvFactory({ router, objects, sessionId, defaultMode: "heavy" }) },
   });
   await h.root.commit(async (tx) => {
     (await tx.doc(SandboxDoc, h.root.id)).mode = "heavy";
-    (await tx.doc(RequestDoc, h.root.id)).data = { rig: manifest as never, base: { sha: base.sha, bundleKey: base.bundleKey }, item: { title: "make it right" } };
+    (await tx.doc(RequestDoc, h.root.id)).data = { rig: manifest as never, base: { sha: base.sha, bundleKey: base.bundleKey }, item: { title: "make it right" }, ...(request as object) };
   }, context);
-  return { h, router, sessionId, base };
+  return { h, router, sessionId, base, objects };
 }
 
 const write = (content: string) =>
@@ -72,6 +73,48 @@ describe("ralph extension", () => {
       const { env } = await router.heavy(sessionId);
       expect((await sh(env, "git log --format=%s -1 && git tag", context)).output).toBe("ralph: make it right\nralph-1\n");
       expect(h.faux.getPendingResponseCount()).toBe(0);
+    } finally {
+      await h.close();
+    }
+  });
+
+  it("leaves the provenance in the commit's trailers and in the evidence, with the hash of each lockfile", async () => {
+    const provenance = () => ({ role: "builder", session: "builder-x", model: "amazon-bedrock/m", fixedLayer: { version: "test", sha256: "b".repeat(64) }, image: "acme/node:1" });
+    const { h, router, sessionId, objects } = await builder(5, rig, undefined, [], { provenance, rules: () => exampleRules }, { repo: "acme/shop", issue: 4 });
+    try {
+      h.faux.setResponses([write("right"), review, fauxAssistantMessage("[]"), fauxAssistantMessage("done")]);
+      await (await h.root.submit({ type: "input", content: "make app.txt say right" }, context)).wait(context);
+      await h.root.waitForIdle(context);
+      const result = (await h.harness.snapshot(ResultDoc, h.root.id, context))?.value;
+      expect(result).toMatchObject({ status: "done", tag: "ralph-1" });
+      const { env } = await router.heavy(sessionId);
+      const trailers = await sh(env, "git log -1 --format='%(trailers)'", context);
+      expect(trailers.output).toContain("Formica-Role: builder\nFormica-Session: builder-x\nFormica-Issue: acme/shop#4\nFormica-Model: amazon-bedrock/m\n");
+      expect(trailers.output).toContain(`Formica-Fixed-Layer: test sha256:${"b".repeat(64)}`);
+      expect(trailers.output).toContain("Formica-Image: acme/node:1");
+      const manifest = JSON.parse(textOf(await objects.get(result?.evidenceKey as string))!) as { provenance: unknown; lockfiles: unknown };
+      expect(manifest.provenance).toEqual({ ...provenance(), issue: "acme/shop#4" });
+      expect(manifest.lockfiles).toEqual([]);
+    } finally {
+      await h.close();
+    }
+  });
+
+  it("sends the builder back while a lockfile pins a package the fixed layer denies, and never commits it", async () => {
+    const rules = () => ({ ...exampleRules, denylist: { packages: ["event-stream@3.3.6"] } });
+    const lock = JSON.stringify({ lockfileVersion: 3, packages: { "node_modules/event-stream": { version: "3.3.6" } } });
+    const { h, router, sessionId, base } = await builder(1, rig, undefined, [], { rules });
+    try {
+      // write の道具は lockfile を書かないので、依存を入れる道具が書いたように bash で置く。
+      const writeLock = fauxAssistantMessage(fauxToolCall("bash", { command: `printf '%s' '${lock}' > package-lock.json` }), { stopReason: "toolUse" });
+      h.faux.setResponses([writeLock, write("right"), review, fauxAssistantMessage("[]"), fauxAssistantMessage("done"), fauxAssistantMessage("still done")]);
+      await (await h.root.submit({ type: "input", content: "make app.txt say right" }, context)).wait(context);
+      await h.root.waitForIdle(context);
+      const result = (await h.harness.snapshot(ResultDoc, h.root.id, context))?.value;
+      expect(result).toMatchObject({ status: "failed" });
+      expect(result?.reason as string).toContain("package-lock.json pins event-stream@3.3.6");
+      const { env } = await router.heavy(sessionId);
+      expect((await sh(env, "git rev-parse HEAD", context)).output.trim()).toBe(base.sha);
     } finally {
       await h.close();
     }

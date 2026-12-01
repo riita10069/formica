@@ -137,6 +137,8 @@ export interface RoleDeps {
    * 省けば役割の既定の skill を読む。
    */
   readonly skills?: readonly Skill[];
+  /** sandbox の pool ごとのイメージ。builder は commit の来歴に、確かめた sandbox のイメージを残す。 */
+  readonly sandboxImages?: Readonly<Record<string, string>>;
   /** 期限付きの待ち。Temporal につながる process でだけ渡す。役割を渡すと、その役割の namespace と session で待つ。 */
   readonly waits?: (role: Role) => Waits;
   /** Agent の YAML で決めた、会話ごとの turn の上限。省けば会話ごとの既定。 */

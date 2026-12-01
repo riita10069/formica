@@ -800,6 +800,7 @@ async function main(): Promise<void> {
     ...(agent.extensions === undefined ? {} : { selectedExtensions: agent.extensions }),
     // skill は起動するときに読み、読めなければ起動しない。宣言が無ければ役割の既定の skill を読む。
     skills: loadSkills(agent.role, agent.skills, undefined, startRules),
+    sandboxImages,
     ...(agent.maxTurns === undefined ? {} : { maxTurns: agent.maxTurns }),
     ...(agent.harness === undefined ? {} : { harness: agent.harness }),
     ...(mcp === undefined ? {} : { extraExtensions: [mcp.extension] }),
