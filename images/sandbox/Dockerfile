@@ -1,6 +1,6 @@
 # 重い sandbox のイメージ。本物の toolchain と、harness が exec でつなぐ sandboxd (pi-env の daemon) を持つ。
 # 認証情報は何も入れない。package registry には proxy を通してだけ出る。
-FROM node:24-bookworm-slim AS daemon
+FROM node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f AS daemon
 WORKDIR /pkg
 RUN corepack enable
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
@@ -8,7 +8,7 @@ COPY packages/sandbox/package.json ./packages/sandbox/package.json
 COPY packages/core/package.json ./packages/core/package.json
 RUN pnpm install --frozen-lockfile --prod --filter @formica/sandbox...
 
-FROM node:24-bookworm
+FROM node:24-bookworm@sha256:cc20f01f0ea153efb1ec65804424f45637920784bba93874171d228c386fcb5f
 ARG TARGETARCH
 RUN apt-get update \
   && apt-get install -y --no-install-recommends git ca-certificates curl python3 build-essential \

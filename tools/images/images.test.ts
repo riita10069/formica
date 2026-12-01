@@ -37,6 +37,18 @@ describe("the image builds", () => {
     }
   });
 
+  it("pin every base image by digest, keeping the tag only for the reader", () => {
+    // tag は registry の側で付け替えられる。同じ tag が別の中身を指すと、同じ commit から別のイメージができ、来歴の記録が嘘になる。
+    // digest で固めると、base を変えるには Dockerfile の差分が要り、レビューと来歴に残る。
+    for (const name of readdirSync(new URL("images/", root))) {
+      const file = new URL(`images/${name}/Dockerfile`, root);
+      if (!existsSync(file)) continue;
+      for (const m of readFileSync(file, "utf8").matchAll(/^FROM\s+(\S+)/gm)) {
+        expect(m[1], `${name}: ${m[1]}`).toMatch(/^[^@\s]+:[^@\s]+@sha256:[0-9a-f]{64}$/);
+      }
+    }
+  });
+
   it("start the harness without the SIGUSR1 inspector, so a candidate cannot pause the process watching it", () => {
     expect(readFileSync(new URL("images/harness/Dockerfile", root), "utf8")).toMatch(/^ENTRYPOINT \["node", "--disable-sigusr1", /m);
   });
