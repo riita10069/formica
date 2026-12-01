@@ -156,9 +156,15 @@ export function improvedSinceWaiting(comments: readonly { readonly login: string
   return waiting >= 0 && comments.some((c, i) => i > waiting && improvers.includes(c.login) && !c.edited && c.body.startsWith(HARNESS_IMPROVED_MARK));
 }
 
-/** Issue の何回目の試みか。PM が改善を待たせた回数で数え、改善された harness でやり直すたびに一つ増える。 */
-export function attemptOf(comments: readonly { readonly login: string; readonly body: string; readonly edited?: boolean }[], pm: string | undefined): number {
-  return comments.filter((c) => c.login === pm && c.edited !== true && c.body.startsWith(WAITING_MARK)).length;
+/**
+ * Issue の何回目の試みか。PM が改善を待たせた回数で数え、改善された harness でやり直すたびに一つ増える。
+ * 信頼された人が書いた改善の知らせも、一回の試みとして数える。固定層や harness の不具合で予算を使い切った Issue を、人が直したあとに
+ * 分けずに作り直させるため。slidev-spot の #6 は、charter の when の誤りで作業が項目 2 で止まり、ブラウザを回し続けて 62 USD を
+ * 使った。when を直したあとの作業は 19 USD で予算の 80 USD に届き、PR を出せずに止まった。
+ */
+export function attemptOf(comments: readonly { readonly login: string; readonly body: string; readonly edited?: boolean }[], pm: string | undefined, trusted?: (login: string) => boolean): number {
+  const mine = (c: { readonly edited?: boolean; readonly body: string }, mark: string) => c.edited !== true && c.body.startsWith(mark);
+  return comments.filter((c) => (c.login === pm && mine(c, WAITING_MARK)) || (c.login !== pm && trusted?.(c.login) === true && mine(c, HARNESS_IMPROVED_MARK))).length;
 }
 
 /** builder の PR がこれだけ動かなければ、PM が担当を外す。 */

@@ -64,6 +64,13 @@ describe("the signals the roles leave each other on GitHub", () => {
     // spec のように印を文章の途中に紛れ込ませたコメントや、書き換えたコメントは数えない。
     expect(attemptOf([{ ...waiting, body: `A spec line ${WAITING_MARK} #999 was` }], pm)).toBe(0);
     expect(attemptOf([{ ...waiting, edited: true }], pm)).toBe(0);
+    // 信頼された人の改善の知らせは、一回の試みとして数える。信頼されない人の知らせと、書き換えた知らせは数えない。
+    const person = { ...improved, login: "riita10069" };
+    const trusted = (login: string) => login === "riita10069";
+    expect(attemptOf([waiting, person], pm, trusted)).toBe(2);
+    expect(attemptOf([person, { ...improved, login: "mallory" }], pm, trusted)).toBe(1);
+    expect(attemptOf([{ ...person, edited: true }], pm, trusted)).toBe(0);
+    expect(attemptOf([waiting, improved], pm, trusted)).toBe(1);
     expect(improvedSinceWaiting([waiting, improved, { ...waiting, body: `spec ${WAITING_MARK}` }], pm, [outer])).toBe(true);
   });
 

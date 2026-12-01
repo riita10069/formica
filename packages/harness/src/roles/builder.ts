@@ -675,7 +675,7 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
         return { kind: "busy", reason: `You are working on ${active} issues and the WIP limit is ${limit}; take this one when one of them ends. An issue labeled ${LABELS.urgent} does not wait.` } as const;
       }
     }
-    const attempt = attemptOf(await identity.github.issueComments(repo, number), deps.colleagues?.pm);
+    const attempt = attemptOf(await identity.github.issueComments(repo, number), deps.colleagues?.pm, (login) => deps.policy().isTrusted({ kind: "person", github: login }));
     const record = attemptRecord(doc.issues[key], attempt);
     let spent = 0;
     const runs: (number | undefined)[] = [];
