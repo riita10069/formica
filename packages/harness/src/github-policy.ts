@@ -20,6 +20,8 @@ export const LABEL_OWNERS: Readonly<Record<string, readonly Role[]>> = {
   "formica:held": ["builder"],
   // triage が formica 自身の不具合の Issue に付ける。合図ではない。
   "formica:bug": ["triage"],
+  // 緊急の Issue の印。triage が付ける。人は自分の名で付ける。
+  "formica:urgent": ["triage"],
 };
 
 /** 外すときに持ち主のほかに許す役割。PM は spec を直したら planner の low-confidence を外し、動かない Issue の held を外す。 */

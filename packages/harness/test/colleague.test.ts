@@ -432,6 +432,13 @@ describe("WIP と依存", () => {
     // ready にしようとしている Issue そのものは数えない。別のリポジトリの同じ番号は数える。
     expect(await overWip(github, repos, 2, "acme/shop", 1)).toBeUndefined();
     expect(await overWip(github, repos, 2, "acme/api", 1)).toMatch(/already ready/);
+    // 緊急の Issue は、triage の App か信頼する人が付けたときだけ WIP に数えない。ほかの人が付けた印は数える。
+    const urgent = {
+      listIssues: () => Promise.resolve([{ number: 6, labels: [{ name: "formica:urgent" }] }, { number: 7, labels: [{ name: "formica:urgent" }] }]),
+      labelers: (_r: string, n: number) => Promise.resolve(n === 6 ? { "formica:urgent": "formica-triage[bot]" } : { "formica:urgent": "mallory" }),
+    };
+    expect(await overWip(urgent, ["acme/shop"], 1, "acme/shop", 3, undefined, () => false, "formica-triage[bot]")).toMatch(/1 issues are already ready/);
+    expect(await overWip(urgent, ["acme/shop"], 2, "acme/shop", 3, undefined, () => false, "formica-triage[bot]")).toBeUndefined();
     // 諦めた Issue と harness の改善を待つ Issue は、ready のまま開いていても数えない。
     const idle = { listIssues: () => Promise.resolve([{ number: 4, labels: [{ name: "formica:gave-up" }] }, { number: 5, labels: [{ name: "formica:blocked" }] }]) };
     expect(await overWip(idle, ["acme/shop"], 1, "acme/shop", 6)).toBeUndefined();

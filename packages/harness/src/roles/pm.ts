@@ -7,7 +7,7 @@ import { type FixedLayerRules, isStopped, textOf } from "@formica/core";
 import { DESK_TIMEOUT_MS } from "../desk.ts";
 import { createPatrol } from "../colleague.ts";
 import { createContextExtension } from "../extensions/context.ts";
-import { carriesMark, commentOnce, exposureOfAuthor, heldByBuilder, LABELS, latestMarked, MARKS, pushedByBuilder, signal, signaledBy } from "../extensions/github.ts";
+import { carriesMark, commentOnce, exposureOfAuthor, heldByBuilder, isUrgent, LABELS, latestMarked, MARKS, pushedByBuilder, signal, signaledBy } from "../extensions/github.ts";
 import { evaluateLint, formatFindings, parseMarkdown, referencedIssues } from "../lint.ts";
 import { withRetries } from "../phases.ts";
 import type { RoleRuntime } from "../worker.ts";
@@ -136,7 +136,8 @@ export function harnessWaitTools(deps: RoleDeps, identity: NonNullable<RoleDeps[
       const issue = await identity.github.getIssue(args.repo, args.number);
       if (issue.labels.some((l) => l.name === LABELS.ready)) {
         const products = deps.rules().allowlist.repos.filter((r) => r !== deps.formicaRepo);
-        const over = await overWip(identity.github, products, deps.rules().wip.maxRunningTasks, args.repo, args.number, identity.login, (login) => deps.policy().isTrusted({ kind: "person", github: login }));
+        const trusted = (login: string) => deps.policy().isTrusted({ kind: "person", github: login });
+        const over = (await isUrgent(identity.github, args.repo, issue, deps.colleagues?.triage, trusted)) ? undefined : await overWip(identity.github, products, deps.rules().wip.maxRunningTasks, args.repo, args.number, identity.login, trusted, deps.colleagues?.triage);
         if (over !== undefined) return { output: text(`#${args.number} stays blocked for now: ${over}`), isError: true };
       }
       await identity.github.removeLabel(args.repo, args.number, LABELS.blocked);
@@ -184,6 +185,7 @@ export async function overWip(
   number: number,
   pm?: string,
   trusted: (login: string) => boolean = () => false,
+  triage?: string,
 ): Promise<string | undefined> {
   let open = 0;
   // 諦めた Issue と、harness の改善を待つ Issue は、ready のまま開いていても誰も進めないので数えない。数えないのは、その合図を
@@ -203,6 +205,8 @@ export async function overWip(
   for (const allowed of repos) {
     for (const i of await github.listIssues(allowed, { state: "open", labels: [LABELS.ready] })) {
       if (i.pull_request !== undefined || (allowed === repo && i.number === number) || (await idle(allowed, i))) continue;
+      // 緊急の Issue は WIP の枠を使わない。セキュリティの修正や障害の対応が、ほかの仕事の枠を埋めない。
+      if (await isUrgent(github, allowed, i, triage, trusted)) continue;
       open++;
     }
   }
@@ -525,7 +529,9 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
           if (!triaged && target.user?.login !== identity.login) return { output: text(`#${args.number} is not triaged by formica's triage.`), isError: true };
           // WIP は製品の仕事の数。formica 自身のリポジトリの Issue は builder が取らないので数えない。
           const products = deps.rules().allowlist.repos.filter((r) => r !== deps.formicaRepo);
-          const over = await overWip(identity.github, products, deps.rules().wip.maxRunningTasks, args.repo, args.number, identity.login, (login) => deps.policy().isTrusted({ kind: "person", github: login }));
+          // 緊急の Issue は WIP の上限を越えても ready にする。
+          const trusted = (login: string) => deps.policy().isTrusted({ kind: "person", github: login });
+          const over = (await isUrgent(identity.github, args.repo, target, deps.colleagues?.triage, trusted)) ? undefined : await overWip(identity.github, products, deps.rules().wip.maxRunningTasks, args.repo, args.number, identity.login, trusted, deps.colleagues?.triage);
           if (over !== undefined) return { output: text(over), isError: true };
           await signal(identity.github, args.repo, args.number, LABELS.ready, identity.login);
           return { output: text(`Marked #${args.number} ready.`) };
