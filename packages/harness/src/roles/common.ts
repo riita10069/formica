@@ -137,6 +137,8 @@ export interface RoleDeps {
    * 省けば役割の既定の skill を読む。
    */
   readonly skills?: readonly Skill[];
+  /** sandbox の pool ごとのイメージ。builder は commit の来歴に、確かめた sandbox のイメージを残す。 */
+  readonly sandboxImages?: Readonly<Record<string, string>>;
   /** 期限付きの待ち。Temporal につながる process でだけ渡す。役割を渡すと、その役割の namespace と session で待つ。 */
   readonly waits?: (role: Role) => Waits;
   /** Agent の YAML で決めた、会話ごとの turn の上限。省けば会話ごとの既定。 */
@@ -418,7 +420,7 @@ export async function openRole(session: SessionContext, deps: RoleDeps, spec: Ro
   const fixedPrompt = spec.instructions === undefined ? await fixedInstructions(deps, spec.role) : ((await fixedInstructions(deps, spec.role, true)) ?? spec.instructions);
   let current = fixedPrompt === undefined ? ((await deps.configs.active(spec.role)) ?? undefined) : undefined;
   let config = fixedPrompt === undefined ? (current?.data ?? DEFAULT_CONFIGS[spec.role]) : { ...DEFAULT_CONFIGS[spec.role], instructions: fixedPrompt, skills: [] };
-  const declared = deps.skills ?? loadSkills(spec.role, undefined);
+  const declared = deps.skills ?? loadSkills(spec.role, undefined, undefined, deps.rules());
   registry.install(configExtension(config, declared));
   registry.install(createGuardExtension({ role: spec.role, loop: spec.loop, policy: deps.policy, rules: deps.rules }));
   // 書き込みの決まりは guard のあとに置く。信頼ポリシーが通した書き込みだけを、決まりで確かめる。

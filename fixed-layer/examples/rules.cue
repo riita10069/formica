@@ -46,6 +46,8 @@ rules: {
 		tpmPerSession:   60000
 		headroom:        0.8
 	}
+	// 乗っ取られて悪意のコードを配った版。builder の lockfile にこの版があれば、確かめが落ちて push しない。
+	denylist: packages: ["event-stream@3.3.6", "ua-parser-js@0.7.29"]
 	candidateKinds: {
 		trustedPerson: ["feature", "fix", "investigation", "ops", "docs", "coordination"]
 		system: ["fix", "investigation"]

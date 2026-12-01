@@ -594,6 +594,9 @@ func agentConfig(agent *formicav1alpha1.Agent) (string, error) {
 			if skill.ConfigMap != nil {
 				entry["path"] = skillsMountPath + "/" + skill.Name + "/SKILL.md"
 			}
+			if skill.Sha256 != "" {
+				entry["sha256"] = skill.Sha256
+			}
 			skills = append(skills, entry)
 		}
 		config["skills"] = skills

@@ -35,6 +35,11 @@ export class TrustPolicy {
     this.#tools = new Map(tools.map((tool) => [tool.name, tool]));
   }
 
+  /** 読んだ Cedar のポリシーの文。builder は commit の来歴に、この文と固定層の規則の hash を残す。書き換えはできない。 */
+  get policies(): string {
+    return this.#policies;
+  }
+
   static load(options: {
     readonly policies: string;
     readonly schema: string;

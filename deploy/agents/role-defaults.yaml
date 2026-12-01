@@ -107,6 +107,9 @@ data:
   FORMICA_FIXED: "s3://${FIXED_BUCKET}"
   FORMICA_SANDBOX: "agent-sandbox"
   FORMICA_SANDBOX_NAMESPACE: "formica-sandbox"
+  # pool ごとの sandbox のイメージ。builder は commit の trailer と証拠に、確かめた sandbox のイメージを残し、固定層の denylist の
+  # イメージの pool では作業を始めない。
+  FORMICA_SANDBOX_IMAGES: '${SANDBOX_IMAGES}'
   # 役割は自分の GitHub App の名で GitHub を読み書きする。App の鍵と token は認証の proxy だけが持つ。
   FORMICA_GITHUB_LOGIN: "${NAME}-builder[bot]"
   FORMICA_GITHUB_LOGINS: "triage=${NAME}-triage[bot],pm=${NAME}-pm[bot],qa=${NAME}-qa[bot],planner=${NAME}-planner[bot],builder=${NAME}-builder[bot],judge=${NAME}-judge[bot],outer=${NAME}-outer[bot],meta=${NAME}-meta[bot]"

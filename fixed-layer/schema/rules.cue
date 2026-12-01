@@ -74,6 +74,15 @@ package formica
 		// 本番の分のうち builder に分ける割合。モデルの上限と重い sandbox の数に効く。省けば 0.5。
 		builderShare?: number & >0 & <1
 	}
+	// ファクトリーのどこでも使わせないもの。供給網の事故が知られたら、人間がここに書くだけで、イメージの書き出し、skill の読み込み、
+	// MCP のサーバーの起動、builder の確かめのすべてが次から断る。イメージは digest、skill は SKILL.md の sha256、MCP は Agent の
+	// YAML のサーバーの名前、package は lockfile に書かれる name@version で書く。
+	denylist?: {
+		images?: [...string & =~"^sha256:[0-9a-f]{64}$"]
+		skills?: [...string & =~"^[0-9a-f]{64}$"]
+		mcpServers?: [...string & =~"^[a-z][a-z0-9-]*$"]
+		packages?: [...string & =~"^@?[^@\\s]+@[^@\\s]+$"]
+	}
 	candidateKinds: {
 		trustedPerson: [...#CandidateKind]
 		system: [...#CandidateKind]

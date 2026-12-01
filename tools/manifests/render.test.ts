@@ -83,6 +83,34 @@ describe("render", () => {
     expect(() => (values as (o: unknown, i: unknown) => Table)(outputs, { ...instance, tags: { harness: "latest", sandbox: "a", operator: "a", evaluator: "a" } })).toThrow(/fixed tag/);
   });
 
+  it("prefers digests, accepting tag@sha256 and a bare sha256 while still refusing a moving tag without a digest", () => {
+    const digest = `sha256:${"a".repeat(64)}`;
+    const pinned = (values as (o: unknown, i: unknown) => Table)(outputs, { ...instance, tags: { harness: `abc@${digest}`, sandbox: digest, operator: `latest@${digest}`, evaluator: "2026-11-24" } });
+    expect(pinned.IMAGE_HARNESS).toMatch(new RegExp(`/harness:abc@${digest}$`));
+    expect(pinned.IMAGE_SANDBOX).toMatch(new RegExp(`/sandbox@${digest}$`));
+    // latest でも digest が中身を決めるので受ける。
+    expect(pinned.IMAGE_OPERATOR).toMatch(new RegExp(`:latest@${digest}$`));
+    expect(JSON.parse(pinned.SANDBOX_IMAGES!)).toEqual({ node: pinned.IMAGE_SANDBOX, web: "000000000000.dkr.ecr.ap-northeast-1.amazonaws.com/acme/web-sandbox:2026-11-25" });
+    expect(() => (values as (o: unknown, i: unknown) => Table)(outputs, { ...instance, tags: { ...(instance.tags as Table), harness: "abc@sha256:short" } })).toThrow(/malformed digest/);
+    expect(() => (values as (o: unknown, i: unknown) => Table)(outputs, { ...instance, tags: { ...(instance.tags as Table), harness: undefined } })).toThrow(/fixed tag or a digest/);
+  });
+
+  it("refuses an image on the fixed layer's denylist, and a tag-only image once anything is denied", () => {
+    const digest = `sha256:${"b".repeat(64)}`;
+    const rules = { denylist: { images: [digest] } };
+    const tags = { harness: `1@sha256:${"c".repeat(64)}`, sandbox: `1@sha256:${"c".repeat(64)}`, operator: `1@sha256:${"c".repeat(64)}`, evaluator: `1@sha256:${"c".repeat(64)}` };
+    const ok = { ...instance, tags, pools: {} };
+    expect(() => (values as (o: unknown, i: unknown, r: unknown) => Table)(outputs, ok, rules)).not.toThrow();
+    expect(() => (values as (o: unknown, i: unknown, r: unknown) => Table)(outputs, { ...ok, tags: { ...tags, sandbox: `1@${digest}` } }, rules)).toThrow(/denylist/);
+    expect(() => (values as (o: unknown, i: unknown, r: unknown) => Table)(outputs, { ...ok, tags: { ...tags, sandbox: "1" } }, rules)).toThrow(/no digest/);
+    const out = mkdtempSync(join(tmpdir(), "render-"));
+    (render as (d: string, t: Table, o: string) => number)(here("../../deploy"), table, out);
+    expect(() => (addPools as (o: string, p: unknown, r: unknown) => string[])(out, { web: `acme/web@${digest}` }, rules)).toThrow(/denylist/);
+    // 例の固定層は images を断らないので、tag だけの例の instance もそのまま書き出せる。
+    const example = JSON.parse(readFileSync(here("../../fixed-layer/examples/rules.json"), "utf8")) as unknown;
+    expect(() => (values as (o: unknown, i: unknown, r: unknown) => Table)(outputs, instance, example)).not.toThrow();
+  });
+
   it("adds the instance's product sandbox pools to every sandbox namespace, copying formica's template with only the image changed", () => {
     const out = mkdtempSync(join(tmpdir(), "render-"));
     (render as (d: string, t: Table, o: string) => number)(here("../../deploy"), table, out);

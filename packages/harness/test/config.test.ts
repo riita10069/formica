@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { flag, parseAgentConfig, parseRequiredStatuses, verifiedDatabaseUrl, parseProcessConfig, parseServeConfig, parseStoreLocation } from "../src/config.ts";
+import { denylistRefusals, flag, parseAgentConfig, parseRequiredStatuses, parseSandboxImages, verifiedDatabaseUrl, parseProcessConfig, parseServeConfig, parseStoreLocation } from "../src/config.ts";
 
 describe("process config", () => {
   const dir = mkdtempSync(join(tmpdir(), "config-"));
@@ -85,5 +85,27 @@ describe("process config", () => {
     expect(parseAgentConfig(JSON.stringify({ role: "pm", model: { provider: "x", modelId: "y" }, thinkingLevel: "low" })).thinkingLevel).toBe("low");
     expect(() => parseAgentConfig(JSON.stringify({ role: "pm", model: { provider: "x", modelId: "y" }, thinkingLevel: "deep" }))).toThrow(/thinkingLevel/);
     expect(flag(["benchmark", "--out", "evaluations/x.json"], "out")).toBe("evaluations/x.json");
+  });
+});
+
+describe("the fixed layer's denylist at start", () => {
+  const digest = `sha256:${"a".repeat(64)}`;
+  const rules = { denylist: { images: [digest], mcpServers: ["sentry"] } };
+
+  it("refuses a denied MCP server before it is started, and a denied sandbox or job image", () => {
+    const sentry = { name: "sentry", location: "harness" as const, url: "http://mcp.formica.svc/", group: "sentry" };
+    expect(denylistRefusals(rules, { mcp: [sentry] }, {}, [])).toEqual(["the MCP server sentry is on the denylist"]);
+    expect(denylistRefusals(rules, {}, { web: `acme/web@${digest}`, node: `acme/node@sha256:${"b".repeat(64)}` }, [])).toEqual([expect.stringMatching(/^the sandbox pool web: .*denylist/)]);
+    expect(denylistRefusals(rules, {}, {}, [`acme/harness:1@${digest}`, undefined])).toEqual([expect.stringMatching(/evaluation job image/)]);
+    // 断る digest があれば、中身の決まらない tag だけのイメージも断る。
+    expect(denylistRefusals(rules, {}, { node: "acme/node:1" }, [])).toEqual([expect.stringMatching(/no digest/)]);
+    expect(denylistRefusals({}, { mcp: [sentry] }, { node: "acme/node:1" }, ["acme/harness:1"])).toEqual([]);
+  });
+
+  it("reads the pool images render.mjs writes and refuses anything else", () => {
+    expect(parseSandboxImages(undefined)).toEqual({});
+    expect(parseSandboxImages(`{"node":"acme/node:1@${digest}"}`)).toEqual({ node: `acme/node:1@${digest}` });
+    expect(() => parseSandboxImages('["acme/node:1"]')).toThrow(/JSON object/);
+    expect(() => parseSandboxImages('{"node":"acme/node:1 --privileged"}')).toThrow(/JSON object/);
   });
 });

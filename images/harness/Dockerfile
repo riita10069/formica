@@ -1,6 +1,6 @@
 # formica の harness のイメージ。役割の worker、connector、MCP の proxy、mock、ベンチマークと再生の Job が同じイメージで動く。
 # 手元では finch build -f images/harness/Dockerfile . でビルドする。
-FROM node:24-bookworm-slim AS build
+FROM node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f AS build
 WORKDIR /app
 RUN corepack enable
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
@@ -9,7 +9,7 @@ COPY e2e/package.json ./e2e/package.json
 COPY fixed-layer/schema ./fixed-layer/schema
 RUN pnpm install --frozen-lockfile --prod
 
-FROM node:24-bookworm-slim
+FROM node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 ARG TARGETARCH
 # 採用条件を評価する OPA。版と checksum を固定して取る。

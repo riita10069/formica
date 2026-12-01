@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
-import { ROLES, type Role } from "@formica/core";
+import { deniedImage, deniedMcpServer, ROLES, type FixedLayerRules, type Role } from "@formica/core";
 import type { LspServerConfig } from "./extensions/lsp.ts";
 import type { McpServerConfig } from "./extensions/mcp.ts";
 import type { HarnessOverrides } from "./roles/common.ts";
@@ -262,6 +262,37 @@ export function parseRequiredStatuses(text: string, allowEmpty = false): Record<
     out[key] = [...(out[key] ?? []), ...(value === "" ? [] : [value])];
   }
   return out;
+}
+
+/**
+ * FORMICA_SANDBOX_IMAGES の pool ごとの sandbox のイメージ。render.mjs が instance の tags と pools から書く JSON。書かなければ空。
+ * builder は commit の trailer と証拠に確かめた sandbox のイメージを残し、固定層が断るイメージの pool では起動しない。
+ */
+export function parseSandboxImages(text: string | undefined): Readonly<Record<string, string>> {
+  if (text === undefined || text.trim() === "") return {};
+  const value = JSON.parse(text) as unknown;
+  if (value === null || typeof value !== "object" || Array.isArray(value) || Object.values(value).some((v) => typeof v !== "string" || !/^[\w./:@-]+$/.test(v))) {
+    throw new Error("FORMICA_SANDBOX_IMAGES must be a JSON object of pool names to image references");
+  }
+  return value as Record<string, string>;
+}
+
+/**
+ * 固定層の denylist が、この Agent の起動を断るわけ。MCP のサーバーは名前で、sandbox の pool と評価の Job のイメージは digest で
+ * 比べる。rig はどの pool も選べるので、sandbox は Agent の pool だけでなく、渡されたすべての pool のイメージを確かめる。
+ */
+export function denylistRefusals(rules: Pick<FixedLayerRules, "denylist">, agent: Pick<AgentConfig, "mcp">, sandboxImages: Readonly<Record<string, string>>, jobImages: readonly (string | undefined)[]): string[] {
+  return [
+    ...(agent.mcp ?? []).filter((server) => deniedMcpServer(rules, server.name)).map((server) => `the MCP server ${server.name} is on the denylist`),
+    ...Object.entries(sandboxImages).flatMap(([pool, image]) => {
+      const denied = deniedImage(rules, image);
+      return denied === undefined ? [] : [`the sandbox pool ${pool}: ${denied}`];
+    }),
+    ...jobImages.flatMap((image) => {
+      const denied = image === undefined ? undefined : deniedImage(rules, image);
+      return denied === undefined ? [] : [`the evaluation job image: ${denied}`];
+    }),
+  ];
 }
 
 /** argv の --name value を読む。 */

@@ -21,7 +21,13 @@ if ! aws --region "${region}" secretsmanager get-secret-value --secret-id "${nam
 fi
 cp "${outputs}" "${out}/outputs.json"
 cp deploy/instance.json "${out}/instance.json"
-sudo finch run --rm -v "${out}:/work" "${registry}/harness:${version}" render /work/outputs.json /work/instance.json /work/manifests
+# 固定層の rules.json を FORMICA_FIXED_RULES で渡せば、render がその denylist のイメージを書き出さずに止まる。
+rules=()
+if [ -n "${FORMICA_FIXED_RULES:-}" ]; then
+  cp "${FORMICA_FIXED_RULES}" "${out}/rules.json"
+  rules=(/work/rules.json)
+fi
+sudo finch run --rm -v "${out}:/work" "${registry}/harness:${version}" render /work/outputs.json /work/instance.json /work/manifests "${rules[@]}"
 # database の Job を formica の本体より先に流す。役割の利用者には schema を作らせず、版が足した利用者 (Temporal の利用者と
 # database) もこの Job が作る。何度流しても同じになる Job なので、毎回 namespace ごと作り直し、終わったら管理者の秘密を写した
 # formica-database の namespace を消す。

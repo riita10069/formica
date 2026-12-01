@@ -3,6 +3,7 @@ import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import type { ObjectStore, RigManifest } from "@formica/core";
 import { browserDir } from "@formica/sandbox";
 import { browse } from "./browser-run.ts";
+import type { LockfileHash, Provenance } from "./provenance.ts";
 import { sh } from "./checks.ts";
 import { runDir } from "./rig-run.ts";
 
@@ -28,6 +29,10 @@ export interface EvidenceManifest {
   readonly sha: string;
   readonly files: readonly EvidenceFile[];
   readonly dropped: readonly string[];
+  /** この commit を作った役割、session、Issue、モデル、固定層、sandbox のイメージ。commit の trailer と同じ値。 */
+  readonly provenance?: Provenance;
+  /** 通した作業ツリーの lockfile の中身の hash。同じ依存で作り直せたかを、あとから比べられるようにする。 */
+  readonly lockfiles?: readonly LockfileHash[];
 }
 
 /** 秘密らしい env の名前。rig の env は秘密を置かない決まりだが、使い捨ての DB のパスワードのような値は入る。 */
@@ -90,6 +95,8 @@ export interface EvidenceInput {
   readonly screenshots: readonly { readonly label: string; readonly path: string }[];
   /** 確かめの出力。通ったものも含む。 */
   readonly checks: readonly { readonly name: string; readonly output: string }[];
+  readonly provenance?: Provenance;
+  readonly lockfiles?: readonly LockfileHash[];
 }
 
 /**
@@ -164,7 +171,13 @@ export async function collectEvidence(env: ExecutionEnv, objects: ObjectStore, i
   }
   for (const check of input.checks) await putText(`check ${check.name}`, `check-${fileName(check.name)}.log`, check.output);
 
-  const manifest: EvidenceManifest = { sha: input.sha, files, dropped };
+  const manifest: EvidenceManifest = {
+    sha: input.sha,
+    files,
+    dropped,
+    ...(input.provenance === undefined ? {} : { provenance: input.provenance }),
+    ...(input.lockfiles === undefined ? {} : { lockfiles: input.lockfiles }),
+  };
   const key = `${input.prefix}/manifest.json`;
   await objects.put(key, JSON.stringify(manifest));
   return { key, manifest };
@@ -174,7 +187,7 @@ export async function collectEvidence(env: ExecutionEnv, objects: ObjectStore, i
  * 一件ごとの証拠を、PR に残す一つの束にまとめる。上限は束の全体で数え、あとの一件のものを先に残す。log は同じ名前ならあとの一件の
  * ものだけを残す。製品の log は一件ごとに起動し直した最後のものなので、最後の一件のものが今のコードの log になる。
  */
-export function mergeEvidence(manifests: readonly EvidenceManifest[]): { files: EvidenceFile[]; dropped: string[] } {
+export function mergeEvidence(manifests: readonly EvidenceManifest[]): { files: EvidenceFile[]; dropped: string[]; provenance?: Provenance; lockfiles?: readonly LockfileHash[] } {
   const files: EvidenceFile[] = [];
   const dropped: string[] = [];
   const names = new Set<string>();
@@ -194,5 +207,7 @@ export function mergeEvidence(manifests: readonly EvidenceManifest[]): { files: 
       files.push({ ...file, name });
     }
   }
-  return { files, dropped };
+  // 来歴は、push する head を作った最後の一件のものを使う。
+  const last = [...manifests].reverse().find((m) => m.provenance !== undefined || m.lockfiles !== undefined);
+  return { files, dropped, ...(last?.provenance === undefined ? {} : { provenance: last.provenance }), ...(last?.lockfiles === undefined ? {} : { lockfiles: last.lockfiles }) };
 }
