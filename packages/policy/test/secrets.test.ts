@@ -11,6 +11,8 @@ const SLACK = join("xoxb-", "1234567890-1234567890123-AbCdEfGhIjKlMnOpQrStUvWx")
 const ANTHROPIC = join("sk-ant-", "api03-", "Zq8Xw7Vu6Ts5Rq4Po3Nm2Lk1Jh0Gf9Ed8Cb7Aa6Zz5Yy4Xx3Ww2Vv1");
 const OPENAI = join("sk-proj-", "Ab3De6Gh9Jk2Mn5Pq8St1Vw4Yz7Bc0Ef3Hi6Kl9No2Qr5Tu8");
 const GOOGLE = join("AIza", "SyD3k9Qx7Lm2Np5Rt8Vw1Yz4Bc6Ef0Gh3Jk");
+const BEARER = join("Zk3m9QxL", "7vB2nR8t", "W4yP6sD1");
+const CLIENT_SECRET = join("Qm8vXr2L", "p9Zt4Kw7Bn3Y");
 const JWT = join("eyJhbGciOiJIUzI1NiJ9", ".", "eyJzdWIiOiIxMjM0NTY3ODkwIn0", ".", "dBjftJeZ4CVPmB92K27uhbUJU1p1r_wW1gFWFOEjXk");
 const PEM = [join("-----BEGIN ", "RSA PRIVATE KEY-----"), "MIIEpAIBAAKCAQEA3Tz2mr7SZiAMfQyuvBjM2r8hgRmNvQ", "q4Xk3Lp0Zr9Wt2Yb8Vc1Nf6Hj", join("-----END ", "RSA PRIVATE KEY-----")].join("\n");
 
@@ -54,7 +56,7 @@ describe("redactSecrets", () => {
 
   it("URL に埋めた password と Bearer のトークンを消す", () => {
     expect(redactSecrets("postgres://app:S3cr3tPa55w0rd@db:5432/x").text).toBe("postgres://app:[redacted url-password]@db:5432/x");
-    expect(redactSecrets("Authorization: Bearer Zk3m9QxL7vB2nR8tW4yP6sD1").text).toBe("Authorization: Bearer [redacted bearer-token]");
+    expect(redactSecrets(`Authorization: Bearer ${BEARER}`).text).toBe("Authorization: Bearer [redacted bearer-token]");
   });
 
   it("汎用の代入は、乱数らしい値だけを消す", () => {
@@ -72,7 +74,7 @@ describe("redactSecrets", () => {
     ]) {
       expect(redactSecrets(text), text).toEqual({ text, found: [] });
     }
-    expect(redactSecrets("client_secret=Qm8vXr2Lp9Zt4Kw7Bn3Y").found).toEqual(["generic-secret"]);
+    expect(redactSecrets(`client_secret=${CLIENT_SECRET}`).found).toEqual(["generic-secret"]);
   });
 
   it("秘密に似た、秘密でない文字列は残す", () => {
@@ -94,7 +96,7 @@ describe("redactSecrets", () => {
   });
 
   it("何度通しても同じで、二度目は何も見つけない", () => {
-    const text = [`GITHUB_TOKEN=${GH}`, `slack ${SLACK}`, PEM, `jwt ${JWT}`, `aws_secret_access_key=${AWS_SECRET}`, "client_secret=Qm8vXr2Lp9Zt4Kw7Bn3Y"].join("\n");
+    const text = [`GITHUB_TOKEN=${GH}`, `slack ${SLACK}`, PEM, `jwt ${JWT}`, `aws_secret_access_key=${AWS_SECRET}`, `client_secret=${CLIENT_SECRET}`].join("\n");
     const once = redactSecrets(text);
     expect(once.found.length).toBe(6);
     expect(redactSecrets(once.text)).toEqual({ text: once.text, found: [] });
@@ -112,7 +114,7 @@ describe("redactSecrets", () => {
   it("entropy は乱数の文字列で高く、同じ文字の繰り返しで 0 になる", () => {
     expect(entropy("aaaaaaaa")).toBe(0);
     expect(entropy("")).toBe(0);
-    expect(entropy("Qm8vXr2Lp9Zt4Kw7Bn3Y")).toBeGreaterThan(4);
+    expect(entropy(CLIENT_SECRET)).toBeGreaterThan(4);
     expect(entropy("password")).toBeLessThan(3);
   });
 });

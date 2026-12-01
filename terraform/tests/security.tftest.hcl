@@ -573,7 +573,7 @@ run "webhooks_appear_only_when_asked_for" {
     condition = anytrue([
       for st in jsondecode(aws_kms_key_policy.this.policy).Statement :
       st.Principal == { Service = "logs.ap-northeast-1.amazonaws.com" } && contains(st.Action, "kms:GenerateDataKey*") &&
-      endswith(st.Condition.ArnLike["kms:EncryptionContext:aws:logs:arn"], "log-group:/aws/lambda/formica-*") &&
+      anytrue([for arn in st.Condition.ArnLike["kms:EncryptionContext:aws:logs:arn"] : endswith(arn, "log-group:/aws/lambda/formica-*")]) &&
       startswith(aws_cloudwatch_log_group.webhook[0].name, "/aws/lambda/formica-")
     ])
     error_message = "CloudWatch Logs must be allowed to use the key for the webhook's log group"

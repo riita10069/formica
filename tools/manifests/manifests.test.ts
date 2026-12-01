@@ -389,7 +389,6 @@ describe("the deploy manifests", () => {
     expect(template("formica-meta-sandbox")).toEqual(template("formica-sandbox"));
     // 流す Job と採点する Job は、互いの sandbox の namespace に何もできない。
     // operator の claim の後片付けの binding は、下の試験が別に確かめる。
-    const subjects = (ns: string) => all.filter((d) => d.kind === "RoleBinding" && d.metadata?.namespace === ns && d.metadata?.name !== "formica-operator").flatMap((d) => (d as unknown as { subjects: { name: string }[] }).subjects.map((x) => x.name));
     // operator は、固定層の stop.all が入ったときに役割の sandbox の claim を探して消すことだけができる。ほかの部品の数には入れない。
     const bound = (ns: string) => all.filter((d) => d.kind === "RoleBinding" && d.metadata?.namespace === ns).flatMap((d) => (d as unknown as { subjects: { name: string }[] }).subjects.map((x) => x.name));
     const subjects = (ns: string) => bound(ns).filter((name) => name !== "formica-operator");
