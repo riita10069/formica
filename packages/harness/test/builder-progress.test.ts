@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { afterBuild, MAX_CONSECUTIVE_FAILURES } from "../src/roles/builder.ts";
+import { MemoryObjectStore } from "@formica/core";
+import { answeredSince, blockedKey, readBlocked } from "../src/roles/builder-doc.ts";
 
 const start = { builds: 0, cost: 0, index: 0, failures: 0 };
 
@@ -61,5 +63,21 @@ describe("sandbox fault", () => {
     const alive = { exec: () => Promise.resolve({ ok: true as const, value: { exitCode: 0 } }) };
     expect(await sandboxFault(dead as never, BACKGROUND_CONTEXT)).toContain("403");
     expect(await sandboxFault(alive as never, BACKGROUND_CONTEXT)).toBeUndefined();
+  });
+});
+
+describe("a push GitHub keeps refusing", () => {
+  it("keeps the issue for a person until a trusted person comments after the refusal", async () => {
+    // slidev-spot の #40 は、App に workflows の権限が無く、ci.yml を含む push を GitHub が断った。取り直すと plan を最初から
+    // 作り直し、最後の push でまた断られる。
+    const objects = new MemoryObjectStore();
+    expect(await readBlocked(objects, "acme/shop", 40)).toBeUndefined();
+    await objects.put(blockedKey("acme/shop", 40), JSON.stringify({ reason: "no workflows permission", after: 10 }));
+    const blocked = await readBlocked(objects, "acme/shop", 40);
+    expect(blocked).toEqual({ reason: "no workflows permission", after: 10 });
+    const trusted = (login: string) => login === "riita10069";
+    expect(answeredSince(blocked!, [{ id: 9, login: "riita10069" }, { id: 11, login: "formica-bot[bot]" }], trusted)).toBe(false);
+    expect(answeredSince(blocked!, [{ id: 12, login: "riita10069", edited: true }], trusted)).toBe(false);
+    expect(answeredSince(blocked!, [{ id: 12, login: "riita10069" }], trusted)).toBe(true);
   });
 });

@@ -67,3 +67,32 @@ export async function readRuns(objects: ObjectStore, key: string): Promise<numbe
     throw error;
   }
 }
+
+/**
+ * 人が設定を変えるまで push が通らない Issue の印。GitHub が ruleset や App の権限で push を断ったときに builder が書く。
+ * after は、書いたときの Issue の最後のコメントの id。それより後に信頼された人がコメントするまで、builder はその Issue を取り直さない。
+ * 取り直すと、plan を最初から作り直したあげく、最後の push でまた断られる。
+ */
+export interface Blocked {
+  readonly reason: string;
+  readonly after: number;
+}
+
+export const blockedKey = (repo: string, number: number) => `bundles/builder-blocked/${repo}/${number}.json`;
+
+export async function readBlocked(objects: ObjectStore, repo: string, number: number): Promise<Blocked | undefined> {
+  try {
+    const body = textOf(await objects.get(blockedKey(repo, number)));
+    if (body === undefined) return undefined;
+    const parsed = JSON.parse(body) as Partial<Blocked>;
+    return typeof parsed.reason === "string" && typeof parsed.after === "number" ? { reason: parsed.reason, after: parsed.after } : undefined;
+  } catch (error) {
+    if ((error as { name?: string }).name === "AccessDenied" || (error as { name?: string }).name === "NoSuchKey") return undefined;
+    throw error;
+  }
+}
+
+/** 印を書いたあとに、信頼された人がその Issue にコメントしたか。書き換えたコメントは数えない。 */
+export function answeredSince(blocked: Blocked, comments: readonly { readonly id: number; readonly login: string; readonly edited?: boolean }[], trusted: (login: string) => boolean): boolean {
+  return comments.some((c) => c.id > blocked.after && c.edited !== true && trusted(c.login));
+}

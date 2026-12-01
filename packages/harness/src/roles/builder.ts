@@ -25,7 +25,8 @@ import { ownedCost } from "../remote.ts";
 import { ProvisionExtension } from "../sandbox-env.ts";
 import { createBrowserExtension } from "../extensions/browser.ts";
 import type { RoleRuntime } from "../worker.ts";
-import { attemptRecord, budgetedTasks, BuilderDoc, legacyRunsKey, readRuns, runsKey, withTask } from "./builder-doc.ts";
+import { answeredSince, attemptRecord, blockedKey, budgetedTasks, BuilderDoc, legacyRunsKey, readBlocked, readRuns, runsKey, withTask } from "./builder-doc.ts";
+import { permanentFailure } from "../phases.ts";
 import { attemptOf } from "./pm.ts";
 import { asSession, assertOutput, githubExtension, issueKey, openRole, outputRefusal, releaseStopped, rigFor, type RoleDeps } from "./common.ts";
 import { issueOfBranch, reviewVerdict } from "./judge.ts";
@@ -532,7 +533,14 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       // 作業が一歩進むたびに許しを足し直す。許しを入れる前から走っていた作業も、期限の 12 時間より長い作業も、最後の push で
       // 断られないようにする。足せなくても進め、push のときに proxy が断る。
       await grantPush(input).catch((error: unknown) => deps.log?.("could not renew the push grant", { repo: input.repo, issue: input.number, error: String(error) }));
-      const step = await workStep(input, memo, reply, taskId, context);
+      const step = await workStep(input, memo, reply, taskId, context).catch(async (error: unknown) => {
+        // GitHub が断り続ける push なら、人が答えるまでこの Issue を取り直さないよう印を残す。
+        if (permanentFailure(error)) {
+          const after = Math.max(0, ...(await identity.github.issueComments(input.repo, input.number)).map((c) => c.id));
+          await deps.objects.put(blockedKey(input.repo, input.number), JSON.stringify({ reason: String(error).split("\n")[0]!.replace(/^Error: /, "").slice(0, 400), after })).catch((lost: unknown) => deps.log?.("could not record the blocked push", { repo: input.repo, issue: input.number, error: String(lost) }));
+        }
+        throw error;
+      });
       if ("done" in step) await endPush(input).catch((error: unknown) => deps.log?.("could not end the push grant", { repo: input.repo, issue: input.number, error: String(error) }));
       return step;
     },
@@ -737,6 +745,11 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       // その Issue の branch に自分の開いた PR があれば、main から作り直さず、その PR の head から続ける。作り直すと同じ branch に
       // force push し、人の Code Owner が見ている head や、judge が採点した head を消してしまう。担当を外されたあとや plan を
       // 作り直したあとも、ここから取り直せる。head は builder が push したと印を残した commit に限る。
+      // 前の作業の push を GitHub が断り続けたなら、人がこの Issue で答えるまで取らない。
+      const blocked = await readBlocked(deps.objects, args.repo, args.number);
+      if (blocked !== undefined && !answeredSince(blocked, await identity.github.issueComments(args.repo, args.number), (login) => deps.policy().isTrusted({ kind: "person", github: login }))) {
+        return { output: text(`#${args.number} waits for a person: the last push was refused and retrying will not help (${blocked.reason}). Take it again after a person comments on the issue.`), isError: true };
+      }
       const from = await startPoint(identity.github, args.repo, args.number, identity.login);
       if (from.refusal !== undefined) return { output: text(from.refusal), isError: true };
       const spec = await latestMarked(identity.github, args.repo, args.number, deps.colleagues?.pm, MARKS.spec);
@@ -843,7 +856,7 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
     rules: deps.rules,
     // 受け持つ Issue は WIP の上限まで並べる。「持っていなければ一つ取る」と言うと、上限を上げても一つずつしか取らなかった。
     prompt:
-      "Patrol: check your open pull requests for requested changes or failed CI, then take open issues that carry formica:ready, formica:planned and formica:scenarios and have no formica:held label and no assignee, one start_issue call each, until start_issue says you are at the WIP limit. Take an issue labeled formica:urgent first.",
+      "Patrol: check your open pull requests for requested changes or failed CI, then take open issues that carry formica:ready, formica:planned and formica:scenarios and have no formica:held label and no assignee, one start_issue call each, until start_issue says you are at the WIP limit. Take an issue labeled formica:urgent first. Call start_issue for every such issue even when an earlier patrol or comment said it was over budget, blocked or waiting for a person, and even when nothing looks changed since the last patrol. start_issue checks the budget, the WIP limit and what is blocking the issue itself, and those change without any label changing: a person can grant a fresh budget or answer a blocker in a comment.",
     ...(deps.log === undefined ? {} : { log: deps.log }),
   });
   const opened = await openRole(
