@@ -149,6 +149,27 @@ describe("the deploy manifests", () => {
     expect(https[0]!.to).toEqual([{ ipBlock: { cidr: "0.0.0.0/0", except: ["${VPC_CIDR}", "169.254.0.0/16"] } }]);
   });
 
+  it("let the roles' IAM policy call every model the Agents and the evaluation name, and no other", () => {
+    const variables = readFileSync(fileURLToPath(new URL("../../terraform/variables.tf", import.meta.url)), "utf8");
+    const allowed = JSON.parse(/variable "allowed_models"[\s\S]*?default\s+= (\[[^\]]*\])/.exec(variables)![1]!) as string[];
+    const used = new Set<string>();
+    for (const agent of all.filter((d) => d.kind === "Agent")) {
+      const spec = agent.spec as { model?: { modelId: string }; smallModel?: { modelId: string } };
+      for (const model of [spec.model, spec.smallModel]) if (model !== undefined) used.add(model.modelId);
+    }
+    for (const match of readFileSync(join(deploy, "jobs/evaluation.yaml"), "utf8").matchAll(/"modelId": "([^"]+)"/g)) used.add(match[1]!);
+    expect(used.size).toBeGreaterThan(0);
+    for (const model of used) expect(allowed, model).toContain(model);
+    // 使わないモデルを許したままにしない。
+    for (const model of allowed) expect([...used], model).toContain(model);
+    const iam = readFileSync(fileURLToPath(new URL("../../terraform/iam.tf", import.meta.url)), "utf8")
+      .split("\n")
+      .filter((line) => !line.trim().startsWith("#"))
+      .join("\n");
+    expect(iam).not.toContain("foundation-model/*");
+    expect(iam).not.toContain("inference-profile/*");
+  });
+
   it("record the VPC's traffic and DNS queries in encrypted log groups that expire", () => {
     const network = readFileSync(fileURLToPath(new URL("../../terraform/network.tf", import.meta.url)), "utf8");
     const block = (type: string, name: string) => new RegExp(`resource "${type}" "${name}" \\{([\\s\\S]*?)\\n\\}`).exec(network)?.[1] ?? "";

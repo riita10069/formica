@@ -3,11 +3,36 @@
 locals {
   bucket_arn = { for k, v in aws_s3_bucket.this : k => v.arn }
 
-  bedrock = {
-    Effect   = "Allow"
-    Action   = ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream", "bedrock:Converse", "bedrock:ConverseStream"]
-    Resource = ["arn:${data.aws_partition.current.partition}:bedrock:*::foundation-model/*", "arn:${data.aws_partition.current.partition}:bedrock:*:${data.aws_caller_identity.current.account_id}:inference-profile/*"]
+  # 役割が呼べるモデルは allowed_models に並べた inference profile だけにする。foundation-model/* と inference-profile/* を許すと、
+  # 誰も確かめていないモデルや、プロンプトを決めていないリージョンへ送るモデルも、役割の Pod から呼べてしまう。
+  # inference profile を呼ぶと、Bedrock は profile と、送り元のリージョンの foundation model と、送り先の foundation model の
+  # 三つで権限を確かめる。global の profile の送り先はリージョンも account も空の arn:aws:bedrock:::foundation-model/<model> で、
+  # 地域の profile (us. や jp.) の送り先は bedrock_model_regions に書いたリージョンの foundation model になる。
+  # foundation model は、並べた profile 越しに呼ぶときだけに絞る。profile を通さずにモデルを直接呼ばせない。
+  bedrock_profile_prefixes = ["global", "us", "eu", "apac", "jp", "au", "ca", "us-gov"]
+  bedrock_models = {
+    for id in var.allowed_models : id => (
+      contains(local.bedrock_profile_prefixes, split(".", id)[0]) ? join(".", slice(split(".", id), 1, length(split(".", id)))) : id
+    )
   }
+  bedrock_profile_arns = [for id in var.allowed_models : "arn:${data.aws_partition.current.partition}:bedrock:${var.region}:${data.aws_caller_identity.current.account_id}:inference-profile/${id}"]
+  bedrock_model_arns = distinct(flatten([
+    for id, model in local.bedrock_models : concat(
+      [for r in distinct(concat([var.region], var.bedrock_model_regions)) : "arn:${data.aws_partition.current.partition}:bedrock:${r}::foundation-model/${model}"],
+      startswith(id, "global.") ? ["arn:${data.aws_partition.current.partition}:bedrock:::foundation-model/${model}"] : [],
+    )
+  ]))
+  bedrock_actions = ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream", "bedrock:Converse", "bedrock:ConverseStream"]
+  bedrock = [
+    { Sid = "InvokeAllowedInferenceProfiles", Effect = "Allow", Action = local.bedrock_actions, Resource = local.bedrock_profile_arns },
+    {
+      Sid       = "InvokeModelsOnlyThroughAllowedProfiles"
+      Effect    = "Allow"
+      Action    = local.bedrock_actions
+      Resource  = local.bedrock_model_arns
+      Condition = { StringEquals = { "bedrock:InferenceProfileArn" = local.bedrock_profile_arns } }
+    },
+  ]
   kms_use = { Effect = "Allow", Action = ["kms:Decrypt", "kms:GenerateDataKey"], Resource = aws_kms_key.this.arn }
   read_fixed = {
     Effect   = "Allow"
@@ -191,7 +216,8 @@ resource "aws_iam_role" "pod" {
 resource "aws_iam_role_policy" "pod" {
   for_each = local.pod_roles
   role     = aws_iam_role.pod[each.key].id
-  policy   = jsonencode({ Version = "2012-10-17", Statement = each.value.statements })
+  # local.bedrock は二つの statement の list なので、平らにしてから並べる。
+  policy = jsonencode({ Version = "2012-10-17", Statement = flatten(each.value.statements) })
 }
 
 # Agent の役割の関連付けは operator が ACK で作るので、ここでは Agent ではない ServiceAccount だけを関連付ける。
