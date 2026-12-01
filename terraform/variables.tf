@@ -56,6 +56,17 @@ variable "fixed_layer_apply_principals" {
   default     = []
 }
 
+variable "traffic_log_retention_days" {
+  description = "VPC Flow Logs と Route53 Resolver の問い合わせの記録を CloudWatch Logs に残す日数。"
+  type        = number
+  default     = 90
+
+  validation {
+    condition     = contains([1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288, 3653], var.traffic_log_retention_days)
+    error_message = "traffic_log_retention_days must be one of the retention periods CloudWatch Logs accepts."
+  }
+}
+
 variable "allowed_domains" {
   description = "VPC の DNS の resolver が答えてよい名前。AWS の API、registry の proxy が使う package registry、cluster の部品のイメージの置き場、node の名前。本物の外部サービスにつなぐときは、その名前を足す。"
   type        = list(string)

@@ -149,6 +149,19 @@ describe("the deploy manifests", () => {
     expect(https[0]!.to).toEqual([{ ipBlock: { cidr: "0.0.0.0/0", except: ["${VPC_CIDR}", "169.254.0.0/16"] } }]);
   });
 
+  it("record the VPC's traffic and DNS queries in encrypted log groups that expire", () => {
+    const network = readFileSync(fileURLToPath(new URL("../../terraform/network.tf", import.meta.url)), "utf8");
+    const block = (type: string, name: string) => new RegExp(`resource "${type}" "${name}" \\{([\\s\\S]*?)\\n\\}`).exec(network)?.[1] ?? "";
+    // 断った通信だけでなく通した通信も残し、proxy や NetworkPolicy を抜けて出ていった通信を追えるようにする。
+    expect(block("aws_flow_log", "vpc")).toMatch(/traffic_type\s+= "ALL"/);
+    expect(block("aws_flow_log", "vpc")).toMatch(/vpc_id\s+= aws_vpc\.this\.id/);
+    expect(block("aws_route53_resolver_query_log_config_association", "this")).toMatch(/resource_id\s+= aws_vpc\.this\.id/);
+    for (const group of ["flow", "dns_queries"]) {
+      expect(block("aws_cloudwatch_log_group", group), group).toMatch(/retention_in_days = var\.traffic_log_retention_days/);
+      expect(block("aws_cloudwatch_log_group", group), group).toMatch(/kms_key_id\s+= aws_kms_key\.this\.arn/);
+    }
+  });
+
   it("bound the connections of the users whose code nobody reviews, so they cannot use up Aurora for production", () => {
     const sql = readFileSync(join(deploy, "database/roles.sql"), "utf8");
     const limit = Number(/WHEN 'formica_builder' THEN (\d+) WHEN 'formica_candidate' THEN 40 ELSE -1 END/.exec(sql)?.[1]);
