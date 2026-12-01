@@ -45,6 +45,49 @@ export interface ProxiedServer {
   readonly tokenSecret: string;
   /** このサーバーを呼べる ServiceAccount。system:serviceaccount:<namespace>:<name> の形。 */
   readonly callers: readonly string[];
+  /**
+   * 呼んでよいツールの名前。書けば、JSON-RPC の tools/call のうちここに無い名前を upstream に渡さずに拒む。サーバーを呼べる
+   * ServiceAccount を許すだけだと、そのサーバーが持つ書き込みや削除のツールまで丸ごと渡すことになる。書かなければ今までどおり
+   * サーバーのツールをすべて通す。
+   */
+  readonly tools?: readonly string[];
+}
+
+/**
+ * 要求の本文のうち、tools/call で呼ぶツールの名前を並べる。MCP の Streamable HTTP は一つの POST に JSON-RPC の message を一つか、
+ * batch の配列で送る。読めない本文は undefined を返し、ツールを絞るサーバーではそれを拒む。中身の分からない要求を通すと、
+ * 絞りを迂回できるから。
+ */
+export function calledTools(body: Buffer): string[] | undefined {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body.toString("utf8"));
+  } catch {
+    return undefined;
+  }
+  const messages = Array.isArray(parsed) ? parsed : [parsed];
+  const names: string[] = [];
+  for (const message of messages) {
+    if (typeof message !== "object" || message === null) return undefined;
+    const { method, params } = message as { method?: unknown; params?: { name?: unknown } };
+    if (method !== "tools/call") continue;
+    // 名前の無い tools/call も、どのツールを呼ぶか確かめられないので拒む側に倒す。
+    if (typeof params?.name !== "string") return undefined;
+    names.push(params.name);
+  }
+  return names;
+}
+
+/** 拒んだことを JSON-RPC の error で返す。HTTP の 403 だけだと、MCP の client はどのツールが拒まれたかをモデルに返せない。 */
+function refusal(body: Buffer, message: string): string {
+  let id: unknown = null;
+  try {
+    const parsed = JSON.parse(body.toString("utf8")) as unknown;
+    if (!Array.isArray(parsed) && typeof parsed === "object" && parsed !== null) id = (parsed as { id?: unknown }).id ?? null;
+  } catch {
+    // 読めない本文には id が無いので null のまま返す。
+  }
+  return JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32_001, message } });
 }
 
 // content-encoding も落とす。fetch は圧縮された応答を展開して渡すので、そのまま写すと受け手が平文を解こうとして壊れる。
@@ -95,8 +138,20 @@ export function startMcpProxy(options: {
         if (value === undefined || DROPPED.has(key.toLowerCase())) continue;
         headers.set(key, Array.isArray(value) ? value.join(", ") : value);
       }
-      headers.set("authorization", `Bearer ${await options.secrets.get(target.tokenSecret)}`);
       const body = request.method === "GET" || request.method === "HEAD" ? undefined : await readBody(request);
+      // ツールを絞るサーバーでは、upstream のトークンを取り出す前に本文を確かめる。GET は server からの通知の SSE を開くだけで、
+      // ツールを呼べないので確かめない。
+      if (target.tools !== undefined && body !== undefined) {
+        const called = request.headers["content-encoding"] === undefined ? calledTools(body) : undefined;
+        const refused = called?.find((name) => !target.tools?.includes(name));
+        if (called === undefined || refused !== undefined) {
+          options.log?.("refused an MCP tool call", { server: target.name, caller: caller.username, tool: refused ?? "(unreadable)" });
+          const message = refused === undefined ? `${target.name} allows only listed tools and the request could not be read` : `tool ${refused} is not allowed on ${target.name}`;
+          response.writeHead(403, { "content-type": "application/json" }).end(refusal(body, message));
+          return;
+        }
+      }
+      headers.set("authorization", `Bearer ${await options.secrets.get(target.tokenSecret)}`);
       const upstream = await fetch(`${target.upstream.replace(/\/$/, "")}${match[2] ?? ""}${url.search}`, {
         method: request.method ?? "GET",
         headers,

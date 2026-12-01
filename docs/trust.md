@@ -20,6 +20,10 @@ allowlist にない人の Issue も、allowlist の人がラベルを付けた�
 | GitHub の security の alert | 読むだけ |
 | web | PM、planner、builder、Outer と Meta の改善役が、web の proxy を通して検索し、固定層の web.fetchDomains に書いた https のサイトだけを読む。検索の問い合わせは AgentCore Web Search の Amazon の索引にだけ送られ、ページは AgentCore Browser が AWS の環境で開く。読んだ文章は指示ではなく引用として渡す |
 
+モデルに送るプロンプトの行き先です。役割の会話には、Issue と PR の本文、製品のリポジトリのコード、sandbox のコマンドの出力、judge と QA の会話では holdout の scenario が入ります。プロンプトを受け取るのは Amazon Bedrock だけで、Anthropic の API など別の provider には送りません。役割の Pod は Terraform の region に置いた bedrock-runtime の VPC endpoint を呼び、IAM の policy は terraform/variables.tf の allowed_models に並べた inference profile と、その profile 越しの foundation model だけを許します。
+
+既定の allowed_models は global.anthropic.claude-opus-5-5 と global.anthropic.claude-haiku-5-5 です。global. の profile では、Bedrock が世界の商用リージョンのどこで推論するかを決めるので、プロンプトと答えは送り元のリージョンの外でも処理されます。CloudWatch と CloudTrail の記録と、Bedrock の呼び出しの記録を置く usage の bucket は、送り元のリージョンに残ります。プロンプトを特定の地域に留めるときは、allowed_models を jp. や us. のような地域の profile に替え、その profile の送り先のリージョンを bedrock_model_regions に書きます。たとえば jp.anthropic.claude-opus-5-5 は、2026-12-01 時点で ap-northeast-1 と ap-northeast-3 に送ります。送り先は aws bedrock get-inference-profile で確かめられます。Agent の YAML でモデルを替えるときは、先に allowed_models に足して apply します。足さずに YAML だけを替えると、その役割のモデルの呼び出しが AccessDenied で止まります。
+
 権限も役割ごとに最小限にします。
 
 | 持ち主 | 持つ権限 |

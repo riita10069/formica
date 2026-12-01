@@ -280,3 +280,73 @@ resource "aws_route53_resolver_firewall_rule_group_association" "this" {
   vpc_id                 = aws_vpc.this.id
   priority               = 101
 }
+
+# VPC の通信と DNS の問い合わせの記録。NetworkPolicy と DNS Firewall は通すか断るかを決めるだけで、何がどこへ出ようとしたかは
+# 残さない。sandbox や proxy から外へ書き出そうとした跡を、あとから追えるようにする。どちらも CloudWatch Logs に置き、formica の
+# 鍵で暗号化し、決めた日数で消す。
+resource "aws_cloudwatch_log_group" "flow" {
+  name              = "/${var.name}/network/flow"
+  retention_in_days = var.traffic_log_retention_days
+  kms_key_id        = aws_kms_key.this.arn
+}
+
+resource "aws_cloudwatch_log_group" "dns_queries" {
+  name              = "/${var.name}/network/dns-queries"
+  retention_in_days = var.traffic_log_retention_days
+  kms_key_id        = aws_kms_key.this.arn
+}
+
+# Flow Logs のサービスが、この log group にだけ書ける role。ほかの account の flow log の配信に使い回されないよう、この account
+# の flow log に絞る。
+resource "aws_iam_role" "flow_logs" {
+  name = "${var.name}-flow-logs"
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Principal = { Service = "vpc-flow-logs.amazonaws.com" }
+      Action    = "sts:AssumeRole"
+      Condition = {
+        StringEquals = { "aws:SourceAccount" = data.aws_caller_identity.current.account_id }
+        ArnLike      = { "aws:SourceArn" = "arn:${data.aws_partition.current.partition}:ec2:${var.region}:${data.aws_caller_identity.current.account_id}:vpc-flow-log/*" }
+      }
+    }]
+  })
+}
+
+resource "aws_iam_role_policy" "flow_logs" {
+  role = aws_iam_role.flow_logs.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      { Effect = "Allow", Action = ["logs:CreateLogStream", "logs:PutLogEvents", "logs:DescribeLogStreams"], Resource = "${aws_cloudwatch_log_group.flow.arn}:*" },
+      # 配信の前に log group があるかを確かめる。この操作は log group を選べず、Resource は * しか取れない。
+      { Effect = "Allow", Action = "logs:DescribeLogGroups", Resource = "*" },
+    ]
+  })
+}
+
+# 断った通信も通した通信も残す。断った通信だけでは、NetworkPolicy や squid を抜けて出ていった通信が見えない。集める間隔は
+# 最短の 1 分にし、出ていった時刻を細かく追えるようにする。
+resource "aws_flow_log" "vpc" {
+  vpc_id                   = aws_vpc.this.id
+  traffic_type             = "ALL"
+  log_destination_type     = "cloud-watch-logs"
+  log_destination          = aws_cloudwatch_log_group.flow.arn
+  iam_role_arn             = aws_iam_role.flow_logs.arn
+  max_aggregation_interval = 60
+
+  tags = { Name = var.name }
+}
+
+# VPC の resolver に届いた問い合わせを残す。DNS Firewall が断った名前も答えた名前も、問い合わせた ENI と一緒に残るので、名前に
+# 載せてデータを書き出そうとした跡を追える。cluster の中の名前は CoreDNS が答えるので、ここに残るのは外の名前だけ。
+resource "aws_route53_resolver_query_log_config" "this" {
+  name            = "${var.name}-dns-queries"
+  destination_arn = aws_cloudwatch_log_group.dns_queries.arn
+}
+
+resource "aws_route53_resolver_query_log_config_association" "this" {
+  resolver_query_log_config_id = aws_route53_resolver_query_log_config.this.id
+  resource_id                  = aws_vpc.this.id
+}
