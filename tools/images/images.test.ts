@@ -49,6 +49,24 @@ describe("the image builds", () => {
     }
   });
 
+  it("pin every GitHub action by commit SHA, since a tag of an action can be moved to other code", () => {
+    for (const name of readdirSync(new URL(".github/workflows/", root))) {
+      for (const m of readFileSync(new URL(`.github/workflows/${name}`, root), "utf8").matchAll(/^\s*-?\s*uses:\s*(\S+)/gm)) {
+        expect(m[1], `${name}: ${m[1]}`).toMatch(/^[\w.-]+\/[\w./-]+@[0-9a-f]{40}$/);
+      }
+    }
+  });
+
+  it("release images with provenance, an SBOM, a keyless signature and a build attestation on the digest", () => {
+    const release = readFileSync(new URL(".github/workflows/release.yml", root), "utf8");
+    expect(release).toContain("--provenance=mode=max --sbom=true");
+    expect(release).toMatch(/^ {2}id-token: write$/m);
+    expect(release).toMatch(/^ {2}attestations: write$/m);
+    expect(release).toContain('cosign sign --yes --recursive "${IMAGE}@${DIGEST}"');
+    expect(release).toMatch(/uses: actions\/attest-build-provenance@[0-9a-f]{40}/);
+    expect(release).toMatch(/uses: sigstore\/cosign-installer@[0-9a-f]{40}/);
+  });
+
   it("start the harness without the SIGUSR1 inspector, so a candidate cannot pause the process watching it", () => {
     expect(readFileSync(new URL("images/harness/Dockerfile", root), "utf8")).toMatch(/^ENTRYPOINT \["node", "--disable-sigusr1", /m);
   });
