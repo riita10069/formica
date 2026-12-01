@@ -33,7 +33,7 @@ import type { SandboxRouter } from "@formica/sandbox";
 import { createGitHubExtension, type GitHubExtensionOptions } from "../extensions/github.ts";
 import { createGuardExtension } from "../extensions/guard.ts";
 import { createSteadyExtension } from "../extensions/steady.ts";
-import { createRateExtension, type CallWindow } from "../extensions/rate.ts";
+import { createBudgetExtension, createRateExtension, type CallWindow } from "../extensions/rate.ts";
 import { createTenetsExtension, productTenetsKey } from "../extensions/tenets.ts";
 import { createPruneExtension } from "../extensions/prune.ts";
 import { createRulesExtension, loadRules, type Rule } from "../extensions/rules.ts";
@@ -370,6 +370,14 @@ async function fixedInstructions(deps: RoleDeps, role: Role, colleague = false):
 }
 
 /**
+ * planner.ts の deskSession が名付けた、一つの Issue の一つの作業の task が持つ session か。planner、QA、builder、judge が
+ * Issue ごとに開き、その費用は task の予算に数えられる。
+ */
+export function isDeskSession(sessionId: string): boolean {
+  return /^(planner|qa|builder|judge)-.+-\d+-\d+$/.test(sessionId);
+}
+
+/**
  * 役割の Harness を開く。registry はこの session のもので、返事の task、役割の extension、設定の節、最後に guard を入れる。
  * Outer Loop が設定の新しい版を有効にすると、refresh が registry の設定の節を入れ替える。再起動はしない。
  */
@@ -394,6 +402,13 @@ export async function openRole(session: SessionContext, deps: RoleDeps, spec: Ro
           // 呼び出しの行でほかの役割の呼び出しを止められる。
           return scaling === undefined ? undefined : modelLimitsFor(scaling, deps.budget ?? "production", spec.role);
         }, ...(deps.log === undefined ? {} : { log: deps.log }) }));
+  }
+  // Issue の作業の session は、一つで固定層の task の予算を越えたら、次のモデルの呼び出しを送る前に断る。task の予算はその
+  // session を含む作業すべての合計なので、一つの session が越えていれば task も必ず越えている。役割の常駐の session は何日も
+  // 続いて task の予算と比べられないので絞らない。
+  if (isDeskSession(session.sessionId) && session.services.sessionCost !== undefined) {
+    const cost = session.services.sessionCost;
+    registry.install(createBudgetExtension({ name: `the session ${session.sessionId}`, limit: () => deps.rules().budgets.task.maxCostUsd, spent: () => cost(session.sessionId), ...(deps.log === undefined ? {} : { log: deps.log }) }));
   }
   const web = deps.web !== undefined && WEB_ROLES.includes(spec.role) ? [createWebExtension({ ...deps.web, rules: deps.rules })] : [];
   const added = addedExtensions(deps, spec.role);

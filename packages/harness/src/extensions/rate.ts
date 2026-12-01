@@ -82,3 +82,66 @@ export function rateHooks(options: RateOptions) {
     },
   };
 }
+
+export interface CallBudgetOptions {
+  /** 今の上限の USD。undefined なら絞らない。固定層の予算を呼び出しのたびに読み直す。 */
+  readonly limit: () => number | undefined;
+  /** この会話の属する単位がこれまでに使ったお金。session の記録を読むので重く、every 回に一度だけ呼ぶ。 */
+  readonly spent: (api: { readonly conversationId: unknown }) => Promise<number>;
+  /** spent を読み直す間隔の呼び出しの数。間の呼び出しは、答えの usage の cost を足して見積もる。既定は 10。 */
+  readonly every?: number;
+  /** 断るときの言葉に入れる、予算の名前。 */
+  readonly name?: string;
+  readonly log?: (message: string, fields?: Record<string, unknown>) => void;
+}
+
+/**
+ * 予算を使い切った会話の、次のモデルの呼び出しを送る前に断る extension。builder は run と run の間でしか Issue の予算を
+ * 確かめないので、一つの run の中でモデルが道具を呼び続けると、予算を越えても run が終わるまで払い続ける。呼び出しのたびに
+ * session の記録を読むと重いので、every 回に一度だけ読み、間は答えが報告した cost を足して追う。
+ */
+export function createBudgetExtension(options: CallBudgetOptions) {
+  return defineExtension({ name: "formica.budget", hooks: [hook(GenerationTask, budgetHooks(options))] });
+}
+
+/** 断るときの言葉。pi-ai は "out of budget" を試し直さない誤りと見なすので、断った呼び出しを backoff で何度も送り直さない。 */
+export function budgetRefusal(name: string, spent: number, limit: number): string {
+  return `out of budget: ${name} spent ${spent.toFixed(2)} USD, over its limit of ${limit} USD; formica refused the model call before sending it`;
+}
+
+export function budgetHooks(options: CallBudgetOptions) {
+  const every = Math.max(1, Math.floor(options.every ?? 10));
+  // 会話ごとに、最後に読んだ額にそのあとの答えが報告した額を足したものと、読んでからの呼び出しの数を持つ。
+  const seen = new Map<string, { spent: number; calls: number }>();
+  return {
+    beforeProviderRequest: async (_request: unknown, api: { readonly conversationId: unknown }): Promise<undefined> => {
+      const limit = options.limit();
+      if (limit === undefined) return undefined;
+      const key = String(api.conversationId);
+      let state = seen.get(key);
+      if (state === undefined || state.calls >= every) {
+        const before = state;
+        // 読めなければ前の見積もりのまま続ける。記録の読み取りが一度落ちただけで、ファクトリーのモデルの呼び出しを止めない。
+        const spent = await options.spent(api).catch((error: unknown) => {
+          options.log?.("could not read what the session spent", { error: String(error) });
+          return before?.spent ?? 0;
+        });
+        state = { spent, calls: 0 };
+        seen.set(key, state);
+      }
+      state.calls++;
+      if (state.spent > limit) {
+        options.log?.("refused a model call over budget", { conversation: key, spent: state.spent, limit });
+        // 次の呼び出しでは読み直し、固定層が予算を上げたらすぐに通す。
+        state.calls = every;
+        throw new Error(budgetRefusal(options.name ?? "the task", state.spent, limit));
+      }
+      return undefined;
+    },
+    afterResponse: (message: { readonly usage?: { readonly cost?: { readonly total?: number } } }, api: { readonly conversationId: unknown }): void => {
+      const state = seen.get(String(api.conversationId));
+      const cost = message.usage?.cost?.total;
+      if (state !== undefined && typeof cost === "number" && Number.isFinite(cost)) state.spent += cost;
+    },
+  };
+}
