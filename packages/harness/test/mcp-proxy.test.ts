@@ -1,6 +1,6 @@
 import { createServer, type Server } from "node:http";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { startMcpProxy, type CallerVerifier } from "../src/mcp-proxy.ts";
+import { calledTools, startMcpProxy, type CallerVerifier } from "../src/mcp-proxy.ts";
 
 const port = (server: Server) => (server.address() as { port: number }).port;
 let upstream: Server;
@@ -25,7 +25,10 @@ beforeAll(async () => {
       ),
   };
   proxy = await startMcpProxy({
-    servers: [{ name: "issues", upstream: `http://127.0.0.1:${port(upstream)}/mcp`, tokenSecret: "issues-token", callers: ["system:serviceaccount:formica:formica-pm"] }],
+    servers: [
+      { name: "issues", upstream: `http://127.0.0.1:${port(upstream)}/mcp`, tokenSecret: "issues-token", callers: ["system:serviceaccount:formica:formica-pm"] },
+      { name: "tracker", upstream: `http://127.0.0.1:${port(upstream)}/mcp`, tokenSecret: "issues-token", callers: ["system:serviceaccount:formica:formica-pm"], tools: ["search_issues"] },
+    ],
     secrets: { get: (name) => Promise.resolve(name === "issues-token" ? "upstream-secret" : "") },
     verifier,
     port: 0,
@@ -36,12 +39,13 @@ afterAll(() => {
   upstream.close();
 });
 
-const call = (token: string | undefined, path = "/servers/issues") =>
+const call = (token: string | undefined, path = "/servers/issues", body = '{"jsonrpc":"2.0","id":1,"method":"tools/list"}') =>
   fetch(`http://127.0.0.1:${port(proxy)}${path}`, {
     method: "POST",
     headers: { "content-type": "application/json", cookie: "session=1", ...(token === undefined ? {} : { authorization: `Bearer ${token}` }) },
-    body: '{"jsonrpc":"2.0","id":1,"method":"tools/list"}',
+    body,
   });
+const toolCall = (name: string, id = 7) => JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: {} } });
 
 describe("MCP proxy", () => {
   it("binds to loopback by default", () => {
@@ -61,6 +65,45 @@ describe("MCP proxy", () => {
     expect((await call("builder-token")).status).toBe(403);
     expect((await call("pm-token", "/servers/unknown")).status).toBe(404);
     expect(seen.length).toBe(before);
+  });
+});
+
+describe("MCP proxy tool allowlist", () => {
+  it("passes listed tools and calls that are not tools/call", async () => {
+    const before = seen.length;
+    expect((await call("pm-token", "/servers/tracker", toolCall("search_issues"))).status).toBe(200);
+    expect((await call("pm-token", "/servers/tracker")).status).toBe(200);
+    expect(seen.length).toBe(before + 2);
+    expect(seen.at(-2)?.body).toBe(toolCall("search_issues"));
+  });
+
+  it("refuses an unlisted tool with a JSON-RPC error before reaching the upstream", async () => {
+    const before = seen.length;
+    const response = await call("pm-token", "/servers/tracker", toolCall("delete_issue", 9));
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({ jsonrpc: "2.0", id: 9, error: { code: -32_001, message: "tool delete_issue is not allowed on tracker" } });
+    expect(seen.length).toBe(before);
+  });
+
+  it("refuses a batch that hides an unlisted tool, and bodies it cannot read", async () => {
+    const before = seen.length;
+    const batch = `[${toolCall("search_issues", 1)},${toolCall("delete_issue", 2)}]`;
+    expect((await call("pm-token", "/servers/tracker", batch)).status).toBe(403);
+    expect((await call("pm-token", "/servers/tracker", "not json")).status).toBe(403);
+    expect((await call("pm-token", "/servers/tracker", '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{}}')).status).toBe(403);
+    expect(seen.length).toBe(before);
+  });
+
+  it("leaves servers without a tools list unrestricted", async () => {
+    expect((await call("pm-token", "/servers/issues", toolCall("delete_issue"))).status).toBe(200);
+  });
+
+  it("reads tool names from single messages and batches", () => {
+    expect(calledTools(Buffer.from(toolCall("a")))).toEqual(["a"]);
+    expect(calledTools(Buffer.from(`[${toolCall("a")},{"jsonrpc":"2.0","method":"notifications/initialized"},${toolCall("b")}]`))).toEqual(["a", "b"]);
+    expect(calledTools(Buffer.from('{"jsonrpc":"2.0","id":1,"method":"tools/list"}'))).toEqual([]);
+    expect(calledTools(Buffer.from("[1]"))).toBeUndefined();
+    expect(calledTools(Buffer.from("{"))).toBeUndefined();
   });
 });
 
