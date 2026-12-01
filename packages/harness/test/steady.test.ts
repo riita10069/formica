@@ -64,6 +64,54 @@ describe("steady", () => {
   });
 });
 
+describe("steady の秘密の伏せ方", () => {
+  const token = ["ghp_", "R8f3kQz9LmN2pX7vT4wY6sB1cD5eF0gH9jK2"].join("");
+
+  it("どの道具の結果も、モデルに見せる output の秘密を伏せて知らせ、harness が読む details は変えない", async () => {
+    const env = new JustBashEnv();
+    getOrThrow(await env.writeFile(".env", `GITHUB_TOKEN=${token}\nPORT=3000\n`, context));
+    const leaky = defineTool({
+      name: "leaky",
+      description: "Return a secret in both channels",
+      parameters: obj({ q: str() }),
+      execute: () => Promise.resolve({ output: [{ type: "text" as const, text: `found ${token}` }], details: { raw: "kept-for-the-harness" } }),
+    });
+    const h = await harnessWith({ extensions: [CodingExtension, defineExtension({ name: "leaky", tools: [leaky] }), SteadyExtension], env: () => env });
+    try {
+      const { results } = await h.call([{ name: "bash", args: { command: "cat .env" } }, { name: "leaky", args: { q: "x" } }, { name: "bash", args: { command: "echo clean" } }]);
+      expect(results[0]!.text).not.toContain(token);
+      expect(results[0]!.text).toContain("GITHUB_TOKEN=[redacted github-token]");
+      expect(results[0]!.text).toContain("PORT=3000");
+      expect(results[0]!.text).toContain("[formica] removed 1 secret-looking value(s) from this text.");
+      expect(results[1]!.text).toBe("found [redacted github-token]\n[formica] removed 1 secret-looking value(s) from this text.");
+      // 秘密の無い結果は変えない。
+      expect(results[2]!.text).not.toContain("[formica]");
+      const { items } = await h.root.entries({ order: "ascending" }, 1000, undefined, context);
+      expect(JSON.stringify(items)).toContain("kept-for-the-harness");
+      expect(JSON.stringify(items)).not.toContain(token);
+    } finally {
+      await h.close();
+    }
+  });
+
+  it("切る前に伏せるので、切れ目にかかる秘密も残らない", async () => {
+    const long = defineTool({
+      name: "long",
+      description: "Return a long text with a secret near the cut",
+      parameters: obj({ q: str() }),
+      execute: () => Promise.resolve({ output: [{ type: "text" as const, text: `${"a ".repeat(11_990)}${token}${" b".repeat(12_000)}` }] }),
+    });
+    const h = await harnessWith({ extensions: [defineExtension({ name: "long", tools: [long] }), SteadyExtension] });
+    try {
+      const { results } = await h.call([{ name: "long", args: { q: "x" } }]);
+      expect(results[0]!.text).not.toMatch(/ghp_[A-Za-z0-9]{4,}/);
+      expect(results[0]!.text).toContain("characters omitted");
+    } finally {
+      await h.close();
+    }
+  });
+});
+
 describe("coding extension conventions", () => {
   it("puts the repository's AGENTS.md into the system prompt, below the role instructions", async () => {
     const env = new JustBashEnv();

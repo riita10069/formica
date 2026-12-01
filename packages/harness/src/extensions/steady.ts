@@ -1,6 +1,7 @@
 import type { AssistantMessage, Message } from "@earendil-works/pi-ai";
 import type { Context } from "@earendil-works/chord/context";
 import { defineExtension, GenerationTask, hook, section, ToolTask, type HookApi, type ToolExecutionResult } from "@earendil-works/pi-durable";
+import { redactionNote, redactSecrets } from "@formica/policy";
 
 /** 一つの結果がモデルに見せる文字数の上限。Pi の bash の 50KB と同じ桁にし、MCP や GitHub の大きな応答で context を埋めない。 */
 export const MAX_RESULT_CHARS = 40_000;
@@ -132,7 +133,8 @@ function remind(messages: readonly Message[], note: string): readonly Message[] 
 
 /**
  * steady の extension。どの役割でも、長く一人で動くエージェントが崩れやすいところを支える。
- * ツールの結果は先頭と末尾を残して上限で切り、同じ呼び出しを繰り返していれば、次の request でやめるよう割り込む。
+ * ツールの結果は秘密に見える値を伏せ、先頭と末尾を残して上限で切り、同じ呼び出しを繰り返していれば、次の request でやめるよう
+ * 割り込む。sandbox の道具はファイルや環境変数の中の秘密を読めるので、どの道具の結果も伏せてから会話に残す。
  * 割り込みはその request の messages にだけ足すので、会話の記録は変わらず、モデルが別の道を選べば消える。
  */
 /** steady の上限。Agent の YAML の extensionSettings で替えられ、書かなければこの file の既定を使う。 */
@@ -151,15 +153,30 @@ export const createSteadyExtension = (settings: SteadySettings = {}) => {
   sections: [section("operating", () => OPERATING)],
   hooks: [
     hook(ToolTask, {
+      // 秘密を伏せてから切る。先に切ると、鍵が切れ目にかかって形が崩れ、伏せ損なう。変えるのはモデルに見せる output だけで、
+      // structuredOutput と details はそのまま返す。review の findings や browser の記録のように、harness のコードが読む値は
+      // details にあり、伏せた印で壊さない。
       afterTool: (_call, result) => {
         if (result.output === undefined) return undefined;
         let changed = false;
-        const output = result.output.map((part) => {
-          if (part.type !== "text" || part.text.length <= maxResultChars) return part;
+        let redacted = 0;
+        let last = -1;
+        const output = result.output.map((part, i) => {
+          if (part.type !== "text") return part;
+          const r = redactSecrets(part.text);
+          if (r.found.length > 0) {
+            redacted += r.found.length;
+            last = i;
+          }
+          const clipped = r.text.length <= maxResultChars ? r.text : clip(r.text, maxResultChars);
+          if (clipped === part.text) return part;
           changed = true;
-          return { ...part, text: clip(part.text, maxResultChars) };
+          return { ...part, text: clipped };
         });
-        return changed ? ({ ...result, output } satisfies ToolExecutionResult) : undefined;
+        if (!changed) return undefined;
+        // 知らせは最後に伏せた text に足す。部品を一つ足すと、一つの text を文字列として受け取る nested の呼び出しの形が変わる。
+        const noted = redacted === 0 ? output : output.map((part, i) => (i === last && part.type === "text" ? { ...part, text: `${part.text}\n${redactionNote(redacted)}` } : part));
+        return { ...result, output: noted } satisfies ToolExecutionResult;
       },
     }),
     hook(GenerationTask, {
