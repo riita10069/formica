@@ -63,6 +63,9 @@ locals {
     Condition = { StringEquals = { "s3:if-none-match" = "*" } }
   }
   list_holdout = { Effect = "Allow", Action = ["s3:ListBucket"], Resource = local.bucket_arn["holdout"] }
+  # QA は、自分が「どの probe でも確かめられない」と残した振る舞いのメモだけを読める。rig に probe が増えたあと、そのメモから
+  # scenario を書き足す。scenario と step definition は読めない。
+  read_missing_probes = { Effect = "Allow", Action = ["s3:GetObject"], Resource = "${local.bucket_arn["holdout"]}/holdout/tasks/*/missing-probes/*" }
 
   # 評価の流す Job は、評価の置き場だけに書き、イベントの本文と提案した commit の bundle を読む。本番の置き場には書けない。
   # 読める bundle は Meta の session が置く候補のものと、Meta が取った formica の main の土台だけ。本番の builder の成果の
@@ -133,7 +136,7 @@ locals {
       { Effect = "Allow", Action = ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:ChangeMessageVisibility"], Resource = aws_sqs_queue.inbox.arn }]
     }
     pm      = { service_account = "formica-pm", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw] }
-    qa      = { service_account = "formica-qa", statements = [local.bedrock, local.kms_use, local.read_fixed, local.append_holdout, local.list_holdout] }
+    qa      = { service_account = "formica-qa", statements = [local.bedrock, local.kms_use, local.read_fixed, local.append_holdout, local.list_holdout, local.read_missing_probes] }
     planner = { service_account = "formica-planner", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw] }
     # builder の process では Meta が自動で merge できるコードが動く。objects は読めるが、書けるのは自分の作業ツリーの bundle だけ。
     builder = { service_account = "formica-builder", statements = [local.bedrock, local.kms_use, local.read_fixed, local.builder_read, local.builder_bundles] }

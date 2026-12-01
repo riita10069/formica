@@ -249,12 +249,22 @@ resource "aws_s3_bucket_policy" "holdout" {
         Condition = { ArnNotEquals = { "aws:PrincipalArn" = aws_iam_role.pod["evaluation_scorer"].arn } }
       },
       {
-        Sid       = "OnlyJudgeAndEvaluationRead"
+        Sid         = "OnlyJudgeAndEvaluationRead"
+        Effect      = "Deny"
+        Principal   = "*"
+        Action      = "s3:GetObject"
+        NotResource = "${aws_s3_bucket.this["holdout"].arn}/holdout/tasks/*/missing-probes/*"
+        Condition   = { ArnNotEquals = { "aws:PrincipalArn" = [aws_iam_role.pod["judge"].arn, aws_iam_role.pod["evaluation_scorer"].arn, local.apply_role_arn] } }
+      },
+      {
+        # QA が残した「どの probe でも確かめられない」振る舞いのメモは、QA も読める。rig に probe が増えたあと、QA がメモから
+        # scenario を書き足す。builder、planner、PM は読めない。
+        Sid       = "OnlyJudgeEvaluationAndQaReadMissingProbes"
         Effect    = "Deny"
         Principal = "*"
         Action    = "s3:GetObject"
-        Resource  = "${aws_s3_bucket.this["holdout"].arn}/*"
-        Condition = { ArnNotEquals = { "aws:PrincipalArn" = [aws_iam_role.pod["judge"].arn, aws_iam_role.pod["evaluation_scorer"].arn, local.apply_role_arn] } }
+        Resource  = "${aws_s3_bucket.this["holdout"].arn}/holdout/tasks/*/missing-probes/*"
+        Condition = { ArnNotEquals = { "aws:PrincipalArn" = [aws_iam_role.pod["judge"].arn, aws_iam_role.pod["evaluation_scorer"].arn, aws_iam_role.pod["qa"].arn, local.apply_role_arn] } }
       },
       {
         # 評価の一回の holdout には、採点する Job が固定層のベンチマークの scenario を写す。本番の judge にも読ませると、

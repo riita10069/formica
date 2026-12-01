@@ -329,7 +329,7 @@ const QaDoc = defineDoc<{ writing: Record<string, number> }>({
 
 /** probe の足りない振る舞いを拾い直したときの rig の指紋。同じ rig で何度も拾い直さない。 */
 const QaRigDoc = defineDoc<{ revisited: Record<string, string> }>({
-  kind: "formica.qa-rig",
+  kind: "formica.qa-rig-revisited",
   version: 1,
   scope: "session",
   initial: () => ({ revisited: {} }),
