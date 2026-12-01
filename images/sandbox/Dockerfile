@@ -36,7 +36,18 @@ RUN apt-get update \
   && rm -rf /var/lib/apt/lists/*
 # builder の lsp の extension が openProcess で動かす言語サーバー。Agent の YAML の lsp の command と同じものを、版を固定して入れる。
 RUN npm install --global --no-fund --no-audit typescript-language-server@6.1.0 typescript@6.0.3 \
-  && npm cache clean --force
+  && npm cache clean --force \
+  # builder が sandbox で入れる製品の依存も、publish されてから 3 日たった版だけにする。乗っ取られた package の悪い版は、多くが
+  # 一日ほどで見つかって外される。formica のリポジトリの pnpm-workspace.yaml と同じ 4320 分。上の道具は版を固定して入れたので、
+  # 設定はそのあとに置く。どれも利用者の既定で、製品のリポジトリが自分の設定で書けばそちらが勝つ。
+  # npm は min-release-age (日)、pnpm は 11 からの config.yaml と 10 までの rc、uv は exclude-newer の相対の期間で読む。
+  # pip には相対の期間の設定が無いので、pip で入れる依存には効かない。
+  && printf 'min-release-age=3\n' >> /usr/local/etc/npmrc \
+  && mkdir -p /home/sandbox/.config/pnpm /etc/uv \
+  && printf 'minimumReleaseAge: 4320\n' > /home/sandbox/.config/pnpm/config.yaml \
+  && printf 'minimum-release-age=4320\n' > /home/sandbox/.config/pnpm/rc \
+  && printf 'exclude-newer = "3 days"\n' > /etc/uv/uv.toml \
+  && chown -R 10001:10001 /home/sandbox/.config
 USER 10001:10001
 WORKDIR /workspace
 ENV HOME=/home/sandbox

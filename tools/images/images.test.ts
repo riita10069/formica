@@ -67,6 +67,17 @@ describe("the image builds", () => {
     expect(release).toMatch(/uses: sigstore\/cosign-installer@[0-9a-f]{40}/);
   });
 
+  it("make package managers wait three days after a release, both for formica and inside the sandbox", () => {
+    expect(readFileSync(new URL("pnpm-workspace.yaml", root), "utf8")).toMatch(/^minimumReleaseAge: 4320$/m);
+    const sandbox = readFileSync(new URL("images/sandbox/Dockerfile", root), "utf8");
+    expect(sandbox).toContain("printf 'min-release-age=3\\n' >> /usr/local/etc/npmrc");
+    expect(sandbox).toContain("printf 'minimumReleaseAge: 4320\\n' > /home/sandbox/.config/pnpm/config.yaml");
+    expect(sandbox).toContain("printf 'minimum-release-age=4320\\n' > /home/sandbox/.config/pnpm/rc");
+    expect(sandbox).toContain(`printf 'exclude-newer = "3 days"\\n' > /etc/uv/uv.toml`);
+    // 版を固定して入れる道具より後に置く。前に置くと、固定した版が 3 日たっていないだけでイメージが作れない。
+    expect(sandbox.indexOf("min-release-age")).toBeGreaterThan(sandbox.indexOf("typescript-language-server@"));
+  });
+
   it("start the harness without the SIGUSR1 inspector, so a candidate cannot pause the process watching it", () => {
     expect(readFileSync(new URL("images/harness/Dockerfile", root), "utf8")).toMatch(/^ENTRYPOINT \["node", "--disable-sigusr1", /m);
   });
