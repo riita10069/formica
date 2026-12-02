@@ -345,9 +345,14 @@ export function foreignPullRequest(prs: readonly { number: number; user?: { logi
 }
 
 /** spec が依存する Issue のうち、まだ開いているものがあれば、取らない理由を返す。 */
-export async function openDependency(github: { getIssue(repo: string, number: number): Promise<{ state: string }> }, repo: string, number: number, spec: string): Promise<string | undefined> {
+export async function openDependency(github: { getIssue(repo: string, number: number): Promise<{ state: string; labels?: readonly ({ name?: string } | string)[] }> }, repo: string, number: number, spec: string): Promise<string | undefined> {
   for (const dependency of dependenciesOf(spec)) {
-    if ((await github.getIssue(repo, dependency)).state !== "closed") return `#${number} depends on #${dependency}, which is still open.`;
+    const issue = await github.getIssue(repo, dependency);
+    if (issue.state === "closed") continue;
+    // 諦めた Issue は閉じないまま残るので、それに頼る Issue はいつまでも始められない。slidev-spot の #7 から #10 は、分けて諦めた #4 に頼り続けた。
+    const gaveUp = (issue.labels ?? []).some((l) => (typeof l === "string" ? l : l.name) === LABELS.gaveUp);
+    if (gaveUp) return `#${number} depends on #${dependency}, which was given up and will not close. The PM has to rewrite #${number}'s spec so it depends on the issues that replaced #${dependency}.`;
+    return `#${number} depends on #${dependency}, which is still open.`;
   }
   return undefined;
 }

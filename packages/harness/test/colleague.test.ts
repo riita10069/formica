@@ -538,6 +538,11 @@ describe("WIP と依存", () => {
     states[7] = "closed";
     expect(await openDependency(github, "acme/shop", 8, "# Spec\nDepends on #4\nDepends on #7")).toBeUndefined();
   });
+
+  it("builder は諦めた Issue に頼る spec を、PM が頼り先を書き直すべきものとして断る", async () => {
+    const github = { getIssue: () => Promise.resolve({ state: "open", labels: [{ name: "formica:gave-up" }] }) };
+    expect(await openDependency(github, "acme/shop", 7, "# Spec\nDepends on #4")).toMatch(/#7 depends on #4, which was given up .*rewrite #7's spec/);
+  });
 });
 
 describe("spec の Ask first のパス", () => {
