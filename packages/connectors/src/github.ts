@@ -105,6 +105,42 @@ export class GitHubClient {
     throw new Error(`The pull request ${repo}#${number} changes too many files to check`);
   }
 
+  /** commit の check run。GitHub Actions は job ごとに一つ作る。 */
+  checkRuns(repo: string, sha: string) {
+    return this.#request<{
+      check_runs: {
+        id: number;
+        name: string;
+        status: string;
+        conclusion: string | null;
+        started_at?: string | null;
+        completed_at?: string | null;
+        app?: { slug: string } | null;
+        output?: { title?: string | null; summary?: string | null; text?: string | null };
+      }[];
+    }>("GET", `/repos/${repo}/commits/${sha}/check-runs?per_page=100`);
+  }
+
+  /** commit で走った workflow の run。読むには App に actions の読み取りが要る。 */
+  workflowRuns(repo: string, sha: string) {
+    return this.#request<{ workflow_runs: { id: number; name?: string | null; status: string; conclusion: string | null }[] }>("GET", `/repos/${repo}/actions/runs?head_sha=${sha}&per_page=20`);
+  }
+
+  /** run が残した artifact。 */
+  runArtifacts(repo: string, runId: number) {
+    return this.#request<{ artifacts: { name: string; size_in_bytes: number; expired: boolean }[] }>("GET", `/repos/${repo}/actions/runs/${runId}/artifacts?per_page=50`);
+  }
+
+  /** Actions の job の log。GitHub は log の置き場に転送するので、そのまま追って文字列で返す。 */
+  async jobLog(repo: string, jobId: number): Promise<string> {
+    const response = await fetch(`${this.#baseUrl}/repos/${repo}/actions/jobs/${jobId}/logs`, {
+      headers: { ...this.#headers(), authorization: `Bearer ${await this.#token()}`, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28" },
+    });
+    const text = await response.text();
+    if (!response.ok) throw new GitHubError(response.status, `GET job ${jobId} logs: ${response.status} ${text.slice(0, 200)}`);
+    return text;
+  }
+
   /** commit の check suite。GitHub Actions は workflow ごとに一つ作るので、CI の結果は全部を見て決める。 */
   checkSuites(repo: string, sha: string) {
     return this.#request<{ check_suites: { app: { slug: string } | null; status: string; conclusion: string | null }[] }>(
