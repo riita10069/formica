@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { afterBuild, MAX_CONSECUTIVE_FAILURES, resumable } from "../src/roles/builder.ts";
+import { afterBuild, MAX_CONSECUTIVE_FAILURES, planDigest, resumable } from "../src/roles/builder.ts";
 import { MemoryObjectStore } from "@formica/core";
 import { answeredSince, blockedKey, readBlocked } from "../src/roles/builder-doc.ts";
 
@@ -86,7 +86,10 @@ describe("resuming a refused push", () => {
   it("resumes only the progress of a plan that passed every item, and keeps the bundle and the evidence", () => {
     const last = { sha: "e985da7", bundleKey: "bundles/b" };
     expect(resumable({ index: 8, builds: 9, failures: 0, cost: 11, last, summaries: ["a"], evidence: ["e"] }, 8)).toEqual({ index: 8, builds: 0, failures: 0, cost: 0, last, summaries: ["a"], evidence: ["e"] });
-    expect(resumable({ index: 7, builds: 9, failures: 0, cost: 11, last }, 8)).toBeUndefined();
+    // 途中まで通した進み具合も、その続きから始める。slidev-spot の #6 は項目 4 まで通して止まり、取り直すたびに項目 1 から作り直した。
+    expect(resumable({ index: 4, builds: 9, failures: 2, cost: 11, last }, 8)).toEqual({ index: 4, builds: 0, failures: 0, cost: 0, last });
+    expect(resumable({ index: 0, builds: 9, failures: 0, cost: 11, last }, 8)).toBeUndefined();
+    expect(resumable({ index: 9, builds: 9, failures: 0, cost: 11, last }, 8)).toBeUndefined();
     expect(resumable({ index: 8, builds: 9, failures: 0, cost: 11 }, 8)).toBeUndefined();
     expect(resumable(undefined, 8)).toBeUndefined();
   });
@@ -95,5 +98,13 @@ describe("resuming a refused push", () => {
     const objects = new MemoryObjectStore();
     await objects.put(blockedKey("acme/shop", 40), JSON.stringify({ cleared: true }));
     expect(await readBlocked(objects, "acme/shop", 40)).toBeUndefined();
+  });
+});
+
+describe("the plan digest", () => {
+  it("tells a changed plan from the same plan", () => {
+    const a = [{ title: "one", detail: "x" }];
+    expect(planDigest(a as never)).toBe(planDigest([{ title: "one", detail: "x" }] as never));
+    expect(planDigest(a as never)).not.toBe(planDigest([{ title: "one", detail: "y" }] as never));
   });
 });

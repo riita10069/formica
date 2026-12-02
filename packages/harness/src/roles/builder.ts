@@ -25,7 +25,7 @@ import { ownedCost } from "../remote.ts";
 import { ProvisionExtension } from "../sandbox-env.ts";
 import { createBrowserExtension } from "../extensions/browser.ts";
 import type { RoleRuntime } from "../worker.ts";
-import { answeredSince, attemptRecord, blockedKey, budgetedTasks, BuilderDoc, legacyRunsKey, readBlocked, readRuns, runsKey, withTask } from "./builder-doc.ts";
+import { answeredSince, attemptRecord, blockedKey, budgetedTasks, BuilderDoc, legacyRunsKey, progressKey, readBlocked, readProgress, readRuns, runsKey, withTask } from "./builder-doc.ts";
 import { permanentFailure } from "../phases.ts";
 import { attemptOf } from "./pm.ts";
 import { asSession, assertOutput, githubExtension, issueKey, openRole, outputRefusal, releaseStopped, rigFor, type RoleDeps } from "./common.ts";
@@ -541,6 +541,12 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
     ...(deps.log === undefined ? {} : { log: deps.log }),
   });
 
+  // 止まった作業の通した件を残す。何も通していなければ残さない。書けなくても止まる。
+  const keep = async (input: WorkInput, progress: WorkMemo) => {
+    if (progress.last === undefined || progress.index === 0) return;
+    await deps.objects.put(progressKey(input.repo, input.number), JSON.stringify({ plan: planDigest(input.items), progress: { ...progress, summaries: [...(progress.summaries ?? [])] } })).catch((error: unknown) => deps.log?.("could not keep the progress", { repo: input.repo, issue: input.number, error: String(error) }));
+  };
+
   const block = async (input: WorkInput, error: unknown, kept: { readonly progress: WorkMemo; readonly items: number }) => {
     const after = Math.max(0, ...(await identity.github.issueComments(input.repo, input.number)).map((c) => c.id));
     const reason = String(error).split("\n")[0]!.replace(/^Error: /, "").slice(0, 400);
@@ -575,10 +581,12 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
           await upsertWorkpad(identity.github, identity.login, input.repo, input.number, renderWorkpad({ items: input.items, index: p.index, builds: input.buildsBefore + p.builds, failures: p.failures, ...(p.last === undefined ? {} : { sha: p.last.sha }), ...(failure === undefined ? {} : { lastFailure: failure }), state }));
         };
         if (step.infra !== undefined) {
+          await keep(input, step.progress);
           await pad(`stopped, ${step.infra}`, step.progress);
           return { done: `Stopped working on ${input.repo}#${input.number}: ${step.infra}. This is a fault in formica's sandbox, not in the plan or the spec. Release the issue and say so on it, quoting the reason, so the operators fix the sandbox before anyone splits the issue.` };
         }
         if (step.replan !== undefined) {
+          await keep(input, step.progress);
           await pad(`stopped, ${step.replan}`, step.progress);
           return { done: `Stopped working on ${input.repo}#${input.number}: ${step.replan}. The last run failed with: ${(failure ?? "").slice(0, 600)}. Release the issue so the PM can split it, and quote that failure.` };
         }
@@ -587,7 +595,10 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       }
       const cost = input.spentBefore + (await ownedCost(session.services, taskId));
       const next = nextWorkStep(deps.rules(), progress.index, input.items.length, { cost, builds: input.buildsBefore + progress.builds });
-      if (next.step === "stop") return { done: `Stopped working on ${input.repo}#${input.number}: ${next.reason}. Release the issue.` };
+      if (next.step === "stop") {
+        await keep(input, progress);
+        return { done: `Stopped working on ${input.repo}#${input.number}: ${next.reason}. Release the issue.` };
+      }
       if (next.step === "run") {
         const item = input.items[progress.index]!;
         // 頼む前に、この run を回したものとして先に残す。返事の前に担当を外されて机が止まるか、task が止められると、返事を受けた
@@ -782,10 +793,14 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       const claim = await claimIssue(identity.github, args.repo, args.number, identity.login, resuming);
       if (!claim.took) return { output: text(claim.message), isError: true };
       // 人が答えて止めが解けたら、断られた push の進み具合が同じ plan のものなら、そこから続ける。
-      const resume = blocked !== undefined && blocked.items === plan.length && from.sha === undefined ? resumable(blocked.progress, plan.length) : undefined;
+      const kept = from.sha === undefined ? await readProgress(deps.objects, args.repo, args.number).catch(() => undefined) : undefined;
+      const resume =
+        (blocked !== undefined && blocked.items === plan.length && from.sha === undefined ? resumable(blocked.progress, plan.length) : undefined) ??
+        (kept !== undefined && kept.plan === planDigest(plan) ? resumable(kept.progress, plan.length) : undefined);
       const started = await begin(api, ctx, { repo: args.repo, number: args.number, title: `Implement #${args.number}`, branch: `formica/issue-${args.number}`, from: from.ref, ...(from.sha === undefined ? {} : { fromSha: from.sha }), items: plan, ...(resume === undefined ? {} : { resume }) });
       // 始めたら止めの印を消す。残すと、あとで plan を作り直した同じ件数の作業が、古い進み具合から始まる。
       if (started === undefined && blocked !== undefined) await deps.objects.put(blockedKey(args.repo, args.number), JSON.stringify({ cleared: true })).catch(() => undefined);
+      if (started === undefined && kept !== undefined) await deps.objects.put(progressKey(args.repo, args.number), JSON.stringify({ cleared: true })).catch(() => undefined);
       if (started !== undefined) {
         // 名乗ったあとで始められなくなったら、持つ印を外して手を引く。
         await identity.github.releaseIssue(args.repo, args.number, LABELS.held);
@@ -886,10 +901,15 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
   return asSession(opened);
 }
 
-/** 止めの印に残した進み具合が、plan をすべて通して push だけが残ったものなら、その進み具合。 */
+/** 残した進み具合が、plan の一件以上を通し、その commit の bundle を指すなら、その続きから始める進み具合。 */
 export function resumable(progress: unknown, items: number): WorkMemo | undefined {
   if (typeof progress !== "object" || progress === null) return undefined;
   const p = progress as Partial<WorkMemo>;
-  if (p.index !== items || typeof p.last?.sha !== "string" || typeof p.last.bundleKey !== "string") return undefined;
-  return { index: items, builds: 0, failures: 0, cost: 0, last: p.last, ...(p.base === undefined ? {} : { base: p.base }), ...(Array.isArray(p.summaries) ? { summaries: p.summaries.map(String) } : {}), ...(Array.isArray(p.evidence) ? { evidence: p.evidence.map(String) } : {}) };
+  if (typeof p.index !== "number" || !Number.isInteger(p.index) || p.index < 1 || p.index > items || typeof p.last?.sha !== "string" || typeof p.last.bundleKey !== "string") return undefined;
+  return { index: p.index, builds: 0, failures: 0, cost: 0, last: p.last, ...(p.base === undefined ? {} : { base: p.base }), ...(Array.isArray(p.summaries) ? { summaries: p.summaries.map(String) } : {}), ...(Array.isArray(p.evidence) ? { evidence: p.evidence.map(String) } : {}) };
+}
+
+/** plan の digest。取り直したときに、残した進み具合が同じ plan のものかを確かめる。 */
+export function planDigest(items: readonly PlanItem[]): string {
+  return createHash("sha256").update(JSON.stringify(items)).digest("hex").slice(0, 16);
 }

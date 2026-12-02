@@ -101,3 +101,22 @@ export async function readBlocked(objects: ObjectStore, repo: string, number: nu
 export function answeredSince(blocked: Blocked, comments: readonly { readonly id: number; readonly login: string; readonly edited?: boolean }[], trusted: (login: string) => boolean): boolean {
   return comments.some((c) => c.id > blocked.after && c.edited !== true && trusted(c.login));
 }
+
+/**
+ * 途中で止まった作業の進み具合。予算や回数の上限、続いた失敗、sandbox の故障で止まったときに builder が書く。plan は、進み具合を作った
+ * plan の digest。同じ plan で取り直したときは、通した件の続きから始め、通した件を作り直さない。slidev-spot の #6 は、項目 4 まで
+ * 通したあとで止まり、取り直すたびに項目 1 から作り直して、回数の上限を使い切った。
+ */
+export const progressKey = (repo: string, number: number) => `bundles/builder-progress/${repo}/${number}.json`;
+
+export async function readProgress(objects: ObjectStore, repo: string, number: number): Promise<{ readonly plan: string; readonly progress: unknown } | undefined> {
+  try {
+    const body = textOf(await objects.get(progressKey(repo, number)));
+    if (body === undefined) return undefined;
+    const parsed = JSON.parse(body) as { plan?: unknown; progress?: unknown };
+    return typeof parsed.plan === "string" ? { plan: parsed.plan, progress: parsed.progress } : undefined;
+  } catch (error) {
+    if ((error as { name?: string }).name === "AccessDenied" || (error as { name?: string }).name === "NoSuchKey") return undefined;
+    throw error;
+  }
+}
