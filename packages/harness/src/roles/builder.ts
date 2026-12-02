@@ -316,7 +316,7 @@ export function nextWorkStep(rules: FixedLayerRules, index: number, items: numbe
   return reason === undefined ? { step: "run" } : { step: "stop", reason };
 }
 
-type WorkInput = { repo: string; number: number; title: string; branch: string; from: string; items: PlanItem[]; spentBefore: number; buildsBefore: number; fromSha?: string; resume?: WorkMemo };
+type WorkInput = { repo: string; number: number; title: string; branch: string; from: string; items: PlanItem[]; spentBefore: number; buildsBefore: number; fromSha?: string; resume?: WorkMemo; mergeMain?: boolean };
 type WorkMemo = { index: number; builds: number; failures: number; cost: number; infra?: number; base?: Snapshot; last?: Snapshot; summaries?: string[]; evidence?: string[] };
 
 const COLLEAGUE =
@@ -565,12 +565,12 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       const ran = (builds: number) => deps.objects.put(runsKey(session.sessionId, input.repo, input.number, taskId), String(builds));
       const rig = await rigFor(deps, input.repo);
       if (reply === undefined) {
-        const base = await fetchBranch(identity.git, deps.objects, input.repo, input.from, "builder");
+        const fetched = await fetchBranch(identity.git, deps.objects, input.repo, input.from, "builder", input.mergeMain === true ? { merge: "main" } : {});
         // 確かめた head から始める。確かめてから取るまでに、書き込める協力者が branch に commit を積んでいれば、その上には作らない。
         // 作ると、その人のコードが builder の印の commit に入り、judge の approve で merge される。
-        const moved = movedSinceChecked(input, base.sha);
+        const moved = movedSinceChecked(input, fetched.head);
         if (moved !== undefined) return { done: moved };
-        progress = { ...progress, base };
+        progress = { ...progress, base: { sha: fetched.sha, bundleKey: fetched.bundleKey } };
       } else {
         // 時間切れでも、落ちて止めるときでも、回した run は数える。
         if (reply.timedOut) {
@@ -774,6 +774,12 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       }
       const from = await startPoint(identity.github, args.repo, args.number, identity.login);
       if (from.refusal !== undefined) return { output: text(from.refusal), isError: true };
+      // 自分の開いた PR の head に直しを頼まれていれば、plan を作り直さずに直す。
+      if (from.sha !== undefined) {
+        const own = (await identity.github.listPullRequests(args.repo, `${args.repo.split("/")[0]!}:${from.ref}`)).find((p) => p.user?.login === identity.login);
+        const asked = own === undefined ? false : (await identity.github.listReviews(args.repo, own.number)).some((r) => reviewVerdict(r) === "changes" && r.commit_id === from.sha);
+        if (own !== undefined && asked) return { output: text(`Your pull request #${own.number} for #${args.number} has changes requested on its head; call revise_pull_request on #${own.number} instead. It takes the issue and makes only those changes.`), isError: true };
+      }
       const spec = await latestMarked(identity.github, args.repo, args.number, deps.colleagues?.pm, MARKS.spec);
       const planText = await latestMarked(identity.github, args.repo, args.number, deps.colleagues?.planner, MARKS.plan);
       const plan = parsePlan(planText);
@@ -818,7 +824,7 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
 
   const revise = defineTool({
     name: "revise_pull_request",
-    description: "Address what is asked of one of your pull requests: the judge's or a trusted person's requested changes on its head, or a CI failure. Pushes the fix to the same branch and asks the judge again.",
+    description: "Address what is asked of one of your pull requests: the judge's or a trusted person's requested changes on its head, a CI failure, or a conflict with main. Takes the issue again if you released it. Pushes the fix to the same branch and asks the judge again.",
     parameters: obj({ repo: str(), number: int({ minimum: 1 }) }),
     execute: async (args, api, ctx) => {
       const refusal = allowed(args.repo);
@@ -829,8 +835,18 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       // 担当でない Issue の PR は直さない。担当を外された Issue の作業は、役割の外の worker が一分のうちに止めるので、直さないまま
       // 見込みの回数だけを使い、見回りのたびに繰り返して予算を使い切る。取り直すなら start_issue で名乗ってから続ける。
       const held = await identity.github.getIssue(args.repo, issue);
-      const notHeld = unheldRefusal(held, await heldByBuilder(identity.github, args.repo, issue, held.labels.map((l) => l.name), identity.login), issue);
-      if (notHeld !== undefined) return { output: text(notHeld), isError: true };
+      const heldLabels = held.labels.map((l) => l.name);
+      if (!(await heldByBuilder(identity.github, args.repo, issue, heldLabels, identity.login))) {
+        // 手放した Issue の自分の PR に直しを頼まれたら、ここで取り直す。start_issue で取り直すと plan を最初から作り直し、
+        // 頼まれた直しは入らない。slidev-spot の #27 は、PR #38 への人の直しの依頼のあとで plan の 7 件をもう一度回し始めた。
+        if (held.state !== "open" || heldLabels.includes(LABELS.gaveUp) || heldLabels.includes(LABELS.blocked)) {
+          return { output: text(unheldRefusal(held, false, issue) ?? `You do not hold #${issue}.`), isError: true };
+        }
+        const assignRefusal = outputRefusal(deps, "builder", "github_assign", args.repo);
+        if (assignRefusal !== undefined) return { output: text(assignRefusal), isError: true };
+        const claim = await claimIssue(identity.github, args.repo, issue, identity.login, true);
+        if (!claim.took) return { output: text(claim.message), isError: true };
+      }
       // 直すのは、builder が push したと印を残した commit の上だけ。書き込める協力者が積んだ commit の上で直すと、その人のコードが
       // builder の印の commit に入り、judge の approve で merge されてしまう。
       if (!(await pushedByBuilder(identity.github, args.repo, args.number, identity.login, pr.head.sha))) return { output: text(`The head of #${args.number} was not pushed by you; ask a person to look at it.`), isError: true };
@@ -847,8 +863,12 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       }
       const ci = await ciConclusion(identity.github, args.repo, pr.head.sha, deps.rules().ci.apps);
       if (ci === "failure") asks.push({ title: "Make CI pass", detail: `CI failed on pull request #${args.number}. Run the checks and fix the failures.` });
+      // main と食い違う PR は、judge が approve しても merge されない。作業の始めに main を取り込み、食い違いの印を残したまま
+      // 渡すので、builder はそれを解いて確かめ直す。
+      const conflicting = pr.mergeable === false;
+      if (conflicting) asks.unshift({ title: "Bring main into this branch", detail: `Pull request #${args.number} conflicts with main. The work starts from a merge of main into the branch; the files that did not merge still carry conflict markers. Resolve every marker so both sides keep what they meant, remove what main replaced, and make the checks and the playbook pass.` });
       if (asks.length === 0) return { output: text(`Nothing is asked of the head of #${args.number}.`), isError: true };
-      const started = await begin(api, ctx, { repo: args.repo, number: issue, title: `Implement #${issue}`, branch: pr.head.ref, from: pr.head.ref, fromSha: pr.head.sha, items: asks });
+      const started = await begin(api, ctx, { repo: args.repo, number: issue, title: `Implement #${issue}`, branch: pr.head.ref, from: pr.head.ref, fromSha: pr.head.sha, items: asks, ...(conflicting ? { mergeMain: true } : {}) });
       if (started !== undefined) return { output: text(started), isError: true };
       return { output: text(`Started revising #${args.number}.`) };
     },
@@ -886,7 +906,7 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
     rules: deps.rules,
     // 受け持つ Issue は WIP の上限まで並べる。「持っていなければ一つ取る」と言うと、上限を上げても一つずつしか取らなかった。
     prompt:
-      "Patrol: check your open pull requests for requested changes or failed CI, then take open issues that carry formica:ready, formica:planned and formica:scenarios and have no formica:held label and no assignee, one start_issue call each, until start_issue says you are at the WIP limit. Take an issue labeled formica:urgent first. Call start_issue for every such issue even when an earlier patrol or comment said it was over budget, blocked or waiting for a person, and even when nothing looks changed since the last patrol. start_issue checks the budget, the WIP limit and what is blocking the issue itself, and those change without any label changing: a person can grant a fresh budget or answer a blocker in a comment.",
+      "Patrol: check your open pull requests for requested changes, failed CI or a conflict with main (revise_pull_request handles all three, also on an issue you released), then take open issues that carry formica:ready, formica:planned and formica:scenarios and have no formica:held label and no assignee, one start_issue call each, until start_issue says you are at the WIP limit. Take an issue labeled formica:urgent first. Call start_issue for every such issue even when an earlier patrol or comment said it was over budget, blocked or waiting for a person, and even when nothing looks changed since the last patrol. start_issue checks the budget, the WIP limit and what is blocking the issue itself, and those change without any label changing: a person can grant a fresh budget or answer a blocker in a comment.",
     ...(deps.log === undefined ? {} : { log: deps.log }),
   });
   const opened = await openRole(

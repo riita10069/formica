@@ -73,7 +73,7 @@ export class GitHubClient {
   }
 
   getPullRequest(repo: string, number: number) {
-    return this.#request<{ number: number; node_id?: string; title?: string; body?: string | null; user?: { login?: string } | null; state: string; merged: boolean; head: { sha: string; ref: string }; requested_reviewers?: { login: string }[]; auto_merge?: unknown }>(
+    return this.#request<{ number: number; node_id?: string; title?: string; body?: string | null; user?: { login?: string } | null; state: string; merged: boolean; head: { sha: string; ref: string }; requested_reviewers?: { login: string }[]; auto_merge?: unknown; mergeable?: boolean | null }>(
       "GET",
       `/repos/${repo}/pulls/${number}`,
     );

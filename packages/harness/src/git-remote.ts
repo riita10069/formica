@@ -45,17 +45,43 @@ const remote = (git: GitRemote, repo: string) => {
  * 作るので、sandbox が GitHub に出ることもトークンを持つこともない。置き場は取った役割ごとに分ける。builder が judge の置き場に
  * 先に bundle を置き、PR とは別のコードを judge に採点させることができないようにする。
  */
-export async function fetchBranch(git: GitRemote, objects: ObjectStore, repo: string, branch: string, role: string): Promise<{ sha: string; bundleKey: string }> {
+/**
+ * merge を渡すと、取った branch にその branch を取り込んだ commit を作って返す。食い違ったファイルは印を残したまま commit し、
+ * conflicts に名前を返す。builder はその印を解いて確かめ直す。head は取り込む前の branch の head。
+ */
+export async function fetchBranch(
+  git: GitRemote,
+  objects: ObjectStore,
+  repo: string,
+  branch: string,
+  role: string,
+  options: { readonly merge?: string } = {},
+): Promise<{ sha: string; bundleKey: string; head: string; conflicts: string[] }> {
   if (!/^[a-z]+$/.test(role)) throw new Error(`Not a role: ${role.slice(0, 40)}`);
   const dir = await mkdtemp(join(tmpdir(), "formica-fetch-"));
   try {
     const env = await gitEnv(git, dir);
-    await run("git", ["clone", "-q", "--branch", branchName(branch), remote(git, repo), join(dir, "repo")], { env });
-    const sha = commitSha((await run("git", ["-C", join(dir, "repo"), "rev-parse", "HEAD"], { env })).stdout.trim());
-    await run("git", ["-C", join(dir, "repo"), "bundle", "create", "-q", join(dir, "base.bundle"), "HEAD", branch], { env });
+    const repoDir = join(dir, "repo");
+    await run("git", ["clone", "-q", "--branch", branchName(branch), remote(git, repo), repoDir], { env });
+    const head = commitSha((await run("git", ["-C", repoDir, "rev-parse", "HEAD"], { env })).stdout.trim());
+    let conflicts: string[] = [];
+    if (options.merge !== undefined) {
+      const who = ["-c", "user.name=formica", "-c", "user.email=formica@users.noreply.github.com", "-c", "core.hooksPath=/dev/null"];
+      const merged = await run("git", ["-C", repoDir, ...who, "merge", "--no-ff", "--no-edit", `origin/${branchName(options.merge)}`], { env }).then(
+        () => true,
+        () => false,
+      );
+      if (!merged) {
+        conflicts = (await run("git", ["-C", repoDir, "diff", "--name-only", "--diff-filter=U"], { env })).stdout.split("\n").filter((f) => f !== "");
+        await run("git", ["-C", repoDir, "add", "-A"], { env });
+        await run("git", ["-C", repoDir, ...who, "commit", "-q", "--no-verify", "-m", `Merge ${options.merge} into ${branch}; conflicts left for the builder: ${conflicts.join(", ").slice(0, 400)}`], { env });
+      }
+    }
+    const sha = commitSha((await run("git", ["-C", repoDir, "rev-parse", "HEAD"], { env })).stdout.trim());
+    await run("git", ["-C", repoDir, "bundle", "create", "-q", join(dir, "base.bundle"), "HEAD", branch], { env });
     const bundleKey = `bases/${role}/${repo}/${sha}.bundle`;
     await objects.put(bundleKey, await readFile(join(dir, "base.bundle")));
-    return { sha, bundleKey };
+    return { sha, bundleKey, head, conflicts };
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
