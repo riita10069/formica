@@ -94,6 +94,11 @@ export class SandboxRouter {
    */
   readonly #unsettled = new Map<string, { readonly op: "pause" | "remove"; readonly reserve: boolean }>();
   readonly #claiming = new Map<string, Promise<HeavyEntry>>();
+  /**
+   * Pod が止まり始めたか。止まる Pod の接続が切れても、sandbox が壊れたのではない。壊れたとみなして消すと、次の Pod が同じ
+   * sandbox につなぎ直せず、件の途中の作業が消える (formica#12)。
+   */
+  #draining = false;
 
   constructor(options: RouterOptions) {
     this.#options = options;
@@ -129,6 +134,8 @@ export class SandboxRouter {
       existing.lastUsed = this.#now();
       return { env: this.#guard(key, existing), fresh: false };
     }
+    // 止まる Pod は新しく取らず、壊れたものも消さない。次の Pod が同じ claim につなぎ直す。
+    if (this.#draining) throw new Error(`sandbox ${key} is not claimed while this Pod stops; the next Pod reconnects to it`);
     let claiming = this.#claiming.get(key);
     if (claiming === undefined) {
       // 壊れた sandbox は作業領域ごと捨て、新しい sandbox を git bundle から戻す。捨てるところから一つの claim にして、
@@ -203,7 +210,7 @@ export class SandboxRouter {
    */
   #guard(key: string, entry: HeavyEntry): ExecutionEnv {
     const check = async (failure: unknown): Promise<void> => {
-      if (entry.broken) return;
+      if (entry.broken || this.#draining) return;
       if (isConnectionLost(failure)) {
         entry.broken = true;
       } else {
@@ -379,6 +386,8 @@ export class SandboxRouter {
   }
 
   async sweep(): Promise<readonly string[]> {
+    // 止まる Pod は sandbox に手を出さない。次の Pod がつなぎ直す。
+    if (this.#draining) return [];
     const paused = await this.#retryUnsettled();
     for (const [key, entry] of this.#heavy) {
       // 手放した sandbox は、壊れていても消さずに手元から外すだけにする。別の Pod が同じ sandbox を使っているかもしれない。
@@ -474,7 +483,13 @@ export class SandboxRouter {
     return run(this.#guard(key, entry));
   }
 
+  /** Pod が止まり始めたことを知らせる。このあとは、接続が切れても sandbox を壊れたとみなさず、消しも眠らせもしない。 */
+  drain(): void {
+    this.#draining = true;
+  }
+
   close(_context: Context): Promise<void> {
+    this.#draining = true;
     for (const entry of this.#heavy.values()) entry.connection.close();
     this.#heavy.clear();
     this.#unsettled.clear();

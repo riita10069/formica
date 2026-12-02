@@ -394,6 +394,8 @@ export async function startFormica(options: FormicaOptions): Promise<Formica> {
       for (const role of workers.keys()) await scaling.leave(`${options.holder}/${role}`).catch(() => undefined);
     },
     async stop() {
+      // worker を止める間に切れた接続で、sandbox を壊れたとみなして消さないよう、先に知らせる。
+      router.drain();
       for (const worker of workers.values()) await worker.stop();
       await router.close(BACKGROUND_CONTEXT);
     },

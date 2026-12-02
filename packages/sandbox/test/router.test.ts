@@ -242,6 +242,33 @@ describe("SandboxRouter", () => {
     for (const { env } of again) expect(getOrThrow(await env.exec(["true"], undefined, context)).exitCode).toBe(0);
   });
 
+  it("leaves a sandbox alone while its Pod stops, so the next Pod reconnects to it instead of claiming a new one", async () => {
+    // formica#12: deploy で builder の Pod が止まると、切れた接続で sandbox を壊れたとみなし、claim を消して件の途中の作業を捨てていた。
+    const inner = new LocalDaemonProvider();
+    const order: string[] = [];
+    let breakNext = true;
+    const provider: SandboxProvider = {
+      async claim(key, options) {
+        order.push("claim");
+        const handle = await inner.claim(key, options);
+        if (!breakNext) return handle;
+        breakNext = false;
+        return { ...handle, daemonCommand: () => Promise.resolve(["sh", "-c", "exit 1"]) } satisfies SandboxHandle;
+      },
+      pause: (key) => (order.push("pause"), inner.pause(key)),
+      release: (key) => (order.push("release"), inner.release(key)),
+    };
+    const router = newRouter(provider);
+    const { env } = await router.heavy("task-drain");
+    router.drain();
+    expect((await env.exec(["true"], undefined, context)).ok).toBe(false);
+    await router.sweep();
+    expect((await router.heavy("task-drain")).fresh).toBe(false);
+    expect(order).toEqual(["claim"]);
+    // 手元に無い sandbox も、止まる Pod は取らない。
+    await expect(router.heavy("task-other")).rejects.toThrow(/next Pod reconnects/);
+  });
+
   it("waits for a sandbox it is still claiming before it releases the task, so the next task with the same key gets a new one", async () => {
     const inner = new LocalDaemonProvider();
     const order: string[] = [];
