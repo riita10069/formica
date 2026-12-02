@@ -40,7 +40,8 @@ type Snapshot = { sha: string; bundleKey: string; skipped?: string[] };
 export const PUSH_GRANT_TTL_MS = 12 * 60 * 60_000;
 
 /** 連続してこれだけ build が通らなければ、plan が古くなったとみなして作業をやめる。 */
-export const MAX_CONSECUTIVE_FAILURES = 3;
+// 3 では、固定層の charter の when の誤りのように builder のせいではない失敗でも、すぐ plan を捨てていた。
+export const MAX_CONSECUTIVE_FAILURES = 4;
 
 /**
  * builder の run の結果から次の進み具合を決める。通れば plan の次の一件に進み、通らなければ同じ一件をやり直す。

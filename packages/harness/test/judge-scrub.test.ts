@@ -94,3 +94,26 @@ describe("a person's improvement notice", () => {
     expect(before({ submitted_at: "2026-12-01T03:28:08Z" }, undefined)).toBe(false);
   });
 });
+
+describe("the judge's rounds", () => {
+  it("reads the satisfaction the judge wrote in its review", async () => {
+    const { satisfactionOf } = await import("../src/roles/judge.ts");
+    expect(satisfactionOf("<!-- formica:changes-requested -->\nReviewed abc.\n\nSatisfaction 0.67 on 3 acceptance scenario(s); the threshold is 0.9.")).toBe(0.67);
+    expect(satisfactionOf("no score here")).toBeUndefined();
+  });
+});
+
+describe("retrying a given-up issue", () => {
+  it("needs an improvement notice from a trusted person after the PM gave the issue up", async () => {
+    const { improvedSinceGivingUp, HARNESS_IMPROVED_MARK } = await import("../src/roles/pm.ts");
+    const pm = "formica-bot[bot]";
+    const trusted = (login: string) => login === "riita10069";
+    const gaveUp = { id: 10, login: pm, body: "PM here. I'm labeling #27 `formica:gave-up`." };
+    const notice = { id: 12, login: "riita10069", body: `${HARNESS_IMPROVED_MARK}\nfixed` };
+    expect(improvedSinceGivingUp([gaveUp, notice], pm, trusted)).toBe(true);
+    expect(improvedSinceGivingUp([{ ...notice, id: 9 }, gaveUp], pm, trusted)).toBe(false);
+    expect(improvedSinceGivingUp([gaveUp, { ...notice, login: "mallory" }], pm, trusted)).toBe(false);
+    expect(improvedSinceGivingUp([gaveUp, { ...notice, edited: true }], pm, trusted)).toBe(false);
+    expect(improvedSinceGivingUp([notice], pm, trusted)).toBe(false);
+  });
+});

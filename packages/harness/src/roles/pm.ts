@@ -131,12 +131,15 @@ export function harnessWaitTools(deps: RoleDeps, identity: NonNullable<RoleDeps[
       const refusal = allowed(args.repo);
       if (refusal !== undefined) return { output: text(refusal), isError: true };
       const improvers = [deps.colleagues?.outer, deps.colleagues?.meta].filter((l): l is string => l !== undefined);
-      if (!improvedSinceWaiting(await identity.github.issueComments(args.repo, args.number), identity.login, improvers)) return { output: text(`#${args.number} has no harness improvement since it started waiting.`), isError: true };
+      const trusted = (login: string) => deps.policy().isTrusted({ kind: "person", github: login });
+      const comments = await identity.github.issueComments(args.repo, args.number);
+      // Harness Improvement Loop を動かしていない間は、人が改善を知らせる。信頼された人の知らせも改善役の知らせとして数える。
+      const people = comments.filter((c) => !improvers.includes(c.login) && c.login !== identity.login && trusted(c.login)).map((c) => c.login);
+      if (!improvedSinceWaiting(comments, identity.login, [...improvers, ...people])) return { output: text(`#${args.number} has no harness improvement since it started waiting.`), isError: true };
       // 待っている間は WIP に数えないので、ready のまま戻すと上限を越えることがある。越えるなら戻さず、ほかが閉じるのを待たせる。
       const issue = await identity.github.getIssue(args.repo, args.number);
       if (issue.labels.some((l) => l.name === LABELS.ready)) {
         const products = deps.rules().allowlist.repos.filter((r) => r !== deps.formicaRepo);
-        const trusted = (login: string) => deps.policy().isTrusted({ kind: "person", github: login });
         const over = (await isUrgent(identity.github, args.repo, issue, deps.colleagues?.triage, trusted)) ? undefined : await overWip(identity.github, products, deps.rules().wip.maxRunningTasks, args.repo, args.number, identity.login, trusted, deps.colleagues?.triage);
         if (over !== undefined) return { output: text(`#${args.number} stays blocked for now: ${over}`), isError: true };
       }
@@ -144,7 +147,39 @@ export function harnessWaitTools(deps: RoleDeps, identity: NonNullable<RoleDeps[
       return { output: text(`#${args.number} is unblocked.`) };
     },
   });
-  return { waitForHarness, resume };
+  // 諦めた Issue を、改善の知らせのあとで作り直させる。諦めた Issue は閉じないまま残り、人が気づいて手で戻すまで、それに頼る
+  // Issue ごと止まっていた。slidev-spot の #27 は、holdout の step の誤りで諦められ、#7 から #10 がその先で待ち続けた。
+  const retryGaveUp = defineTool({
+    name: "retry_gave_up",
+    description: "Take formica:gave-up off an issue once a trusted person, the Outer Loop or the Harness Improvement Loop said on it, after you gave it up, that the harness or the fixed layer improved; it goes back to ready so the builder continues it.",
+    parameters: obj({ repo: str(), number: int({ minimum: 1 }) }),
+    execute: async (args) => {
+      const refusal = allowed(args.repo);
+      if (refusal !== undefined) return { output: text(refusal), isError: true };
+      const issue = await identity.github.getIssue(args.repo, args.number);
+      if (issue.state !== "open" || !issue.labels.some((l) => l.name === LABELS.gaveUp)) return { output: text(`#${args.number} is not an open issue labeled ${LABELS.gaveUp}.`), isError: true };
+      const trusted = (login: string) => deps.policy().isTrusted({ kind: "person", github: login });
+      const improvers = [deps.colleagues?.outer, deps.colleagues?.meta].filter((l): l is string => l !== undefined);
+      const comments = await identity.github.issueComments(args.repo, args.number);
+      if (!improvedSinceGivingUp(comments, identity.login, (login) => improvers.includes(login) || trusted(login))) return { output: text(`Nobody said the harness improved on #${args.number} after you gave it up.`), isError: true };
+      const products = deps.rules().allowlist.repos.filter((r) => r !== deps.formicaRepo);
+      const over = (await isUrgent(identity.github, args.repo, issue, deps.colleagues?.triage, trusted)) ? undefined : await overWip(identity.github, products, deps.rules().wip.maxRunningTasks, args.repo, args.number, identity.login, trusted, deps.colleagues?.triage);
+      if (over !== undefined) return { output: text(`#${args.number} stays given up for now: ${over}`), isError: true };
+      await identity.github.removeLabel(args.repo, args.number, LABELS.gaveUp);
+      if (!issue.labels.some((l) => l.name === LABELS.ready)) await signal(identity.github, args.repo, args.number, LABELS.ready, identity.login);
+      return { output: text(`#${args.number} is ready again.`) };
+    },
+  });
+  return { waitForHarness, resume, retryGaveUp };
+}
+
+/**
+ * PM が諦めたと書いたあとに、改善役か信頼された人が改善を知らせたか。諦めたと書いたコメントは、gave-up を名指す PM の最後のコメント。
+ * コメントの id は同じ Issue の中で書いた順に増える。書き換えたコメントは数えない。
+ */
+export function improvedSinceGivingUp(comments: readonly { readonly id: number; readonly login: string; readonly body: string; readonly edited?: boolean }[], pm: string, improver: (login: string) => boolean): boolean {
+  const gaveUp = Math.max(-1, ...comments.filter((c) => c.login === pm && c.body.includes(LABELS.gaveUp)).map((c) => c.id));
+  return gaveUp >= 0 && comments.some((c) => c.id > gaveUp && c.login !== pm && c.edited !== true && improver(c.login) && c.body.startsWith(HARNESS_IMPROVED_MARK));
 }
 
 /**
@@ -563,7 +598,7 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
         },
       });
 
-      const { waitForHarness, resume } = harnessWaitTools(deps, identity, allowed);
+      const { waitForHarness, resume, retryGaveUp } = harnessWaitTools(deps, identity, allowed);
       const { waitForHuman, stopWaiting } = humanWaitTools(deps, allowed);
 
       const checkProgress = defineTool({
@@ -674,7 +709,7 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
           tasks: [Wake],
           extensions: [
             githubExtension(deps, "pm", ["comment", "label", "open_issue"]),
-            defineExtension({ name: "formica.pm", tools: [writeSpec, markReady, unmarkReady, waitForHarness, resume, waitForHuman, stopWaiting, checkProgress, slackPost, recentSignals] }),
+            defineExtension({ name: "formica.pm", tools: [writeSpec, markReady, unmarkReady, waitForHarness, resume, retryGaveUp, waitForHuman, stopWaiting, checkProgress, slackPost, recentSignals] }),
             defineExtension({
               name: "formica.pm-context",
               // 固定層の vision と constitution と KPI を読む。書き換える道具は持たない。

@@ -232,6 +232,12 @@ export function improvedAt(comments: readonly { readonly login: string; readonly
   return comments.filter((c) => c.edited !== true && c.createdAt !== undefined && trusted(c.login) && c.body.startsWith(HARNESS_IMPROVED_MARK)).map((c) => c.createdAt!).sort().at(-1);
 }
 
+/** judge の講評の本文に書いた満足度。 */
+export function satisfactionOf(body: string): number | undefined {
+  const m = /^Satisfaction (\d+(?:\.\d+)?) on /m.exec(body);
+  return m === null ? undefined : Number(m[1]);
+}
+
 /** improvedAt より前に出たレビューか。出た時刻の分からないレビューは前とみなさない。 */
 export function before(review: { readonly submitted_at?: string }, at: string | undefined): boolean {
   return at !== undefined && review.submitted_at !== undefined && review.submitted_at < at;
@@ -1037,10 +1043,13 @@ export async function judgeRounds(identity: NonNullable<RoleDeps["identity"]>, c
     .map((c) => Number(/#(\d+) was/.exec(c.body)?.[1] ?? 0));
   const since = Math.max(0, ...waited);
   let rounds = 0;
+  // 満足度が前の講評のどれよりも上がった講評は数えない。数えるのは、builder が直しても良くならなかった回だけ。slidev-spot の #5 と
+  // #27 は、固定層の probe や holdout の step の誤りで同じ点のまま三回で上限に届き、良くなり続ける PR も同じ三回で止まった。
+  let best = -1;
   for (const pr of await identity.github.listPullRequests(repo, `${owner}:${branch}`, "all")) {
     if (pr.user?.login !== colleagues?.builder || pr.number <= since) continue;
     // 取り下げられた講評も数える。数えるのは judge が書いた印の付いたレビューで、取り下げても印は残る。
-    rounds += (await identity.github.listReviews(repo, pr.number)).filter(
+    const counted = (await identity.github.listReviews(repo, pr.number)).filter(
       // 取り下げたうえで本文を書き換えて印を消したレビューも数える。数えないと、書き込める人が講評の回数の上限を外せる。
       // 作者と同じ名で出した講評は COMMENTED になる。印で始まるものは、書き換えられていても数える。
       // 場面を用意できない scenario を残し、そのあと固定層の rig が変わった講評は数えない。builder の誤りではなく、judge の
@@ -1051,7 +1060,13 @@ export async function judgeRounds(identity: NonNullable<RoleDeps["identity"]>, c
         !staleForRig(r, digest) &&
         !before(r, improved) &&
         (r.state === "CHANGES_REQUESTED" || (r.state === "COMMENTED" && (r.body ?? "").startsWith(CHANGES_MARK)) || (r.state === "DISMISSED" && ((r.body ?? "").startsWith(CHANGES_MARK) || r.edited === true))),
-    ).length;
+    );
+    for (const review of counted) {
+      // 書き換えられて点の読めない講評は、良くならなかった回として数える。
+      const score = review.edited === true ? undefined : satisfactionOf(review.body ?? "");
+      if (score !== undefined && score > best) best = score;
+      else rounds++;
+    }
   }
   return rounds;
 }
