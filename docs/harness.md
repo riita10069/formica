@@ -89,7 +89,7 @@ builder と judge が確かめるのは、コードではなく動いている�
 | playbook | probe で流す端から端までの手順と、あるべき結果。browser の手順は操作を並べ、終わりにスクショを撮って証拠に残し、noConsoleErrors で console の誤りと落ちた要求を落ちとする |
 | explore | 探索のテストと手作業のテストの charter。何を確かめるか、どんな崩れを落ちとするか、手順書の file を書く。builder と judge がブラウザで歩き、record_exploration でスクショと一緒に記録する |
 
-builder は作業の途中で verify の道具を何度でも呼び、checks で単体テストの結果を、launch と playbook で製品を周りの部品ごと起動して端から端まで動かした結果を、その場で受け取ります。onYield と afterRun の hook も同じものを流すので、verify が通らないうちは終われず、commit もされません。judge は自分の新しい sandbox で同じ rig から起動し直し、playbook と holdout の scenario の両方で確かめ、charter も自分でブラウザで歩きます。最後に書き換えたあとに通ったと記録されていない charter が残るうちは、builder は終われず、judge は承認しません。確かめも ready も probe も sandbox の中で時間の上限を付けて流すので、答えない製品があっても verify と最終確認は落ちとして返り、止まったままにはなりません。
+builder は作業の途中で verify の道具を何度でも呼び、checks で単体テストの結果を、launch と playbook で製品を周りの部品ごと起動して端から端まで動かした結果を、その場で受け取ります。onYield と afterRun の hook も同じものを流すので、verify が通らないうちは終われず、commit もされません。judge は自分の新しい sandbox で同じ rig から起動し直し、playbook と holdout の scenario の両方で確かめ、charter も自分でブラウザで歩きます。最後に書き換えたあとに通ったと記録されていない charter が残るうちは、builder は終われず、judge は承認しません。charter は利用者の道のりを端から端まで歩くので、builder が門にするのは plan の最後の件だけです。途中の件では、後の件で作る画面にまだ届かないからです。確かめも ready も probe も sandbox の中で時間の上限を付けて流すので、答えない製品があっても verify と最終確認は落ちとして返り、止まったままにはなりません。
 
 Huntley が挙げた失敗には、次のように手を打ちます。
 

@@ -194,6 +194,17 @@ async function rigOf(runtime: AnyRuntime, context: Context) {
 }
 
 /**
+ * charter を作業の門にするか。charter は利用者の道のりを端から端まで歩くので、plan の途中の件では、後の件で作る画面に届かず通らない。
+ * slidev-spot の #6 は、共有の操作の画面 (項目 6) で share-link を求められ、客の画面 (項目 7) が無いので落ちた。builder は plan の
+ * 途中の件に final: false を付けて頼む。そのときは歩いて記録するように勧めるだけで、通らなくても止めない。最後の件と、final を
+ * 付けない頼みでは、これまでどおり門にする。
+ */
+async function chartersGate(runtime: AnyRuntime, context: Context): Promise<boolean> {
+  const data = (await runtime.snapshot(RequestDoc, runtime.conversationId, context))?.data ?? {};
+  return data.final !== false;
+}
+
+/**
  * 終わる前に review で直すことが残っているか。残っていれば、builder に返す理由を返す。
  *
  * 最後の review が見た作業ツリーと今の作業ツリーを比べ、違えば review のあとに書き換えたとみなす。review が無ければ、最後の commit
@@ -376,7 +387,8 @@ export function createRalphExtension(options: RalphOptions) {
           }
           // 探索の charter は、最後に書き換えたあとにブラウザや probe で歩き回り、通ったと記録したものだけを済とする。
           if (rig !== undefined) {
-            const left = await chartersLeft(runtime, rig, context, state.now, env === undefined ? undefined : (tree) => changedFiles(env, tree, state.now, context));
+            const gate = await chartersGate(runtime, context);
+            const left = gate ? await chartersLeft(runtime, rig, context, state.now, env === undefined ? undefined : (tree) => changedFiles(env, tree, state.now, context)) : [];
             if (left.length > 0) shapes.push(`charters left: ${left.map((c) => c.name).join(", ")}`);
             // charter は互いに関わらないので、subagent で並べて歩かせる。子はそれぞれ自分のブラウザを持ち、記録は親の結果に載る。
             const parallel = ` If you have the walk_charters tool, call it once with ${left.map((c) => c.name).join(", ")}: it walks every charter at the same time, one helper with its own browser per charter, and they record the charters themselves.`;
@@ -498,7 +510,7 @@ export function createRalphExtension(options: RalphOptions) {
         await resetRecordings(env, context).catch(() => undefined);
         const changed = await changedFiles(env, await startOf(runtime, context), now, context);
         const verified = await verifyRig(env, rig, context, { video: true, ...(changed === undefined ? {} : { changed }) });
-        const unexplored = await chartersLeft(runtime, verified.rig, context, now, (tree) => changedFiles(env, tree, now, context));
+        const unexplored = (await chartersGate(runtime, context)) ? await chartersLeft(runtime, verified.rig, context, now, (tree) => changedFiles(env, tree, now, context)) : [];
         // 固定層が断る package@version を lockfile が固定していれば、確かめが通っても通ったものとして残さない。
         const locks = await scanLockfiles(env, context, options.rules?.());
         const failures = [
