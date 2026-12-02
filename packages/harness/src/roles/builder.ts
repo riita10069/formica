@@ -853,7 +853,10 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       const formica = Object.values(deps.colleagues ?? {}).filter((l): l is string => typeof l === "string");
       // 頼まれたことは、今の head へのレビューと CI の結果から決める。judge の講評は formica の役割の文章なので引用として渡し、
       // 信頼しない人のレビューは渡さない。
-      const reviews = (await identity.github.listReviews(args.repo, args.number)).filter((r) => reviewVerdict(r) === "changes" && r.commit_id === pr.head.sha);
+      // 同じ人があとで approve したレビューは、もう頼まれていない。slidev-spot の PR #38 は、judge が直しを頼んだ head を、
+      // holdout の直しのあとで approve したのに、前の講評まで作業に入った。
+      const onHead = (await identity.github.listReviews(args.repo, args.number)).filter((r) => r.commit_id === pr.head.sha);
+      const reviews = onHead.filter((r, i) => reviewVerdict(r) === "changes" && !onHead.slice(i + 1).some((later) => later.user?.login === r.user?.login && reviewVerdict(later) === "approved"));
       const asks: PlanItem[] = [];
       for (const review of reviews) {
         const exposure = exposureOfAuthor(deps.policy(), review.user?.login ?? undefined, formica);
