@@ -1294,7 +1294,7 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
     // 前の review で場面を用意できなかった head は、固定層の rig が変わると採点し直せる。それを決めるのは review_pull_request で、
     // モデルが「新しい commit が無い」と見て呼ばないと、slidev-spot の PR #32 のように止まる。
     prompt:
-      "Patrol: list the open pull requests of the allowlisted repositories and review those of the builder that ask for your review with a verified comment for their head commit, have new commits since your last review, or wait for CODEOWNERS after you stopped them; review_pull_request checks CODEOWNERS again for those without reviewing again. Also call review_pull_request for a pull request whose last review of the head says scenarios could not be set up in your sandbox: it reviews the head again when the fixed layer's rig has changed since, and refuses otherwise.",
+      "Patrol: list the open pull requests of the allowlisted repositories and review those of the builder that ask for your review with a verified comment for their head commit, have new commits since your last review, or wait for CODEOWNERS after you stopped them; review_pull_request checks CODEOWNERS again for those without reviewing again. Also call review_pull_request for a pull request whose last review of the head says scenarios could not be set up in your sandbox: it reviews the head again when the fixed layer's rig has changed since, and refuses otherwise. Call it too for a pull request whose issue has a comment starting with <!-- formica:harness-improved --> newer than your last review: your earlier reviews of that issue then no longer count, neither as reviews of the head nor toward your limit.",
     ...(deps.log === undefined ? {} : { log: deps.log }),
   });
   const opened = await openRole(
