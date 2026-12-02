@@ -131,7 +131,7 @@ export interface PlaybookStep extends Applies {
    * contains は exec と http では出力に、browser では操作のあとのページの文章に含まれること。noConsoleErrors は browser で、console の
    * 誤りとページの例外と落ちた要求が一つも無いこと。
    */
-  readonly expect: { readonly exitCode?: number; readonly status?: number; readonly contains?: string; readonly noConsoleErrors?: boolean };
+  readonly expect: { readonly exitCode?: number; readonly failed?: boolean; readonly status?: number; readonly contains?: string; readonly noConsoleErrors?: boolean };
 }
 
 /** probe の一回の上限の秒数。書かなければ三十秒。E2E の script のように長く流れる probe は長くする。 */

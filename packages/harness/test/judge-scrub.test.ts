@@ -75,3 +75,22 @@ describe("the judge's critique", () => {
     expect(outcomes).toEqual([{ scenario: "two", result: "undecided", reason: "" }]);
   });
 });
+
+describe("a person's improvement notice", () => {
+  it("puts the judge's earlier reviews of the issue out of the count", async () => {
+    const { before, improvedAt } = await import("../src/roles/judge.ts");
+    const { HARNESS_IMPROVED_MARK } = await import("../src/roles/pm.ts");
+    const trusted = (login: string) => login === "riita10069";
+    const comments = [
+      { login: "riita10069", body: `${HARNESS_IMPROVED_MARK}\nfixed`, createdAt: "2026-12-02T10:00:00Z" },
+      { login: "mallory", body: `${HARNESS_IMPROVED_MARK}\nfixed`, createdAt: "2026-12-02T12:00:00Z" },
+      { login: "riita10069", body: `${HARNESS_IMPROVED_MARK}\nedited`, createdAt: "2026-12-02T13:00:00Z", edited: true },
+    ];
+    const at = improvedAt(comments, trusted);
+    expect(at).toBe("2026-12-02T10:00:00Z");
+    expect(before({ submitted_at: "2026-12-01T03:28:08Z" }, at)).toBe(true);
+    expect(before({ submitted_at: "2026-12-02T11:00:00Z" }, at)).toBe(false);
+    expect(before({}, at)).toBe(false);
+    expect(before({ submitted_at: "2026-12-01T03:28:08Z" }, undefined)).toBe(false);
+  });
+});

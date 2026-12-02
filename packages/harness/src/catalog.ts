@@ -52,6 +52,7 @@ export const TOOL_CATALOG: readonly ToolDescriptor[] = [
   { name: "read_scenarios", group: "judging", location: "harness", readsHoldout: true },
   { name: "run_scenarios", group: "judging", location: "sandbox", readsHoldout: true },
   { name: "record_verdict", group: "judging", location: "harness", readsHoldout: true },
+  { name: "report_wrong_step", group: "judging", location: "harness", readsHoldout: true },
   { name: "probe", group: "judging", location: "sandbox", readsHoldout: false },
   // judge の最終確認の道具。壊れていないかを自分の sandbox で流して確かめ、tenets を守っているかを記録する。
   { name: "run_final_checks", group: "judging", location: "sandbox", readsHoldout: false },

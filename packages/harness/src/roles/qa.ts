@@ -4,7 +4,7 @@ import { AstBuilder, GherkinClassicTokenMatcher, Parser } from "@cucumber/gherki
 import { IdGenerator } from "@cucumber/messages";
 import { defineDoc, defineExtension, defineTool, type ToolExecutionApi } from "@earendil-works/pi-durable";
 import type { JsonValue } from "@earendil-works/chord/json";
-import { arr, int, obj, opt, str } from "@earendil-works/pi-schema";
+import { arr, bool, int, obj, opt, str } from "@earendil-works/pi-schema";
 import { describeProbe, isStopped, stepArgsProblem, textOf, type ObjectStore, type RigManifest } from "@formica/core";
 import type { GitHubClient } from "@formica/connectors";
 import { quote } from "@formica/policy";
@@ -46,7 +46,7 @@ export interface StepDefinition {
   readonly pattern: string;
   readonly probe: string;
   readonly args?: readonly string[];
-  readonly expect?: { readonly contains?: string; readonly status?: number; readonly exitCode?: number };
+  readonly expect?: { readonly contains?: string; readonly status?: number; readonly exitCode?: number; readonly failed?: boolean };
 }
 
 /**
@@ -96,7 +96,8 @@ export async function reserveScenarioNames(holdout: ObjectStore, prefix: string,
 export function appendStepsTool(holdout: ObjectStore, scoring: boolean) {
   return defineTool({
     name: "append_steps",
-    description: "Add step definitions that map step text to a rig probe and the expected observation.",
+    description:
+      "Add step definitions that map step text to a rig probe and the expected observation. An exec probe must exit 0 unless you set exitCode, or set failed for any non-zero exit (a refusal or an error the spec asks for). contains is matched against the probe's whole output, stdout and stderr together.",
     parameters: obj({
       name: str({ minLength: 1 }),
       steps: arr(
@@ -104,7 +105,7 @@ export function appendStepsTool(holdout: ObjectStore, scoring: boolean) {
           pattern: str(),
           probe: str(),
           args: opt(arr(str())),
-          expect: opt(obj({ contains: opt(str()), status: opt(int({ minimum: 100, maximum: 599 })), exitCode: opt(int({ minimum: 0, maximum: 255 })) })),
+          expect: opt(obj({ contains: opt(str()), status: opt(int({ minimum: 100, maximum: 599 })), exitCode: opt(int({ minimum: 0, maximum: 255 })), failed: opt(bool()) })),
         }),
         { minItems: 1 },
       ),
@@ -128,6 +129,7 @@ export function appendStepsTool(holdout: ObjectStore, scoring: boolean) {
                 ...(s.expect.contains === undefined ? {} : { contains: s.expect.contains }),
                 ...(s.expect.status === undefined ? {} : { status: s.expect.status }),
                 ...(s.expect.exitCode === undefined ? {} : { exitCode: s.expect.exitCode }),
+                ...(s.expect.failed === undefined ? {} : { failed: s.expect.failed }),
               },
             }),
       }));

@@ -26,7 +26,7 @@ import { productTenetsKey, TENETS_FILE } from "../extensions/tenets.ts";
 import { asSession, assertOutput, githubExtension, issueKey, loadRig, openRole, outputRefusal, releaseStopped, rigFor, type RoleDeps } from "./common.ts";
 import { createBrowserExtension, describeCharter } from "../extensions/browser.ts";
 import { deskSession } from "./planner.ts";
-import { WAITING_MARK } from "./pm.ts";
+import { HARNESS_IMPROVED_MARK, WAITING_MARK } from "./pm.ts";
 import type { StepDefinition } from "./qa.ts";
 
 export interface ScenarioText {
@@ -178,7 +178,8 @@ export async function runDefinedSteps(
       const args = (definition.args ?? captured.map((_, i) => `$${i + 1}`)).map(fill);
       const observed = await runProbe(env, probe, args, context, rig);
       const expect = definition.expect ?? {};
-      const exitOk = expect.exitCode === undefined ? probe.kind !== "exec" || observed.exitCode === 0 : observed.exitCode === expect.exitCode;
+      const exitOk =
+        expect.exitCode !== undefined ? observed.exitCode === expect.exitCode : expect.failed === true ? observed.exitCode !== 0 : probe.kind !== "exec" || observed.exitCode === 0;
       const statusOk = expect.status === undefined || observed.status === expect.status;
       const containsOk = expect.contains === undefined || observed.output.includes(fill(expect.contains));
       if (!(exitOk && statusOk && containsOk)) {
@@ -221,6 +222,19 @@ export function staleForRig(review: { readonly body?: string | null; readonly ed
   const body = review.body ?? "";
   if (!body.startsWith(CHANGES_MARK) || !body.includes("could not be set up in the judge's sandbox")) return false;
   return /\(rig ([0-9a-f]{12})\)/.exec(body)?.[1] !== digest;
+}
+
+/**
+ * 信頼された人が Issue に改善の知らせを書いた最後の時刻。それより前の judge のレビューは、採点し直しにも講評の回数にも数えない。
+ * 固定層や holdout の誤りで落ちた PR を、人が直したあとに同じ head から採点し直させるため。
+ */
+export function improvedAt(comments: readonly { readonly login: string; readonly body: string; readonly edited?: boolean; readonly createdAt?: string }[], trusted: (login: string) => boolean): string | undefined {
+  return comments.filter((c) => c.edited !== true && c.createdAt !== undefined && trusted(c.login) && c.body.startsWith(HARNESS_IMPROVED_MARK)).map((c) => c.createdAt!).sort().at(-1);
+}
+
+/** improvedAt より前に出たレビューか。出た時刻の分からないレビューは前とみなさない。 */
+export function before(review: { readonly submitted_at?: string }, at: string | undefined): boolean {
+  return at !== undefined && review.submitted_at !== undefined && review.submitted_at < at;
 }
 
 export const UNOBSERVABLE_LINE = "a scenario could not be set up in the judge's sandbox (no probe, data or account for it); this is not a fault of the product, and the fixed layer's rig or playbook must give the judge a way";
@@ -490,6 +504,7 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
           const incidents = Array.isArray(request.incidents) ? request.incidents.filter((i): i is string => typeof i === "string") : [];
           await recordScoring(api.env, loaded.prefix, rig, incidents, ctx);
           const lines = outcomes.map((o) => `${o.scenario}: ${o.result === "failed" ? `failed (${o.reason})` : o.result === "undecided" ? "needs your judgement for undefined steps" : "passed"}`);
+          if (outcomes.some((o) => o.result === "failed")) lines.push("If a failure comes from a step definition that contradicts its own scenario's text, not from the product, call report_wrong_step for that scenario and then decide it yourself with record_verdict.");
           return { output: [{ type: "text", text: lines.join("\n") || "No scenarios." }] };
         },
       });
@@ -533,6 +548,35 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
         },
       });
 
+      // step definition が、自分の scenario の文と食い違っていて落ちたときの逃げ道。slidev-spot の PR #38 は、「資料でないディレクトリを
+      // 断り、slides.md を名指す」scenario の step が exit 0 を求め、CLI が正しく exit 1 で断っても三回落ち、PR を諦めた。
+      // holdout は人も読めないので、ほかに直す人がいなかった。judge はその scenario を自分で確かめる側に移し、理由を残す。
+      const reportWrongStep = defineTool({
+        name: "report_wrong_step",
+        description:
+          "Say that a scenario run_scenarios marked failed failed because its step definition contradicts the scenario's own text (for example it expects exit 0 for a step that says the command is refused), not because the product misbehaved. The scenario moves to the ones you decide with record_verdict; the reason is logged for the people who keep the holdout. Do not use it to excuse a product that behaves differently from the scenario.",
+        parameters: obj({ scenario: str(), reason: str({ minLength: 1, maxLength: 1000 }) }),
+        execute: async (args, api, ctx) => {
+          const loaded = await load(api, ctx);
+          let refusal: string | undefined;
+          await writeVerdicts(api, loaded, (v) => {
+            const current = v[args.scenario];
+            if (current === undefined || current.observed !== true || current.satisfied) {
+              refusal = `${args.scenario} is not a scenario that run_scenarios marked failed.`;
+              return;
+            }
+            delete v[args.scenario];
+          }, ctx);
+          if (refusal !== undefined) return { output: [{ type: "text", text: refusal }], isError: true };
+          await api.commit(async (tx) => {
+            const doc = await tx.doc(VerdictDoc, api.conversationId);
+            doc.undecided = [...new Set([...(doc.undecided ?? []), args.scenario])];
+          }, ctx);
+          deps.log?.("the judge reported a wrong step definition", { session: session.sessionId, prefix: loaded.prefix, scenario: args.scenario, reason: args.reason });
+          return { output: [{ type: "text", text: "Recorded. Decide the scenario with record_verdict from what you observe with the probes." }] };
+        },
+      });
+
       const opened = await openRole(
         session,
         deps,
@@ -541,7 +585,7 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
           loop: "inner",
           defaultMode: "heavy",
           extensions: [
-            defineExtension({ name: "formica.judge", tools: [readScenarios, runScenarios, probeTool, recordVerdict, finalChecks, recordReview, readTool, grepTool, findTool] }),
+            defineExtension({ name: "formica.judge", tools: [readScenarios, runScenarios, probeTool, recordVerdict, reportWrongStep, finalChecks, recordReview, readTool, grepTool, findTool] }),
             // judge も自分の新しい sandbox のブラウザで製品を歩き回り、rig の charter を確かめて記録する。記録は承認の材料になる。
             // judge のスクショ、動画、観察は、builder の証拠のように GitHub の branch やコメントには出さない。holdout の scenario の値を
             // 入力した画面が写りうるので、出すと builder が次の試みで答えを読める。video も録らない。
@@ -986,7 +1030,7 @@ export const JUDGE_STATUS = "formica/judge";
  * 今の試みで judge が同じ Issue に changes requested を付けた回数。同じ branch の builder の PR を閉じたものも含めて数え、PM が改善を
  * 待たせると書いたコメントが指す PR より後の PR だけを今の試みとする。
  */
-export async function judgeRounds(identity: NonNullable<RoleDeps["identity"]>, colleagues: RoleDeps["colleagues"], repo: string, issue: number, branch: string, digest?: string): Promise<number> {
+export async function judgeRounds(identity: NonNullable<RoleDeps["identity"]>, colleagues: RoleDeps["colleagues"], repo: string, issue: number, branch: string, digest?: string, improved?: string): Promise<number> {
   const owner = repo.split("/")[0]!;
   const waited = (await identity.github.issueComments(repo, issue))
     .filter((c) => c.login === colleagues?.pm && !c.edited && c.body.startsWith(WAITING_MARK))
@@ -1005,6 +1049,7 @@ export async function judgeRounds(identity: NonNullable<RoleDeps["identity"]>, c
       (r) =>
         r.user?.login === identity.login &&
         !staleForRig(r, digest) &&
+        !before(r, improved) &&
         (r.state === "CHANGES_REQUESTED" || (r.state === "COMMENTED" && (r.body ?? "").startsWith(CHANGES_MARK)) || (r.state === "DISMISSED" && ((r.body ?? "").startsWith(CHANGES_MARK) || r.edited === true))),
     ).length;
   }
@@ -1133,7 +1178,8 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       // やり直しで同じ commit に二つ目のレビューを出さない。
       const reviews = await identity.github.listReviews(input.repo, input.number);
       const digest = await rigDigest(deps.fixed, input.repo);
-      const reviewed = reviews.some((r) => r.user?.login === identity.login && r.commit_id === sha && countsAsReview(r) && !staleForRig(r, digest));
+      const improved = improvedAt(await identity.github.issueComments(input.repo, input.issue), (login) => deps.policy().isTrusted({ kind: "person", github: login }));
+      const reviewed = reviews.some((r) => r.user?.login === identity.login && r.commit_id === sha && countsAsReview(r) && !staleForRig(r, digest) && !before(r, improved));
       if (reviewed) return { done: `Already reviewed ${sha.slice(0, 12)} of #${input.number}.` };
       const satisfaction = Number(result.satisfaction ?? 0);
       // 前回の講評は、judge が印を付けて書いた最後の changes requested。取り下げられても本文と印は残る。作者のほかの人が書き換えた
@@ -1184,7 +1230,8 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       // 頼みは、builder の App が今の head を指して書いた印のコメント。上の pushedByBuilder がそれを確かめている。
       // 場面を用意できずに採点した head は、固定層の rig が変わっていれば採点し直す。
       const digest = await rigDigest(deps.fixed, args.repo);
-      if (reviews.some((r) => r.commit_id === pr.head.sha && !staleForRig(r, digest))) return { output: text(`You already reviewed the head of #${args.number}; wait for new commits.`), isError: true };
+      const improved = improvedAt(await identity.github.issueComments(args.repo, issue), (login) => deps.policy().isTrusted({ kind: "person", github: login }));
+      if (reviews.some((r) => r.commit_id === pr.head.sha && !staleForRig(r, digest) && !before(r, improved))) return { output: text(`You already reviewed the head of #${args.number}; wait for new commits.`), isError: true };
       // CODEOWNERS が人に回すファイルを覆っていないので止めた head は、採点し直さない。人が CODEOWNERS を直していれば、
       // status を書き直して人に回す。
       // 止めた記録は、judge が書いたまま誰も書き換えていない COMMENTED のレビューだけを数える。書き込める人はレビューの本文を
@@ -1212,7 +1259,7 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       }
       // 講評の回数の上限は固定層で決める。builder が PR を閉じて出し直しても数えが戻らないよう、同じ Issue の branch の builder の
       // PR をすべて数える。PM が改善を待たせたあとの PR だけが今の試みのもの。越えたら、もう採点せずに諦めたことを書く。
-      const rounds = await judgeRounds(identity, deps.colleagues, args.repo, issue, pr.head.ref, digest);
+      const rounds = await judgeRounds(identity, deps.colleagues, args.repo, issue, pr.head.ref, digest, improved);
       const writable = outputRefusal(deps, "judge", "github_review", args.repo) === undefined;
       if (await stopAtReviewLimit(identity.github, identity.login, args.repo, args.number, pr.head.sha, rounds, rules.budgets.task.maxJudgeRounds, writable)) {
         return { output: text(`#${args.number} reached the review limit.`), isError: true };
