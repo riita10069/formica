@@ -108,3 +108,14 @@ describe("the plan digest", () => {
     expect(planDigest(a as never)).not.toBe(planDigest([{ title: "one", detail: "y" }] as never));
   });
 });
+
+describe("a review that only says scenarios could not be set up", () => {
+  it("asks nothing of the builder", async () => {
+    const { onlyUnobservable } = await import("../src/roles/builder.ts");
+    const { UNOBSERVABLE_LINE } = await import("../src/roles/judge.ts");
+    const body = (lines: string[]) => `<!-- formica:changes-requested -->\nReviewed x.\n\n<!-- formica:critique -->\n${lines.map((l) => `- ${l}`).join("\n")}\n<!-- formica:critique-end -->`;
+    expect(onlyUnobservable(body([UNOBSERVABLE_LINE, UNOBSERVABLE_LINE]))).toBe(true);
+    expect(onlyUnobservable(body([UNOBSERVABLE_LINE, "the cli probe did not observe what the scenario expects"]))).toBe(false);
+    expect(onlyUnobservable("no critique")).toBe(false);
+  });
+});

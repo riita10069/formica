@@ -29,7 +29,7 @@ import { answeredSince, attemptRecord, blockedKey, budgetedTasks, BuilderDoc, le
 import { permanentFailure } from "../phases.ts";
 import { attemptOf } from "./pm.ts";
 import { asSession, assertOutput, githubExtension, issueKey, openRole, outputRefusal, releaseStopped, rigFor, type RoleDeps } from "./common.ts";
-import { issueOfBranch, reviewVerdict } from "./judge.ts";
+import { issueOfBranch, reviewVerdict, UNOBSERVABLE_LINE } from "./judge.ts";
 import { deskSession, parsePlan, type PlanItem } from "./planner.ts";
 
 const text = (value: string) => [{ type: "text" as const, text: value }];
@@ -857,7 +857,9 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       // 同じ人があとで approve したレビューは、もう頼まれていない。slidev-spot の PR #38 は、judge が直しを頼んだ head を、
       // holdout の直しのあとで approve したのに、前の講評まで作業に入った。
       const onHead = (await identity.github.listReviews(args.repo, args.number)).filter((r) => r.commit_id === pr.head.sha);
-      const reviews = onHead.filter((r, i) => reviewVerdict(r) === "changes" && !onHead.slice(i + 1).some((later) => later.user?.login === r.user?.login && reviewVerdict(later) === "approved"));
+      // judge の講評が、場面を用意できなかったという行だけなら、builder が直すものは無い。直しを回すと、同じ head を作り直して
+      // 予算を使うだけになる。slidev-spot の #46 は、CI を読めない judge の講評のあとで直しを一件回した。
+      const reviews = onHead.filter((r, i) => reviewVerdict(r) === "changes" && !onlyUnobservable(r.body ?? "") && !onHead.slice(i + 1).some((later) => later.user?.login === r.user?.login && reviewVerdict(later) === "approved"));
       const asks: PlanItem[] = [];
       for (const review of reviews) {
         const exposure = exposureOfAuthor(deps.policy(), review.user?.login ?? undefined, formica);
@@ -942,4 +944,12 @@ export function resumable(progress: unknown, items: number): WorkMemo | undefine
 /** plan の digest。取り直したときに、残した進み具合が同じ plan のものかを確かめる。 */
 export function planDigest(items: readonly PlanItem[]): string {
   return createHash("sha256").update(JSON.stringify(items)).digest("hex").slice(0, 16);
+}
+
+/** judge の講評の箇条が、場面を用意できなかったという決まった行だけか。 */
+export function onlyUnobservable(body: string): boolean {
+  const critique = /<!-- formica:critique -->\n([\s\S]*?)<!-- formica:critique-end -->/.exec(body)?.[1];
+  if (critique === undefined) return false;
+  const items = critique.split("\n").map((l) => l.replace(/^- /, "").trim()).filter((l) => l !== "");
+  return items.length > 0 && items.every((l) => l === UNOBSERVABLE_LINE);
 }
