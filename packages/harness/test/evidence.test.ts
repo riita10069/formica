@@ -12,7 +12,7 @@ import { browserDir, LocalDaemonProvider, SandboxRouter } from "@formica/sandbox
 import { afterEach, describe, expect, it } from "vitest";
 import { browse } from "../src/browser-run.ts";
 import { sh } from "../src/checks.ts";
-import { archiveStoppedWorkspace, collectEvidence, EVIDENCE_LIMITS, lastLines, mergeEvidence, redact, STOPPED_ARCHIVE_LIMITS, type EvidenceFile } from "../src/evidence.ts";
+import { archiveStoppedWorkspace, collectEvidence, EVIDENCE_LIMITS, keepScreenshots, lastLines, mergeEvidence, redact, STOPPED_ARCHIVE_LIMITS, type EvidenceFile } from "../src/evidence.ts";
 import { pushEvidence } from "../src/git-remote.ts";
 import { pushRefusal } from "../src/github-policy.ts";
 import { publishEvidence, renderEvidence, renderPullRequestBody } from "../src/roles/builder.ts";
@@ -55,6 +55,20 @@ describe("the evidence a builder leaves on its pull request", () => {
     expect(kept[0]).toMatch(/600 earlier lines omitted/);
     expect(kept.at(-1)).toBe("line 999");
     expect(lastLines("a\nb\n", 400)).toBe("a\nb");
+  });
+
+  it("reads a charter screenshot from the copy kept when it was recorded, after the sandbox lost its /tmp", async () => {
+    // #51: 長い件の終わりに証拠を集めるころには、sandbox が眠って /tmp が消え、先に歩いた charter のスクショが無かった。
+    const env = await sandbox();
+    const objects = new MemoryObjectStore();
+    const shots = `${browserDir(env.cwd, "walker")}/shots`;
+    const png = Buffer.from("89504e470d0a1a0a", "hex").toString("base64");
+    await sh(env, `mkdir -p ${shots} && echo ${png} | base64 -d > ${shots}/kept.png`, context);
+    await keepScreenshots(env, objects, [`${shots}/kept.png`, `${shots}/never-taken.png`], context);
+    await sh(env, `rm -rf ${browserDir(env.cwd, "walker")}`, context);
+    const { manifest } = await collectEvidence(env, objects, { prefix: "bundles/s1/evidence/kept", sha: "b".repeat(40), rig, screenshots: [{ label: "charter share-link", path: `${shots}/kept.png` }, { label: "charter gone", path: `${shots}/never-taken.png` }], checks: [] }, context);
+    expect(manifest.files.filter((f) => f.kind === "image").map((f) => f.label)).toEqual(["charter share-link"]);
+    expect(manifest.dropped.some((d) => d.startsWith("charter gone: could not read"))).toBe(true);
   });
 
   it("collects screenshots, the newest videos and redacted log tails from the sandbox within the limits", async () => {

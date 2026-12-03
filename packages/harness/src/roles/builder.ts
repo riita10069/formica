@@ -24,6 +24,7 @@ import { fixedLayerHash, renderProvenance, type LockfileHash, type Provenance } 
 import { ownedCost } from "../remote.ts";
 import { ProvisionExtension } from "../sandbox-env.ts";
 import { createBrowserExtension } from "../extensions/browser.ts";
+import { keepScreenshots } from "../evidence.ts";
 import type { RoleRuntime } from "../worker.ts";
 import { answeredSince, attemptRecord, blockedKey, budgetedTasks, BuilderDoc, legacyRunsKey, progressKey, readBlocked, readProgress, readRuns, runsKey, withTask } from "./builder-doc.ts";
 import { permanentFailure } from "../phases.ts";
@@ -461,7 +462,8 @@ export function builderRole(deps: RoleDeps & { readonly lsp?: readonly LspServer
             CodingExtension,
             createTodoExtension(deps.extensionSettings?.todo),
             ProvisionExtension,
-            createBrowserExtension({ video: true }),
+            // charter のスクショは、記録したときに写しを置く。sandbox の /tmp は眠ると消え、証拠を集めるときに無くなっている。
+            createBrowserExtension({ video: true, onRecord: async (api, record, ctx) => (api.env === undefined ? undefined : keepScreenshots(api.env, deps.objects, record.screenshots, ctx)) }),
             createLspExtension({ servers: deps.lsp ?? [] }),
             createReviewExtension(smallModel),
             createSubagentExtension(smallModel),

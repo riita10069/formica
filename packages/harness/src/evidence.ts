@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { Context } from "@earendil-works/chord/context";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import type { ObjectStore, RigManifest } from "@formica/core";
@@ -119,12 +120,14 @@ export async function collectEvidence(env: ExecutionEnv, objects: ObjectStore, i
   };
   const putBinary = async (kind: EvidenceKind, path: string, label: string, name: string) => {
     const read = await env.readBinaryFile(path, context).catch(() => undefined);
-    if (read?.ok !== true) return dropped.push(`${label}: could not read ${path}`);
-    if (read.value.byteLength > EVIDENCE_LIMITS.maxBytes) return dropped.push(`${label}: ${read.value.byteLength} bytes is over the ${EVIDENCE_LIMITS.maxBytes} byte limit`);
+    // sandbox の /tmp は眠ると消えるので、記録したときに残した写しから読む。
+    const bytes = read?.ok === true ? read.value : kind === "image" ? await objects.get(shotKey(env.cwd, path)).catch(() => undefined) : undefined;
+    if (bytes === undefined) return dropped.push(`${label}: could not read ${path}`);
+    if (bytes.byteLength > EVIDENCE_LIMITS.maxBytes) return dropped.push(`${label}: ${bytes.byteLength} bytes is over the ${EVIDENCE_LIMITS.maxBytes} byte limit`);
     const file = unique(name);
     const key = `${input.prefix}/${file}`;
-    await objects.put(key, read.value);
-    files.push({ name: file, kind, key, label, bytes: read.value.byteLength });
+    await objects.put(key, bytes);
+    files.push({ name: file, kind, key, label, bytes: bytes.byteLength });
   };
   const putText = async (label: string, name: string, text: string) => {
     const body = lastLines(redact(text, input.rig.env), EVIDENCE_LIMITS.logLines);
@@ -267,5 +270,22 @@ export async function archiveStoppedWorkspace(
     return key;
   } finally {
     await sh(env, `rm -f ${path}`, context).catch(() => undefined);
+  }
+}
+
+/**
+ * charter のスクショの写しの置き場。スクショは sandbox の /tmp に撮るが、/tmp は sandbox が眠ると消える。長い件の終わりに証拠を
+ * 集めるころには、先に歩いた charter のスクショが無かった (#51、#38)。記録したときに写しを置き、証拠を集めるときに読む。
+ * 置き場は builder の IAM が書ける bundles/builder-* の下。
+ */
+export function shotKey(cwd: string, path: string): string {
+  return `bundles/builder-shots/${createHash("sha256").update(`${cwd}\n${path}`).digest("hex").slice(0, 32)}.png`;
+}
+
+/** 記録した charter のスクショの写しを置く。読めないものは飛ばす。 */
+export async function keepScreenshots(env: ExecutionEnv, objects: ObjectStore, paths: readonly string[], context: Context): Promise<void> {
+  for (const path of paths) {
+    const read = await env.readBinaryFile(path, context).catch(() => undefined);
+    if (read?.ok === true && read.value.byteLength <= EVIDENCE_LIMITS.maxBytes) await objects.put(shotKey(env.cwd, path), read.value).catch(() => undefined);
   }
 }
