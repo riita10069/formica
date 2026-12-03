@@ -876,7 +876,8 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       if (asks.length === 0) return { output: text(`Nothing is asked of the head of #${args.number}.`), isError: true };
       const started = await begin(api, ctx, { repo: args.repo, number: issue, title: `Implement #${issue}`, branch: pr.head.ref, from: pr.head.ref, fromSha: pr.head.sha, items: asks, ...(conflicting ? { mergeMain: true } : {}) });
       if (started !== undefined) return { output: text(started), isError: true };
-      return { output: text(`Started revising #${args.number}.`) };
+      // 何を直すのかを返す。返さないと、builder は main との食い違いなのか CI なのかを推し量って Issue に書く。
+      return { output: text(`Started revising #${args.number}: ${asks.map((a) => a.title).join("; ")}.`) };
     },
   });
 
