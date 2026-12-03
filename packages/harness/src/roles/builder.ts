@@ -871,7 +871,14 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       if (ci === "failure") asks.push({ title: "Make CI pass", detail: `CI failed on pull request #${args.number}. Run the checks and fix the failures.` });
       // main と食い違う PR は、judge が approve しても merge されない。作業の始めに main を取り込み、食い違いの印を残したまま
       // 渡すので、builder はそれを解いて確かめ直す。
-      const conflicting = pr.mergeable === false;
+      // GitHub は mergeable を後から計算し、計算するまで null を返す。null なら少し待って聞き直す。聞き直さないと、main が動いた
+      // 直後に食い違いを見落とし、#38 では「頼まれたことは無い」と答えた。
+      let mergeable = pr.mergeable;
+      for (let i = 0; i < 3 && (mergeable === null || mergeable === undefined); i++) {
+        await new Promise((resolve) => setTimeout(resolve, 2_000));
+        mergeable = (await identity.github.getPullRequest(args.repo, args.number)).mergeable;
+      }
+      const conflicting = mergeable === false;
       if (conflicting) asks.unshift({ title: "Bring main into this branch", detail: `Pull request #${args.number} conflicts with main. The work starts from a merge of main into the branch; the files that did not merge still carry conflict markers. Resolve every marker so both sides keep what they meant, remove what main replaced, and make the checks and the playbook pass.` });
       if (asks.length === 0) return { output: text(`Nothing is asked of the head of #${args.number}.`), isError: true };
       const started = await begin(api, ctx, { repo: args.repo, number: issue, title: `Implement #${issue}`, branch: pr.head.ref, from: pr.head.ref, fromSha: pr.head.sha, items: asks, ...(conflicting ? { mergeMain: true } : {}) });
