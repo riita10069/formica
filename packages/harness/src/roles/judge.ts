@@ -339,7 +339,7 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
           judged.verdicts = verdicts;
           const total = scenarios.length;
           const satisfied = scenarios.filter((s) => verdicts[s.name]?.satisfied === true).length;
-          const satisfaction = total === 0 ? 0 : satisfied / total;
+          const satisfaction = satisfactionOver(total, satisfied, scenarios.filter((s) => verdicts[s.name]?.satisfied !== true && verdicts[s.name]?.unobservable === true).length);
           result.value = {
             ...result.value,
             total,
@@ -1360,4 +1360,16 @@ export async function ciReport(
     lines.push(`Actions runs, artifacts and job logs could not be read (${String(error).slice(0, 160)}); the GitHub App needs read access to Actions.`);
   }
   return lines.join("\n");
+}
+
+/**
+ * 満足度。judge の sandbox で場面を用意できなかった scenario は、確かめられた scenario が半分以上あれば分母から外す。builder には
+ * 直せず、judge にも確かめられない scenario が一つあるだけで、ほかがすべて通っても承認できなかった。slidev-spot の #46 は、
+ * 「わざと入れた退行で CI が落ちる」を判定できず、9 件のうち 8 件が通っても 0.89 で落ちた。確かめられない件は講評に残し、人が見る。
+ * 確かめられた scenario が半分に満たなければ、外さずに数え、固定層に確かめ方を足すまで承認しない。
+ */
+export function satisfactionOver(total: number, satisfied: number, unobservable: number): number {
+  if (total === 0) return 0;
+  const observable = total - unobservable;
+  return observable * 2 >= total && observable > 0 ? satisfied / observable : satisfied / total;
 }

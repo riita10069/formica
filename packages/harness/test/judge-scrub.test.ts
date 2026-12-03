@@ -146,3 +146,14 @@ describe("the judge's view of CI", () => {
     expect(report).toMatch(/^> image size 12\.1MB/m);
   });
 });
+
+describe("the judge's satisfaction", () => {
+  it("leaves out scenarios the sandbox could not set up while at least half could be checked", async () => {
+    const { satisfactionOver } = await import("../src/roles/judge.ts");
+    expect(satisfactionOver(9, 8, 1)).toBe(1);
+    expect(satisfactionOver(9, 7, 1)).toBe(7 / 8);
+    expect(satisfactionOver(9, 3, 6)).toBe(3 / 9);
+    expect(satisfactionOver(0, 0, 0)).toBe(0);
+    expect(satisfactionOver(2, 0, 2)).toBe(0);
+  });
+});
