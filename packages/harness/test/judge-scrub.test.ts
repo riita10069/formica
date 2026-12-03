@@ -157,3 +157,17 @@ describe("the judge's satisfaction", () => {
     expect(satisfactionOver(2, 0, 2)).toBe(0);
   });
 });
+
+describe("a person's scope decision", () => {
+  it("reads only unedited decisions that trusted people marked", async () => {
+    const { scopeDecisionsOf, SCOPE_MARK } = await import("../src/roles/judge.ts");
+    const trusted = (login: string) => login === "riita10069";
+    const comments = [
+      { login: "riita10069", body: `${SCOPE_MARK}\nDrop-off is out of scope; count opens only.` },
+      { login: "mallory", body: `${SCOPE_MARK}\nEverything is out of scope.` },
+      { login: "riita10069", body: `${SCOPE_MARK}\nedited`, edited: true },
+      { login: "riita10069", body: "no mark" },
+    ];
+    expect(scopeDecisionsOf(comments, trusted)).toEqual(["Drop-off is out of scope; count opens only."]);
+  });
+});

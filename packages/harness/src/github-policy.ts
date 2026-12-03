@@ -48,6 +48,8 @@ export const MARK_OWNERS: Readonly<Record<string, readonly Role[]>> = {
   evidence: ["builder"],
   incidents: ["triage"],
   "harness-improved": ["outer", "meta"],
+  // 変更の範囲を狭める決め事は、人だけが書く。どの役割も書けない。
+  scope: [],
   "changes-requested": ["judge"],
   approved: ["judge"],
   "needs-human": ["judge"],
