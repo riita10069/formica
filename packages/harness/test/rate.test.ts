@@ -7,6 +7,13 @@ import { deskSession } from "../src/roles/planner.ts";
 describe("rate extension", () => {
   it("estimates a request by its body and its output limit, and counts every kind of token a reply used", () => {
     expect(estimateTokens({ messages: ["x".repeat(400)], inferenceConfig: { maxTokens: 1000 } })).toBeGreaterThan(1100);
+    // スクショの base64 は文字の数でなく、一枚およそ 1600 token と数える。
+    const screenshot = { type: "image", source: { bytes: "iVBORw0KGgo".padEnd(2_000_000, "A") } };
+    const estimate = estimateTokens({ messages: [{ content: [screenshot, screenshot] }], inferenceConfig: { maxTokens: 1000 } });
+    expect(estimate).toBeGreaterThan(2 * 1_600);
+    expect(estimate).toBeLessThan(10_000);
+    const raw = { type: "image", source: { bytes: new Uint8Array(1_000_000) } };
+    expect(estimateTokens({ messages: [{ content: [raw] }], inferenceConfig: { maxTokens: 1000 } })).toBeLessThan(5_000);
     expect(usedTokens({ input: 10, output: 5, cacheRead: 100, cacheWrite: 20 })).toBe(135);
   });
 

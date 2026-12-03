@@ -19,11 +19,29 @@ export interface RateOptions {
 
 /** 送る前の見積もり。本文の文字数の四分の一を入力の token とし、出力は上限の max_tokens を見込む。Bedrock も最初は max_tokens で数える。 */
 export function estimateTokens(payload: unknown): number {
-  const text = JSON.stringify(payload) ?? "";
+  // 画像は base64 の文字列で送るが、モデルが数える token は大きさで決まり、文字の数の 1/4 よりずっと少ない。文字で数えると、スクショを
+  // 持つ builder の一回が 1,000,000 token と見積もられ、使ったのは 13 万なのに窓を埋めて、builder の呼び出しが一分に一回になった。
+  let images = 0;
+  const text =
+    JSON.stringify(payload, (_key, value: unknown) => {
+      // Converse の画像は bytes の Uint8Array で入る。JSON にすると一 byte ごとの数の並びになり、さらに大きく見える。
+      const bytes = ArrayBuffer.isView(value) && value.byteLength > 4_096;
+      const buffer = typeof value === "object" && value !== null && (value as { type?: unknown }).type === "Buffer" && Array.isArray((value as { data?: unknown }).data) && (value as { data: unknown[] }).data.length > 4_096;
+      const encoded = typeof value === "string" && value.length > 4_096 && BASE64.test(value.slice(0, 4_096));
+      if (bytes || buffer || encoded) {
+        images++;
+        return "";
+      }
+      return value;
+    }) ?? "";
   const body = payload as { inferenceConfig?: { maxTokens?: number }; max_tokens?: number } | undefined;
   const output = body?.inferenceConfig?.maxTokens ?? body?.max_tokens ?? 8_192;
-  return Math.ceil(text.length / 4) + output;
+  return Math.ceil(text.length / 4) + images * IMAGE_TOKENS + output;
 }
+
+/** 画像一枚の見積もり。Claude は長い辺 1568 px までの画像を、およそ幅 × 高さ / 750 token で数え、最大でおよそ 1600。 */
+const IMAGE_TOKENS = 1_600;
+const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 
 /** 本当に使った token。quota の数え方より多めに、入力、cache の書き込みと読み出し、出力をすべて数える。 */
 export function usedTokens(usage: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number } | undefined): number {
