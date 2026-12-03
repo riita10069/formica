@@ -65,11 +65,11 @@ spec:
           resources:
             requests:
               cpu: "1"
-              memory: 2Gi
+              memory: 3Gi
               ephemeral-storage: 4Gi
             limits:
               cpu: "4"
-              memory: 4Gi
+              memory: 8Gi
               ephemeral-storage: 16Gi
           securityContext:
             allowPrivilegeEscalation: false
@@ -260,15 +260,15 @@ spec:
     - type: Container
       default:
         cpu: "4"
-        memory: 4Gi
+        memory: 8Gi
         ephemeral-storage: 16Gi
       defaultRequest:
         cpu: "1"
-        memory: 2Gi
+        memory: 3Gi
         ephemeral-storage: 4Gi
       max:
         cpu: "4"
-        memory: 4Gi
+        memory: 8Gi
         ephemeral-storage: 16Gi
     - type: PersistentVolumeClaim
       max:

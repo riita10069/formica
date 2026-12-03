@@ -300,8 +300,9 @@ describe("the deploy manifests", () => {
   it("bound every sandbox's CPU, memory and node disk, in the template and in each namespace's LimitRange", () => {
     for (const ns of sandboxNamespaces) {
       const { resources } = sandboxPod(ns).containers[0]!;
-      expect(resources.requests, ns).toEqual({ cpu: "1", memory: "2Gi", "ephemeral-storage": "4Gi" });
-      expect(resources.limits, ns).toEqual({ cpu: "4", memory: "4Gi", "ephemeral-storage": "16Gi" });
+      // memory は、CLI が資料を build し、製品とブラウザが動いたままでも足りるだけ。4Gi では slidev-spot の #51 で sandbox が落ちた。
+      expect(resources.requests, ns).toEqual({ cpu: "1", memory: "3Gi", "ephemeral-storage": "4Gi" });
+      expect(resources.limits, ns).toEqual({ cpu: "4", memory: "8Gi", "ephemeral-storage": "16Gi" });
       const range = find("LimitRange", "formica-sandbox-limits", ns) as { spec: { limits: { type: string; max?: Record<string, string>; default?: Record<string, string>; defaultRequest?: Record<string, string> }[] } } | undefined;
       const container = range?.spec.limits.find((l) => l.type === "Container");
       // 雛形の値が LimitRange の上限を越えると、claim の Pod は立たない。
