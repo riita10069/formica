@@ -199,6 +199,16 @@ async function rigOf(runtime: AnyRuntime, context: Context) {
  * 途中の件に final: false を付けて頼む。そのときは歩いて記録するように勧めるだけで、通らなくても止めない。最後の件と、final を
  * 付けない頼みでは、これまでどおり門にする。
  */
+/**
+ * charter と playbook の touches を比べる起点。plan の最後の件では、plan を始めた commit から比べ、PR の変更すべてで歩く charter を決める。
+ * 件の起点から比べると、最後の件が画面に触らないだけで、PR が画面を変えていても charter を飛ばしていた (#47、#38)。
+ */
+async function touchedFrom(runtime: AnyRuntime, context: Context): Promise<string | undefined> {
+  const data = (await runtime.snapshot(RequestDoc, runtime.conversationId, context))?.data ?? {};
+  const planBase = data.final === true && typeof data.planBase === "string" && /^[0-9a-f]{40}$/.test(data.planBase) ? data.planBase : undefined;
+  return planBase ?? (await startOf(runtime, context));
+}
+
 async function chartersGate(runtime: AnyRuntime, context: Context): Promise<boolean> {
   const data = (await runtime.snapshot(RequestDoc, runtime.conversationId, context))?.data ?? {};
   return data.final !== false;
@@ -366,7 +376,7 @@ export function createRalphExtension(options: RalphOptions) {
         if (down === undefined && counts.continues < options.maxContinues) {
           let rig = await rigOf(runtime, context);
           if (env !== undefined && rig !== undefined) {
-            const changed = await changedFiles(env, await startOf(runtime, context), state.now, context);
+            const changed = await changedFiles(env, await touchedFrom(runtime, context), state.now, context);
             const verified = await verifyRig(env, rig, context, { video: true, ...(changed === undefined ? {} : { changed }) });
             // when が当てはまらない charter も求めない。まだ無い機能の charter は、その機能ができるまで歩けない。
             rig = verified.rig;
@@ -508,7 +518,7 @@ export function createRalphExtension(options: RalphOptions) {
         const { now, unreviewed } = checkpoint;
         // builder の確かめの run は、playbook のブラウザの動きも録り、PR に動くところを残す。それまでに歩き回った長い動画は先に消す。
         await resetRecordings(env, context).catch(() => undefined);
-        const changed = await changedFiles(env, await startOf(runtime, context), now, context);
+        const changed = await changedFiles(env, await touchedFrom(runtime, context), now, context);
         const verified = await verifyRig(env, rig, context, { video: true, ...(changed === undefined ? {} : { changed }) });
         const unexplored = (await chartersGate(runtime, context)) ? await chartersLeft(runtime, verified.rig, context, now, (tree) => changedFiles(env, tree, now, context)) : [];
         // 固定層が断る package@version を lockfile が固定していれば、確かめが通っても通ったものとして残さない。
