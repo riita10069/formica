@@ -119,3 +119,14 @@ describe("a review that only says scenarios could not be set up", () => {
     expect(onlyUnobservable("no critique")).toBe(false);
   });
 });
+
+describe("a run that ended because the model was unavailable", () => {
+  it("is told apart from a run that did not finish its item", async () => {
+    const { providerUnavailable } = await import("../src/roles/builder.ts");
+    expect(providerUnavailable({ status: "unanswered", reason: "Service unavailable: Bedrock is unable to process your request." })).toMatch(/Service unavailable/);
+    expect(providerUnavailable({ status: "unanswered", reason: "ThrottlingException: Too many tokens" })).toBeDefined();
+    expect(providerUnavailable({ status: "unanswered", reason: "no answer" })).toBeUndefined();
+    expect(providerUnavailable({ status: "done", reason: "Service unavailable" })).toBeUndefined();
+    expect(providerUnavailable(undefined)).toBeUndefined();
+  });
+});

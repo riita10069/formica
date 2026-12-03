@@ -579,8 +579,15 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
           await ran(progress.builds + 1);
           return { done: `The builder run on ${input.repo}#${input.number} did not finish in time; release the issue or try again.` };
         }
-        const result = reply.reply?.result ?? {};
-        const step = afterBuild(progress, result);
+        // 机がモデルの呼び出しの失敗で答えずに終わったなら、plan の失敗に数えない。slidev-spot の #10 は、Bedrock が五分ほど
+        // Service unavailable を返した間に項目 4 を三回「終わらなかった」と数え、plan を止めた。少し待ってから同じ件をやり直す。
+        const unavailable = providerUnavailable(reply.reply);
+        if (unavailable !== undefined) {
+          deps.log?.("the model was unavailable; the item runs again", { repo: input.repo, issue: input.number, item: progress.index + 1, reason: unavailable });
+          await new Promise((resolve) => setTimeout(resolve, PROVIDER_BACKOFF_MS));
+        }
+        const result = unavailable === undefined ? (reply.reply?.result ?? {}) : { status: "failed", infra: true, reason: `the model was unavailable: ${unavailable}` };
+        const step = unavailable === undefined ? afterBuild(progress, result) : { progress: { ...progress, cost: Math.max(progress.cost, Number(reply.reply?.result?.cost ?? 0)) } };
         await ran(step.progress.builds);
         const failure = result.status === "done" ? undefined : typeof result.reason === "string" ? result.reason : "the run did not finish the item";
         // workpad も Issue へのコメントなので、ほかの書き込みと同じく停止スイッチと信頼ポリシーの出力の決まりを通す。
@@ -962,4 +969,14 @@ export function onlyUnobservable(body: string): boolean {
   if (critique === undefined) return false;
   const items = critique.split("\n").map((l) => l.replace(/^- /, "").trim()).filter((l) => l !== "");
   return items.length > 0 && items.every((l) => l === UNOBSERVABLE_LINE);
+}
+
+/** モデルの提供元が答えられなかったときに、同じ件をやり直す前に待つ時間。 */
+export const PROVIDER_BACKOFF_MS = 2 * 60_000;
+
+/** 机の返事が、モデルの提供元が一時的に答えられなかったことで終わったものなら、その理由。 */
+export function providerUnavailable(reply: { readonly status?: string; readonly reason?: string } | undefined): string | undefined {
+  if (reply === undefined || reply.status === "done" || reply.status === "aborted") return undefined;
+  const reason = reply.reason ?? "";
+  return /service unavailable|serviceunavailable|throttl|too many requests|overloaded|internalserverexception|modelnotready|\b5(?:00|02|03|29)\b/i.test(reason) ? reason.slice(0, 300) : undefined;
 }
