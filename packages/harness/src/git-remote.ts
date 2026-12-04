@@ -104,9 +104,20 @@ export async function pushBundle(git: GitRemote, objects: ObjectStore, push: { r
     await run("git", ["-C", join(dir, "repo"), "fetch", "-q", join(dir, "work.bundle"), sha], { env });
     // 続きから作ったときは、作り始めた head のままの branch だけを置き換える。作業の間にほかの人が積んだ commit を、黙って消さない。
     const force = push.expect === undefined ? "--force" : `--force-with-lease=refs/heads/${push.branch}:${commitSha(push.expect)}`;
-    await run("git", ["-C", join(dir, "repo"), "push", "-q", force, remote(git, push.repo), `${sha}:refs/heads/${push.branch}`], { env }).catch((error: unknown) => {
-      throw new Error(`${explainPushRefusal(String(error))}${String(error)}`, { cause: error });
-    });
+    // 認証の proxy や GitHub に一時的につながらなければ、少し待って送り直す。#11 の release の push は、proxy が落ちた一瞬に
+    // 当たって、六件を通した作業の最後で終わった (formica#14)。断られた push は送り直さない。
+    for (let attempt = 0; ; attempt++) {
+      const failed = await run("git", ["-C", join(dir, "repo"), "push", "-q", force, remote(git, push.repo), `${sha}:refs/heads/${push.branch}`], { env }).then(
+        () => undefined,
+        (error: unknown) => (error instanceof Error ? error : new Error(String(error))),
+      );
+      if (failed === undefined) break;
+      if (attempt < PUSH_RETRIES && transientPushError(failed.message)) {
+        await new Promise((resolve) => setTimeout(resolve, 5_000 * 2 ** attempt));
+        continue;
+      }
+      throw new Error(`${explainPushRefusal(failed.message)}${failed.message}`, { cause: failed });
+    }
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -171,4 +182,12 @@ export function explainPushRefusal(message: string): string {
   }
   if (/\bGH013\b/.test(message)) return "GitHub refused the push under a repository ruleset. Retrying will not help until a human changes the ruleset or the branch.\n";
   return "";
+}
+
+const PUSH_RETRIES = 3;
+
+/** つながらなかっただけの push の失敗か。ref を断られた、権限が無い、古い lease のような答えは含めない。 */
+export function transientPushError(message: string): boolean {
+  if (/\bGH013\b|rejected|stale info|refusing|403|denied/i.test(message)) return false;
+  return /Failed to connect|Could not resolve host|Connection (?:reset|refused)|RPC failed|Empty reply from server|\b50[234]\b|timed out|early EOF/i.test(message);
 }

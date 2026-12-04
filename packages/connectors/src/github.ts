@@ -1,6 +1,7 @@
 import type { Actor, FormicaEvent } from "@formica/core";
 
 const MAX_RATE_LIMIT_RETRIES = 3;
+const MAX_SERVER_ERROR_RETRIES = 3;
 
 /**
  * GitHub が rate limit で断った応答なら、送り直すまで待つ時間を返す。429 と、残りが 0 の 403 と、retry-after の付いた 403 を
@@ -56,6 +57,12 @@ export class GitHubClient {
       const wait = attempt < MAX_RATE_LIMIT_RETRIES ? rateLimitWaitMs(response, this.#now()) : undefined;
       if (wait !== undefined) {
         await this.#sleep(wait);
+        continue;
+      }
+      // GitHub の一時的な 502、503、504 は、読み取りに限って少し待って送り直す。Issue の一覧が一つの Issue の events の 502 で
+      // まるごと落ち、triage の見回りが止まった (formica#11)。書き込みは二重にしないよう送り直さない。
+      if ((response.status === 502 || response.status === 503 || response.status === 504) && method === "GET" && attempt < MAX_SERVER_ERROR_RETRIES) {
+        await this.#sleep(1_000 * 2 ** attempt);
         continue;
       }
       if (!response.ok) throw new GitHubError(response.status, `${method} ${path}: ${response.status} ${text.slice(0, 300)}`);
