@@ -573,7 +573,7 @@ run "webhooks_appear_only_when_asked_for" {
     condition = anytrue([
       for st in jsondecode(aws_kms_key_policy.this.policy).Statement :
       st.Principal == { Service = "logs.ap-northeast-1.amazonaws.com" } && contains(st.Action, "kms:GenerateDataKey*") &&
-      endswith(st.Condition.ArnLike["kms:EncryptionContext:aws:logs:arn"], "log-group:/aws/lambda/formica-*") &&
+      anytrue([for arn in st.Condition.ArnLike["kms:EncryptionContext:aws:logs:arn"] : endswith(arn, "log-group:/aws/lambda/formica-*")]) &&
       startswith(aws_cloudwatch_log_group.webhook[0].name, "/aws/lambda/formica-")
     ])
     error_message = "CloudWatch Logs must be allowed to use the key for the webhook's log group"
@@ -702,5 +702,18 @@ run "the_dispatcher_only_reads_the_fixed_layer" {
       alltrue([for r in flatten([st.Resource]) : r == aws_kms_key.this.arn || startswith(r, aws_s3_bucket.this["fixed"].arn)])
     ])
     error_message = "the dispatcher may only read the fixed layer"
+  }
+}
+
+run "the_credential_proxy_only_reads_the_fixed_layer" {
+  command = apply
+
+  assert {
+    condition = alltrue([
+      for st in jsondecode(aws_iam_role_policy.pod["credentials"].policy).Statement :
+      alltrue([for a in flatten([st.Action]) : contains(["kms:Decrypt", "kms:GenerateDataKey", "s3:GetObject", "s3:ListBucket"], a)]) &&
+      alltrue([for r in flatten([st.Resource]) : r == aws_kms_key.this.arn || startswith(r, aws_s3_bucket.this["fixed"].arn)])
+    ])
+    error_message = "the credential proxy may only read the fixed layer for its stop switch"
   }
 }

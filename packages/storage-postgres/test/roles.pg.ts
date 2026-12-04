@@ -152,8 +152,33 @@ describe("the database roles", () => {
       // 固定層の上限は読めるが、書き換えられない。
       await builder.query(`SELECT * FROM ${production}.scaling_limits`);
       await expect(builder.query(`INSERT INTO ${production}.scaling_limits (id, rules) VALUES (true, '{}')`)).rejects.toThrow(/permission denied/);
+      // 監査の記録は足せるが、読めず、書き換えも消すこともできない。ほかの役割の名で足しても、builder の行になる。
+      await builder.query(`INSERT INTO ${production}.audit_log (id, at, role, kind, prev_hash, hash) VALUES (0, now(), 'judge', 'tool_decision', '', '')`);
+      await expect(builder.query(`SELECT * FROM ${production}.audit_log`)).rejects.toThrow(/permission denied/);
+      await expect(builder.query(`UPDATE ${production}.audit_log SET kind = 'x'`)).rejects.toThrow(/permission denied/);
+      await expect(builder.query(`DELETE FROM ${production}.audit_log`)).rejects.toThrow(/permission denied/);
+      await expect(builder.query(`UPDATE ${production}.audit_head SET seq = 0`)).rejects.toThrow(/permission denied/);
+      // push の許しは、builder の session のものだけを足し、終えることだけができる。取り消しには触れない。
+      await builder.query(`INSERT INTO ${production}.grants (session_id, role, repo, ref_prefix, expires_at) VALUES ('builder', 'builder', 'acme/shop', 'refs/heads/formica/issue-1', now() + interval '1 hour')`);
+      await expect(builder.query(`INSERT INTO ${production}.grants (session_id, role, repo, ref_prefix, expires_at) VALUES ('pm', 'builder', 'acme/shop', 'refs/heads/formica/issue-2', now() + interval '1 hour')`)).rejects.toThrow(/row-level security/);
+      await expect(builder.query(`INSERT INTO ${production}.grants (session_id, role, repo, ref_prefix, expires_at) VALUES ('builder', 'meta', 'acme/shop', 'refs/heads/formica/issue-2', now() + interval '1 hour')`)).rejects.toThrow(/row-level security/);
+      expect((await builder.query(`UPDATE ${production}.grants SET revoked_at = now() WHERE session_id = 'builder'`)).rowCount).toBe(1);
+      await expect(builder.query(`UPDATE ${production}.grants SET revoked_at = NULL WHERE session_id = 'builder'`)).rejects.toThrow(/row-level security/);
+      await expect(builder.query(`UPDATE ${production}.grants SET ref_prefix = 'refs/heads/main'`)).rejects.toThrow(/permission denied/);
+      await expect(builder.query(`DELETE FROM ${production}.revocations`)).rejects.toThrow(/permission denied/);
+      await expect(builder.query(`SELECT * FROM ${production}.revocations`)).rejects.toThrow(/permission denied/);
     } finally {
       await builder.end();
+    }
+    {
+      const reader = as("formica_app", app);
+      await reader.connect();
+      try {
+        const forged = await reader.query<{ role: string }>(`SELECT role FROM ${production}.audit_log ORDER BY id DESC LIMIT 1`);
+        expect(forged.rows[0]!.role).toBe("builder");
+      } finally {
+        await reader.end();
+      }
     }
     // Outer の改善役は、本番の session の表を使えるが、本番の schema の設定の版の表は使わない。
     const outerAgain = as("formica_outer", "o");

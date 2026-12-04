@@ -1,4 +1,4 @@
-import type { Role } from "@formica/core";
+import { QUARANTINE_LABEL, type Role } from "@formica/core";
 
 /**
  * 認証の proxy が、役割の代わりに GitHub に書く前に確かめる決まり。formica は一つの GitHub App で動かせ、そのときは GitHub の上で
@@ -22,6 +22,8 @@ export const LABEL_OWNERS: Readonly<Record<string, readonly Role[]>> = {
   "formica:bug": ["triage"],
   // 緊急の Issue の印。triage が付ける。人は自分の名で付ける。
   "formica:urgent": ["triage"],
+  // 人が respond で付ける隔離の印。どの役割も付けも外しもできない。外せると、隔離した PR に auto-merge をまた付けられる。
+  [QUARANTINE_LABEL]: [],
 };
 
 /** 外すときに持ち主のほかに許す役割。PM は spec を直したら planner の low-confidence を外し、動かない Issue の held を外す。 */
@@ -29,6 +31,9 @@ const REMOVERS: Readonly<Record<string, readonly Role[]>> = {
   "formica:low-confidence": ["pm"],
   // PM は動かない Issue から builder を降ろす。
   "formica:held": ["pm"],
+  // PM は builder が取る前の Issue の spec を書き直したとき、計画とシナリオを立て直させる。
+  "formica:planned": ["pm"],
+  "formica:scenarios": ["pm"],
 };
 
 /** 印のコメントと、それを書いてよい役割。 */
@@ -43,6 +48,8 @@ export const MARK_OWNERS: Readonly<Record<string, readonly Role[]>> = {
   evidence: ["builder"],
   incidents: ["triage"],
   "harness-improved": ["outer", "meta"],
+  // 変更の範囲を狭める決め事は、人だけが書く。どの役割も書けない。
+  scope: [],
   "changes-requested": ["judge"],
   approved: ["judge"],
   "needs-human": ["judge"],
@@ -81,7 +88,7 @@ const label = (role: Role, name: string, removing = false) => {
   const owners = LABEL_OWNERS[key];
   if (owners === undefined) return key.startsWith("formica:") ? `${name} is not a label formica gives` : undefined;
   if (owners.includes(role) || (removing && (REMOVERS[key] ?? []).includes(role))) return undefined;
-  return `only ${owners.join(" or ")} gives ${name}`;
+  return owners.length === 0 ? `only a person gives or removes ${name}` : `only ${owners.join(" or ")} gives ${name}`;
 };
 
 /**
@@ -142,17 +149,70 @@ export function githubWriteRefusal(role: Role, method: string, path: string, bod
 
 /** git の receive-pack の要求が書き換える ref。pkt-line の頭の命令だけを読む。 */
 export function pushedRefs(body: Buffer): string[] {
-  const refs: string[] = [];
+  return pushedCommands(body).map((c) => c.ref);
+}
+
+/** receive-pack の命令。前の commit と新しい commit と ref。監査の記録に、どの commit を push したかを残す。 */
+export function pushedCommands(body: Buffer): { readonly old: string; readonly new: string; readonly ref: string }[] {
+  const commands: { old: string; new: string; ref: string }[] = [];
   let at = 0;
   while (at + 4 <= body.length) {
     const size = Number.parseInt(body.subarray(at, at + 4).toString("ascii"), 16);
     if (!Number.isFinite(size) || size === 0) break;
     const line = body.subarray(at + 4, at + size).toString("utf8").split("\0")[0]!.trim();
-    const ref = line.split(" ")[2];
-    if (ref !== undefined) refs.push(ref);
+    const [old, next, ref] = line.split(" ");
+    if (ref !== undefined) commands.push({ old: old!, new: next!, ref });
     at += size;
   }
-  return refs;
+  return commands;
+}
+
+/** REST の道が名指すリポジトリ。/repos/<owner>/<repo>/... の形でなければ undefined。 */
+export function repoOfGitHubPath(path: string): string | undefined {
+  const match = /^\/repos\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)(?:\/|$)/.exec(path.split("?")[0]!);
+  return match === null ? undefined : `${match[1]}/${match[2]}`;
+}
+
+/** git の smart HTTP の道が名指すリポジトリ。/<owner>/<repo>.git/... の形。 */
+export function repoOfGitPath(path: string): string | undefined {
+  const match = /^\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?(?:\/|$)/.exec(path.split("?")[0]!);
+  return match === null ? undefined : `${match[1]}/${match[2]}`;
+}
+
+/** GraphQL の本文の query。読めなければ空。 */
+function graphqlQuery(body: string): string {
+  try {
+    const query = (JSON.parse(body) as { query?: unknown }).query;
+    return typeof query === "string" ? query : "";
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * GitHub への要求が書き込みか。GraphQL は POST で読むので、mutation を含むものだけを書き込みとみなす。停止スイッチと取り消しと
+ * 監査の記録は、これで書き込みを見分ける。
+ */
+export function isGitHubWrite(method: string, path: string, body: string): boolean {
+  const verb = method.toUpperCase();
+  if (verb === "GET" || verb === "HEAD") return false;
+  if (path.split("?")[0] === "/graphql") return /\bmutation\b/.test(graphqlQuery(body));
+  return true;
+}
+
+/** auto-merge を付ける mutation が名指す PR の node ID。変数で渡しても、query に書き込んでも読む。 */
+export function autoMergeTarget(body: string): string | undefined {
+  const query = graphqlQuery(body);
+  if (!/\benablePullRequestAutoMerge\b/.test(query)) return undefined;
+  const match = /pullRequestId\s*:\s*(?:"([^"]+)"|\$([A-Za-z_][A-Za-z0-9_]*))/.exec(query);
+  if (match === null) return undefined;
+  if (match[1] !== undefined) return match[1];
+  try {
+    const value = ((JSON.parse(body) as { variables?: Record<string, unknown> }).variables ?? {})[match[2]!];
+    return typeof value === "string" ? value : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** git の push が許されているか。push できるのは builder と Meta だけで、formica/ の branch だけ。 */

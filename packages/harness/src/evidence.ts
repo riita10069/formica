@@ -1,8 +1,10 @@
+import { createHash } from "node:crypto";
 import type { Context } from "@earendil-works/chord/context";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import type { ObjectStore, RigManifest } from "@formica/core";
 import { browserDir } from "@formica/sandbox";
 import { browse } from "./browser-run.ts";
+import type { LockfileHash, Provenance } from "./provenance.ts";
 import { sh } from "./checks.ts";
 import { runDir } from "./rig-run.ts";
 
@@ -28,6 +30,10 @@ export interface EvidenceManifest {
   readonly sha: string;
   readonly files: readonly EvidenceFile[];
   readonly dropped: readonly string[];
+  /** この commit を作った役割、session、Issue、モデル、固定層、sandbox のイメージ。commit の trailer と同じ値。 */
+  readonly provenance?: Provenance;
+  /** 通した作業ツリーの lockfile の中身の hash。同じ依存で作り直せたかを、あとから比べられるようにする。 */
+  readonly lockfiles?: readonly LockfileHash[];
 }
 
 /** 秘密らしい env の名前。rig の env は秘密を置かない決まりだが、使い捨ての DB のパスワードのような値は入る。 */
@@ -90,6 +96,8 @@ export interface EvidenceInput {
   readonly screenshots: readonly { readonly label: string; readonly path: string }[];
   /** 確かめの出力。通ったものも含む。 */
   readonly checks: readonly { readonly name: string; readonly output: string }[];
+  readonly provenance?: Provenance;
+  readonly lockfiles?: readonly LockfileHash[];
 }
 
 /**
@@ -112,12 +120,14 @@ export async function collectEvidence(env: ExecutionEnv, objects: ObjectStore, i
   };
   const putBinary = async (kind: EvidenceKind, path: string, label: string, name: string) => {
     const read = await env.readBinaryFile(path, context).catch(() => undefined);
-    if (read?.ok !== true) return dropped.push(`${label}: could not read ${path}`);
-    if (read.value.byteLength > EVIDENCE_LIMITS.maxBytes) return dropped.push(`${label}: ${read.value.byteLength} bytes is over the ${EVIDENCE_LIMITS.maxBytes} byte limit`);
+    // sandbox の /tmp は眠ると消えるので、記録したときに残した写しから読む。
+    const bytes = read?.ok === true ? read.value : kind === "image" ? await objects.get(shotKey(env.cwd, path)).catch(() => undefined) : undefined;
+    if (bytes === undefined) return dropped.push(`${label}: could not read ${path}`);
+    if (bytes.byteLength > EVIDENCE_LIMITS.maxBytes) return dropped.push(`${label}: ${bytes.byteLength} bytes is over the ${EVIDENCE_LIMITS.maxBytes} byte limit`);
     const file = unique(name);
     const key = `${input.prefix}/${file}`;
-    await objects.put(key, read.value);
-    files.push({ name: file, kind, key, label, bytes: read.value.byteLength });
+    await objects.put(key, bytes);
+    files.push({ name: file, kind, key, label, bytes: bytes.byteLength });
   };
   const putText = async (label: string, name: string, text: string) => {
     const body = lastLines(redact(text, input.rig.env), EVIDENCE_LIMITS.logLines);
@@ -164,7 +174,13 @@ export async function collectEvidence(env: ExecutionEnv, objects: ObjectStore, i
   }
   for (const check of input.checks) await putText(`check ${check.name}`, `check-${fileName(check.name)}.log`, check.output);
 
-  const manifest: EvidenceManifest = { sha: input.sha, files, dropped };
+  const manifest: EvidenceManifest = {
+    sha: input.sha,
+    files,
+    dropped,
+    ...(input.provenance === undefined ? {} : { provenance: input.provenance }),
+    ...(input.lockfiles === undefined ? {} : { lockfiles: input.lockfiles }),
+  };
   const key = `${input.prefix}/manifest.json`;
   await objects.put(key, JSON.stringify(manifest));
   return { key, manifest };
@@ -174,7 +190,7 @@ export async function collectEvidence(env: ExecutionEnv, objects: ObjectStore, i
  * 一件ごとの証拠を、PR に残す一つの束にまとめる。上限は束の全体で数え、あとの一件のものを先に残す。log は同じ名前ならあとの一件の
  * ものだけを残す。製品の log は一件ごとに起動し直した最後のものなので、最後の一件のものが今のコードの log になる。
  */
-export function mergeEvidence(manifests: readonly EvidenceManifest[]): { files: EvidenceFile[]; dropped: string[] } {
+export function mergeEvidence(manifests: readonly EvidenceManifest[]): { files: EvidenceFile[]; dropped: string[]; provenance?: Provenance; lockfiles?: readonly LockfileHash[] } {
   const files: EvidenceFile[] = [];
   const dropped: string[] = [];
   const names = new Set<string>();
@@ -194,5 +210,82 @@ export function mergeEvidence(manifests: readonly EvidenceManifest[]): { files: 
       files.push({ ...file, name });
     }
   }
-  return { files, dropped };
+  // 来歴は、push する head を作った最後の一件のものを使う。
+  const last = [...manifests].reverse().find((m) => m.provenance !== undefined || m.lockfiles !== undefined);
+  return { files, dropped, ...(last?.provenance === undefined ? {} : { provenance: last.provenance }), ...(last?.lockfiles === undefined ? {} : { lockfiles: last.lockfiles }) };
+}
+
+/** 止めた run の作業領域を包むときの上限。大きすぎる作業領域は包まず、git の状態と差分の頭だけを残す。 */
+export const STOPPED_ARCHIVE_LIMITS = { maxBytes: 32 * 1024 * 1024, diffBytes: 1024 * 1024, seconds: 120 } as const;
+
+/**
+ * 止めた run の sandbox を消す前に、作業領域と rig の process の log を tar.gz にして置き場に残す。sandbox を消すと作業領域の EBS も
+ * 消え、止まる直前に何が起きていたかを後から確かめられなくなる。node_modules と .git の objects と .gitignore に書かれたものは
+ * 包まない。commit は作業ツリーの bundle に残り、依存は入れ直せる。上限を越えたら tar は置かず、git の状態と差分の頭を置く。
+ * put は置き場に書く関数で、builder は自分の bundle の置き場に、judge は holdout の置き場に新しいキーとして書く。
+ */
+export async function archiveStoppedWorkspace(
+  env: ExecutionEnv,
+  put: (key: string, body: Uint8Array | string) => Promise<unknown>,
+  prefix: string,
+  context: Context,
+  now: Date = new Date(),
+): Promise<string> {
+  const stamp = now.toISOString().replace(/[:.]/g, "-");
+  const path = `/tmp/formica-stopped-${stamp}.tar.gz`;
+  const logs = runDir(env);
+  // 包む file の一覧。git のリポジトリなら、追跡している file と .gitignore に書かれていない新しい file、.git の objects の外を包む。
+  // tar の --exclude-vcs-ignores は dist/ のような書き方を読まないので、git に選ばせる。rig の process の log は絶対の path で足し、
+  // tar が頭の / を外して tmp/formica-run/ の下に置く。
+  const list = [
+    `if git rev-parse --git-dir >/dev/null 2>&1; then git ls-files -z -co --exclude-standard; find .git -path .git/objects -prune -o -type f -print0; else find . -path ./node_modules -prune -o -type f -print0; fi | grep -zEv '(^|/)node_modules/'`,
+    `[ -d ${logs} ] && find ${logs} -type f -print0`,
+  ];
+  const packed = await sh(
+    env,
+    [
+      `rm -f ${path}`,
+      // 失敗の理由は tar の終わりの行に出る。
+      `{ ${list.join("; ")}; } | tar -czf ${path} --null --no-recursion -T - 2>&1 | grep -v 'Removing leading' | tail -n 5`,
+      `stat -c %s ${path}`,
+    ].join("; "),
+    context,
+    env.cwd,
+    STOPPED_ARCHIVE_LIMITS.seconds,
+  );
+  const bytes = Number(packed.output.trim().split("\n").at(-1));
+  try {
+    if (Number.isFinite(bytes) && bytes > 0 && bytes <= STOPPED_ARCHIVE_LIMITS.maxBytes) {
+      const read = await env.readBinaryFile(path, context);
+      if (read.ok) {
+        const key = `${prefix}/stopped-${stamp}.tar.gz`;
+        await put(key, read.value);
+        return key;
+      }
+    }
+    const status = await sh(env, `git status --short | head -n 400; echo; git diff HEAD | head -c ${STOPPED_ARCHIVE_LIMITS.diffBytes}`, context, env.cwd, 60);
+    const reason = Number.isFinite(bytes) ? `${bytes} bytes, over the ${STOPPED_ARCHIVE_LIMITS.maxBytes} byte limit` : lastLines(packed.output, 5);
+    const key = `${prefix}/stopped-${stamp}.txt`;
+    await put(key, `The workspace archive was not kept (${reason}).\n\n${status.output}`);
+    return key;
+  } finally {
+    await sh(env, `rm -f ${path}`, context).catch(() => undefined);
+  }
+}
+
+/**
+ * charter のスクショの写しの置き場。スクショは sandbox の /tmp に撮るが、/tmp は sandbox が眠ると消える。長い件の終わりに証拠を
+ * 集めるころには、先に歩いた charter のスクショが無かった (#51、#38)。記録したときに写しを置き、証拠を集めるときに読む。
+ * 置き場は builder の IAM が書ける bundles/builder-* の下。
+ */
+export function shotKey(cwd: string, path: string): string {
+  return `bundles/builder-shots/${createHash("sha256").update(`${cwd}\n${path}`).digest("hex").slice(0, 32)}.png`;
+}
+
+/** 記録した charter のスクショの写しを置く。読めないものは飛ばす。 */
+export async function keepScreenshots(env: ExecutionEnv, objects: ObjectStore, paths: readonly string[], context: Context): Promise<void> {
+  for (const path of paths) {
+    const read = await env.readBinaryFile(path, context).catch(() => undefined);
+    if (read?.ok === true && read.value.byteLength <= EVIDENCE_LIMITS.maxBytes) await objects.put(shotKey(env.cwd, path), read.value).catch(() => undefined);
+  }
 }

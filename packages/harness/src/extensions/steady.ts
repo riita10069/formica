@@ -1,6 +1,7 @@
 import type { AssistantMessage, Message } from "@earendil-works/pi-ai";
 import type { Context } from "@earendil-works/chord/context";
 import { defineExtension, GenerationTask, hook, section, ToolTask, type HookApi, type ToolExecutionResult } from "@earendil-works/pi-durable";
+import { redactionNote, redactSecrets } from "@formica/policy";
 
 /** 一つの結果がモデルに見せる文字数の上限。Pi の bash の 50KB と同じ桁にし、MCP や GitHub の大きな応答で context を埋めない。 */
 export const MAX_RESULT_CHARS = 40_000;
@@ -55,10 +56,25 @@ function stable(value: unknown): string {
  * 末尾から数えて、同じ道具を同じ引数で続けて呼んだ回数。ほかの呼び出しが挟まれば数え直す。モデルが新しい情報を得ないまま
  * 同じことを繰り返していることを見つけるため。
  */
+/**
+ * 今の run の messages。最後の user の発言より後だけを見る。見回りは 15 分ごとに同じ一覧を読むのが正しい動きで、run をまたいで
+ * 数えると、何も変わらない見回りのたびに「同じ呼び出しを繰り返した」と割り込んでいた。
+ */
+function currentRun(messages: readonly Message[]): readonly Message[] {
+  let start = 0;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i]!.role === "user") {
+      start = i + 1;
+      break;
+    }
+  }
+  return messages.slice(start);
+}
+
 export function trailingRepeats(messages: readonly Message[]): { readonly name: string; readonly count: number } | undefined {
   const calls: string[] = [];
   const names: string[] = [];
-  for (const message of messages) {
+  for (const message of currentRun(messages)) {
     if (message.role !== "assistant") continue;
     for (const part of message.content as Part[]) {
       if (part.type !== "toolCall") continue;
@@ -77,7 +93,7 @@ export function trailingRepeats(messages: readonly Message[]): { readonly name: 
  * 末尾から数えて、同じ道具の誤りが続いた回数。引数を変えながら同じ失敗を繰り返していることを見つける。成功が挟まれば数え直す。
  */
 export function trailingErrors(messages: readonly Message[]): { readonly name: string; readonly count: number } | undefined {
-  const results = messages.filter((m) => m.role === "toolResult") as unknown as { toolName: string; isError?: boolean }[];
+  const results = currentRun(messages).filter((m) => m.role === "toolResult") as unknown as { toolName: string; isError?: boolean }[];
   const last = results.at(-1);
   if (last === undefined || last.isError !== true) return undefined;
   let count = 0;
@@ -122,17 +138,24 @@ export async function nudgeStreak(api: Pick<HookApi, "entries">, context: Contex
   return { own, total };
 }
 
-/** 最後のツールの結果に注意書きを足した messages。この request にだけ付け、記録は変えない。 */
+/**
+ * 最後のツールの結果に注意書きを足した messages。この request にだけ付け、記録は変えない。記録に無い注意書きを見たモデルは、あとで
+ * 記録を見返して自分が作り話をしたと思い込み、正しかった報告を訂正し続けた (riita10069/formica#6)。注意書きに、記録には残らない
+ * ことを書き添える。
+ */
+export const REMINDER_ORIGIN = "(formica added this note to this request only; it is not part of the tool's stored result, so it will not appear when the result is read back.)";
+
 function remind(messages: readonly Message[], note: string): readonly Message[] | undefined {
   const last = messages.at(-1);
   if (last?.role !== "toolResult") return undefined;
-  const content = [...(last.content as Part[]), { type: "text", text: note }];
+  const content = [...(last.content as Part[]), { type: "text", text: `${note} ${REMINDER_ORIGIN}` }];
   return [...messages.slice(0, -1), { ...last, content } as Message];
 }
 
 /**
  * steady の extension。どの役割でも、長く一人で動くエージェントが崩れやすいところを支える。
- * ツールの結果は先頭と末尾を残して上限で切り、同じ呼び出しを繰り返していれば、次の request でやめるよう割り込む。
+ * ツールの結果は秘密に見える値を伏せ、先頭と末尾を残して上限で切り、同じ呼び出しを繰り返していれば、次の request でやめるよう
+ * 割り込む。sandbox の道具はファイルや環境変数の中の秘密を読めるので、どの道具の結果も伏せてから会話に残す。
  * 割り込みはその request の messages にだけ足すので、会話の記録は変わらず、モデルが別の道を選べば消える。
  */
 /** steady の上限。Agent の YAML の extensionSettings で替えられ、書かなければこの file の既定を使う。 */
@@ -151,15 +174,30 @@ export const createSteadyExtension = (settings: SteadySettings = {}) => {
   sections: [section("operating", () => OPERATING)],
   hooks: [
     hook(ToolTask, {
+      // 秘密を伏せてから切る。先に切ると、鍵が切れ目にかかって形が崩れ、伏せ損なう。変えるのはモデルに見せる output だけで、
+      // structuredOutput と details はそのまま返す。review の findings や browser の記録のように、harness のコードが読む値は
+      // details にあり、伏せた印で壊さない。
       afterTool: (_call, result) => {
         if (result.output === undefined) return undefined;
         let changed = false;
-        const output = result.output.map((part) => {
-          if (part.type !== "text" || part.text.length <= maxResultChars) return part;
+        let redacted = 0;
+        let last = -1;
+        const output = result.output.map((part, i) => {
+          if (part.type !== "text") return part;
+          const r = redactSecrets(part.text);
+          if (r.found.length > 0) {
+            redacted += r.found.length;
+            last = i;
+          }
+          const clipped = r.text.length <= maxResultChars ? r.text : clip(r.text, maxResultChars);
+          if (clipped === part.text) return part;
           changed = true;
-          return { ...part, text: clip(part.text, maxResultChars) };
+          return { ...part, text: clipped };
         });
-        return changed ? ({ ...result, output } satisfies ToolExecutionResult) : undefined;
+        if (!changed) return undefined;
+        // 知らせは最後に伏せた text に足す。部品を一つ足すと、一つの text を文字列として受け取る nested の呼び出しの形が変わる。
+        const noted = redacted === 0 ? output : output.map((part, i) => (i === last && part.type === "text" ? { ...part, text: `${part.text}\n${redactionNote(redacted)}` } : part));
+        return { ...result, output: noted } satisfies ToolExecutionResult;
       },
     }),
     hook(GenerationTask, {

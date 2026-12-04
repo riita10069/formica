@@ -131,12 +131,15 @@ export function harnessWaitTools(deps: RoleDeps, identity: NonNullable<RoleDeps[
       const refusal = allowed(args.repo);
       if (refusal !== undefined) return { output: text(refusal), isError: true };
       const improvers = [deps.colleagues?.outer, deps.colleagues?.meta].filter((l): l is string => l !== undefined);
-      if (!improvedSinceWaiting(await identity.github.issueComments(args.repo, args.number), identity.login, improvers)) return { output: text(`#${args.number} has no harness improvement since it started waiting.`), isError: true };
+      const trusted = (login: string) => deps.policy().isTrusted({ kind: "person", github: login });
+      const comments = await identity.github.issueComments(args.repo, args.number);
+      // Harness Improvement Loop を動かしていない間は、人が改善を知らせる。信頼された人の知らせも改善役の知らせとして数える。
+      const people = comments.filter((c) => !improvers.includes(c.login) && c.login !== identity.login && trusted(c.login)).map((c) => c.login);
+      if (!improvedSinceWaiting(comments, identity.login, [...improvers, ...people])) return { output: text(`#${args.number} has no harness improvement since it started waiting.`), isError: true };
       // 待っている間は WIP に数えないので、ready のまま戻すと上限を越えることがある。越えるなら戻さず、ほかが閉じるのを待たせる。
       const issue = await identity.github.getIssue(args.repo, args.number);
       if (issue.labels.some((l) => l.name === LABELS.ready)) {
         const products = deps.rules().allowlist.repos.filter((r) => r !== deps.formicaRepo);
-        const trusted = (login: string) => deps.policy().isTrusted({ kind: "person", github: login });
         const over = (await isUrgent(identity.github, args.repo, issue, deps.colleagues?.triage, trusted)) ? undefined : await overWip(identity.github, products, deps.rules().wip.maxRunningTasks, args.repo, args.number, identity.login, trusted, deps.colleagues?.triage);
         if (over !== undefined) return { output: text(`#${args.number} stays blocked for now: ${over}`), isError: true };
       }
@@ -144,7 +147,39 @@ export function harnessWaitTools(deps: RoleDeps, identity: NonNullable<RoleDeps[
       return { output: text(`#${args.number} is unblocked.`) };
     },
   });
-  return { waitForHarness, resume };
+  // 諦めた Issue を、改善の知らせのあとで作り直させる。諦めた Issue は閉じないまま残り、人が気づいて手で戻すまで、それに頼る
+  // Issue ごと止まっていた。slidev-spot の #27 は、holdout の step の誤りで諦められ、#7 から #10 がその先で待ち続けた。
+  const retryGaveUp = defineTool({
+    name: "retry_gave_up",
+    description: "Take formica:gave-up off an issue once a trusted person, the Outer Loop or the Harness Improvement Loop said on it, after you gave it up, that the harness or the fixed layer improved; it goes back to ready so the builder continues it.",
+    parameters: obj({ repo: str(), number: int({ minimum: 1 }) }),
+    execute: async (args) => {
+      const refusal = allowed(args.repo);
+      if (refusal !== undefined) return { output: text(refusal), isError: true };
+      const issue = await identity.github.getIssue(args.repo, args.number);
+      if (issue.state !== "open" || !issue.labels.some((l) => l.name === LABELS.gaveUp)) return { output: text(`#${args.number} is not an open issue labeled ${LABELS.gaveUp}.`), isError: true };
+      const trusted = (login: string) => deps.policy().isTrusted({ kind: "person", github: login });
+      const improvers = [deps.colleagues?.outer, deps.colleagues?.meta].filter((l): l is string => l !== undefined);
+      const comments = await identity.github.issueComments(args.repo, args.number);
+      if (!improvedSinceGivingUp(comments, identity.login, (login) => improvers.includes(login) || trusted(login))) return { output: text(`Nobody said the harness improved on #${args.number} after you gave it up.`), isError: true };
+      const products = deps.rules().allowlist.repos.filter((r) => r !== deps.formicaRepo);
+      const over = (await isUrgent(identity.github, args.repo, issue, deps.colleagues?.triage, trusted)) ? undefined : await overWip(identity.github, products, deps.rules().wip.maxRunningTasks, args.repo, args.number, identity.login, trusted, deps.colleagues?.triage);
+      if (over !== undefined) return { output: text(`#${args.number} stays given up for now: ${over}`), isError: true };
+      await identity.github.removeLabel(args.repo, args.number, LABELS.gaveUp);
+      if (!issue.labels.some((l) => l.name === LABELS.ready)) await signal(identity.github, args.repo, args.number, LABELS.ready, identity.login);
+      return { output: text(`#${args.number} is ready again.`) };
+    },
+  });
+  return { waitForHarness, resume, retryGaveUp };
+}
+
+/**
+ * PM が諦めたと書いたあとに、改善役か信頼された人が改善を知らせたか。諦めたと書いたコメントは、gave-up を名指す PM の最後のコメント。
+ * コメントの id は同じ Issue の中で書いた順に増える。書き換えたコメントは数えない。
+ */
+export function improvedSinceGivingUp(comments: readonly { readonly id: number; readonly login: string; readonly body: string; readonly edited?: boolean }[], pm: string, improver: (login: string) => boolean): boolean {
+  const gaveUp = Math.max(-1, ...comments.filter((c) => c.login === pm && c.body.includes(LABELS.gaveUp)).map((c) => c.id));
+  return gaveUp >= 0 && comments.some((c) => c.id > gaveUp && c.login !== pm && c.edited !== true && improver(c.login) && c.body.startsWith(HARNESS_IMPROVED_MARK));
 }
 
 /**
@@ -156,9 +191,15 @@ export function improvedSinceWaiting(comments: readonly { readonly login: string
   return waiting >= 0 && comments.some((c, i) => i > waiting && improvers.includes(c.login) && !c.edited && c.body.startsWith(HARNESS_IMPROVED_MARK));
 }
 
-/** Issue の何回目の試みか。PM が改善を待たせた回数で数え、改善された harness でやり直すたびに一つ増える。 */
-export function attemptOf(comments: readonly { readonly login: string; readonly body: string; readonly edited?: boolean }[], pm: string | undefined): number {
-  return comments.filter((c) => c.login === pm && c.edited !== true && c.body.startsWith(WAITING_MARK)).length;
+/**
+ * Issue の何回目の試みか。PM が改善を待たせた回数で数え、改善された harness でやり直すたびに一つ増える。
+ * 信頼された人が書いた改善の知らせも、一回の試みとして数える。固定層や harness の不具合で予算を使い切った Issue を、人が直したあとに
+ * 分けずに作り直させるため。slidev-spot の #6 は、charter の when の誤りで作業が項目 2 で止まり、ブラウザを回し続けて 62 USD を
+ * 使った。when を直したあとの作業は 19 USD で予算の 80 USD に届き、PR を出せずに止まった。
+ */
+export function attemptOf(comments: readonly { readonly login: string; readonly body: string; readonly edited?: boolean }[], pm: string | undefined, trusted?: (login: string) => boolean): number {
+  const mine = (c: { readonly edited?: boolean; readonly body: string }, mark: string) => c.edited !== true && c.body.startsWith(mark);
+  return comments.filter((c) => (c.login === pm && mine(c, WAITING_MARK)) || (c.login !== pm && trusted?.(c.login) === true && mine(c, HARNESS_IMPROVED_MARK))).length;
 }
 
 /** builder の PR がこれだけ動かなければ、PM が担当を外す。 */
@@ -445,19 +486,31 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
           // QA が scenario を書いたあとは、低い確信度の plan のあとでも spec を変えない。scenario は holdout に書いて書き換えられず、
           // scenarios の合図があると QA は書き直さないので、spec だけを変えると、builder は新しい spec で作り、judge は古い spec の
           // scenario で採点する。直すには人が scenario を見直して合図を外す。
-          if (clarifying && scenarios) {
+          // ただし builder がまだ取っていない Issue なら、spec を書き直してよい。シナリオは spec の digest ごとの置き場に書くので、
+          // 新しい spec には QA が新しい置き場に書き、judge は plan の元の spec の置き場を読む。書き直したら planned と scenarios の合図を
+          // 外し、planner と QA に立て直させる。slidev-spot の #40 では、planner と builder が直しを求めた spec を PM が書き直せず、
+          // 決めたことをコメントに残すしかなかった。
+          const held = labels.includes(LABELS.held) && (await signaledBy(identity.github, args.repo, args.number, LABELS.held, deps.colleagues?.builder));
+          const kept = (await api.snapshot(PmDoc, ctx))?.specBodies?.[issueKeyOf];
+          // 書き換えられた spec の書き戻しは一度だけ流す。二度目は一度目が書き戻したあとの spec を見て、別の答えを返す。
+          const restored = planned || scenarios ? await restoreSpec(args.repo, args.number, api, ctx) : undefined;
+          let respec = false;
+          if ((planned || scenarios) && !held && kept !== undefined && kept !== body && restored === "intact") {
+            const open = await identity.github.listPullRequests(args.repo, `${args.repo.split("/")[0]!}:formica/issue-${args.number}`);
+            if (open.length > 0) return { output: text(`#${args.number} has an open pull request; its spec cannot change while the judge reviews it.`), isError: true };
+            respec = true;
+          }
+          if (!respec && clarifying && scenarios) {
             return { output: text(`QA already wrote the holdout scenarios of #${args.number} from its current spec, so the spec cannot change. Ask a person on the issue, or label it ${LABELS.gaveUp} with github_label and say why.`), isError: true };
           }
-          if (!clarifying && (planned || scenarios)) {
+          if (!respec && !clarifying && (planned || scenarios)) {
             // plan が立ったあとに最後の spec を誰かが書き換えていれば、ほかの役割は spec が無いとして止まる。PM が最後に書いた本文を
             // doc から読み、そのまま書き戻す。モデルが渡した中身は使わない。書き換えられた spec はモデルからも読めず、会話から消えて
             // いれば同じ中身を渡せないからだ。本文が残っていなければ、止まった理由を Issue に書く。
             // 最後の spec を消されると、ほかの役割は一つ前の版を読む。doc に残した本文と違えば、消されたか書き換えられたとみなして戻す。
-            const restored = await restoreSpec(args.repo, args.number, api, ctx);
             // 流し直した write_spec が、もう載せて写しにした spec と同じなら、書けたと返す。誤りと返すと、モデルは書けなかったと思う。
-            const kept = (await api.snapshot(PmDoc, ctx))?.specBodies?.[issueKeyOf];
             if (restored === "intact" && kept === body) return { output: text(`Wrote the spec of #${args.number}. Mark it ready with mark_ready when the WIP limit allows.`) };
-            if (restored === "intact") return { output: text(`#${args.number} is already planned; its spec cannot change now.`), isError: true };
+            if (restored === "intact") return { output: text(`#${args.number} is held by the builder; its spec cannot change while it is built. Release it first if the spec must change.`), isError: true };
             if (restored === "lost") return { output: text(`#${args.number} waits for a human: your last spec was edited after it was planned and there is no copy to restore.`), isError: true };
             return { output: text(`Restored your last spec on #${args.number}, which someone had edited.`) };
           }
@@ -498,6 +551,13 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
           await keep();
           // 新しい spec を書いたら合図を外し、planner に立て直させる。
           if (clarifying) await identity.github.removeLabel(args.repo, args.number, LABELS.lowConfidence);
+          // 計画もシナリオもある Issue の spec を書き直したら、両方の合図を外す。planner は新しい spec から計画を、QA は新しい digest
+          // の置き場にシナリオを書き直す。外さないと、builder が古い計画で作り始める。
+          if (respec) {
+            if (planned) await identity.github.removeLabel(args.repo, args.number, LABELS.planned);
+            if (scenarios) await identity.github.removeLabel(args.repo, args.number, LABELS.scenarios);
+            return { output: text(`Rewrote the spec of #${args.number}. The planner plans it and QA writes its scenarios again from this spec.${warned}`) };
+          }
           return { output: text(`Wrote the spec of #${args.number}. Mark it ready with mark_ready when the WIP limit allows.${warned}`) };
         },
       });
@@ -538,7 +598,7 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
         },
       });
 
-      const { waitForHarness, resume } = harnessWaitTools(deps, identity, allowed);
+      const { waitForHarness, resume, retryGaveUp } = harnessWaitTools(deps, identity, allowed);
       const { waitForHuman, stopWaiting } = humanWaitTools(deps, allowed);
 
       const checkProgress = defineTool({
@@ -649,7 +709,7 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
           tasks: [Wake],
           extensions: [
             githubExtension(deps, "pm", ["comment", "label", "open_issue"]),
-            defineExtension({ name: "formica.pm", tools: [writeSpec, markReady, unmarkReady, waitForHarness, resume, waitForHuman, stopWaiting, checkProgress, slackPost, recentSignals] }),
+            defineExtension({ name: "formica.pm", tools: [writeSpec, markReady, unmarkReady, waitForHarness, resume, retryGaveUp, waitForHuman, stopWaiting, checkProgress, slackPost, recentSignals] }),
             defineExtension({
               name: "formica.pm-context",
               // 固定層の vision と constitution と KPI を読む。書き換える道具は持たない。

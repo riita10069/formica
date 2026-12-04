@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseAgentConfig } from "../src/config.ts";
 import { configExtension, HARNESS_SETTINGS, harnessSettings } from "../src/roles/common.ts";
-import { DEFAULT_SKILLS, loadSkills, skillBody } from "../src/skills.ts";
+import { exampleRules } from "../../core/test/rules.ts";
+import { DEFAULT_SKILLS, loadSkills, skillBody, skillHash } from "../src/skills.ts";
 
 describe("Agent の YAML で宣言する skill", () => {
   it("書かなければ役割の既定を使い、コードを書く builder と meta には karpathy-guidelines が入る", () => {
@@ -26,11 +27,34 @@ describe("Agent の YAML で宣言する skill", () => {
   it("ConfigMap から mount した skill も読み、無い skill や重なる名前では起動しない", () => {
     const dir = mkdtempSync(join(tmpdir(), "skills-"));
     mkdirSync(join(dir, "house-style"));
-    writeFileSync(join(dir, "house-style", "SKILL.md"), "---\nname: house-style\n---\n\nUse tabs.\n");
-    expect(loadSkills("builder", [{ name: "house-style", path: join(dir, "house-style", "SKILL.md") }])).toEqual([{ name: "house-style", text: "Use tabs." }]);
+    const content = "---\nname: house-style\n---\n\nUse tabs.\n";
+    writeFileSync(join(dir, "house-style", "SKILL.md"), content);
+    expect(loadSkills("builder", [{ name: "house-style", path: join(dir, "house-style", "SKILL.md") }])).toEqual([{ name: "house-style", text: "Use tabs.", sha256: skillHash(content) }]);
     expect(() => loadSkills("builder", [{ name: "missing-skill" }])).toThrow(/is not at/);
     expect(() => loadSkills("builder", [{ name: "karpathy-guidelines" }, { name: "karpathy-guidelines" }])).toThrow(/twice/);
     expect(() => loadSkills("builder", [{ name: "../etc" }])).toThrow(/lower-case/);
+  });
+
+  it("sha256 を書いた skill は、front matter も含めた中身の hash が合うときだけ読む", () => {
+    const dir = mkdtempSync(join(tmpdir(), "skills-"));
+    const path = join(dir, "SKILL.md");
+    const content = "---\nname: house-style\n---\n\nUse tabs.\n";
+    writeFileSync(path, content);
+    const sha256 = skillHash(content);
+    expect(sha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(loadSkills("builder", [{ name: "house-style", path, sha256 }])[0]!.text).toBe("Use tabs.");
+    // ConfigMap を書き換えて中身が替われば、名前が同じでも読まない。
+    writeFileSync(path, content.replace("tabs", "spaces"));
+    expect(() => loadSkills("builder", [{ name: "house-style", path, sha256 }])).toThrow(/not the pinned/);
+    expect(() => loadSkills("builder", [{ name: "house-style", path, sha256: "ABC" }])).toThrow(/64 lower-case hex/);
+  });
+
+  it("固定層の denylist にある中身の skill は、Agent の YAML に書いても役割の既定でも読まない", () => {
+    const builtin = loadSkills("builder", undefined)[0]!;
+    const rules = { ...exampleRules, denylist: { skills: [builtin.sha256!] } };
+    expect(() => loadSkills("builder", undefined, undefined, rules)).toThrow(/skill denylist/);
+    expect(() => loadSkills("planner", [{ name: "karpathy-guidelines" }], undefined, rules)).toThrow(/skill denylist/);
+    expect(loadSkills("builder", undefined, undefined, exampleRules)).toHaveLength(1);
   });
 
   it("front matter の無い SKILL.md はそのまま使う", () => {

@@ -41,6 +41,11 @@ resource "aws_eks_cluster" "this" {
   # node はすべて EKS Auto Mode (Karpenter) が出す。組み込みの system と general-purpose の NodePool を使い、仕事が無ければ node を
   # 手放す。VPC CNI、kube-proxy、CoreDNS、EBS CSI、Pod Identity の agent も Auto Mode が node と一緒に受け持つ。Nitro Sandbox の
   # RuntimeClass も Auto Mode にあり、runtimeClassName: isolated-sandbox の Pod には、Nitro Sandbox を動かせる node を出す。
+  # NetworkPolicy の判定の記録は、ここでは有効にしない。Auto Mode には VPC CNI の add-on が無く、add-on の設定で記録を出す口が
+  # 無い。Auto Mode で出すには NodeClass の networkPolicyEventLogs を Enabled にするが、組み込みの default の NodeClass は EKS が
+  # 持つので、自分の NodeClass と node の access entry を作り、どの NodePool もそれに向け直すことになる。しかも記録は node の
+  # /var/log/aws-routed-eni/network-policy-agent.log に書かれるだけで CloudWatch Logs には送られない (2026-12-01 時点の EKS の
+  # Node Class の文書)。sandbox と proxy の通信は network.tf の VPC Flow Logs と DNS の問い合わせの記録で追う。
   compute_config {
     enabled       = true
     node_pools    = ["general-purpose", "system"]
@@ -92,8 +97,8 @@ resource "aws_iam_role" "auto_node" {
 }
 
 # Auto Mode の node の role には、cluster に入ってイメージを pull するのに要る最小の権限だけを持たせる。ENI は Auto Mode が cluster の
-# role で作り替えるので、node の role は持たない。Nitro Sandbox の guest は IMDS に届くことがあるので、node の role から取れる権限で
-# VPC の network を作り替えられないようにする。
+# role で作り替えるので、node の role は持たない。Nitro Sandbox の guest で答える IMDS は node の role を返さないが、node の IMDS に
+# 届く道が見つかっても、node の role から取れる権限で VPC の network を作り替えられないようにしておく。
 resource "aws_iam_role_policy_attachment" "auto_node" {
   for_each   = toset(["AmazonEKSWorkerNodeMinimalPolicy", "AmazonEC2ContainerRegistryPullOnly"])
   role       = aws_iam_role.auto_node.name

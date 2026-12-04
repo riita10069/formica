@@ -67,3 +67,56 @@ export async function readRuns(objects: ObjectStore, key: string): Promise<numbe
     throw error;
   }
 }
+
+/**
+ * 人が設定を変えるまで push が通らない Issue の印。GitHub が ruleset や App の権限で push を断ったときに builder が書く。
+ * after は、書いたときの Issue の最後のコメントの id。それより後に信頼された人がコメントするまで、builder はその Issue を取り直さない。
+ * 取り直すと、plan を最初から作り直したあげく、最後の push でまた断られる。
+ */
+export interface Blocked {
+  readonly reason: string;
+  readonly after: number;
+  /** push を断られた作業の進み具合。plan のすべての件が通ったあとなら、取り直したときに作り直さず、そのまま push する。 */
+  readonly progress?: unknown;
+  /** 進み具合を作った plan の件数。plan が変わっていれば、進み具合は使わない。 */
+  readonly items?: number;
+}
+
+export const blockedKey = (repo: string, number: number) => `bundles/builder-blocked/${repo}/${number}.json`;
+
+export async function readBlocked(objects: ObjectStore, repo: string, number: number): Promise<Blocked | undefined> {
+  try {
+    const body = textOf(await objects.get(blockedKey(repo, number)));
+    if (body === undefined) return undefined;
+    const parsed = JSON.parse(body) as Partial<Blocked>;
+    if (typeof parsed.reason !== "string" || typeof parsed.after !== "number") return undefined;
+    return { reason: parsed.reason, after: parsed.after, ...(parsed.progress === undefined ? {} : { progress: parsed.progress }), ...(typeof parsed.items === "number" ? { items: parsed.items } : {}) };
+  } catch (error) {
+    if ((error as { name?: string }).name === "AccessDenied" || (error as { name?: string }).name === "NoSuchKey") return undefined;
+    throw error;
+  }
+}
+
+/** 印を書いたあとに、信頼された人がその Issue にコメントしたか。書き換えたコメントは数えない。 */
+export function answeredSince(blocked: Blocked, comments: readonly { readonly id: number; readonly login: string; readonly edited?: boolean }[], trusted: (login: string) => boolean): boolean {
+  return comments.some((c) => c.id > blocked.after && c.edited !== true && trusted(c.login));
+}
+
+/**
+ * 途中で止まった作業の進み具合。予算や回数の上限、続いた失敗、sandbox の故障で止まったときに builder が書く。plan は、進み具合を作った
+ * plan の digest。同じ plan で取り直したときは、通した件の続きから始め、通した件を作り直さない。slidev-spot の #6 は、項目 4 まで
+ * 通したあとで止まり、取り直すたびに項目 1 から作り直して、回数の上限を使い切った。
+ */
+export const progressKey = (repo: string, number: number) => `bundles/builder-progress/${repo}/${number}.json`;
+
+export async function readProgress(objects: ObjectStore, repo: string, number: number): Promise<{ readonly plan: string; readonly progress: unknown } | undefined> {
+  try {
+    const body = textOf(await objects.get(progressKey(repo, number)));
+    if (body === undefined) return undefined;
+    const parsed = JSON.parse(body) as { plan?: unknown; progress?: unknown };
+    return typeof parsed.plan === "string" ? { plan: parsed.plan, progress: parsed.progress } : undefined;
+  } catch (error) {
+    if ((error as { name?: string }).name === "AccessDenied" || (error as { name?: string }).name === "NoSuchKey") return undefined;
+    throw error;
+  }
+}

@@ -166,3 +166,21 @@ describe("rig run", () => {
     expect(() => parseRigManifest({ ...base, services: [{ name: "db" }] })).toThrow(/needs a command/);
   });
 });
+
+describe("a step that expects a refusal", () => {
+  it("passes on any non-zero exit with failed, and an exec step without an exit expectation still needs exit 0", async () => {
+    // slidev-spot の PR #38 は、CLI が正しく exit 1 で断る step を、exit の期待を書けずに exit 0 で確かめ、三回落ちた。
+    const { runDefinedSteps } = await import("../src/roles/judge.ts");
+    const router = new SandboxRouter({ provider: new LocalDaemonProvider(), pool: "node", idleMs: 60_000 });
+    routers.push(router);
+    {
+      const { env } = await router.heavy(`rig-${Math.random().toString(36).slice(2)}`);
+      const rig = { probes: [{ name: "cli", kind: "exec", command: "echo 'no slides.md here' >&2; exit 1" }] } as never;
+      const scenarios = [{ name: "refuses", steps: ["the CLI refuses, naming slides.md"] }];
+      const step = (expect: Record<string, unknown>) => [{ pattern: "^the CLI refuses", probe: "cli", args: [], expect }];
+      expect((await runDefinedSteps(env, rig, scenarios, step({ failed: true, contains: "slides.md" }) as never, context))[0]!.result).toBe("passed");
+      expect((await runDefinedSteps(env, rig, scenarios, step({ contains: "slides.md" }) as never, context))[0]!.result).toBe("failed");
+      expect((await runDefinedSteps(env, rig, scenarios, step({ exitCode: 2 }) as never, context))[0]!.result).toBe("failed");
+    }
+  });
+});

@@ -12,6 +12,7 @@ import type { Pool, PoolClient } from "pg";
 import { deliverMailbox, type MailboxHandlers } from "./mailbox.ts";
 import { sessionCost } from "./loops/costs.ts";
 import { createRemoteReplyTask, type RemoteReplyInput, type SessionServices } from "./remote.ts";
+import { inSession } from "./session-scope.ts";
 
 /** session を動かす activity から渡す、heartbeat とキャンセル。 */
 export interface DriveHooks {
@@ -101,6 +102,8 @@ export interface WorkerOptions {
    * 役割の外のここで持つ。
    */
   readonly released?: (sessionId: string) => Promise<string | undefined>;
+  /** 今読んでいる固定層の版。session を開くたびに session の行に残す。 */
+  readonly policyVersion?: () => string | undefined;
 }
 
 /** 開いている session が続けてよいかを確かめる間隔。 */
@@ -380,7 +383,13 @@ export class Worker {
     }
   }
 
-  async #openSession(sessionId: string, lease: Lease, context: Context): Promise<void> {
+  // session を開く処理と動かす処理は、その session の中で進める。GitHub と Slack の client は、ここで決めた session を認証の
+  // proxy に伝える。
+  #openSession(sessionId: string, lease: Lease, context: Context): Promise<void> {
+    return inSession(sessionId, () => this.#openSessionIn(sessionId, lease, context));
+  }
+
+  async #openSessionIn(sessionId: string, lease: Lease, context: Context): Promise<void> {
     const storage = await PostgresStorage.open({
       pool: this.#options.pool,
       schema: this.#options.schema,
@@ -418,13 +427,20 @@ export class Worker {
     void opened.harness.closed.then((end) => {
       if (end.kind === "failed") entry.failed = true;
     });
+    // どの固定層の版の下で開いたかを残す。残せなくても開くのはやめない。版は監査の記録の行にも載る。
+    const version = this.#options.policyVersion?.();
+    if (version !== undefined) await this.#directory.stampPolicy(sessionId, version).catch((error: unknown) => this.#log("could not stamp the policy version", { sessionId, error: String(error) }));
     // 前の Pod が残した仕事と、期限の来た眠りを続ける。
     await this.#directory.setWake(sessionId, { active: true }, lease);
     opened.harness.resume();
     this.#log("opened session", { sessionId, token: lease.token });
   }
 
-  async #serve(entry: OpenEntry, context: Context): Promise<void> {
+  #serve(entry: OpenEntry, context: Context): Promise<void> {
+    return inSession(entry.sessionId, () => this.#serveIn(entry, context));
+  }
+
+  async #serveIn(entry: OpenEntry, context: Context): Promise<void> {
     if (entry.failed) throw new Error("harness failed");
     const now = this.#now();
     if (now - entry.renewedAt >= this.#leases.ttlMs / 3) {

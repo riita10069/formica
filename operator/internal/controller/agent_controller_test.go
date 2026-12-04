@@ -455,7 +455,7 @@ func TestHarnessTakesItsSessionsFromTemporalWhenTheOperatorIsGivenOne(t *testing
 	var agentObject = agent("pm", "pm")
 	agentObject.Spec.Sandbox = nil
 	deployment := &appsv1.Deployment{}
-	mutateDeployment(deployment, agentObject, "formica-pm", true, TemporalConfig{Address: "temporal-frontend.temporal.svc:7233", NamespacePrefix: "formica"})
+	mutateDeployment(deployment, agentObject, "formica-pm", true, TemporalConfig{Address: "temporal-frontend.temporal.svc:7233", NamespacePrefix: "formica"}, false)
 	env := map[string]string{}
 	for _, e := range deployment.Spec.Template.Spec.Containers[0].Env {
 		env[e.Name] = e.Value

@@ -25,8 +25,11 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+	"sigs.k8s.io/controller-runtime/pkg/source"
 
 	formicav1alpha1 "github.com/riita10069/formica/operator/api/v1alpha1"
 )
@@ -54,6 +57,9 @@ type PodIdentity struct {
 	// 役割から IAM role の ARN へ。Terraform の agent_role_arns の出力。
 	RoleARNs map[string]string
 }
+
+// readyFile は、harness が依る proxy の答えを確かめ終えたときに置く印。/tmp は Pod ごとの emptyDir。
+const readyFile = "/tmp/formica-ready"
 
 // resyncEvery は、見張らない資源の食い違いを直すために Agent を見直す間隔。
 const resyncEvery = 5 * time.Minute
@@ -202,6 +208,10 @@ type AgentReconciler struct {
 	Images DefaultImages
 	// Direct は cache を通さない client。cache は formica の namespace しか見ないので、Temporal の namespace の権限の対応はこれで書く。
 	Direct client.Client
+	// Stop は固定層の stop.all。入っている間は、どの役割の Deployment も 0 にし、sandbox の claim を消す。nil なら見ない。
+	Stop *StopSwitch
+	// SandboxNamespaces は、止めるときに SandboxClaim を消す namespace。
+	SandboxNamespaces []string
 }
 
 // +kubebuilder:rbac:groups=formica.dev,resources=agents,verbs=get;list;watch,namespace=formica
@@ -215,6 +225,10 @@ type AgentReconciler struct {
 // +kubebuilder:rbac:groups=policy,resources=poddisruptionbudgets,verbs=get;list;watch;create;update;patch,namespace=formica
 // +kubebuilder:rbac:groups=keda.sh,resources=scaledobjects,verbs=get;list;watch;create;update;patch,namespace=formica
 // +kubebuilder:rbac:groups=eks.services.k8s.aws,resources=podidentityassociations,verbs=get;list;watch;create;update;patch,namespace=formica
+// 固定層の停止スイッチが入ったときに、役割の sandbox の claim を消す。作るのは役割の harness で、operator は消すだけ。
+// +kubebuilder:rbac:groups=extensions.agents.x-k8s.io,resources=sandboxclaims,verbs=list;delete,namespace=formica-sandbox
+// +kubebuilder:rbac:groups=extensions.agents.x-k8s.io,resources=sandboxclaims,verbs=list;delete,namespace=formica-judge-sandbox
+// +kubebuilder:rbac:groups=extensions.agents.x-k8s.io,resources=sandboxclaims,verbs=list;delete,namespace=formica-meta-sandbox
 
 // Reconcile は Agent ごとに ConfigMap、ServiceAccount、Deployment、PodDisruptionBudget と、あれば ScaledObject をそろえる。
 func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
@@ -305,8 +319,11 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 			return ctrl.Result{}, err
 		}
 	}
+	// 固定層の stop.all が入っていれば、どの役割も 0 にする。harness の process のコードが停止スイッチを無視しても、Pod が無ければ
+	// 何も動かない。外れれば、KEDA か Agent の min に戻す。
+	stopped := r.Stop.Stopped()
 	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, deployment, func() error {
-		mutateDeployment(deployment, &agent, configMap.Name, keda, r.Temporal)
+		mutateDeployment(deployment, &agent, configMap.Name, keda, r.Temporal, stopped)
 		return controllerutil.SetControllerReference(&agent, deployment, r.Scheme)
 	}); err != nil {
 		return ctrl.Result{}, fmt.Errorf("deployment: %w", err)
@@ -332,7 +349,13 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 		return ctrl.Result{}, err
 	}
 	if keda {
-		if err := r.reconcileScaledObject(ctx, &agent, deployment.Name); err != nil {
+		if err := r.reconcileScaledObject(ctx, &agent, deployment.Name, stopped); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
+	if stopped && usesSandbox(&agent) {
+		// Agent Sandbox の CRD が無い cluster では、消す claim も無い。
+		if err := r.releaseSandboxes(ctx); err != nil && !meta.IsNoMatchError(err) {
 			return ctrl.Result{}, err
 		}
 	}
@@ -344,6 +367,11 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 		condition.Reason = "Starting"
 		condition.Message = "waiting for the harness Pods"
 	}
+	if stopped {
+		condition.Status = metav1.ConditionFalse
+		condition.Reason = "Stopped"
+		condition.Message = "the fixed layer's stop.all is set; the harness is scaled to 0 and its sandboxes are released"
+	}
 	agent.Status.ObservedGeneration = agent.Generation
 	agent.Status.ReadyReplicas = ready
 	meta.SetStatusCondition(&agent.Status.Conditions, condition)
@@ -354,7 +382,11 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 		}
 		return ctrl.Result{}, err
 	}
-	logger.V(1).Info("reconciled agent", "role", agent.Spec.Role, "keda", keda)
+	logger.V(1).Info("reconciled agent", "role", agent.Spec.Role, "keda", keda, "stopped", stopped)
+	// 止めている間も、役割の harness が止まる前に取った claim が残らないよう、短い間隔で見直す。
+	if stopped {
+		return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
+	}
 	// ScaledObject と PodIdentityAssociation は CRD が無い cluster もあるので見張らない。消されたり書き換えられたりしても次の
 	// Agent の変更か十時間ごとの見直しまで戻らず、0 の役割が起きなくなるので、決まった間隔で見直す。
 	return ctrl.Result{RequeueAfter: resyncEvery}, nil
@@ -414,13 +446,29 @@ func (r *AgentReconciler) kedaInstalled() (bool, error) {
 // 仕事のある session と動いている session から決め、固定層の scaling の上限 (Bedrock の TPM、Aurora の接続、sandbox の数) で
 // 抑える。増やすときは速く、減らすときは一分に一つずつ、五分続けて仕事が少ないときだけ減らし、仕事が無くなれば 0 にする。
 // 止まる Pod は session を閉じて lease を手放し、別の Pod が続きから開く。
-func (r *AgentReconciler) reconcileScaledObject(ctx context.Context, agent *formicav1alpha1.Agent, deployment string) error {
+func (r *AgentReconciler) reconcileScaledObject(ctx context.Context, agent *formicav1alpha1.Agent, deployment string, stopped bool) error {
 	scaled := &unstructured.Unstructured{}
 	scaled.SetGroupVersionKind(scaledObjectGVK)
 	scaled.SetName("formica-" + agent.Name)
 	scaled.SetNamespace(agent.Namespace)
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, scaled, func() error {
 		scaled.SetLabels(labels(agent))
+		// 止めている間は、KEDA に Pod を増やさせない。外すと KEDA がまた数を決める。人が自分で止めた pause は、停止スイッチを
+		// 外しても残す。operator が付けた pause だけを印で見分けて外す。
+		annotations := scaled.GetAnnotations()
+		if annotations == nil {
+			annotations = map[string]string{}
+		}
+		if stopped {
+			if _, paused := annotations[kedaPausedReplicas]; !paused {
+				annotations[kedaPausedReplicas] = "0"
+				annotations[pausedByStop] = "true"
+			}
+		} else if annotations[pausedByStop] == "true" {
+			delete(annotations, kedaPausedReplicas)
+			delete(annotations, pausedByStop)
+		}
+		scaled.SetAnnotations(annotations)
 		spec := map[string]any{
 			"scaleTargetRef":  map[string]any{"name": deployment},
 			"minReplicaCount": int64(replicasOf(agent).Min),
@@ -594,6 +642,9 @@ func agentConfig(agent *formicav1alpha1.Agent) (string, error) {
 			if skill.ConfigMap != nil {
 				entry["path"] = skillsMountPath + "/" + skill.Name + "/SKILL.md"
 			}
+			if skill.Sha256 != "" {
+				entry["sha256"] = skill.Sha256
+			}
 			skills = append(skills, entry)
 		}
 		config["skills"] = skills
@@ -686,9 +737,13 @@ func labels(agent *formicav1alpha1.Agent) map[string]string {
 
 // mutateDeployment は harness の Deployment の形を決める。状態を持たない Pod で、root で動かさず、
 // 書き込めるのは一時ディレクトリだけにする。rolling update では一つずつ入れ替え、止まる Pod は lease を手放す。
-func mutateDeployment(deployment *appsv1.Deployment, agent *formicav1alpha1.Agent, configMap string, keda bool, temporal TemporalConfig) {
+func mutateDeployment(deployment *appsv1.Deployment, agent *formicav1alpha1.Agent, configMap string, keda bool, temporal TemporalConfig, stopped bool) {
 	deployment.Labels = labels(agent)
-	if !keda || deployment.Spec.Replicas == nil {
+	switch {
+	case stopped:
+		// 固定層の stop.all が入っていれば 0 にする。KEDA は paused-replicas で止める。
+		deployment.Spec.Replicas = ptr.To(int32(0))
+	case !keda || deployment.Spec.Replicas == nil:
 		// KEDA が入っていれば Pod の数は KEDA が決める。無ければ min と 1 の大きい方で動かす。
 		deployment.Spec.Replicas = ptr.To(max(replicasOf(agent).Min, 1))
 	}
@@ -706,6 +761,8 @@ func mutateDeployment(deployment *appsv1.Deployment, agent *formicav1alpha1.Agen
 		{Name: "FORMICA_SECRETS_DIR", Value: secretsMountPath},
 		{Name: "DATABASE_URL_FILE", Value: secretsMountPath + "/database-url"},
 		{Name: "HOME", Value: "/tmp"},
+		// harness は、依る proxy がどれも答えるまで session を開かず、答えている間だけこのファイルを置く。
+		{Name: "FORMICA_READY_FILE", Value: readyFile},
 	}
 	grace := gracePeriodOf(agent)
 	env = append(env,
@@ -816,6 +873,12 @@ func mutateDeployment(deployment *appsv1.Deployment, agent *formicav1alpha1.Agen
 		Env:          env,
 		Resources:    resourcesOf(agent),
 		VolumeMounts: mounts,
+		// 認証の proxy と、つないだ MCP と web の proxy が答えない間は NotReady にする。harness は口を開かないので、exec で印の
+		// ファイルを見る。
+		ReadinessProbe: &corev1.Probe{
+			ProbeHandler:  corev1.ProbeHandler{Exec: &corev1.ExecAction{Command: []string{"test", "-f", readyFile}}},
+			PeriodSeconds: 10,
+		},
 		SecurityContext: &corev1.SecurityContext{
 			AllowPrivilegeEscalation: ptr.To(false),
 			ReadOnlyRootFilesystem:   ptr.To(true),
@@ -849,7 +912,27 @@ func (r *AgentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	})); err != nil {
 		return err
 	}
-	return ctrl.NewControllerManagedBy(mgr).
+	builder := ctrl.NewControllerManagedBy(mgr)
+	if r.Stop != nil {
+		if err := mgr.Add(r.Stop); err != nil {
+			return err
+		}
+		// 停止スイッチが変わったら、namespace のすべての Agent を見直す。
+		all := handler.TypedEnqueueRequestsFromMapFunc(func(ctx context.Context, _ *formicav1alpha1.Agent) []reconcile.Request {
+			var agents formicav1alpha1.AgentList
+			if err := mgr.GetClient().List(ctx, &agents); err != nil {
+				log.FromContext(ctx).Error(err, "could not list the Agents after the stop switch changed")
+				return nil
+			}
+			requests := make([]reconcile.Request, 0, len(agents.Items))
+			for _, a := range agents.Items {
+				requests = append(requests, reconcile.Request{NamespacedName: types.NamespacedName{Namespace: a.Namespace, Name: a.Name}})
+			}
+			return requests
+		})
+		builder = builder.WatchesRawSource(source.Channel(r.Stop.changed, all))
+	}
+	return builder.
 		For(&formicav1alpha1.Agent{}).
 		Owns(&corev1.ConfigMap{}).
 		Owns(&corev1.ServiceAccount{}).

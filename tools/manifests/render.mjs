@@ -1,23 +1,51 @@
 // deploy の manifest に、Terraform の出力と instance の設定から値を差し込む。
-// 使い方: node tools/manifests/render.mjs <terraform output -json の結果> <instance の設定> <出力ディレクトリ>
+// 使い方: node tools/manifests/render.mjs <terraform output -json の結果> <instance の設定> <出力ディレクトリ> [固定層の rules.json]
+// rules.json を渡せば、その denylist の images にある digest のイメージを書き出さずに止まる。
 // manifest の ${NAME} は、ここで決めた名前だけを受け付ける。知らない名前や、値の無い名前があれば何も書かずに止まる。
 import { cpSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export function values(outputs, instance) {
+const DIGEST = /^sha256:[0-9a-f]{64}$/;
+const TAG = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/;
+
+/**
+ * instance の tags の一つを、イメージの参照にする。tag、tag@sha256:<digest>、sha256:<digest> のどれかを受け、digest があれば
+ * digest で引く。tag は registry の側で付け替えられるが、digest は中身そのものを指す。push-images.sh と release の workflow は
+ * tag@sha256 の形を出すので、それを書けば digest で動く。tag だけのときも latest は断る。
+ */
+export function imageRef(repository, value, name) {
+  if (typeof value !== "string") throw new Error(`instance tag ${name} must be a fixed tag or a digest`);
+  const at = value.indexOf("@");
+  const tag = at < 0 ? (DIGEST.test(value) ? undefined : value) : value.slice(0, at);
+  const digest = at < 0 ? (DIGEST.test(value) ? value : undefined) : value.slice(at + 1);
+  if (digest !== undefined && !DIGEST.test(digest)) throw new Error(`instance tag ${name} has a malformed digest`);
+  if (tag !== undefined && (!TAG.test(tag) || (tag === "latest" && digest === undefined))) throw new Error(`instance tag ${name} must be a fixed tag or a digest`);
+  return `${repository}${tag === undefined ? "" : `:${tag}`}${digest === undefined ? "" : `@${digest}`}`;
+}
+
+/**
+ * 固定層の denylist の images にあるイメージを断る。digest の無い参照は中身が決まらず確かめられないので、断る digest が一つでも
+ * あれば、digest の無い参照も断る。harness の packages/core の deniedImage と同じ決まり。
+ */
+export function checkDenied(ref, rules) {
+  const denied = rules?.denylist?.images ?? [];
+  if (denied.length === 0) return ref;
+  const digest = /@(sha256:[0-9a-f]{64})$/.exec(ref)?.[1];
+  if (digest === undefined) throw new Error(`${ref} has no digest, so it cannot be checked against the fixed layer's image denylist`);
+  if (denied.includes(digest)) throw new Error(`${ref} is on the fixed layer's image denylist`);
+  return ref;
+}
+
+export function values(outputs, instance, rules) {
   const out = (name) => {
     const value = outputs[name]?.value;
     if (value === undefined || value === null) throw new Error(`terraform output ${name} is missing`);
     return value;
   };
   const images = out("images");
-  const tag = (name) => {
-    const t = instance.tags?.[name];
-    // tag は書き換えられないので、同じ名前で別のイメージを掴まない。latest は使わない。
-    if (typeof t !== "string" || !/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/.test(t) || t === "latest") throw new Error(`instance tag ${name} must be a fixed tag`);
-    return `${images[name]}:${t}`;
-  };
+  const tag = (name) => checkDenied(imageRef(images[name], instance.tags?.[name], name), rules);
+  const sandbox = tag("sandbox");
   if (typeof instance.formicaRepo !== "string" || !/^[\w.-]+\/[\w.-]+$/.test(instance.formicaRepo)) throw new Error("instance formicaRepo must be owner/repo");
   return {
     OBJECTS_BUCKET: out("buckets").objects,
@@ -47,9 +75,11 @@ export function values(outputs, instance) {
     DATABASE_ADMIN_READER_ROLE: out("database_admin_reader_role"),
     FORMICA_REPO: instance.formicaRepo,
     IMAGE_HARNESS: tag("harness"),
-    IMAGE_SANDBOX: tag("sandbox"),
+    IMAGE_SANDBOX: sandbox,
     IMAGE_OPERATOR: tag("operator"),
     IMAGE_EVALUATOR: tag("evaluator"),
+    // sandbox の pool ごとのイメージ。builder は commit と証拠に、どのイメージの sandbox で確かめたかを残す。
+    SANDBOX_IMAGES: JSON.stringify({ node: sandbox, ...Object.fromEntries(Object.entries(instance.pools ?? {}).filter(([, image]) => typeof image === "string")) }),
   };
 }
 
@@ -90,13 +120,14 @@ export const SANDBOX_MANIFESTS = ["sandbox/template.yaml", "judge-sandbox/sandbo
  * 替える。runtimeClass、node の選び方、権限の無い ServiceAccount、registry の proxy だけに出る設定は、formica の雛形のまま引き継ぐ。
  * rig の pool は、この名前を選ぶ。イメージは formica の sandbox のイメージから作り、sandboxd を持たせる。
  */
-export function addPools(outDir, pools) {
+export function addPools(outDir, pools, rules) {
   const entries = Object.entries(pools ?? {});
   if (entries.length === 0) return [];
   const written = [];
   for (const [pool, image] of entries) {
     if (!/^[a-z][a-z0-9-]{0,40}$/.test(pool) || pool === "node") throw new Error(`pool ${pool} must be a lowercase name other than node`);
     if (typeof image !== "string" || !/^[\w./:-]+(@sha256:[0-9a-f]{64}|:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})$/.test(image) || image.endsWith(":latest")) throw new Error(`pool ${pool} needs an image with a fixed tag or digest`);
+    checkDenied(image, rules);
   }
   for (const manifest of SANDBOX_MANIFESTS) {
     const path = join(outDir, manifest);
@@ -118,12 +149,14 @@ export function addPools(outDir, pools) {
     writeFileSync(target, `# instance の pools から render.mjs が書き出した、製品ごとの sandbox の雛形。\n${out.join("\n---\n")}\n`);
     written.push(relative(outDir, target));
   }
-  // sandbox の claim の admission は、名指した pool からしか取らせない。足した pool の名前も許す。
+  // sandbox の claim の admission は、名指した pool からしか取らせない。足した pool の名前も許す。名前は上で小文字と - だけに
+  // 限っているので、CEL の文字列にそのまま書ける。
   const admission = join(outDir, "sandbox/admission.yaml");
   const allowed = ["node", ...entries.map(([pool]) => pool)].map((p) => `'${p}'`).join(", ");
   const policy = readFileSync(admission, "utf8");
-  if (!policy.includes("object.spec.warmPoolRef.name == 'node'")) throw new Error("sandbox/admission.yaml no longer names the node warm pool; update addPools");
-  writeFileSync(admission, policy.replace("object.spec.warmPoolRef.name == 'node'", `object.spec.warmPoolRef.name in [${allowed}]`));
+  const poolsLine = /^( {6}expression: )"\['node'\]"$/m;
+  if (!poolsLine.test(policy)) throw new Error("sandbox/admission.yaml no longer lists the node warm pool in its pools variable; update addPools");
+  writeFileSync(admission, policy.replace(poolsLine, `$1"[${allowed}]"`));
   const kustomization = join(outDir, "kustomization.yaml");
   writeFileSync(kustomization, readFileSync(kustomization, "utf8").replace(/^resources:\n/m, `resources:\n${written.map((w) => `  - ${w}`).join("\n")}\n`));
   return written;
@@ -213,12 +246,13 @@ export function disableRoles(outDir, roles) {
 
 // 同じファイルを symlink 越しに呼んでも動くよう、実際の path で比べる。
 if (process.argv[1] !== undefined && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
-  const [outputsPath, instancePath, outDir] = process.argv.slice(2);
+  const [outputsPath, instancePath, outDir, rulesPath] = process.argv.slice(2);
   const instance = JSON.parse(readFileSync(instancePath, "utf8"));
-  const table = values(JSON.parse(readFileSync(outputsPath, "utf8")), instance);
+  const rules = rulesPath === undefined ? undefined : JSON.parse(readFileSync(rulesPath, "utf8"));
+  const table = values(JSON.parse(readFileSync(outputsPath, "utf8")), instance, rules);
   const deploy = join(dirname(fileURLToPath(import.meta.url)), "../../deploy");
   process.stdout.write(`${render(deploy, table, outDir)} files\n`);
-  const pools = addPools(outDir, instance.pools);
+  const pools = addPools(outDir, instance.pools, rules);
   if (pools.length > 0) process.stdout.write(`${pools.length} pool manifests\n`);
   if (instance.github === "real") useRealGitHub(outDir, table, instance.githubApp, instance.githubRepositories);
   else if (instance.githubApp !== undefined) throw new Error("githubApp needs github set to real; the mock gives every role its own App");

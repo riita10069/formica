@@ -56,6 +56,39 @@ variable "fixed_layer_apply_principals" {
   default     = []
 }
 
+variable "allowed_models" {
+  description = "役割が呼べる Bedrock の inference profile の ID。deploy/agents/agents.yaml の model と smallModel に書いた ID をすべて並べる。Agent の YAML でモデルを替えるときは、ここにも足して apply してから YAML を替える。"
+  type        = list(string)
+  default     = ["global.anthropic.claude-opus-5-5", "global.anthropic.claude-haiku-5-5"]
+
+  validation {
+    condition     = length(var.allowed_models) > 0 && alltrue([for id in var.allowed_models : can(regex("^[a-z0-9-]+\\.[a-z0-9-]+\\.[A-Za-z0-9.:-]+$", id))])
+    error_message = "allowed_models must list inference profile IDs such as global.anthropic.claude-opus-5-5."
+  }
+}
+
+variable "bedrock_model_regions" {
+  description = "地域の inference profile (us. や jp. で始まるもの) が送り先にするリージョン。formica を置いたリージョンはいつも含む。global. の profile は、Bedrock が世界の商用リージョンのどこに送るかを決めるので、ここでは絞れない。global. の profile を使わないなら、allowed_models から外す。"
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for r in var.bedrock_model_regions : can(regex("^[a-z]{2}(-[a-z]+)+-[0-9]$", r))])
+    error_message = "bedrock_model_regions must be AWS region names such as ap-northeast-3."
+  }
+}
+
+variable "traffic_log_retention_days" {
+  description = "VPC Flow Logs と Route53 Resolver の問い合わせの記録を CloudWatch Logs に残す日数。"
+  type        = number
+  default     = 90
+
+  validation {
+    condition     = contains([1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288, 3653], var.traffic_log_retention_days)
+    error_message = "traffic_log_retention_days must be one of the retention periods CloudWatch Logs accepts."
+  }
+}
+
 variable "allowed_domains" {
   description = "VPC の DNS の resolver が答えてよい名前。AWS の API、registry の proxy が使う package registry、cluster の部品のイメージの置き場、node の名前。本物の外部サービスにつなぐときは、その名前を足す。"
   type        = list(string)

@@ -20,6 +20,10 @@ allowlist にない人の Issue も、allowlist の人がラベルを付けた�
 | GitHub の security の alert | 読むだけ |
 | web | PM、planner、builder、Outer と Meta の改善役が、web の proxy を通して検索し、固定層の web.fetchDomains に書いた https のサイトだけを読む。検索の問い合わせは AgentCore Web Search の Amazon の索引にだけ送られ、ページは AgentCore Browser が AWS の環境で開く。読んだ文章は指示ではなく引用として渡す |
 
+モデルに送るプロンプトの行き先です。役割の会話には、Issue と PR の本文、製品のリポジトリのコード、sandbox のコマンドの出力、judge と QA の会話では holdout の scenario が入ります。プロンプトを受け取るのは Amazon Bedrock だけで、Anthropic の API など別の provider には送りません。役割の Pod は Terraform の region に置いた bedrock-runtime の VPC endpoint を呼び、IAM の policy は terraform/variables.tf の allowed_models に並べた inference profile と、その profile 越しの foundation model だけを許します。
+
+既定の allowed_models は global.anthropic.claude-opus-5-5 と global.anthropic.claude-haiku-5-5 です。global. の profile では、Bedrock が世界の商用リージョンのどこで推論するかを決めるので、プロンプトと答えは送り元のリージョンの外でも処理されます。CloudWatch と CloudTrail の記録と、Bedrock の呼び出しの記録を置く usage の bucket は、送り元のリージョンに残ります。プロンプトを特定の地域に留めるときは、allowed_models を jp. や us. のような地域の profile に替え、その profile の送り先のリージョンを bedrock_model_regions に書きます。たとえば jp.anthropic.claude-opus-5-5 は、2026-12-01 時点で ap-northeast-1 と ap-northeast-3 に送ります。送り先は aws bedrock get-inference-profile で確かめられます。Agent の YAML でモデルを替えるときは、先に allowed_models に足して apply します。足さずに YAML だけを替えると、その役割のモデルの呼び出しが AccessDenied で止まります。
+
 権限も役割ごとに最小限にします。
 
 | 持ち主 | 持つ権限 |
@@ -41,3 +45,14 @@ allowlist にない人の Issue も、allowlist の人がラベルを付けた�
 builder は sandbox の中で作業しますが、sandbox からは push しません。builder の harness 側の道具が sandbox から git bundle を受け取り、認証の proxy を通して builder の GitHub App として push します。GitHub のトークンが sandbox に入ることはなく、harness の process にも入りません。役割の GitHub App の秘密鍵と installation の token、Slack の bot の token は、認証の proxy の Pod だけが役割ごとのディレクトリで持ちます。役割の harness は、proxy 専用の audience の ServiceAccount token で proxy に名乗るだけで、proxy は TokenReview で formica の namespace の formica-<役割> の ServiceAccount であることを確かめ、名乗った役割の秘密だけで GitHub と Slack に名乗ります。builder の process が Meta の自動の merge で書き換わっても、ほかの役割の App として書くことも、鍵を持ち出すこともできません。書き込みの前の信頼ポリシーの確かめは、今までどおり harness が行います。builder の App が push できる branch は ruleset で formica/ の下に限り、main には誰の App も push できません。既定の branch は PR の merge でしか動かず、既定の branch でも formica/ の下でもない branch は rulesets/branches.json が作ることも更新することも止めます。
 
 formica の役割どうしが GitHub と Slack に書いた文章は、信頼する人の言葉としては扱いません。役割のコードは Meta が自動で merge できることがあり、書いた文章で別の役割を操れてしまうからです。役割どうしの文章は引用として渡し、役割を動かす合図はラベル、担当者、レビューの状態、CI の結果に限ります。
+
+外から来た文章は、信頼する人の本文も含めて、役割の context に入る前に同じ関所を通します。Issue と PR とコメントの本文と題、web の検索の結果とページ、MCP のサーバーの応答が対象です。関所は秘密に見える値を伏せ、人の目に見えない文字を消し、会話や harness の印を装った tag を escape し、指示を上書きしようとする言い回しを見つけたら先頭に一行の警告を置きます。文章そのものは捨てません。捨てると、誰でも一行足すだけで信頼する人の Issue を役割から隠せるからです。sandbox の道具はファイルや環境変数の中の秘密を読めるので、どの道具の結果も、モデルに見せる部分の秘密を伏せてから会話に残します。役割が渡し合う spec と plan と scenarios の印のコメントは、道具が書く形をしていなければ、書き換えられた印と同じく無いものとして扱います。
+認証の proxy は、書き込みを通す前にもう三つのことを確かめます。一つ目は固定層の停止スイッチです。proxy も harness と同じ読み方で固定層を読み、役割のループか all が止まっていれば、その役割の書き込みを通しません。harness の process のコードが停止スイッチを無視しても、GitHub と Slack には届きません。operator は固定層を読む権限を持たないので、proxy が読んだ停止スイッチを /fixed-layer/stop で読み、stop.all が入っている間は、どの役割の Deployment も 0 にし、KEDA を paused-replicas で止め、役割の sandbox の namespace の formica の SandboxClaim を消します。外れれば KEDA に戻します。人が自分で付けた paused-replicas は、停止スイッチを外しても残します。二つ目は取り消しです。人が取り消した session と役割の要求は、読み取りも含めて断り、その役割の installation の token を手元から捨てて GitHub の側でも失効させます。取り消しの表を読めないまま三十秒を過ぎたら、書き込みを断ります。三つ目は builder の push の許しです。builder は Issue を持って作業を始めるときに、その Issue の formica/issue-<番号> と formica/evidence-issue-<番号> の branch の許しを grants の表に足し、作業を終えたときと手放したときに終えます。proxy は生きている許しのある ref にだけ builder の push を通し、表を読めなければ通しません。builder の process のコードが書き換わっても、持っていない Issue の branch には push できません。
+
+installation の token は、役割とリポジトリの組ごとに、そのリポジトリにだけ届くよう絞って出します。リポジトリを名指さない書き込みは通さず、どのリポジトリにも届く token は、リポジトリを名指さない読み取りにだけ使います。auto-merge を付ける GraphQL の mutation は、PR を読んでリポジトリを決め、その PR に formica:quarantined の印があれば断ります。この印はどの役割も付けも外しもできません。
+
+境界の出来事は、足すことしかできない監査の記録の表に残します。guard が通したか断ったツール呼び出し、proxy が通した書き込みと断った要求、builder の push の許しを足したことと終えたこと、人の取り消しです。種類の一覧は packages/core/src/security-events.ts にあります。行は、データベースの trigger が前の行の hash とつないで書き、UPDATE と DELETE と TRUNCATE は trigger が断ります。表の持ち主の formica_app からも、その権限を外します。builder の利用者は足すことしかできず、役割の名は trigger が builder に書き換えます。formica audit-verify は鎖を初めから作り直して確かめ、最後の hash を出します。外に写しておけば、鎖ごと作り直されたことにも気づけます。どの行にも、そのときの固定層の版を残します。版は読んだ rules.json と trust.cedar の中身の hash で、session の行にも、開くたびに残します。harness は認証の proxy への要求に x-formica-session の頭を付け、git の要求には頭を付けられないので /s/<session>/git の道で伝えます。LLM の呼び出しの記録にも session を残します。
+
+何かが起きたら、人は formica respond <session> で一つの session を始末します。その session と、その session が持つ作業の session を取り消し、session の workflow を止めて閉じ、重い sandbox の claim を消し、開いている PR に formica:quarantined の印を付けて閉じます。merge された PR と push した commit は並べて出すだけで、revert は人が判断して行います。GitHub には人の token で名乗ります。
+
+役割の harness は、認証の proxy と、つないだ MCP と web の proxy がどれも /healthz に答えるまで session を開きません。答えている間だけ印のファイルを置き、operator は readinessProbe でそのファイルを見ます。harness は待ち受けの口を開きません。

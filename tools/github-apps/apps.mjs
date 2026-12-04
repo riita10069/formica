@@ -26,7 +26,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-const READ = { metadata: "read", contents: "read", issues: "read", pull_requests: "read", checks: "read", statuses: "read" };
+// actions の読み取りは、judge が CI の run の artifact と job の log を読むため。
+const READ = { metadata: "read", contents: "read", issues: "read", pull_requests: "read", checks: "read", statuses: "read", actions: "read" };
 
 export const APPS = {
   triage: { ...READ, issues: "write" },

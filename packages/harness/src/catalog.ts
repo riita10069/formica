@@ -52,6 +52,8 @@ export const TOOL_CATALOG: readonly ToolDescriptor[] = [
   { name: "read_scenarios", group: "judging", location: "harness", readsHoldout: true },
   { name: "run_scenarios", group: "judging", location: "sandbox", readsHoldout: true },
   { name: "record_verdict", group: "judging", location: "harness", readsHoldout: true },
+  { name: "report_wrong_step", group: "judging", location: "harness", readsHoldout: true },
+  { name: "read_ci", group: "judging", location: "harness", readsHoldout: false },
   { name: "probe", group: "judging", location: "sandbox", readsHoldout: false },
   // judge の最終確認の道具。壊れていないかを自分の sandbox で流して確かめ、tenets を守っているかを記録する。
   { name: "run_final_checks", group: "judging", location: "sandbox", readsHoldout: false },
@@ -83,6 +85,7 @@ export const TOOL_CATALOG: readonly ToolDescriptor[] = [
   { name: "wait_for_human", group: "pm", location: "harness", readsHoldout: false },
   { name: "stop_waiting", group: "pm", location: "harness", readsHoldout: false },
   { name: "resume_issue", group: "pm", location: "harness", readsHoldout: false },
+  { name: "retry_gave_up", group: "pm", location: "harness", readsHoldout: false },
   { name: "check_progress", group: "pm", location: "harness", readsHoldout: false },
   { name: "slack_post", group: "pm", location: "harness", readsHoldout: false },
   { name: "recent_signals", group: "pm", location: "harness", readsHoldout: false },

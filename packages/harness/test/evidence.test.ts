@@ -12,11 +12,12 @@ import { browserDir, LocalDaemonProvider, SandboxRouter } from "@formica/sandbox
 import { afterEach, describe, expect, it } from "vitest";
 import { browse } from "../src/browser-run.ts";
 import { sh } from "../src/checks.ts";
-import { collectEvidence, EVIDENCE_LIMITS, lastLines, mergeEvidence, redact, type EvidenceFile } from "../src/evidence.ts";
+import { archiveStoppedWorkspace, collectEvidence, EVIDENCE_LIMITS, keepScreenshots, lastLines, mergeEvidence, redact, STOPPED_ARCHIVE_LIMITS, type EvidenceFile } from "../src/evidence.ts";
 import { pushEvidence } from "../src/git-remote.ts";
 import { pushRefusal } from "../src/github-policy.ts";
 import { publishEvidence, renderEvidence, renderPullRequestBody } from "../src/roles/builder.ts";
 import { runDir } from "../src/rig-run.ts";
+import { releaseStopped } from "../src/roles/common.ts";
 
 const run = promisify(execFile);
 const port = (server: Server) => (server.address() as { port: number }).port;
@@ -54,6 +55,20 @@ describe("the evidence a builder leaves on its pull request", () => {
     expect(kept[0]).toMatch(/600 earlier lines omitted/);
     expect(kept.at(-1)).toBe("line 999");
     expect(lastLines("a\nb\n", 400)).toBe("a\nb");
+  });
+
+  it("reads a charter screenshot from the copy kept when it was recorded, after the sandbox lost its /tmp", async () => {
+    // #51: 長い件の終わりに証拠を集めるころには、sandbox が眠って /tmp が消え、先に歩いた charter のスクショが無かった。
+    const env = await sandbox();
+    const objects = new MemoryObjectStore();
+    const shots = `${browserDir(env.cwd, "walker")}/shots`;
+    const png = Buffer.from("89504e470d0a1a0a", "hex").toString("base64");
+    await sh(env, `mkdir -p ${shots} && echo ${png} | base64 -d > ${shots}/kept.png`, context);
+    await keepScreenshots(env, objects, [`${shots}/kept.png`, `${shots}/never-taken.png`], context);
+    await sh(env, `rm -rf ${browserDir(env.cwd, "walker")}`, context);
+    const { manifest } = await collectEvidence(env, objects, { prefix: "bundles/s1/evidence/kept", sha: "b".repeat(40), rig, screenshots: [{ label: "charter share-link", path: `${shots}/kept.png` }, { label: "charter gone", path: `${shots}/never-taken.png` }], checks: [] }, context);
+    expect(manifest.files.filter((f) => f.kind === "image").map((f) => f.label)).toEqual(["charter share-link"]);
+    expect(manifest.dropped.some((d) => d.startsWith("charter gone: could not read"))).toBe(true);
   });
 
   it("collects screenshots, the newest videos and redacted log tails from the sandbox within the limits", async () => {
@@ -199,4 +214,55 @@ describe("the evidence a builder leaves on its pull request", () => {
       await github.close();
     }
   }, 60_000);
+});
+
+describe("the archive of a stopped run's workspace", () => {
+  it("packs the workspace and the rig's process logs, leaving out dependencies, ignored files and git objects", async () => {
+    const env = await sandbox();
+    await sh(env, "git init -q . && mkdir -p src node_modules/dep dist && echo code > src/app.ts && echo dep > node_modules/dep/index.js && echo 'dist/' > .gitignore && echo built > dist/out.js", context);
+    await sh(env, `mkdir -p ${runDir(env)} && echo 'listening on 3000' > ${runDir(env)}/app.log`, context);
+    const objects = new MemoryObjectStore();
+    const key = await archiveStoppedWorkspace(env, (k, b) => objects.put(k, b), "bundles/builder-1/evidence/stopped", context, new Date("2026-12-01T00:00:00Z"));
+    expect(key).toBe("bundles/builder-1/evidence/stopped/stopped-2026-12-01T00-00-00-000Z.tar.gz");
+    const dir = mkdtempSync(join(tmpdir(), "stopped-"));
+    writeFileSync(join(dir, "a.tgz"), (await objects.get(key))!);
+    const listed = (await run("tar", ["-tzf", join(dir, "a.tgz")])).stdout.split("\n");
+    expect(listed).toContain("src/app.ts");
+    expect(listed).toContain(`${runDir(env).slice(1)}/app.log`);
+    expect(listed).toContain(".gitignore");
+    expect(listed).toContain(".git/HEAD");
+    expect(listed.some((l) => l.includes("node_modules") || l.includes("dist/") || l.includes(".git/objects/"))).toBe(false);
+    // sandbox の中の一時の包みは消す。
+    expect((await sh(env, "ls /tmp/formica-stopped-2026-12-01T00-00-00-000Z.tar.gz 2>/dev/null | wc -l", context)).output.trim()).toBe("0");
+  });
+
+  it("archives a stopped session's connected sandbox before releasing it, and still releases it when archiving fails", async () => {
+    const provider = new LocalDaemonProvider();
+    const router = new SandboxRouter({ provider, pool: "node", idleMs: 60_000 });
+    routers.push(router);
+    const { env } = await router.heavy("builder-9");
+    await sh(env, "echo work > work.txt", context);
+    const objects = new MemoryObjectStore();
+    const logs: string[] = [];
+    await releaseStopped({ router, log: (m) => logs.push(m) }, "builder-9", { prefix: "bundles/builder-9/evidence/stopped", put: (k, b) => objects.put(k, b) }, context);
+    expect((await objects.list("bundles/builder-9/evidence/stopped/")).filter((k) => k.endsWith(".tar.gz"))).toHaveLength(1);
+    expect(await router.ifLive("builder-9", () => Promise.resolve(true))).toBeUndefined();
+    await router.heavy("builder-10");
+    await releaseStopped({ router, log: (m) => logs.push(m) }, "builder-10", { prefix: "p", put: () => Promise.reject(new Error("denied")) }, context);
+    expect(logs).toContain("could not archive the stopped sandbox");
+    expect(await router.ifLive("builder-10", () => Promise.resolve(true))).toBeUndefined();
+  });
+
+  it("leaves the git status and diff instead when the archive cannot be kept", async () => {
+    const env = await sandbox();
+    await sh(env, "git init -q . && git -c user.email=a@b -c user.name=a commit -q --allow-empty -m base && echo changed > file.txt", context);
+    const unreadable = new Proxy(env, { get: (t, p, r) => (p === "readBinaryFile" ? () => Promise.resolve({ ok: false, error: new Error("too big") }) : Reflect.get(t, p, r)) as unknown });
+    const objects = new MemoryObjectStore();
+    const key = await archiveStoppedWorkspace(unreadable, (k, b) => objects.put(k, b), "p", context, new Date("2026-12-01T00:00:00Z"));
+    expect(key).toBe("p/stopped-2026-12-01T00-00-00-000Z.txt");
+    const text = textOf(await objects.get(key))!;
+    expect(text).toContain("The workspace archive was not kept");
+    expect(text).toContain("?? file.txt");
+    expect(STOPPED_ARCHIVE_LIMITS.maxBytes).toBeLessThanOrEqual(64 * 1024 * 1024);
+  });
 });

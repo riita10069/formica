@@ -74,6 +74,11 @@ spec:
         - { protocol: TCP, port: 443 }
     # Aurora と、VPC endpoint 越しの Bedrock、S3、EventBridge、SQS、Secrets Manager、EKS の API。どれも VPC の中にあり、
     # インターネットには出ない。NAT gateway を使うのは package registry の proxy だけ。
+    # 宛先を VPC endpoint の ENI と Aurora の IP に絞らず、VPC の CIDR のまま残す。Aurora の instance の IP は failover や
+    # Serverless v2 の host の入れ替えで変わり、Terraform の出力で決まった値を渡せない。VPC endpoint の ENI の IP は Terraform の
+    # 出力にできるが、endpoint を作り直すたびに manifest を描き直さないと harness が Bedrock に届かなくなり、ファクトリーが止まる。
+    # endpoint も Aurora も node と Pod と同じ private subnet にあるので、subnet の CIDR に絞っても狭くならない。Aurora の security
+    # group は cluster の security group からしか受けず、sandbox と proxy の namespace の Pod は ingress を名指した送り元にしか開けない。
     - to:
         - ipBlock: { cidr: "${VPC_CIDR}" }
       ports:

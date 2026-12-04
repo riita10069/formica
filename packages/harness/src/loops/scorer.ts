@@ -21,7 +21,7 @@ import type { Adoption, AdoptionDecision } from "./adoption.ts";
 
 const run = promisify(execFile);
 import type { TrustPolicy } from "@formica/policy";
-import { LocalDaemonProvider, restoreWorktree, SandboxRouter, type SandboxProvider } from "@formica/sandbox";
+import { LocalDaemonProvider, restoreWorktree, SandboxRouter, type ExecAudit, type SandboxProvider } from "@formica/sandbox";
 import type { Pool } from "pg";
 import { sh } from "../checks.ts";
 import { launchProduct, loadScenarios, runDefinedSteps } from "../roles/judge.ts";
@@ -56,6 +56,8 @@ export interface Score {
 }
 
 export interface ScoreOptions {
+  /** 採点の重い sandbox で流した command の記録を受け取る。本番では Pod の標準出力に書く。 */
+  readonly sandboxAudit?: (record: ExecAudit) => void;
   readonly pool: Pool;
   readonly schema: string;
   readonly models: Models;
@@ -230,7 +232,7 @@ async function writeScoringScenarios(
   work: readonly { readonly repo?: string | undefined; readonly key: string; readonly event?: FormicaEvent | undefined }[],
   sandboxes: SandboxProvider,
 ): Promise<void> {
-  const router = new SandboxRouter({ provider: sandboxes, pool: "node", idleMs: 60_000 });
+  const router = new SandboxRouter({ provider: sandboxes, pool: "node", idleMs: 60_000, ...(options.sandboxAudit === undefined ? {} : { audit: options.sandboxAudit }) });
   const vision = textOf(await options.fixed.get("vision.md")) ?? "";
   const replies: MailboxMessage[] = [];
   const directory = {
@@ -392,7 +394,7 @@ export const regressionsToRun = <T extends { readonly name: string }>(scenarios:
 export async function checkRegressions(options: ScoreOptions, cases: readonly BenchmarkCase[], report: RunnerReport, sandboxes: SandboxProvider) {
   const regression = options.regression!;
   const only = await regression.only?.();
-  const router = new SandboxRouter({ provider: sandboxes, pool: "node", idleMs: 60_000 });
+  const router = new SandboxRouter({ provider: sandboxes, pool: "node", idleMs: 60_000, ...(options.sandboxAudit === undefined ? {} : { audit: options.sandboxAudit }) });
   const results: Record<string, boolean> = {};
   try {
     for (const repo of [...new Set(cases.map((c) => c.repo))]) {

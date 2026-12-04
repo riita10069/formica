@@ -88,6 +88,10 @@ type AgentSkill struct {
 	Name string `json:"name"`
 	// +optional
 	ConfigMap *SkillConfigMap `json:"configMap,omitempty"`
+	// SKILL.md の中身の sha256。書けば、harness は読んだ中身がこの hash と違うときに起動しない。
+	// +optional
+	// +kubebuilder:validation:Pattern=`^[0-9a-f]{64}$`
+	Sha256 string `json:"sha256,omitempty"`
 }
 
 // SkillConfigMap は skill の本文を持つ、Agent と同じ namespace の ConfigMap。

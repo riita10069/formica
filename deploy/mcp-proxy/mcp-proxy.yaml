@@ -1,5 +1,7 @@
 # 認証情報の要る MCP サーバーの前に置く proxy。トークンは Secrets Manager から proxy だけが取り出し、
 # 呼び手は proxy 専用の audience の ServiceAccount token を TokenReview で確かめる。
+# mcp-proxy.json の要素は { name, upstream, tokenSecret, callers, tools } で、tools を書いたサーバーでは、そこに無いツールの
+# tools/call を upstream に渡さずに拒む。書き込みや削除のツールを持つサーバーには tools を書き、役割が使う読み取りのツールだけを並べる。
 apiVersion: v1
 kind: ConfigMap
 metadata:

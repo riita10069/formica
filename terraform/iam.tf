@@ -1,13 +1,39 @@
 # 役割ごとの IAM role。EKS Pod Identity で、役割の ServiceAccount にだけ関連付ける。権限は trust.md の表のとおり最小にする。
-# sandbox の ServiceAccount には何も関連付けない。isolated-sandbox のモードでは guest から Pod Identity と IMDS が使えるため。
+# sandbox の ServiceAccount には何も関連付けない。isolated-sandbox の guest は Pod Identity の問い合わせを node に渡すため。guest の中で
+# 答える IMDS は iam/ に 404 を返し、node の role の認証情報は渡さない。
 locals {
   bucket_arn = { for k, v in aws_s3_bucket.this : k => v.arn }
 
-  bedrock = {
-    Effect   = "Allow"
-    Action   = ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream", "bedrock:Converse", "bedrock:ConverseStream"]
-    Resource = ["arn:${data.aws_partition.current.partition}:bedrock:*::foundation-model/*", "arn:${data.aws_partition.current.partition}:bedrock:*:${data.aws_caller_identity.current.account_id}:inference-profile/*"]
+  # 役割が呼べるモデルは allowed_models に並べた inference profile だけにする。foundation-model/* と inference-profile/* を許すと、
+  # 誰も確かめていないモデルや、プロンプトを決めていないリージョンへ送るモデルも、役割の Pod から呼べてしまう。
+  # inference profile を呼ぶと、Bedrock は profile と、送り元のリージョンの foundation model と、送り先の foundation model の
+  # 三つで権限を確かめる。global の profile の送り先はリージョンも account も空の arn:aws:bedrock:::foundation-model/<model> で、
+  # 地域の profile (us. や jp.) の送り先は bedrock_model_regions に書いたリージョンの foundation model になる。
+  # foundation model は、並べた profile 越しに呼ぶときだけに絞る。profile を通さずにモデルを直接呼ばせない。
+  bedrock_profile_prefixes = ["global", "us", "eu", "apac", "jp", "au", "ca", "us-gov"]
+  bedrock_models = {
+    for id in var.allowed_models : id => (
+      contains(local.bedrock_profile_prefixes, split(".", id)[0]) ? join(".", slice(split(".", id), 1, length(split(".", id)))) : id
+    )
   }
+  bedrock_profile_arns = [for id in var.allowed_models : "arn:${data.aws_partition.current.partition}:bedrock:${var.region}:${data.aws_caller_identity.current.account_id}:inference-profile/${id}"]
+  bedrock_model_arns = distinct(flatten([
+    for id, model in local.bedrock_models : concat(
+      [for r in distinct(concat([var.region], var.bedrock_model_regions)) : "arn:${data.aws_partition.current.partition}:bedrock:${r}::foundation-model/${model}"],
+      startswith(id, "global.") ? ["arn:${data.aws_partition.current.partition}:bedrock:::foundation-model/${model}"] : [],
+    )
+  ]))
+  bedrock_actions = ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream", "bedrock:Converse", "bedrock:ConverseStream"]
+  bedrock = [
+    { Sid = "InvokeAllowedInferenceProfiles", Effect = "Allow", Action = local.bedrock_actions, Resource = local.bedrock_profile_arns },
+    {
+      Sid       = "InvokeModelsOnlyThroughAllowedProfiles"
+      Effect    = "Allow"
+      Action    = local.bedrock_actions
+      Resource  = local.bedrock_model_arns
+      Condition = { StringEquals = { "bedrock:InferenceProfileArn" = local.bedrock_profile_arns } }
+    },
+  ]
   kms_use = { Effect = "Allow", Action = ["kms:Decrypt", "kms:GenerateDataKey"], Resource = aws_kms_key.this.arn }
   read_fixed = {
     Effect   = "Allow"
@@ -36,6 +62,14 @@ locals {
     Effect   = "Allow"
     Action   = "s3:PutObject"
     Resource = "${local.bucket_arn["objects"]}/bases/judge/*"
+  }
+  # judge は止めた採点の作業領域を、holdout の置き場に新しいキーとして残す。scenario の値が写りうるので、builder や改善のループが
+  # 読める objects には置かない。上書きはできない。
+  judge_stopped = {
+    Effect    = "Allow"
+    Action    = "s3:PutObject"
+    Resource  = "${local.bucket_arn["holdout"]}/holdout/judge-stopped/*"
+    Condition = { StringEquals = { "s3:if-none-match" = "*" } }
   }
   # builder が読むのは、前の build の作業ツリーと、役割が取った土台の bundle だけ。イベントの本文の置き場も読めると、
   # 自動で merge された builder のコードが、信頼ポリシーを通らない送り手の文章を直接読める。
@@ -141,12 +175,14 @@ locals {
     # builder の process では Meta が自動で merge できるコードが動く。objects は読めるが、書けるのは自分の作業ツリーの bundle だけ。
     builder = { service_account = "formica-builder", statements = [local.bedrock, local.kms_use, local.read_fixed, local.builder_read, local.builder_bundles] }
     # triage は objects を読むだけで書かない。書けると、採点する Job が読む候補の bundle や plan を書き換えられる。
-    # judge が書けるのは、自分で取った PR の head の bundle だけ。
-    judge = { service_account = "formica-judge", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_read, local.read_holdout, local.judge_bases] }
+    # judge が書けるのは、自分で取った PR の head の bundle と、止めた採点の作業領域の包みだけ。
+    judge = { service_account = "formica-judge", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_read, local.read_holdout, local.judge_bases, local.judge_stopped] }
     outer = { service_account = "formica-outer", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw] }
     meta  = { service_account = "formica-meta", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw] }
     # web の proxy。AgentCore の検索とブラウザを呼べる唯一の role。
     web = { service_account = "formica-web", statements = [local.kms_use, local.read_fixed, local.web, local.browser] }
+    # 認証の proxy は固定層の停止スイッチを読むだけ。GitHub と Slack の秘密は Secret で持ち、AWS の権限には頼らない。
+    credentials = { service_account = "formica-credentials", statements = [local.kms_use, local.read_fixed] }
     # dispatcher は固定層の scaling の上限を読むだけ。session の中身にも置き場にも触れない。
     dispatcher = { service_account = "formica-dispatcher", statements = [local.kms_use, local.read_fixed] }
     connector = {
@@ -191,7 +227,8 @@ resource "aws_iam_role" "pod" {
 resource "aws_iam_role_policy" "pod" {
   for_each = local.pod_roles
   role     = aws_iam_role.pod[each.key].id
-  policy   = jsonencode({ Version = "2012-10-17", Statement = each.value.statements })
+  # local.bedrock は二つの statement の list なので、平らにしてから並べる。
+  policy = jsonencode({ Version = "2012-10-17", Statement = flatten(each.value.statements) })
 }
 
 # Agent の役割の関連付けは operator が ACK で作るので、ここでは Agent ではない ServiceAccount だけを関連付ける。

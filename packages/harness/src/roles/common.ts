@@ -26,14 +26,14 @@ import type {
   Role,
   RoleConfig,
 } from "@formica/core";
-import { modelLimitsFor, parseRigManifest, textOf, type RigManifest } from "@formica/core";
+import { modelLimitsFor, parseRigManifest, textOf, type AuditSink, type RigManifest } from "@formica/core";
 import type { GitHubClient, SlackClient } from "@formica/connectors";
 import type { TrustPolicy } from "@formica/policy";
 import type { SandboxRouter } from "@formica/sandbox";
 import { createGitHubExtension, type GitHubExtensionOptions } from "../extensions/github.ts";
-import { createGuardExtension } from "../extensions/guard.ts";
+import { createGuardExtension, type GuardOptions } from "../extensions/guard.ts";
 import { createSteadyExtension } from "../extensions/steady.ts";
-import { createRateExtension, type CallWindow } from "../extensions/rate.ts";
+import { createBudgetExtension, createRateExtension, type CallWindow } from "../extensions/rate.ts";
 import { createTenetsExtension, productTenetsKey } from "../extensions/tenets.ts";
 import { createPruneExtension } from "../extensions/prune.ts";
 import { createRulesExtension, loadRules, type Rule } from "../extensions/rules.ts";
@@ -45,6 +45,7 @@ import { createContextExtension } from "../extensions/context.ts";
 import type { LspServerConfig } from "../extensions/lsp.ts";
 import { createReviewExtension } from "../extensions/review.ts";
 import { createSubagentExtension } from "../extensions/subagent.ts";
+import { archiveStoppedWorkspace } from "../evidence.ts";
 import { ProvisionExtension } from "../sandbox-env.ts";
 import { createEnvFactory } from "../sandbox-env.ts";
 import type { OpenedSession, SessionContext } from "../worker.ts";
@@ -127,6 +128,12 @@ export interface RoleDeps {
   readonly budget?: "production" | "evaluation";
   /** Pod の名前。LLM の呼び出しの記録に残す。 */
   readonly holder?: string;
+  /** 足すことしかできない監査の記録。guard の判定と、builder の push の許しを残す。 */
+  readonly audit?: AuditSink;
+  /** 作業に結び付けた push の許し。builder は Issue を持ったときに足し、手放したときに終える。認証の proxy はこれを見て push を通す。 */
+  readonly grants?: PushGrants;
+  /** 今読んでいる固定層の版。監査の記録の行に残す。 */
+  readonly policyVersion?: () => string | undefined;
   /**
    * Agent の YAML で選んだ extension の名前。選べる extension のうち、ここに無いものは入れない。
    * guard と設定の節と返事の task は、選ばなくても必ず入れる。省けば役割の既定のすべてを入れる。
@@ -137,6 +144,8 @@ export interface RoleDeps {
    * 省けば役割の既定の skill を読む。
    */
   readonly skills?: readonly Skill[];
+  /** sandbox の pool ごとのイメージ。builder は commit の来歴に、確かめた sandbox のイメージを残す。 */
+  readonly sandboxImages?: Readonly<Record<string, string>>;
   /** 期限付きの待ち。Temporal につながる process でだけ渡す。役割を渡すと、その役割の namespace と session で待つ。 */
   readonly waits?: (role: Role) => Waits;
   /** Agent の YAML で決めた、会話ごとの turn の上限。省けば会話ごとの既定。 */
@@ -150,6 +159,12 @@ export interface RoleDeps {
   /** Harness の timer。テストで時計を進めるために差し替える。 */
   readonly setTimer?: SetTimer;
   readonly log?: (message: string, fields?: Record<string, unknown>) => void;
+}
+
+/** builder が書く push の許し。PostgresGrantStore の一部で、テストでは手元の偽物に替える。 */
+export interface PushGrants {
+  grant(input: { readonly sessionId: string; readonly role: string; readonly repo: string; readonly refPrefixes: readonly string[]; readonly ttlMs: number }): Promise<void>;
+  end(input: { readonly sessionId: string; readonly repo?: string; readonly refPrefix?: string }): Promise<number>;
 }
 
 export interface RoleSpec {
@@ -370,6 +385,29 @@ async function fixedInstructions(deps: RoleDeps, role: Role, colleague = false):
 }
 
 /**
+ * planner.ts の deskSession が名付けた、一つの Issue の一つの作業の task が持つ session か。planner、QA、builder、judge が
+ * Issue ごとに開き、その費用は task の予算に数えられる。
+ */
+export function isDeskSession(sessionId: string): boolean {
+  return /^(planner|qa|builder|judge)-.+-\d+-\d+$/.test(sessionId);
+}
+
+/**
+ * guard の判定を監査の記録に書く関数。記録に書けなくても判定は変えず、書けなかったことを log に残す。記録の置き場が無ければ
+ * undefined。
+ */
+export function toolDecisionAudit(deps: Pick<RoleDeps, "audit" | "policyVersion" | "log">, sessionId: string, role: Role): GuardOptions["audit"] {
+  const audit = deps.audit;
+  if (audit === undefined) return undefined;
+  return (entry) => {
+    const version = deps.policyVersion?.();
+    void audit
+      .append({ sessionId, role, kind: "tool_decision", subject: entry.tool, detail: { allowed: entry.allowed, reasons: entry.reasons, errors: entry.errors }, ...(version === undefined ? {} : { policyVersion: version }) })
+      .catch((error: unknown) => deps.log?.("could not write the audit log", { sessionId, tool: entry.tool, error: String(error) }));
+  };
+}
+
+/**
  * 役割の Harness を開く。registry はこの session のもので、返事の task、役割の extension、設定の節、最後に guard を入れる。
  * Outer Loop が設定の新しい版を有効にすると、refresh が registry の設定の節を入れ替える。再起動はしない。
  */
@@ -395,6 +433,13 @@ export async function openRole(session: SessionContext, deps: RoleDeps, spec: Ro
           return scaling === undefined ? undefined : modelLimitsFor(scaling, deps.budget ?? "production", spec.role);
         }, ...(deps.log === undefined ? {} : { log: deps.log }) }));
   }
+  // Issue の作業の session は、一つで固定層の task の予算を越えたら、次のモデルの呼び出しを送る前に断る。task の予算はその
+  // session を含む作業すべての合計なので、一つの session が越えていれば task も必ず越えている。役割の常駐の session は何日も
+  // 続いて task の予算と比べられないので絞らない。
+  if (isDeskSession(session.sessionId) && session.services.sessionCost !== undefined) {
+    const cost = session.services.sessionCost;
+    registry.install(createBudgetExtension({ name: `the session ${session.sessionId}`, limit: () => deps.rules().budgets.task.maxCostUsd, spent: () => cost(session.sessionId), ...(deps.log === undefined ? {} : { log: deps.log }) }));
+  }
   const web = deps.web !== undefined && WEB_ROLES.includes(spec.role) ? [createWebExtension({ ...deps.web, rules: deps.rules })] : [];
   const added = addedExtensions(deps, spec.role);
   const refused = policyRefusedExtensions(added, deps.policy(), spec.role, spec.loop);
@@ -403,9 +448,11 @@ export async function openRole(session: SessionContext, deps: RoleDeps, spec: Ro
   const fixedPrompt = spec.instructions === undefined ? await fixedInstructions(deps, spec.role) : ((await fixedInstructions(deps, spec.role, true)) ?? spec.instructions);
   let current = fixedPrompt === undefined ? ((await deps.configs.active(spec.role)) ?? undefined) : undefined;
   let config = fixedPrompt === undefined ? (current?.data ?? DEFAULT_CONFIGS[spec.role]) : { ...DEFAULT_CONFIGS[spec.role], instructions: fixedPrompt, skills: [] };
-  const declared = deps.skills ?? loadSkills(spec.role, undefined);
+  const declared = deps.skills ?? loadSkills(spec.role, undefined, undefined, deps.rules());
   registry.install(configExtension(config, declared));
-  registry.install(createGuardExtension({ role: spec.role, loop: spec.loop, policy: deps.policy, rules: deps.rules }));
+  // guard の判定は、通したものも断ったものも監査の記録に残す。
+  const audit = toolDecisionAudit(deps, session.sessionId, spec.role);
+  registry.install(createGuardExtension({ role: spec.role, loop: spec.loop, policy: deps.policy, rules: deps.rules, ...(audit === undefined ? {} : { audit }) }));
   // 書き込みの決まりは guard のあとに置く。信頼ポリシーが通した書き込みだけを、決まりで確かめる。
   let writingRules = chosen("rules") ? await writingRulesOf(deps, spec.role) : [];
   let rulesReadAt = (deps.now ?? Date.now)();
@@ -476,6 +523,25 @@ export async function openRole(session: SessionContext, deps: RoleDeps, spec: Ro
 }
 
 /** OpenedRole を worker が扱う OpenedSession にする。 */
+/**
+ * 止めた run の sandbox を、作業領域を包んで置き場に残してから消す。包めなくても消す。消さずに残すと、止めた task の sandbox が
+ * 動き続けるか、次の task が前の作業領域を受け取る。この Pod がつないでいない sandbox は起こさずに消す。
+ */
+export async function releaseStopped(
+  deps: Pick<RoleDeps, "router" | "log">,
+  sessionId: string,
+  archive: { readonly prefix: string; readonly put: (key: string, body: Uint8Array | string) => Promise<unknown> },
+  context: Context,
+): Promise<void> {
+  try {
+    const key = await deps.router.ifLive(sessionId, (env) => archiveStoppedWorkspace(env, archive.put, archive.prefix, context));
+    deps.log?.(key === undefined ? "stopped sandbox was not connected; released without an archive" : "archived the stopped sandbox", { sessionId, ...(key === undefined ? {} : { key }) });
+  } catch (error) {
+    deps.log?.("could not archive the stopped sandbox", { sessionId, error: String(error).slice(0, 800) });
+  }
+  await deps.router.release(sessionId);
+}
+
 export function asSession(opened: OpenedRole, extra: Partial<OpenedSession> = {}): OpenedSession {
   return {
     harness: opened.harness,

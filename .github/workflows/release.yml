@@ -1,5 +1,7 @@
 # formica の版を配る。人間が v で始まる tag を push したときだけ流れ、harness、sandbox、operator のイメージを GHCR に置く。
 # formica を当てる側は formica を clone も fork もせず、この版のイメージと、同じ tag の Terraform の module を使う。
+# 当てる側が、置かれたイメージがこの workflow で作られたものかを確かめられるよう、buildx の provenance と SBOM を付け、
+# GitHub の OIDC で keyless に cosign で署名し、GitHub の build provenance の attestation も残す。action は commit の SHA で固める。
 name: release
 on:
   push:
@@ -7,6 +9,9 @@ on:
 permissions:
   contents: read
   packages: write
+  # keyless の署名と attestation は、この run の OIDC の token で名乗る。鍵は持たない。
+  id-token: write
+  attestations: write
 jobs:
   image:
     strategy:
@@ -17,14 +22,22 @@ jobs:
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     steps:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+      # 既定の docker の driver は provenance と SBOM の attestation を書けないので、buildx の builder を立てる。
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
       - name: build and push
         env:
           IMAGE: ghcr.io/${{ github.repository }}/${{ matrix.name }}
           TAG: ${{ github.ref_name }}
+          ARCH: ${{ matrix.arch }}
+        # TARGETARCH は --platform から buildx が渡す。
         run: |
-          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-          docker build --build-arg TARGETARCH=${{ matrix.arch }} --build-arg FORMICA_VERSION="${TAG}" -t "${IMAGE}:${TAG}-${{ matrix.arch }}" -f "images/${{ matrix.name }}/Dockerfile" .
-          docker push "${IMAGE}:${TAG}-${{ matrix.arch }}"
+          docker buildx build --platform "linux/${ARCH}" --provenance=mode=max --sbom=true --push \
+            --build-arg FORMICA_VERSION="${TAG}" -t "${IMAGE}:${TAG}-${ARCH}" -f "images/${{ matrix.name }}/Dockerfile" .
   manifest:
     needs: image
     runs-on: ubuntu-24.04
@@ -32,11 +45,39 @@ jobs:
       matrix:
         name: [harness, sandbox, operator, temporal-server]
     steps:
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: one tag for both architectures
+        id: index
         env:
           IMAGE: ghcr.io/${{ github.repository }}/${{ matrix.name }}
           TAG: ${{ github.ref_name }}
+        # アーキテクチャごとのイメージは attestation を持つ index なので、docker manifest ではなく imagetools でまとめる。
         run: |
-          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-          docker manifest create "${IMAGE}:${TAG}" "${IMAGE}:${TAG}-amd64" "${IMAGE}:${TAG}-arm64"
-          docker manifest push "${IMAGE}:${TAG}"
+          docker buildx imagetools create -t "${IMAGE}:${TAG}" "${IMAGE}:${TAG}-amd64" "${IMAGE}:${TAG}-arm64"
+          digest=$(docker buildx imagetools inspect "${IMAGE}:${TAG}" --format '{{json .Manifest}}' | jq -r .digest)
+          case ${digest} in sha256:*) ;; *) echo "no digest for ${IMAGE}:${TAG}" >&2; exit 1 ;; esac
+          echo "digest=${digest}" >> "${GITHUB_OUTPUT}"
+      - name: sign
+        env:
+          IMAGE: ghcr.io/${{ github.repository }}/${{ matrix.name }}
+          DIGEST: ${{ steps.index.outputs.digest }}
+        # tag ではなく digest に署名する。tag は付け替えられる。--recursive でアーキテクチャごとのイメージにも署名する。
+        run: cosign sign --yes --recursive "${IMAGE}@${DIGEST}"
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/${{ github.repository }}/${{ matrix.name }}
+          subject-digest: ${{ steps.index.outputs.digest }}
+          push-to-registry: true
+      - name: digest
+        env:
+          IMAGE: ghcr.io/${{ github.repository }}/${{ matrix.name }}
+          TAG: ${{ github.ref_name }}
+          DIGEST: ${{ steps.index.outputs.digest }}
+        # instance の tags に書く値。render.mjs は tag@sha256 の参照を digest で引く。
+        run: echo "${IMAGE}:${TAG}@${DIGEST}" >> "${GITHUB_STEP_SUMMARY}"

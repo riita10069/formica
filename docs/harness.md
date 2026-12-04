@@ -89,7 +89,7 @@ builder と judge が確かめるのは、コードではなく動いている�
 | playbook | probe で流す端から端までの手順と、あるべき結果。browser の手順は操作を並べ、終わりにスクショを撮って証拠に残し、noConsoleErrors で console の誤りと落ちた要求を落ちとする |
 | explore | 探索のテストと手作業のテストの charter。何を確かめるか、どんな崩れを落ちとするか、手順書の file を書く。builder と judge がブラウザで歩き、record_exploration でスクショと一緒に記録する |
 
-builder は作業の途中で verify の道具を何度でも呼び、checks で単体テストの結果を、launch と playbook で製品を周りの部品ごと起動して端から端まで動かした結果を、その場で受け取ります。onYield と afterRun の hook も同じものを流すので、verify が通らないうちは終われず、commit もされません。judge は自分の新しい sandbox で同じ rig から起動し直し、playbook と holdout の scenario の両方で確かめ、charter も自分でブラウザで歩きます。最後に書き換えたあとに通ったと記録されていない charter が残るうちは、builder は終われず、judge は承認しません。確かめも ready も probe も sandbox の中で時間の上限を付けて流すので、答えない製品があっても verify と最終確認は落ちとして返り、止まったままにはなりません。
+builder は作業の途中で verify の道具を何度でも呼び、checks で単体テストの結果を、launch と playbook で製品を周りの部品ごと起動して端から端まで動かした結果を、その場で受け取ります。onYield と afterRun の hook も同じものを流すので、verify が通らないうちは終われず、commit もされません。judge は自分の新しい sandbox で同じ rig から起動し直し、playbook と holdout の scenario の両方で確かめ、charter も自分でブラウザで歩きます。最後に書き換えたあとに通ったと記録されていない charter が残るうちは、builder は終われず、judge は承認しません。charter は利用者の道のりを端から端まで歩くので、builder が門にするのは plan の最後の件だけです。途中の件では、後の件で作る画面にまだ届かないからです。確かめも ready も probe も sandbox の中で時間の上限を付けて流すので、答えない製品があっても verify と最終確認は落ちとして返り、止まったままにはなりません。
 
 Huntley が挙げた失敗には、次のように手を打ちます。
 
@@ -102,7 +102,7 @@ Huntley が挙げた失敗には、次のように手を打ちます。
 | plan が古くなって迷走する | 何回続けても進まなければ、Issue にそう書いて formica:held を外し、planner と PM が Issue を見て plan を作り直すか分け直す |
 | プロセスが落ちる、モデルの呼び出しが失敗する | Pi Durable の resume と retry に任せる。afterFailedRun を continue にして、失敗した run の後ろに入力が溜まったままにしない |
 
-止まらない仕組みは、止まらないままお金を使い続ける仕組みでもあります。task ごとの予算と回数の上限を固定層に置き、超えたら task を PM に戻します。
+止まらない仕組みは、止まらないままお金を使い続ける仕組みでもあります。task ごとの予算と回数の上限を固定層に置き、超えたら task を PM に戻します。信頼された人は、Issue に `<!-- formica:scope -->` で始まるコメントを書いて、変更の範囲を狭められます。judge はその決め事を依頼で受け取り、決め事が範囲から外す scenario だけを満足度の数から外します。holdout の scenario は人も読めないので、範囲を変える道はこの決め事です。予算は試みごとに数え直します。新しい試みになるのは、PM が改善を待たせたときと、信頼された人が `<!-- formica:harness-improved -->` で始まるコメントを Issue に書いたときです。固定層や harness の不具合で予算を使い切った Issue は、人がそれを直したあとにこのコメントを書けば、分けずに作り直させられます。
 
 本番の task が使ったお金は、builder の session の Pi Durable の usage の記録から足します。builder の session の記録は builder の process が書き、その process では Meta が自動で merge できるコードが動くので、この値は builder の申告です。builder のコードが少なく書けば、task の予算では止まりません。それでも止まらずに使い続けないのは、使いすぎを止める上限を、builder の書けない GitHub の記録と、builder の外の process で持つからです。judge は同じ PR に付けた changes requested の回数を GitHub から数え、上限に達した PR はもう採点せず、そのことをレビューに書きます。PM は builder の PR の head が、二十四時間と、固定層の run の上限の数だけ机の期限いっぱいに回る長さの長いほうのあいだ動かない Issue を見つけ、担当を外して理由を書きます。judge が人の Code Owner に回した PR は、人が答えるまで待ち、答えたあとの最初の見回りから数え直します。builder の worker は、担当を外された Issue と閉じた Issue の作業の session に止める知らせを送ります。builder のコードを変える候補は、Meta の評価で Bedrock が AWS の側で書いた呼び出しの記録から費用を数えられ、予算の 1.25 倍を越えて使えば採られません。今の版より多く使っても、同じ予算の中で satisfaction を上げれば採られます。本番の task ごとの費用を AWS の側の記録で数えるには、呼び出しの記録を task に結び付ける印を builder の手の届かないところで付ける必要があり、記録には prompt の本文も入るので PM に読ませる範囲も広がります。そのため今は、task の予算は協調する builder のための目安とし、使いすぎを止める上限は回数と時間で持つことにしています。
 

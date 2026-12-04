@@ -4,12 +4,14 @@ import { registerEnvConformance } from "@earendil-works/pi-durable/testing";
 import { MemoryObjectStore } from "@formica/core";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  AUDIT_COMMAND_CHARS,
   LocalDaemonProvider,
   restoreWorktree,
   SandboxRouter,
   snapshotWorktree,
   trackUse,
   commitSha,
+  type ExecAudit,
   type SandboxHandle,
   type SandboxProvider,
 } from "../src/index.ts";
@@ -32,6 +34,41 @@ const sh = async (env: Awaited<ReturnType<SandboxRouter["heavy"]>>["env"], scrip
 };
 
 describe("SandboxRouter", () => {
+  it("records every command it runs in a heavy sandbox, with its directory, exit code, duration and session, and keeps the record bounded", async () => {
+    const records: ExecAudit[] = [];
+    const provider = new LocalDaemonProvider();
+    const claim = provider.claim.bind(provider);
+    provider.claim = async (key, options) => ({ ...(await claim(key, options)), claim: "formica-claim-1" });
+    const router = new SandboxRouter({ provider, pool: "node", idleMs: 60_000, audit: (r) => records.push(r) });
+    routers.push(router);
+    const { env } = await router.heavy("builder-7");
+    expect((await sh(env, "exit 3")).exitCode).toBe(3);
+    getOrThrow(await env.exec(`echo ${"x".repeat(AUDIT_COMMAND_CHARS + 10)}`, { cwd: "/" }, context));
+    // ファイルの読み書きは command ではないので記録しない。
+    getOrThrow(await env.writeFile("a.txt", "a", context));
+    expect(records).toHaveLength(2);
+    expect(records[0]).toMatchObject({ event: "sandbox.exec", session: "builder-7", claim: "formica-claim-1", command: ["sh", "-c", "exit 3"], cwd: env.cwd, exitCode: 3 });
+    expect(records[0]!.durationMs).toBeGreaterThanOrEqual(0);
+    expect(Date.parse(records[0]!.at)).not.toBeNaN();
+    expect(records[1]).toMatchObject({ cwd: "/", exitCode: 0 });
+    expect((records[1]!.command as string).length).toBe(AUDIT_COMMAND_CHARS);
+    // 記録を受け取る側が投げても、command の結果は変わらない。
+    const failing = new SandboxRouter({ provider: new LocalDaemonProvider(), pool: "node", idleMs: 60_000, audit: () => { throw new Error("log down"); } });
+    routers.push(failing);
+    expect((await sh((await failing.heavy("k")).env, "echo ok")).out).toBe("ok\n");
+  });
+
+  it("runs work on a stopped session's sandbox only while this pod is connected to it, before releasing it", async () => {
+    const provider = new LocalDaemonProvider();
+    const router = newRouter(provider);
+    expect(await router.ifLive("none", () => Promise.resolve("ran"))).toBeUndefined();
+    const { env } = await router.heavy("live");
+    getOrThrow(await env.writeFile("work.txt", "w", context));
+    expect(await router.ifLive("live", async (e) => (await sh(e, "cat work.txt")).out)).toBe("w");
+    await router.release("live");
+    expect(await router.ifLive("live", () => Promise.resolve("ran"))).toBeUndefined();
+  });
+
   it("pauses a sandbox it claimed when preparing it failed, instead of leaving it running unwatched", async () => {
     let now = 0;
     const provider = new LocalDaemonProvider();
@@ -203,6 +240,33 @@ describe("SandboxRouter", () => {
     const again = await Promise.all([router.heavy("task-race"), router.heavy("task-race"), router.heavy("task-race")]);
     expect(order).toEqual(["claim", "release", "released", "claim"]);
     for (const { env } of again) expect(getOrThrow(await env.exec(["true"], undefined, context)).exitCode).toBe(0);
+  });
+
+  it("leaves a sandbox alone while its Pod stops, so the next Pod reconnects to it instead of claiming a new one", async () => {
+    // formica#12: deploy で builder の Pod が止まると、切れた接続で sandbox を壊れたとみなし、claim を消して件の途中の作業を捨てていた。
+    const inner = new LocalDaemonProvider();
+    const order: string[] = [];
+    let breakNext = true;
+    const provider: SandboxProvider = {
+      async claim(key, options) {
+        order.push("claim");
+        const handle = await inner.claim(key, options);
+        if (!breakNext) return handle;
+        breakNext = false;
+        return { ...handle, daemonCommand: () => Promise.resolve(["sh", "-c", "exit 1"]) } satisfies SandboxHandle;
+      },
+      pause: (key) => (order.push("pause"), inner.pause(key)),
+      release: (key) => (order.push("release"), inner.release(key)),
+    };
+    const router = newRouter(provider);
+    const { env } = await router.heavy("task-drain");
+    router.drain();
+    expect((await env.exec(["true"], undefined, context)).ok).toBe(false);
+    await router.sweep();
+    expect((await router.heavy("task-drain")).fresh).toBe(false);
+    expect(order).toEqual(["claim"]);
+    // 手元に無い sandbox も、止まる Pod は取らない。
+    await expect(router.heavy("task-other")).rejects.toThrow(/next Pod reconnects/);
   });
 
   it("waits for a sandbox it is still claiming before it releases the task, so the next task with the same key gets a new one", async () => {

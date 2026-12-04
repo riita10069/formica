@@ -13,7 +13,7 @@ import {
   type TaskRuntime,
   type YieldDecision,
 } from "@earendil-works/pi-durable";
-import { parseRigManifest, type ObjectStore, type RigManifest } from "@formica/core";
+import { parseRigManifest, type FixedLayerRules, type ObjectStore, type RigManifest } from "@formica/core";
 import { obj, oneOf, opt } from "@earendil-works/pi-schema";
 import { snapshotWorktree } from "@formica/sandbox";
 import { createHash } from "node:crypto";
@@ -25,6 +25,7 @@ import { answerText } from "../remote.ts";
 import { treeFingerprint } from "./review.ts";
 import { RequestDoc, ResultDoc, startOf, WorktreeDoc } from "../docs.ts";
 import { conversationCost } from "../usage.ts";
+import { scanLockfiles, trailerArgs, type LockfileHash, type Provenance } from "../provenance.ts";
 
 /**
  * Ralph の数え。continues は今の run で onYield が戻した回数、tags はこれまでに打った tag の数。signature は最後に戻したときの
@@ -47,7 +48,15 @@ async function gatherEvidence(
   runtime: Pick<TaskRuntime<unknown, unknown, unknown, object>, "entries">,
   env: ExecutionEnv,
   objects: ObjectStore,
-  input: { prefix: string; sha: string; rig: Pick<RigManifest, "env">; verified: { screenshots: readonly { step: string; path: string }[]; outputs: readonly { name: string; result: { output: string } }[] }; now?: string },
+  input: {
+    prefix: string;
+    sha: string;
+    rig: Pick<RigManifest, "env">;
+    verified: { screenshots: readonly { step: string; path: string }[]; outputs: readonly { name: string; result: { output: string } }[] };
+    now?: string;
+    provenance?: Provenance;
+    lockfiles?: readonly LockfileHash[];
+  },
   context: Context,
 ): Promise<string> {
   const explored = await exploredSinceEdit(runtime, context, input.now);
@@ -57,7 +66,20 @@ async function gatherEvidence(
     ...input.verified.screenshots.map((s) => ({ label: `playbook ${s.step}`, path: s.path })),
   ];
   const checks = input.verified.outputs.map((c) => ({ name: c.name, output: c.result.output }));
-  const { key } = await collectEvidence(env, objects, { prefix: input.prefix, sha: input.sha, rig: input.rig, screenshots, checks }, context);
+  const { key } = await collectEvidence(
+    env,
+    objects,
+    {
+      prefix: input.prefix,
+      sha: input.sha,
+      rig: input.rig,
+      screenshots,
+      checks,
+      ...(input.provenance === undefined ? {} : { provenance: input.provenance }),
+      ...(input.lockfiles === undefined ? {} : { lockfiles: input.lockfiles }),
+    },
+    context,
+  );
   return key;
 }
 
@@ -90,6 +112,21 @@ export interface RalphOptions {
   readonly sessionId: string;
   /** 一つの run で onYield が戻す上限。止める条件をモデルに決めさせないが、無限にも回さない。 */
   readonly maxContinues: number;
+  /** 固定層の規則。denylist の packages を lockfile が固定していれば、確かめを落として commit しない。 */
+  readonly rules?: () => FixedLayerRules;
+  /**
+   * commit の trailer と証拠に残す来歴。pool は rig の sandbox の雛形の名前で、そのイメージを残す。Issue は作業の依頼から
+   * Ralph が足す。
+   */
+  readonly provenance?: (pool: string) => Omit<Provenance, "issue">;
+}
+
+/** 作業の依頼が名指した Issue。owner/repo#番号 の形にする。 */
+export function requestIssue(request: Record<string, unknown>): string | undefined {
+  const repo = request.repo;
+  const issue = request.issue;
+  if (typeof repo !== "string" || !/^[\w.-]+\/[\w.-]+$/.test(repo) || typeof issue !== "number" || !Number.isInteger(issue) || issue < 1) return undefined;
+  return `${repo}#${issue}`;
 }
 
 /** 同じ形の失敗がこの回数続いたら、直せていないと見て戻すのをやめる。Fabro の失敗の signature の回路遮断と同じ 3 回。 */
@@ -147,11 +184,34 @@ async function failInfra(runtime: AnyRuntime, reason: string, cost: number, cont
 
 const GIT = ["git", "-c", "user.name=formica", "-c", "user.email=formica@users.noreply.invalid"].join(" ");
 
+const withIssue = (issue: string | undefined) => (issue === undefined ? {} : { issue });
+
 type AnyRuntime = TaskRuntime<unknown, unknown, unknown, object>;
 
 async function rigOf(runtime: AnyRuntime, context: Context) {
   const data = (await runtime.snapshot(RequestDoc, runtime.conversationId, context))?.data ?? {};
   return data.rig === undefined ? undefined : parseRigManifest(data.rig);
+}
+
+/**
+ * charter を作業の門にするか。charter は利用者の道のりを端から端まで歩くので、plan の途中の件では、後の件で作る画面に届かず通らない。
+ * slidev-spot の #6 は、共有の操作の画面 (項目 6) で share-link を求められ、客の画面 (項目 7) が無いので落ちた。builder は plan の
+ * 途中の件に final: false を付けて頼む。そのときは歩いて記録するように勧めるだけで、通らなくても止めない。最後の件と、final を
+ * 付けない頼みでは、これまでどおり門にする。
+ */
+/**
+ * charter と playbook の touches を比べる起点。plan の最後の件では、plan を始めた commit から比べ、PR の変更すべてで歩く charter を決める。
+ * 件の起点から比べると、最後の件が画面に触らないだけで、PR が画面を変えていても charter を飛ばしていた (#47、#38)。
+ */
+async function touchedFrom(runtime: AnyRuntime, context: Context): Promise<string | undefined> {
+  const data = (await runtime.snapshot(RequestDoc, runtime.conversationId, context))?.data ?? {};
+  const planBase = data.final === true && typeof data.planBase === "string" && /^[0-9a-f]{40}$/.test(data.planBase) ? data.planBase : undefined;
+  return planBase ?? (await startOf(runtime, context));
+}
+
+async function chartersGate(runtime: AnyRuntime, context: Context): Promise<boolean> {
+  const data = (await runtime.snapshot(RequestDoc, runtime.conversationId, context))?.data ?? {};
+  return data.final !== false;
 }
 
 /**
@@ -316,7 +376,7 @@ export function createRalphExtension(options: RalphOptions) {
         if (down === undefined && counts.continues < options.maxContinues) {
           let rig = await rigOf(runtime, context);
           if (env !== undefined && rig !== undefined) {
-            const changed = await changedFiles(env, await startOf(runtime, context), state.now, context);
+            const changed = await changedFiles(env, await touchedFrom(runtime, context), state.now, context);
             const verified = await verifyRig(env, rig, context, { video: true, ...(changed === undefined ? {} : { changed }) });
             // when が当てはまらない charter も求めない。まだ無い機能の charter は、その機能ができるまで歩けない。
             rig = verified.rig;
@@ -329,10 +389,16 @@ export function createRalphExtension(options: RalphOptions) {
               reasons.push(`The playbook step ${failure}`);
               shapes.push(`The playbook step ${failure}`);
             }
+            // 固定層が断る package を lockfile が固定していれば、終わるときの commit が落ちる。先に戻して別の版を選ばせる。
+            for (const denied of (await scanLockfiles(env, context, options.rules?.())).denied) {
+              reasons.push(`${denied}. Pick another version or another package, and update the lockfile.`);
+              shapes.push(denied);
+            }
           }
           // 探索の charter は、最後に書き換えたあとにブラウザや probe で歩き回り、通ったと記録したものだけを済とする。
           if (rig !== undefined) {
-            const left = await chartersLeft(runtime, rig, context, state.now);
+            const gate = await chartersGate(runtime, context);
+            const left = gate ? await chartersLeft(runtime, rig, context, state.now, env === undefined ? undefined : (tree) => changedFiles(env, tree, state.now, context)) : [];
             if (left.length > 0) shapes.push(`charters left: ${left.map((c) => c.name).join(", ")}`);
             // charter は互いに関わらないので、subagent で並べて歩かせる。子はそれぞれ自分のブラウザを持ち、記録は親の結果に載る。
             const parallel = ` If you have the walk_charters tool, call it once with ${left.map((c) => c.name).join(", ")}: it walks every charter at the same time, one helper with its own browser per charter, and they record the charters themselves.`;
@@ -452,10 +518,13 @@ export function createRalphExtension(options: RalphOptions) {
         const { now, unreviewed } = checkpoint;
         // builder の確かめの run は、playbook のブラウザの動きも録り、PR に動くところを残す。それまでに歩き回った長い動画は先に消す。
         await resetRecordings(env, context).catch(() => undefined);
-        const changed = await changedFiles(env, await startOf(runtime, context), now, context);
+        const changed = await changedFiles(env, await touchedFrom(runtime, context), now, context);
         const verified = await verifyRig(env, rig, context, { video: true, ...(changed === undefined ? {} : { changed }) });
-        const unexplored = await chartersLeft(runtime, verified.rig, context, now);
+        const unexplored = (await chartersGate(runtime, context)) ? await chartersLeft(runtime, verified.rig, context, now, (tree) => changedFiles(env, tree, now, context)) : [];
+        // 固定層が断る package@version を lockfile が固定していれば、確かめが通っても通ったものとして残さない。
+        const locks = await scanLockfiles(env, context, options.rules?.());
         const failures = [
+          ...locks.denied.map((reason) => ({ name: "denylist", result: { command: "lockfile denylist", exitCode: 1, output: reason } })),
           ...verified.checks,
           // 動作確認の手順が通らない作業ツリーは、通ったものとして残さない。
           ...verified.playbook.map((reason) => ({ name: "playbook", result: { command: "playbook", exitCode: 1, output: reason } })),
@@ -478,7 +547,10 @@ export function createRalphExtension(options: RalphOptions) {
         // commit するのは review が見た作業ツリー。確かめと製品があとから作業ツリーに書いたファイルは入れない。作業ツリーを読めなかった
         // ときだけ、今の作業ツリーをそのまま積む。
         const stage = now === undefined ? "git add -A" : `git read-tree ${now}`;
-        const committed = await sh(env, `${stage} && (git diff --cached --quiet HEAD || ${GIT} commit -qm 'ralph: ${title}')`, context);
+        // commit の trailer に来歴を残す。trailer の値は引用符を落としてあり、sandbox の shell の引数を分けない。
+        const provenance = options.provenance === undefined ? undefined : { ...options.provenance(rig.pool), ...withIssue(requestIssue(request)) };
+        const trailers = provenance === undefined ? "" : ` ${trailerArgs(provenance)}`;
+        const committed = await sh(env, `${stage} && (git diff --cached --quiet HEAD || ${GIT} commit -qm 'ralph: ${title}'${trailers})`, context);
         if (committed.exitCode !== 0) throw new Error(`could not commit the passing work: ${tail(committed.output, 500)}`);
         const tag = `ralph-${counts.tags + 1}`;
         const tagged = await sh(env, `git tag -f ${tag}`, context);
@@ -486,7 +558,7 @@ export function createRalphExtension(options: RalphOptions) {
         const snapshot = await snapshotWorktree(env, options.objects, { workdir: env.cwd, prefix: `bundles/${options.sessionId}`, tag }, context);
         // 通した commit の証拠を集める。集められなくても、通った作業は通ったものとして残す。証拠は PR を読む人のためのもので、
         // 判定には使わない。
-        const evidence = await gatherEvidence(runtime, env, options.objects, { prefix: `bundles/${options.sessionId}/evidence/${snapshot.sha}`, sha: snapshot.sha, rig: verified.rig, verified, now }, context).catch(() => undefined);
+        const evidence = await gatherEvidence(runtime, env, options.objects, { prefix: `bundles/${options.sessionId}/evidence/${snapshot.sha}`, sha: snapshot.sha, rig: verified.rig, verified, now, lockfiles: locks.lockfiles, ...(provenance === undefined ? {} : { provenance }) }, context).catch(() => undefined);
         const summary = await runSummary(runtime, context);
         await runtime.commit(async (tx) => {
           const doc = await tx.doc(WorktreeDoc, runtime.conversationId);
@@ -536,6 +608,9 @@ export function createRalphExtension(options: RalphOptions) {
       // 外したものを知らせる。まだ無い機能の確かめは、when が当てはまるまで求めない。
       if (applicable.skipped.length > 0) lines.push(`Skipped because their when does not hold yet: ${applicable.skipped.join("; ")}.`);
       if (args.only !== "playbook") {
+        // 固定層が断る package を lockfile に入れたら、確かめの道具も落とす。終わるときの確かめと同じく commit できない。
+        const locks = await scanLockfiles(env, context, options.rules?.());
+        if (locks.denied.length > 0) lines.push(`The lockfile check failed:\n${locks.denied.join("\n")}`);
         const failures = await runRigChecks(env, rig, context).catch((error: unknown) => [
           { name: "services", result: { command: "start the rig's services", exitCode: 1, output: (error as Error).message } },
         ]);

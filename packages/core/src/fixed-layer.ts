@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { CandidateKind } from "./candidates.ts";
 
 /**
@@ -50,12 +51,50 @@ export interface FixedLayerRules {
    * モデルごとの TPM の quota と同時の呼び出しの数で、LLM の呼び出しもこれを越えないよう待たせる。書かなければ上限を設けない。
    */
   readonly scaling?: ScalingRules;
+  /**
+   * ファクトリーのどこでも使わせないもの。供給網の事故が知られたら人間がここに書き、render.mjs のイメージの書き出し、skill の
+   * 読み込み、MCP のサーバーの起動、builder の確かめが次から断る。
+   */
+  readonly denylist?: Denylist;
   /** 送信元ごとに作ってよい候補の種類。Cedar のポリシーと同じ内容を、triage の prompt に見せるために持つ。 */
   readonly candidateKinds: {
     readonly trustedPerson: readonly CandidateKind[];
     readonly system: readonly CandidateKind[];
   };
 }
+
+export interface Denylist {
+  /** イメージの digest。sha256:<64 桁>。tag は付け替えられるので、断るのは中身を指す digest で書く。 */
+  readonly images?: readonly string[];
+  /** SKILL.md の中身の sha256。名前は同じでも中身が変わればほかの skill なので、中身で断る。 */
+  readonly skills?: readonly string[];
+  /** Agent の YAML の MCP のサーバーの名前。 */
+  readonly mcpServers?: readonly string[];
+  /** lockfile に書かれる name@version。 */
+  readonly packages?: readonly string[];
+}
+
+const DENYLIST_PATTERNS: Readonly<Record<keyof Denylist, RegExp>> = {
+  images: /^sha256:[0-9a-f]{64}$/,
+  skills: /^[0-9a-f]{64}$/,
+  mcpServers: /^[a-z][a-z0-9-]*$/,
+  packages: /^@?[^@\s]+@[^@\s]+$/,
+};
+
+/** イメージの参照が digest を持てば返す。tag だけの参照は中身を決めないので undefined。 */
+export const imageDigest = (ref: string): string | undefined => /@(sha256:[0-9a-f]{64})$/.exec(ref)?.[1];
+
+/** 固定層が断るイメージか。digest の無い参照は、断るかどうかを決められないので、断る digest があれば断る。 */
+export function deniedImage(rules: Pick<FixedLayerRules, "denylist">, ref: string): string | undefined {
+  const denied = rules.denylist?.images ?? [];
+  if (denied.length === 0) return undefined;
+  const digest = imageDigest(ref);
+  if (digest === undefined) return `${ref} has no digest, so it cannot be checked against the fixed layer's image denylist`;
+  return denied.includes(digest) ? `${ref} is on the fixed layer's image denylist` : undefined;
+}
+
+export const deniedSkill = (rules: Pick<FixedLayerRules, "denylist">, sha256: string): boolean => (rules.denylist?.skills ?? []).includes(sha256);
+export const deniedMcpServer = (rules: Pick<FixedLayerRules, "denylist">, name: string): boolean => (rules.denylist?.mcpServers ?? []).includes(name);
 
 export interface ScalingRules {
   /** モデルの ID ごとの上限。tpm は一分あたりの token の数で、Bedrock の Service Quotas の値に合わせる。 */
@@ -156,6 +195,17 @@ export function needsHumanReview(rules: FixedLayerRules, repo: string, files: re
 
 export const isStopped = (rules: FixedLayerRules, loop: Loop): boolean => rules.stop.all || rules.stop[loop];
 
+/** 役割が動くループ。停止スイッチは、このループか all で止まる。 */
+export const loopOf = (role: string): Loop => (role === "outer" ? "outer" : role === "meta" ? "meta" : "inner");
+
+/**
+ * 固定層の版の印。読んだ規則と信頼ポリシーの文字列の hash で、session と監査の記録に残す。rules.json の version は人が書く
+ * もので、書き換え忘れると別の決まりが同じ版を名乗るので、中身から決める。
+ */
+export function fixedLayerVersion(rulesText: string, policyText: string): string {
+  return createHash("sha256").update(rulesText).update("\0").update(policyText).digest("hex").slice(0, 16);
+}
+
 /** 固定層の JSON を読む。schema は CUE で検証済みだが、harness も最低限の形を確かめてから使う。 */
 export function parseFixedLayerRules(text: string): FixedLayerRules {
   const value = JSON.parse(text) as Partial<FixedLayerRules>;
@@ -166,6 +216,15 @@ export function parseFixedLayerRules(text: string): FixedLayerRules {
   const rules = value as FixedLayerRules;
   if (!(rules.judge.threshold > 0 && rules.judge.threshold <= 1)) throw new Error("judge.threshold must be in (0, 1]");
   if (!(rules.wip.maxRunningTasks >= 1)) throw new Error("wip.maxRunningTasks must be at least 1");
+  // 断る一覧の書き損じを黙って空とみなすと、断ったつもりのものが動く。形の違う値があれば読まない。
+  if (rules.denylist !== undefined) {
+    for (const [key, pattern] of Object.entries(DENYLIST_PATTERNS) as [keyof Denylist, RegExp][]) {
+      const list = rules.denylist[key];
+      if (list === undefined) continue;
+      if (!Array.isArray(list)) throw new Error(`denylist.${key} must be a list`);
+      for (const item of list) if (typeof item !== "string" || !pattern.test(item)) throw new Error(`denylist.${key} has a malformed entry ${String(item).slice(0, 80)}`);
+    }
+  }
   const scaling = rules.scaling;
   if (scaling !== undefined) {
     for (const [model, limit] of Object.entries(scaling.models)) {

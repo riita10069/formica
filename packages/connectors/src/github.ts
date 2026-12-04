@@ -26,10 +26,13 @@ export class GitHubClient {
   readonly #token: () => Promise<string>;
   readonly #sleep: (ms: number) => Promise<void>;
   readonly #now: () => number;
+  readonly #headers: () => Readonly<Record<string, string>>;
 
-  constructor(options: { readonly baseUrl: string; readonly token: () => Promise<string>; readonly sleep?: (ms: number) => Promise<void>; readonly now?: () => number }) {
+  /** headers は要求ごとに足す頭。harness は、どの session の要求かを認証の proxy に伝えるのに使う。 */
+  constructor(options: { readonly baseUrl: string; readonly token: () => Promise<string>; readonly sleep?: (ms: number) => Promise<void>; readonly now?: () => number; readonly headers?: () => Readonly<Record<string, string>> }) {
     this.#baseUrl = options.baseUrl.replace(/\/$/, "");
     this.#token = options.token;
+    this.#headers = options.headers ?? (() => ({}));
     this.#sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
     this.#now = options.now ?? Date.now;
   }
@@ -39,6 +42,7 @@ export class GitHubClient {
       const response = await fetch(`${this.#baseUrl}${path}`, {
         method,
         headers: {
+          ...this.#headers(),
           authorization: `Bearer ${await this.#token()}`,
           accept: "application/vnd.github+json",
           "content-type": "application/json",
@@ -69,7 +73,7 @@ export class GitHubClient {
   }
 
   getPullRequest(repo: string, number: number) {
-    return this.#request<{ number: number; node_id?: string; title?: string; body?: string | null; user?: { login?: string } | null; state: string; merged: boolean; head: { sha: string; ref: string }; requested_reviewers?: { login: string }[]; auto_merge?: unknown }>(
+    return this.#request<{ number: number; node_id?: string; title?: string; body?: string | null; user?: { login?: string } | null; state: string; merged: boolean; head: { sha: string; ref: string }; requested_reviewers?: { login: string }[]; auto_merge?: unknown; mergeable?: boolean | null }>(
       "GET",
       `/repos/${repo}/pulls/${number}`,
     );
@@ -101,6 +105,42 @@ export class GitHubClient {
     throw new Error(`The pull request ${repo}#${number} changes too many files to check`);
   }
 
+  /** commit の check run。GitHub Actions は job ごとに一つ作る。 */
+  checkRuns(repo: string, sha: string) {
+    return this.#request<{
+      check_runs: {
+        id: number;
+        name: string;
+        status: string;
+        conclusion: string | null;
+        started_at?: string | null;
+        completed_at?: string | null;
+        app?: { slug: string } | null;
+        output?: { title?: string | null; summary?: string | null; text?: string | null };
+      }[];
+    }>("GET", `/repos/${repo}/commits/${sha}/check-runs?per_page=100`);
+  }
+
+  /** commit で走った workflow の run。読むには App に actions の読み取りが要る。 */
+  workflowRuns(repo: string, sha: string) {
+    return this.#request<{ workflow_runs: { id: number; name?: string | null; status: string; conclusion: string | null }[] }>("GET", `/repos/${repo}/actions/runs?head_sha=${sha}&per_page=20`);
+  }
+
+  /** run が残した artifact。 */
+  runArtifacts(repo: string, runId: number) {
+    return this.#request<{ artifacts: { name: string; size_in_bytes: number; expired: boolean }[] }>("GET", `/repos/${repo}/actions/runs/${runId}/artifacts?per_page=50`);
+  }
+
+  /** Actions の job の log。GitHub は log の置き場に転送するので、そのまま追って文字列で返す。 */
+  async jobLog(repo: string, jobId: number): Promise<string> {
+    const response = await fetch(`${this.#baseUrl}/repos/${repo}/actions/jobs/${jobId}/logs`, {
+      headers: { ...this.#headers(), authorization: `Bearer ${await this.#token()}`, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28" },
+    });
+    const text = await response.text();
+    if (!response.ok) throw new GitHubError(response.status, `GET job ${jobId} logs: ${response.status} ${text.slice(0, 200)}`);
+    return text;
+  }
+
   /** commit の check suite。GitHub Actions は workflow ごとに一つ作るので、CI の結果は全部を見て決める。 */
   checkSuites(repo: string, sha: string) {
     return this.#request<{ check_suites: { app: { slug: string } | null; status: string; conclusion: string | null }[] }>(
@@ -119,15 +159,15 @@ export class GitHubClient {
   }
 
   /** Issue と PR のコメント。やり直したときに、もう書いたコメントを本文の印で探すのに使う。 */
-  async issueComments(repo: string, issue: number): Promise<{ id: number; body: string; login: string; edited: boolean }[]> {
-    const out: { id: number; body: string; login: string; edited: boolean }[] = [];
+  async issueComments(repo: string, issue: number): Promise<{ id: number; body: string; login: string; edited: boolean; createdAt?: string }[]> {
+    const out: { id: number; body: string; login: string; edited: boolean; createdAt?: string }[] = [];
     for (let page = 1; page <= 30; page++) {
       const comments = await this.#request<{ id: number; body?: string; user?: { login?: string } | null; created_at?: string; updated_at?: string }[]>(
         "GET",
         `/repos/${repo}/issues/${issue}/comments?per_page=100&page=${page}`,
       );
       // 書き換えたコメントは、書き換えた人が REST に載らない。作者の言葉として渡さないよう、書き換えたかどうかを返す。
-      out.push(...comments.map((c) => ({ id: c.id, body: c.body ?? "", login: c.user?.login ?? "", edited: c.updated_at !== undefined && c.updated_at !== c.created_at })));
+      out.push(...comments.map((c) => ({ id: c.id, body: c.body ?? "", login: c.user?.login ?? "", edited: c.updated_at !== undefined && c.updated_at !== c.created_at, ...(c.created_at === undefined ? {} : { createdAt: c.created_at }) })));
       if (comments.length < 100) return out;
     }
     throw new Error(`${repo}#${issue} has too many comments to check`);
@@ -390,6 +430,7 @@ export interface GitHubReview {
   readonly state: string;
   readonly body?: string;
   readonly commit_id?: string;
+  readonly submitted_at?: string;
   /** 作者のほかの人が本文を書き換えたか、書き換えを確かめられなかった。 */
   readonly edited?: boolean;
 }

@@ -123,11 +123,64 @@ describe("the deploy manifests", () => {
 
   it("let the VPC's DNS answer every name the registry proxy lets the sandbox reach, including where proxy.golang.org sends module zips", () => {
     const conf = String((find("ConfigMap", "formica-registry-proxy", "formica-registry-proxy") as { data: Record<string, string> }).data["squid.conf"]);
-    const names = /acl registries dstdomain (.+)/.exec(conf)![1]!.trim().split(/\s+/);
+    const names = /acl registries dstdomain -n (.+)/.exec(conf)![1]!.trim().split(/\s+/);
     expect(names).toContain("storage.googleapis.com");
     const variables = readFileSync(fileURLToPath(new URL("../../terraform/variables.tf", import.meta.url)), "utf8");
     const allowed = /variable "allowed_domains"[\s\S]*?default = \[([\s\S]*?)\n {2}\]/.exec(variables)![1]!;
     for (const name of names) expect(allowed, name).toContain(name.startsWith(".") ? `"*${name}."` : `"${name}."`);
+  });
+
+  it("keep the registry proxy off private and link-local destinations and IP literals, before any name is allowed", () => {
+    const conf = String((find("ConfigMap", "formica-registry-proxy", "formica-registry-proxy") as { data: Record<string, string> }).data["squid.conf"]);
+    const private_ = /acl private_dst dst (.+)/.exec(conf)![1]!.trim().split(/\s+/);
+    for (const cidr of ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "127.0.0.0/8", "fc00::/7", "fe80::/10"]) expect(private_, cidr).toContain(cidr);
+    expect(conf).toMatch(/acl ip_literal dstdom_regex -n /);
+    const access = conf.split("\n").filter((l) => l.startsWith("http_access "));
+    const at = (rule: string) => access.indexOf(rule);
+    expect(at("http_access deny ip_literal")).toBeGreaterThanOrEqual(0);
+    expect(at("http_access deny private_dst")).toBeGreaterThanOrEqual(0);
+    expect(at("http_access deny ip_literal")).toBeLessThan(at("http_access allow registries"));
+    expect(at("http_access deny private_dst")).toBeLessThan(at("http_access allow registries"));
+    expect(access.at(-1)).toBe("http_access deny all");
+    // NetworkPolicy の側でも、proxy が外へ出る 443 から VPC の中と link-local を外す。
+    const policy = find("NetworkPolicy", "formica-registry-proxy", "formica-registry-proxy") as { spec: { egress: { to?: { ipBlock?: { cidr: string; except?: string[] } }[]; ports?: { port: number }[] }[] } };
+    const https = policy.spec.egress.filter((r) => r.ports?.some((p) => p.port === 443));
+    expect(https).toHaveLength(1);
+    expect(https[0]!.to).toEqual([{ ipBlock: { cidr: "0.0.0.0/0", except: ["${VPC_CIDR}", "169.254.0.0/16"] } }]);
+  });
+
+  it("let the roles' IAM policy call every model the Agents and the evaluation name, and no other", () => {
+    const variables = readFileSync(fileURLToPath(new URL("../../terraform/variables.tf", import.meta.url)), "utf8");
+    const allowed = JSON.parse(/variable "allowed_models"[\s\S]*?default\s+= (\[[^\]]*\])/.exec(variables)![1]!) as string[];
+    const used = new Set<string>();
+    for (const agent of all.filter((d) => d.kind === "Agent")) {
+      const spec = agent.spec as { model?: { modelId: string }; smallModel?: { modelId: string } };
+      for (const model of [spec.model, spec.smallModel]) if (model !== undefined) used.add(model.modelId);
+    }
+    for (const match of readFileSync(join(deploy, "jobs/evaluation.yaml"), "utf8").matchAll(/"modelId": "([^"]+)"/g)) used.add(match[1]!);
+    expect(used.size).toBeGreaterThan(0);
+    for (const model of used) expect(allowed, model).toContain(model);
+    // 使わないモデルを許したままにしない。
+    for (const model of allowed) expect([...used], model).toContain(model);
+    const iam = readFileSync(fileURLToPath(new URL("../../terraform/iam.tf", import.meta.url)), "utf8")
+      .split("\n")
+      .filter((line) => !line.trim().startsWith("#"))
+      .join("\n");
+    expect(iam).not.toContain("foundation-model/*");
+    expect(iam).not.toContain("inference-profile/*");
+  });
+
+  it("record the VPC's traffic and DNS queries in encrypted log groups that expire", () => {
+    const network = readFileSync(fileURLToPath(new URL("../../terraform/network.tf", import.meta.url)), "utf8");
+    const block = (type: string, name: string) => new RegExp(`resource "${type}" "${name}" \\{([\\s\\S]*?)\\n\\}`).exec(network)?.[1] ?? "";
+    // 断った通信だけでなく通した通信も残し、proxy や NetworkPolicy を抜けて出ていった通信を追えるようにする。
+    expect(block("aws_flow_log", "vpc")).toMatch(/traffic_type\s+= "ALL"/);
+    expect(block("aws_flow_log", "vpc")).toMatch(/vpc_id\s+= aws_vpc\.this\.id/);
+    expect(block("aws_route53_resolver_query_log_config_association", "this")).toMatch(/resource_id\s+= aws_vpc\.this\.id/);
+    for (const group of ["flow", "dns_queries"]) {
+      expect(block("aws_cloudwatch_log_group", group), group).toMatch(/retention_in_days = var\.traffic_log_retention_days/);
+      expect(block("aws_cloudwatch_log_group", group), group).toMatch(/kms_key_id\s+= aws_kms_key\.this\.arn/);
+    }
   });
 
   it("bound the connections of the users whose code nobody reviews, so they cannot use up Aurora for production", () => {
@@ -219,6 +272,106 @@ describe("the deploy manifests", () => {
     expect(JSON.stringify(pod)).not.toMatch(/secretKeyRef|"secret":|projected/);
   });
 
+  const sandboxNamespaces = ["formica-sandbox", "formica-judge-sandbox", "formica-meta-sandbox", "formica-evaluation-sandbox", "formica-scorer-sandbox"];
+  type SandboxPod = {
+    containers: { securityContext: Record<string, unknown> & { capabilities: { drop: string[] } }; resources: { requests: Record<string, string>; limits: Record<string, string> }; volumeMounts: { name: string; mountPath: string }[] }[];
+    volumes: { name: string; emptyDir?: { sizeLimit: string }; hostPath?: unknown }[];
+  };
+  const sandboxPod = (ns: string) => (find("SandboxTemplate", "node-toolchain", ns) as { spec: { podTemplate: { spec: SandboxPod } } }).spec.podTemplate.spec;
+
+  it("give every sandbox a read-only image, and writable room only on the workspace and bounded emptyDirs", () => {
+    for (const ns of sandboxNamespaces) {
+      const pod = sandboxPod(ns);
+      const container = pod.containers[0]!;
+      expect(container.securityContext.readOnlyRootFilesystem, ns).toBe(true);
+      // sandboxd、作業ツリーの bundle、rig の log、ブラウザは /tmp に、package manager の cache と git の設定は HOME に書く。
+      const mounts = Object.fromEntries(container.volumeMounts.map((m) => [m.mountPath, m.name]));
+      expect(mounts, ns).toEqual({ "/workspace": "workspace", "/tmp": "tmp", "/var/tmp": "var-tmp", "/home/sandbox": "home" });
+      const sizes = Object.fromEntries(pod.volumes.map((v) => [v.name, v.emptyDir?.sizeLimit]));
+      expect(sizes, ns).toEqual({ tmp: "6Gi", "var-tmp": "1Gi", home: "8Gi" });
+      // emptyDir の合計は container の ephemeral-storage の上限に収まる。
+      const gi = (v: string) => Number(v.replace(/Gi$/, ""));
+      expect(Object.values(sizes).reduce((a, v) => a + gi(v!), 0)).toBeLessThanOrEqual(gi(container.resources.limits["ephemeral-storage"]!));
+    }
+    // イメージの HOME は emptyDir で覆う場所と同じ。
+    expect(readFileSync(fileURLToPath(new URL("../../images/sandbox/Dockerfile", import.meta.url)), "utf8")).toMatch(/^ENV HOME=\/home\/sandbox$/m);
+  });
+
+  it("bound every sandbox's CPU, memory and node disk, in the template and in each namespace's LimitRange", () => {
+    for (const ns of sandboxNamespaces) {
+      const { resources } = sandboxPod(ns).containers[0]!;
+      // memory は、CLI が資料を build し、製品とブラウザが動いたままでも足りるだけ。4Gi では slidev-spot の #51 で sandbox が落ちた。
+      expect(resources.requests, ns).toEqual({ cpu: "1", memory: "3Gi", "ephemeral-storage": "4Gi" });
+      expect(resources.limits, ns).toEqual({ cpu: "4", memory: "8Gi", "ephemeral-storage": "16Gi" });
+      const range = find("LimitRange", "formica-sandbox-limits", ns) as { spec: { limits: { type: string; max?: Record<string, string>; default?: Record<string, string>; defaultRequest?: Record<string, string> }[] } } | undefined;
+      const container = range?.spec.limits.find((l) => l.type === "Container");
+      // 雛形の値が LimitRange の上限を越えると、claim の Pod は立たない。
+      expect(container?.max, ns).toEqual(resources.limits);
+      expect(container?.default, ns).toEqual(resources.limits);
+      expect(container?.defaultRequest, ns).toEqual(resources.requests);
+      const pvc = range?.spec.limits.find((l) => l.type === "PersistentVolumeClaim");
+      const workspace = (find("SandboxTemplate", "node-toolchain", ns) as { spec: { volumeClaimTemplates: { spec: { resources: { requests: { storage: string } } } }[] } }).spec.volumeClaimTemplates[0]!;
+      expect(pvc?.max?.storage, ns).toBe(workspace.spec.resources.requests.storage);
+    }
+  });
+
+  it("refuse any pod in a sandbox namespace that leaves Nitro Sandbox, runs as root, keeps capabilities, writes its image, or reaches the host", () => {
+    const policy = find("ValidatingAdmissionPolicy", "formica-sandbox-pods") as { spec: { failurePolicy: string; matchConditions?: unknown; matchConstraints: { resourceRules: { operations: string[]; resources: string[] }[] }; validations: { expression: string }[] } };
+    expect(policy.spec.failurePolicy).toBe("Fail");
+    // 作る利用者を問わない。agent-sandbox の controller が作る Pod も同じ形を求める。
+    expect(policy.spec.matchConditions).toBeUndefined();
+    expect(policy.spec.matchConstraints.resourceRules).toEqual([
+      { apiGroups: [""], apiVersions: ["*"], operations: ["CREATE"], resources: ["pods"] },
+      { apiGroups: [""], apiVersions: ["*"], operations: ["UPDATE"], resources: ["pods/ephemeralcontainers"] },
+    ]);
+    const rules = policy.spec.validations.map((v) => v.expression).join("\n");
+    for (const needle of [
+      "object.spec.runtimeClassName == 'isolated-sandbox'",
+      "object.spec.securityContext.runAsNonRoot == true",
+      "c.securityContext.allowPrivilegeEscalation == false",
+      "c.securityContext.readOnlyRootFilesystem == true",
+      "'ALL' in c.securityContext.capabilities.drop",
+      "size(c.securityContext.capabilities.add) == 0",
+      "object.spec.hostNetwork == false",
+      "object.spec.hostPID == false",
+      "object.spec.hostIPC == false",
+      "!has(v.hostPath)",
+      "size(object.spec.ephemeralContainers) == 0",
+    ]) expect(rules, needle).toContain(needle);
+    const binding = find("ValidatingAdmissionPolicyBinding", "formica-sandbox-pods") as { spec: { policyName: string; validationActions: string[]; matchResources: { namespaceSelector: { matchExpressions: { values: string[] }[] } } } };
+    expect(binding.spec.validationActions).toEqual(["Deny"]);
+    expect(binding.spec.matchResources.namespaceSelector.matchExpressions[0]!.values.sort()).toEqual([...sandboxNamespaces].sort());
+    // formica の雛形は、この policy が求める形をすべて満たす。
+    for (const ns of sandboxNamespaces) {
+      const pod = sandboxPod(ns) as SandboxPod & { runtimeClassName: string; securityContext: { runAsNonRoot: boolean } };
+      expect(pod.runtimeClassName).toBe("isolated-sandbox");
+      expect(pod.securityContext.runAsNonRoot).toBe(true);
+      expect(pod.containers[0]!.securityContext).toMatchObject({ allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: ["ALL"] } });
+      expect(pod.volumes.some((v) => v.hostPath !== undefined)).toBe(false);
+    }
+  });
+
+  it("let no sandbox reach the node's metadata service or Pod Identity agent, IPv4 or IPv6", () => {
+    // guest の中で答える IMDS は NetworkPolicy の外にある。node の IMDS と Pod Identity の agent への道は、egress で許さない。
+    for (const ns of sandboxNamespaces) {
+      const policies = all.filter((d) => d.kind === "NetworkPolicy" && d.metadata?.namespace === ns);
+      expect(policies.length, ns).toBeGreaterThan(0);
+      for (const p of policies) {
+        const text = JSON.stringify(p.spec);
+        expect(text, `${ns}/${p.metadata?.name}`).not.toMatch(/169\.254\.|fd00:ec2|0\.0\.0\.0\/0|::\/0/);
+      }
+    }
+  });
+
+  it("let the operator only list and delete sandbox claims in the sandbox namespaces", () => {
+    for (const ns of sandboxNamespaces) {
+      const role = find("Role", "formica-operator", ns) as unknown as { rules: unknown[] } | undefined;
+      expect(role?.rules, ns).toEqual([{ apiGroups: ["extensions.agents.x-k8s.io"], resources: ["sandboxclaims"], verbs: ["delete", "list"] }]);
+      const binding = find("RoleBinding", "formica-operator", ns) as unknown as { subjects: { name: string; namespace: string }[] } | undefined;
+      expect(binding?.subjects, ns).toEqual([{ kind: "ServiceAccount", name: "formica-operator", namespace: "formica" }]);
+    }
+  });
+
   it("let sandboxes reach only DNS and the package registry proxy", () => {
     const policy = find("NetworkPolicy", "sandbox-isolation", "formica-sandbox") as { spec: { ingress: unknown[]; egress: { to: { podSelector?: { matchLabels: Record<string, string> }; ipBlock?: { cidr: string } }[] }[] } };
     expect(policy.spec.ingress).toEqual([]);
@@ -236,7 +389,15 @@ describe("the deploy manifests", () => {
     expect(template("formica-judge-sandbox")).toEqual(template("formica-sandbox"));
     expect(template("formica-meta-sandbox")).toEqual(template("formica-sandbox"));
     // 流す Job と採点する Job は、互いの sandbox の namespace に何もできない。
-    const subjects = (ns: string) => all.filter((d) => d.kind === "RoleBinding" && d.metadata?.namespace === ns).flatMap((d) => (d as unknown as { subjects: { name: string }[] }).subjects.map((x) => x.name));
+    // operator の claim の後片付けの binding は、下の試験が別に確かめる。
+    // operator は、固定層の stop.all が入ったときに役割の sandbox の claim を探して消すことだけができる。ほかの部品の数には入れない。
+    const bound = (ns: string) => all.filter((d) => d.kind === "RoleBinding" && d.metadata?.namespace === ns).flatMap((d) => (d as unknown as { subjects: { name: string }[] }).subjects.map((x) => x.name));
+    const subjects = (ns: string) => bound(ns).filter((name) => name !== "formica-operator");
+    for (const ns of ["formica-sandbox", "formica-judge-sandbox", "formica-meta-sandbox"]) {
+      expect(bound(ns), ns).toContain("formica-operator");
+      const role = find("Role", "formica-operator", ns) as unknown as { rules: { resources: string[]; verbs: string[] }[] };
+      expect(role.rules, ns).toEqual([{ apiGroups: ["extensions.agents.x-k8s.io"], resources: ["sandboxclaims"], verbs: ["delete", "list"] }]);
+    }
     expect(subjects("formica-evaluation-sandbox")).toEqual(["formica-evaluation-runner", "formica-evaluation-scorer"]);
     // 採点する Job が流す側の namespace でできるのは、残った claim を探して消すことだけ。
     const cleanup = find("Role", "formica-evaluation-sandbox-cleanup", "formica-evaluation-sandbox") as unknown as { rules: { resources: string[]; verbs: string[] }[] };
@@ -510,9 +671,9 @@ describe("the deploy manifests", () => {
     // Slack の bot の token を持つのは、Slack に書く triage と PM のディレクトリだけ。
     const slack = volumes.filter((v) => (v.projected?.sources ?? []).some((x) => x.secret.name === "formica-slack")).map((v) => v.name);
     expect(slack.sort()).toEqual(["pm", "triage"]);
-    // proxy に届くのは役割の harness だけ。
+    // proxy に届くのは役割の harness と、停止スイッチを読む operator だけ。operator は名乗らないので、書き込みも読み取りも通らない。
     const policy = find("NetworkPolicy", "formica-credentials", "formica") as { spec: { ingress: { from: { podSelector: { matchLabels: Record<string, string> } }[] }[] } };
-    expect(policy.spec.ingress[0]!.from).toEqual([{ podSelector: { matchLabels: { "app.kubernetes.io/component": "harness" } } }]);
+    expect(policy.spec.ingress[0]!.from).toEqual([{ podSelector: { matchLabels: { "app.kubernetes.io/component": "harness" } } }, { podSelector: { matchLabels: { "app.kubernetes.io/name": "formica-operator" } } }]);
     // 採点する Job の App のトークンは、採点する Job の Secret にだけある。
     const users = all.filter((d) => JSON.stringify(d).includes("github-scorer"));
     expect(users.map((d) => `${d.kind}/${d.metadata?.namespace}/${d.metadata?.name}`)).toEqual(["ExternalSecret/formica-evaluation/formica-database"]);

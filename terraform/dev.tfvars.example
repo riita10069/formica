@@ -3,3 +3,7 @@ cluster_admin_principals     = ["arn:aws:iam::<account>:user/<you>"]
 image_push_principals        = ["arn:aws:iam::<account>:user/<you>"]
 fixed_layer_apply_principals = ["arn:aws:iam::<account>:user/<you>"]
 enable_operator_bastion      = true
+# 役割が呼べるモデル。deploy/agents/agents.yaml の model と smallModel と同じ ID を並べる。プロンプトを日本の中に留めるなら、
+# jp.anthropic.claude-opus-5-5 のような jp. の profile に替え、bedrock_model_regions に ap-northeast-3 を書く。
+allowed_models        = ["global.anthropic.claude-opus-5-5", "global.anthropic.claude-haiku-5-5"]
+bedrock_model_regions = []
