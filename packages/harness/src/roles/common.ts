@@ -353,14 +353,35 @@ export interface HarnessOverrides {
   readonly cacheRetention?: "none" | "short" | "long";
 }
 
-/** Agent の YAML の上書きを、役割の既定の Harness の設定に重ねる。書かなかったものは既定のまま。 */
-export function harnessSettings(overrides: HarnessOverrides | undefined): typeof HARNESS_SETTINGS | Record<string, unknown> {
-  if (overrides === undefined) return HARNESS_SETTINGS;
+/**
+ * 長い context を持つモデルで、会話を畳み始める大きさ。Opus 5.5 は 1,000,000 token の context を持ち、Pi Durable の compaction は
+ * context の上限の手前でしか働かないので、見回りの会話は 60 万から 99 万 token まで伸び、一回の呼び出しが重く、古い思い込みが
+ * 残った (formica#13)。モデルごとの上書きにして、小さい context のモデルの閾値は変えない。
+ */
+export const COMPACT_AT_TOKENS = 400_000;
+/** 上の大きさに届く前に、背景で畳み始める幅。 */
+export const BACKGROUND_COMPACT_TOKENS = 150_000;
+
+/** context が COMPACT_AT_TOKENS より大きいモデルの、compaction の上書き。鍵は Pi Durable の `provider/modelId`。 */
+export function compactionOverrides(models: readonly { readonly provider: string; readonly id: string; readonly contextWindow: number }[], reserveTokens: number): Record<string, { reserveTokens: number; backgroundTokens: number }> {
+  const out: Record<string, { reserveTokens: number; backgroundTokens: number }> = {};
+  for (const model of models) {
+    if (!(model.contextWindow > COMPACT_AT_TOKENS)) continue;
+    out[`${model.provider}/${model.id}`] = { reserveTokens: model.contextWindow - COMPACT_AT_TOKENS + reserveTokens, backgroundTokens: BACKGROUND_COMPACT_TOKENS };
+  }
+  return out;
+}
+
+/** Agent の YAML の上書きを、役割の既定の Harness の設定に重ねる。書かなかったものは既定のまま。長い context のモデルは早めに畳む。 */
+export function harnessSettings(overrides: HarnessOverrides | undefined, models: readonly { readonly provider: string; readonly id: string; readonly contextWindow: number }[] = []): typeof HARNESS_SETTINGS | Record<string, unknown> {
+  const reserveTokens = overrides?.compactionReserveTokens ?? HARNESS_SETTINGS.compaction.reserveTokens;
+  const modelOverrides = compactionOverrides(models, reserveTokens);
+  if (overrides === undefined && Object.keys(modelOverrides).length === 0) return HARNESS_SETTINGS;
   return {
     ...HARNESS_SETTINGS,
-    retry: { ...HARNESS_SETTINGS.retry, ...(overrides.retries === undefined ? {} : { maxRetries: overrides.retries }) },
-    compaction: { ...HARNESS_SETTINGS.compaction, ...(overrides.compactionReserveTokens === undefined ? {} : { reserveTokens: overrides.compactionReserveTokens }) },
-    stream: { ...HARNESS_SETTINGS.stream, ...(overrides.cacheRetention === undefined ? {} : { cacheRetention: overrides.cacheRetention }) },
+    retry: { ...HARNESS_SETTINGS.retry, ...(overrides?.retries === undefined ? {} : { maxRetries: overrides.retries }) },
+    compaction: { ...HARNESS_SETTINGS.compaction, reserveTokens, ...(Object.keys(modelOverrides).length === 0 ? {} : { modelOverrides }) },
+    stream: { ...HARNESS_SETTINGS.stream, ...(overrides?.cacheRetention === undefined ? {} : { cacheRetention: overrides.cacheRetention }) },
   };
 }
 
@@ -473,7 +494,7 @@ export async function openRole(session: SessionContext, deps: RoleDeps, spec: Ro
         root: () => rootRef.id as never,
         ...(deps.log === undefined ? {} : { log: (m: string) => deps.log?.(m, { sessionId: session.sessionId }) }),
       }),
-      settings: harnessSettings(deps.harness),
+      settings: harnessSettings(deps.harness, deps.models.getModels()),
       ...(deps.now === undefined ? {} : { now: deps.now }),
       ...(deps.setTimer === undefined ? {} : { setTimer: deps.setTimer }),
     },
