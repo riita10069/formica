@@ -650,6 +650,9 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
           // GitHub が断り続ける push なら、人が答えるまでこの Issue を取り直さないよう印を残す。通した進み具合も残し、取り直したときに
           // plan を最初から作り直さない。slidev-spot の #40 は、8 件を通したあとの push を App の権限で断られた。
           if (permanentFailure(error)) await block(input, error, { progress: { ...done, summaries: [...(done.summaries ?? [])] }, items: input.items.length });
+          // ほかの理由で push できなくても、通した作業は残す。取り直すと build せずに push からやり直す。#11 は、認証の proxy が
+          // memory の上限で落ちた間の push で終わり、六件を通した作業を最初から作り直しかけた。
+          else await keep(input, done);
           if (input.fromSha !== undefined && /stale info|rejected/i.test(String(error))) return false;
           throw error;
         },
