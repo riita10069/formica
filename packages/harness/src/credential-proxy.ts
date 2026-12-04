@@ -22,6 +22,53 @@ async function readBody(request: AsyncIterable<unknown>): Promise<Buffer> {
   return Buffer.concat(chunks);
 }
 
+/** pkt-line の並びのうち、最初の flush (0000) までが手元にあるか。形の崩れた長さを見たら、そこで読むのをやめる。 */
+function commandsComplete(buffer: Buffer): boolean {
+  let at = 0;
+  while (at + 4 <= buffer.length) {
+    const size = Number.parseInt(buffer.subarray(at, at + 4).toString("ascii"), 16);
+    if (!Number.isFinite(size) || size === 0 || size < 4) return true;
+    if (at + size > buffer.length) return false;
+    at += size;
+  }
+  return false;
+}
+
+/**
+ * git の push の本文の頭、ref を書き換える命令の pkt-line を最初の flush まで読み、残りの pack は読まずに返す。命令だけを確かめ、
+ * pack は GitHub に流す。本文を丸ごと memory に読むと、release の branch のような大きな push で proxy が memory の上限で落ちた
+ * (formica#15)。
+ */
+export async function readGitHead(request: AsyncIterable<unknown>): Promise<{ head: Buffer; rest?: AsyncIterator<unknown> }> {
+  const iterator = request[Symbol.asyncIterator]();
+  let head = Buffer.alloc(0);
+  for (;;) {
+    const next = await iterator.next();
+    if (next.done === true) return { head };
+    head = Buffer.concat([head, next.value as Buffer]);
+    if (commandsComplete(head)) return { head, rest: iterator };
+  }
+}
+
+/** 読んだ頭と、まだ読んでいない残りを、一つの流れにして送る。 */
+function streamOf(head: Buffer, rest: AsyncIterator<unknown>): ReadableStream<Uint8Array> {
+  let sentHead = false;
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      if (!sentHead) {
+        sentHead = true;
+        if (head.length > 0) return controller.enqueue(new Uint8Array(head));
+      }
+      const next = await rest.next();
+      if (next.done === true) return controller.close();
+      controller.enqueue(new Uint8Array(next.value as Buffer));
+    },
+    async cancel() {
+      await rest.return?.();
+    },
+  });
+}
+
 /** 役割の harness が認証の proxy に名乗る projected ServiceAccount token の audience。ほかの用途の token を使い回させない。 */
 export const CREDENTIAL_PROXY_AUDIENCE = "formica-credentials";
 
@@ -243,9 +290,12 @@ export function startCredentialProxy(options: {
       const method = (request.method ?? "GET").toUpperCase();
       const rest = match[3] ?? "";
       const path = rest.split("?")[0]!;
-      const body = method === "GET" || method === "HEAD" ? undefined : await readBody(request);
-      const text = body?.toString("utf8") ?? "";
       const receivePack = kind === "git" && /\/git-receive-pack$/.test(path);
+      // git の push は命令の頭だけを読み、pack は流す。gzip の本文は git が postBuffer より小さいときだけ使うので、丸ごと読む。
+      const gzipped = String(request.headers["content-encoding"] ?? "").toLowerCase() === "gzip";
+      const streamed = receivePack && !gzipped && method !== "GET" && method !== "HEAD" ? await readGitHead(request) : undefined;
+      const body = method === "GET" || method === "HEAD" ? undefined : streamed !== undefined ? streamed.head : await readBody(request);
+      const text = streamed === undefined ? (body?.toString("utf8") ?? "") : "";
       const pushBody = receivePack ? gitBody(body ?? Buffer.alloc(0), request.headers["content-encoding"]) : undefined;
       const write = kind === "github" ? isGitHubWrite(method, path, text) : kind === "git" ? receivePack : isSlackWrite(path);
       const repo = kind === "github" ? repoOfGitHubPath(path) : kind === "git" ? repoOfGitPath(path) : undefined;
@@ -332,7 +382,7 @@ export function startCredentialProxy(options: {
         method,
         headers,
         redirect: "manual",
-        ...(body === undefined ? {} : { body }),
+        ...(body === undefined ? {} : streamed?.rest !== undefined ? { body: streamOf(streamed.head, streamed.rest), duplex: "half" } : { body }),
       }).catch(() => undefined);
       if (answer === undefined) {
         if (write) record({ kind: "proxy_write", role, sessionId, subject: repo ?? `${kind}${path}`, detail: { ...base, kind, status: 502 } });
