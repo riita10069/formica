@@ -180,9 +180,10 @@ export function createBrowserExtension(options: BrowserOptions = {}) {
       const scope = await browserScope(api, context);
       const target = { ...browserTarget(rig ?? { probes: [] }), ...(scope === undefined ? {} : { scope }), ...(options.video === true ? { video: true } : {}) };
       // 開く前に、周りの部品と製品が動いていなければ起動する。relaunch なら今のコードで起動し直す。
+      let restarted = false;
       if (args.action === "open" && rig?.launch !== undefined) {
         try {
-          await startProduct(api.env, rig, args.relaunch === true, context);
+          restarted = (await startProduct(api.env, rig, args.relaunch === true, context)) && args.relaunch !== true;
         } catch (error) {
           return { output: [{ type: "text" as const, text: `The product did not start: ${(error as Error).message}` }], isError: true };
         }
@@ -190,7 +191,8 @@ export function createBrowserExtension(options: BrowserOptions = {}) {
       const { relaunch: _relaunch, ...rest } = args;
       const step = Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== undefined)) as unknown as BrowserStep;
       const reply = await browse(api.env, step, target, context);
-      const text = describeReply(reply);
+      // 頼まれずに起動し直したときは、そのことを知らせる。launch がデータを消す製品では、前に用意したデータが無くなっている。
+      const text = `${restarted ? "[formica] The product was not running, so it was started again before opening; data set up before may be gone, and other helpers sharing this sandbox see the same restart.\n" : ""}${describeReply(reply)}`;
       if (reply.screenshot !== undefined) {
         const bytes = await readScreenshot(api.env, reply.screenshot, context);
         if (bytes !== undefined && bytes.byteLength <= MAX_IMAGE_BYTES) {

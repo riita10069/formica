@@ -76,18 +76,18 @@ export const runDir = (env: Pick<ExecutionEnv, "cwd">): string => `/tmp/formica-
  * 一つの process を起動して ready まで待つ。restart なら同じ名前の前の process を process group ごと止めてから起動し、
  * restart でなければ動いているものはそのまま使う。builder がコードを直すたびに製品は起動し直し、DB のような周りの部品は使い続ける。
  */
-async function start(env: ExecutionEnv, rig: RigManifest, launch: Launch, name: string, restart: boolean, ctx: Context): Promise<void> {
+async function start(env: ExecutionEnv, rig: RigManifest, launch: Launch, name: string, restart: boolean, ctx: Context): Promise<"running" | "started"> {
   const dir = runDir(env);
   const pid = `${dir}/${name}.pid`;
   const log = `${dir}/${name}.log`;
   const alive = (await sh(env, `[ -f ${pid} ] && kill -0 "$(cat ${pid})" 2>/dev/null`, ctx)).exitCode === 0;
-  if (alive && !restart) return;
+  if (alive && !restart) return "running";
   if (alive) await sh(env, `kill -TERM -- -"$(cat ${pid})" 2>/dev/null || kill -TERM "$(cat ${pid})" 2>/dev/null; for i in $(seq 50); do kill -0 "$(cat ${pid})" 2>/dev/null || break; sleep 0.1; done; kill -KILL -- -"$(cat ${pid})" 2>/dev/null; true`, ctx);
   // 新しい process group で起動し、止めるときに子の process もまとめて止める。background の job は group の先頭ではないので、setsid は
   // fork せずに exec し、$! がそのまま新しい group の番号になる。mkdir は background に回さず、pid を書く前に済ませる。
   const command = withEnv(rig, launch.command, playbookDir(env));
   await sh(env, `mkdir -p ${dir}; if command -v setsid >/dev/null; then setsid sh -c ${quote(command)} > ${log} 2>&1 < /dev/null & else nohup sh -c ${quote(command)} > ${log} 2>&1 < /dev/null & fi; echo $! > ${pid}`, ctx);
-  if (launch.ready === undefined) return;
+  if (launch.ready === undefined) return "started";
   const deadline = Date.now() + (launch.timeoutSeconds ?? 60) * 1000;
   // ready の一回ごとにも、残りの時間を上限にする。答えない製品に ready の curl が待ち続けると、launch の上限が効かない。
   const remaining = () => Math.max(1, (deadline - Date.now()) / 1000);
@@ -102,6 +102,7 @@ async function start(env: ExecutionEnv, rig: RigManifest, launch: Launch, name: 
   if ((await sh(env, `sleep 1; kill -0 "$(cat ${pid})" 2>/dev/null`, ctx)).exitCode !== 0) {
     throw new Error(`${name} exited right after it started, and something else answers its ready check, so an earlier process may still hold its port: ${tail((await sh(env, `cat ${log}`, ctx)).output, 1000)}`);
   }
+  return "started";
 }
 
 /**
@@ -114,23 +115,27 @@ export async function launchProduct(env: ExecutionEnv, rig: RigManifest, ctx: Co
 }
 
 /** 周りの部品と製品を、動いていなければ起動する。restart なら製品は今のコードで起動し直す。ブラウザで歩き回る前に使う。 */
-export async function startProduct(env: ExecutionEnv, rig: RigManifest, restart: boolean, ctx: Context): Promise<void> {
+/**
+ * 戻り値は、動いていなかった製品をこの呼び出しで起動したか。歩き回る途中で製品が止まり、次の open が黙って起動し直すと、
+ * launch が DATA_DIR を空にして、ほかの helper が上げたデータが消えたように見える (slidev-spot#61 の builder)。
+ */
+export async function startProduct(env: ExecutionEnv, rig: RigManifest, restart: boolean, ctx: Context): Promise<boolean> {
   // 同じ sandbox で subagent が並んでブラウザを開くと、それぞれが製品を起こしにかかり、同じ port を取り合う。sandbox ごとに一つずつ
   // 順に起こし、あとの呼び出しは動いている製品を見つけて何もしない。
   const previous = starting.get(env.id) ?? Promise.resolve();
   const next = previous.catch(() => undefined).then(async () => {
     await startServices(env, rig, ctx);
-    if (rig.launch !== undefined) await start(env, rig, rig.launch, "product", restart, ctx);
+    return rig.launch === undefined ? false : (await start(env, rig, rig.launch, "product", restart, ctx)) === "started";
   });
   starting.set(env.id, next);
   try {
-    await next;
+    return await next;
   } finally {
     if (starting.get(env.id) === next) starting.delete(env.id);
   }
 }
 
-const starting = new Map<string, Promise<void>>();
+const starting = new Map<string, Promise<boolean>>();
 
 /**
  * judge が採点の間、製品を動かしておく。最初は今のコードで起動し直し、そのあとは動いていなければ起動する。sandbox を取り直すと
@@ -138,7 +143,7 @@ const starting = new Map<string, Promise<void>>();
  */
 export async function ensureProduct(env: ExecutionEnv, rig: RigManifest, launched: Set<string>, ctx: Context): Promise<void> {
   if (rig.launch === undefined) return;
-  if (launched.has(env.id)) return startProduct(env, rig, false, ctx);
+  if (launched.has(env.id)) return void (await startProduct(env, rig, false, ctx));
   await launchProduct(env, rig, ctx);
   launched.add(env.id);
 }

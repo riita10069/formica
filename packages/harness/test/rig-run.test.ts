@@ -4,7 +4,7 @@ import { parseRigManifest, type RigManifest } from "@formica/core";
 import { LocalDaemonProvider, SandboxRouter } from "@formica/sandbox";
 import { afterEach, describe, expect, it } from "vitest";
 import { sh } from "../src/checks.ts";
-import { ensureProduct, launchProduct, runDir, runPlaybook, runProbe, runRigChecks, verifyRig } from "../src/rig-run.ts";
+import { ensureProduct, launchProduct, runDir, runPlaybook, runProbe, runRigChecks, startProduct, verifyRig } from "../src/rig-run.ts";
 
 const routers: SandboxRouter[] = [];
 afterEach(async () => {
@@ -71,6 +71,10 @@ describe("rig run", () => {
       const again = (await sh(env, `cat ${runDir(env)}/product.pid`, context)).output.trim();
       expect(again).not.toBe(once);
       expect((await sh(env, `kill -0 ${again} 2>/dev/null && echo alive || echo gone`, context)).output.trim()).toBe("alive");
+      // ブラウザの open は、動いている製品では起動しなかったと、止まっていた製品では起動したと知り、モデルに知らせる。
+      expect(await startProduct(env, r, false, context)).toBe(false);
+      await sh(env, `kill -TERM -- -${again} 2>/dev/null || kill ${again}; for i in $(seq 50); do kill -0 ${again} 2>/dev/null || break; sleep 0.1; done`, context);
+      expect(await startProduct(env, r, false, context)).toBe(true);
     } finally {
       await sh(env, `for p in ${runDir(env)}/*.pid; do kill -TERM -- -$(cat $p) 2>/dev/null || kill $(cat $p) 2>/dev/null; done; true`, context);
     }
