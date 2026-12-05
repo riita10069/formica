@@ -75,3 +75,12 @@ describe("固定層の PR の rig を流す", { timeout: 60_000 }, () => {
     await expect(tryRig(env, "acme/shop", "b".repeat(40), context)).rejects.toThrow(".formica/rigs/acme__shop.json is missing");
   });
 });
+
+describe("judge の残りの turn", () => {
+  it("上限の 30 turn 前から、判定を書き切るよう知らせる", async () => {
+    const { judgeTurnNote, JUDGE_MAX_TURNS } = await import("../src/roles/judge.ts");
+    expect(judgeTurnNote(100)).toBeUndefined();
+    expect(judgeTurnNote(JUDGE_MAX_TURNS - 30)).toContain("30 are left");
+    expect(judgeTurnNote(JUDGE_MAX_TURNS + 3)).toContain("0 are left");
+  });
+});

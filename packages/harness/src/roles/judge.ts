@@ -5,7 +5,8 @@ import type { Context } from "@earendil-works/chord/context";
 import { AstBuilder, GherkinClassicTokenMatcher, Parser } from "@cucumber/gherkin";
 import { IdGenerator } from "@cucumber/messages";
 import type { JsonValue } from "@earendil-works/chord/json";
-import { defineDoc, defineExtension, defineTask, defineTool, type ToolExecutionApi } from "@earendil-works/pi-durable";
+import type { Message } from "@earendil-works/pi-ai";
+import { defineDoc, defineExtension, defineTask, defineTool, GenerationTask, hook, type ToolExecutionApi } from "@earendil-works/pi-durable";
 import { restoreWorktree } from "@formica/sandbox";
 import { changesRig, triedMark, tryRig } from "../fixed-try.ts";
 import { withRetries } from "../phases.ts";
@@ -619,7 +620,25 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
           loop: "inner",
           defaultMode: "heavy",
           extensions: [
-            defineExtension({ name: "formica.judge", tools: [readScenarios, runScenarios, probeTool, readCi, recordVerdict, reportWrongStep, finalChecks, recordReview, readTool, grepTool, findTool] }),
+            defineExtension({
+              name: "formica.judge",
+              tools: [readScenarios, runScenarios, probeTool, readCi, recordVerdict, reportWrongStep, finalChecks, recordReview, readTool, grepTool, findTool],
+              // 上限の turn が近づいたら、残りで判定を書き切るよう知らせる。slidev-spot#62 の採点は charter をブラウザで一つずつ歩いて
+              // 200 turn を使い切り、scenario の判定を一つも書かないまま終わって、見回りのたびにやり直した。
+              hooks: [
+                hook(GenerationTask, {
+                  beforeRequest: async ({ messages }, api, ctx) => {
+                    const { items } = await api.entries({ order: "descending" }, JUDGE_MAX_TURNS + 50, undefined, ctx);
+                    const turns = items.filter((entry) => (entry as { model?: Message[] }).model?.[0]?.role === "assistant").length;
+                    const note = judgeTurnNote(turns);
+                    if (note === undefined) return undefined;
+                    const last = messages.at(-1);
+                    if (last?.role !== "toolResult") return undefined;
+                    return { messages: [...messages.slice(0, -1), { ...last, content: [...last.content, { type: "text" as const, text: note }] }] };
+                  },
+                }),
+              ],
+            }),
             // judge も自分の新しい sandbox のブラウザで製品を歩き回り、rig の charter を確かめて記録する。記録は承認の材料になる。
             // judge のスクショ、動画、観察は、builder の証拠のように GitHub の branch やコメントには出さない。holdout の scenario の値を
             // 入力した画面が写りうるので、出すと builder が次の試みで答えを読める。video も録らない。
@@ -806,6 +825,16 @@ export function explorationEvidence(result: Readonly<Record<string, JsonValue | 
  */
 /** judge の評価の会話の上限の turn。scenario、最終確認、charter、tenets の読み合わせを大きな PR でも終えられるようにする。 */
 export const JUDGE_MAX_TURNS = 200;
+
+/** 上限まで残りがこの turn を切ったら、判定を書き切るよう知らせる。record_verdict と record_exploration と record_review を書くのに足りる数。 */
+export const JUDGE_WRAP_UP_TURNS = 30;
+
+/** 使った turn の数から、判定を書き切るよう知らせる文。まだ余裕があれば undefined。 */
+export function judgeTurnNote(turns: number, max = JUDGE_MAX_TURNS, wrapUp = JUDGE_WRAP_UP_TURNS): string | undefined {
+  const left = max - turns;
+  if (left > wrapUp) return undefined;
+  return `[formica] You have used ${turns} of your ${max} turns; ${Math.max(0, left)} are left. Stop exploring now. Record a verdict with record_verdict for every scenario you have not recorded yet, from what you already observed (use unobservable only when your sandbox truly had no way to set it up), record each charter you walked with record_exploration, then record_review. An evaluation that ends without its verdicts is thrown away and run again from the start.`;
+}
 
 export const CHANGES_MARK = "<!-- formica:changes-requested -->";
 
@@ -1048,6 +1077,7 @@ async function reviewRequest(deps: RoleDeps, identity: NonNullable<RoleDeps["ide
           "",
           ...charters.map((c) => describeCharter(c, rig ?? {})),
         ]),
+    `Work in this order: decide the scenarios and record each verdict with record_verdict as soon as you have observed it, not at the end; then run_final_checks; then the charters; then record_review. You have ${JUDGE_MAX_TURNS} turns, and an evaluation that ends without its verdicts is thrown away.`,
     `Run run_final_checks to see that nothing is broken. Read the changed files and record with record_review whether the change upholds the tenets of ${repo}, formica's tenets and the constitution below. The product's tenets come first: a change that breaks one is broken, however well it scores.`,
     "",
     `# Changed files\n${files.map((f) => `- ${f}`).join("\n") || "- none"}`,
