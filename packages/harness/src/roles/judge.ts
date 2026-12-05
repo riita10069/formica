@@ -5,7 +5,10 @@ import type { Context } from "@earendil-works/chord/context";
 import { AstBuilder, GherkinClassicTokenMatcher, Parser } from "@cucumber/gherkin";
 import { IdGenerator } from "@cucumber/messages";
 import type { JsonValue } from "@earendil-works/chord/json";
-import { defineDoc, defineExtension, defineTool, type ToolExecutionApi } from "@earendil-works/pi-durable";
+import { defineDoc, defineExtension, defineTask, defineTool, type ToolExecutionApi } from "@earendil-works/pi-durable";
+import { restoreWorktree } from "@formica/sandbox";
+import { changesRig, triedMark, tryRig } from "../fixed-try.ts";
+import { withRetries } from "../phases.ts";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { arr, bool, int, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import { codeownersPattern, describeProbe, isStopped, needsHumanReview, parseRigManifest, textOf, type FixedLayerRules, type ObjectStore, type RigManifest } from "@formica/core";
@@ -1316,6 +1319,68 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       return { output: text(`Started reviewing ${key}.`) };
     },
   });
+  // 人が出した、固定層の rig や playbook を変える PR を、その head の rig で新しい sandbox に流し、結果を COMMENT のレビューで残す。
+  // 流すのは時間がかかるので、見回りの会話を止めない task にする。
+  const TryFixed = withRetries(defineTask<{ repo: string; number: number; branch: string; sha: string }, { phase: "run" }, null>({
+    name: "formica.try-fixed-layer",
+    version: 1,
+    initial: () => ({ phase: "run" }),
+    phases: {
+      run: async (task, runtime, ctx) => {
+        const input = task.input;
+        const done = () => runtime.commit(() => ({ status: "terminal", outcome: { status: "completed", result: null } }), ctx);
+        if (isStopped(deps.rules(), "inner")) return void (await done());
+        const head = await fetchBranch(identity.git, deps.objects, input.repo, input.branch, "judge");
+        if (head.sha !== input.sha) return void (await done());
+        const pool = await loadRig(deps.fixed, input.repo).then((r) => r.pool, () => undefined);
+        const key = `fixed-try-${createHash("sha256").update(`${input.repo}#${input.number}@${input.sha}`).digest("hex").slice(0, 16)}`;
+        try {
+          const { env } = await deps.router.heavy(key, {}, undefined, pool);
+          await restoreWorktree(env, deps.objects, { sha: head.sha, bundleKey: head.bundleKey }, env.cwd, ctx);
+          const tried = await tryRig(env, input.repo, input.sha, ctx).catch((error: unknown) => ({
+            passed: false,
+            body: `${triedMark(input.sha)}\nThe judge could not run this pull request's rig at ${input.sha.slice(0, 12)}: ${error instanceof Error ? error.message : String(error)}`,
+          }));
+          if ((await headMoved(identity.github, input.repo, input.number, input.sha)) === undefined) {
+            assertOutput(deps, "judge", "github_review", input.repo);
+            await identity.github.createReview(input.repo, input.number, { event: "COMMENT", body: tried.body, commitId: input.sha });
+          }
+        } finally {
+          await deps.router.release(key);
+        }
+        await done();
+      },
+    },
+    abort: (_task, runtime, ctx) => runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), ctx),
+  }), {
+    // 流せないまま何度も失敗したら、その head は諦める。次の head が来れば、また流す。
+    giveUp: (_task, runtime, _error, ctx) => runtime.commit(() => ({ status: "terminal", outcome: { status: "completed", result: null } }), ctx),
+    ...(deps.log === undefined ? {} : { log: deps.log }),
+  });
+  const tryFixedTool = defineTool({
+    name: "try_fixed_layer",
+    description: "Run the rig and playbook of a trusted person's pull request that changes this product's .formica rig or playbook, at its head in a fresh sandbox, and post what passed and failed as a comment review. It never approves.",
+    parameters: obj({ repo: str(), number: int({ minimum: 1 }) }),
+    execute: async (args, api, ctx) => {
+      const rules = deps.rules();
+      if (isStopped(rules, "inner")) return { output: text("The Inner Loop is stopped."), isError: true };
+      if (!rules.allowlist.repos.includes(args.repo)) return { output: text(`${args.repo} is not on the allowlist.`), isError: true };
+      const pr = await identity.github.getPullRequest(args.repo, args.number);
+      // 流すのは PR の head の rig の command なので、信頼する人の PR に限る。fork の PR は、task が同じ名の branch を取っても head の
+      // commit と合わないので流れない。
+      const author = pr.user?.login;
+      if (pr.state !== "open" || author === undefined || !deps.policy().isTrusted({ kind: "person", github: author })) return { output: text(`#${args.number} is not an open pull request of a trusted person.`), isError: true };
+      if (!changesRig(args.repo, await identity.github.pullRequestFiles(args.repo, args.number))) return { output: text(`#${args.number} does not change the rig or the playbook of ${args.repo}.`), isError: true };
+      const reviews = await identity.github.listReviews(args.repo, args.number);
+      if (reviews.some((r) => r.user?.login === identity.login && r.commit_id === pr.head.sha && (r.body ?? "").startsWith(triedMark(pr.head.sha)))) return { output: text(`The rig of #${args.number} was already run at its head.`), isError: true };
+      const slot = `fixed:${args.repo}#${args.number}`;
+      if (await working(api, (await api.snapshot(JudgeDoc, ctx))?.reviewing[slot], ctx)) return { output: text(`A run of #${args.number}'s rig is already going.`), isError: true };
+      await api.commit(async (tx) => {
+        (await tx.doc(JudgeDoc)).reviewing[slot] = await tx.createTask(TryFixed, { repo: args.repo, number: args.number, branch: pr.head.ref, sha: pr.head.sha }, { ownership: { kind: "conversation" }, conversationId: api.conversationId, background: true });
+      }, ctx);
+      return { output: text(`Started running the rig of ${args.repo}#${args.number} at ${pr.head.sha.slice(0, 12)}; the result goes to the pull request as a comment review.`) };
+    },
+  });
   const patrol = createPatrol({
     role: "judge",
     loop: "inner",
@@ -1323,7 +1388,7 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
     // 前の review で場面を用意できなかった head は、固定層の rig が変わると採点し直せる。それを決めるのは review_pull_request で、
     // モデルが「新しい commit が無い」と見て呼ばないと、slidev-spot の PR #32 のように止まる。
     prompt:
-      "Patrol: list the open pull requests of the allowlisted repositories and review those of the builder that ask for your review with a verified comment for their head commit, have new commits since your last review, or wait for CODEOWNERS after you stopped them; review_pull_request checks CODEOWNERS again for those without reviewing again. Also call review_pull_request for a pull request whose last review of the head says scenarios could not be set up in your sandbox: it reviews the head again when the fixed layer's rig has changed since, and refuses otherwise. Call it too for a pull request whose issue has a comment starting with <!-- formica:harness-improved --> newer than your last review: your earlier reviews of that issue then no longer count, neither as reviews of the head nor toward your limit.",
+      "Patrol: list the open pull requests of the allowlisted repositories and review those of the builder that ask for your review with a verified comment for their head commit, have new commits since your last review, or wait for CODEOWNERS after you stopped them; review_pull_request checks CODEOWNERS again for those without reviewing again. Also call review_pull_request for a pull request whose last review of the head says scenarios could not be set up in your sandbox: it reviews the head again when the fixed layer's rig has changed since, and refuses otherwise. Call it too for a pull request whose issue has a comment starting with <!-- formica:harness-improved --> newer than your last review: your earlier reviews of that issue then no longer count, neither as reviews of the head nor toward your limit. For an open pull request of a trusted person that changes a product's .formica/rigs or .formica/playbooks, call try_fixed_layer once per head; it refuses heads it already ran.",
     ...(deps.log === undefined ? {} : { log: deps.log }),
   });
   const opened = await openRole(
@@ -1334,8 +1399,8 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       loop: "inner",
       defaultMode: "light",
       instructions: COLLEAGUE,
-      tasks: [Review],
-      extensions: [githubExtension(deps, "judge", []), defineExtension({ name: "formica.judge", tools: [reviewTool] }), patrol.extension],
+      tasks: [Review, TryFixed],
+      extensions: [githubExtension(deps, "judge", []), defineExtension({ name: "formica.judge", tools: [reviewTool, tryFixedTool] }), patrol.extension],
       maxTurns: 20,
     },
     context,

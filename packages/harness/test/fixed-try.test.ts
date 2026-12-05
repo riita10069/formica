@@ -1,0 +1,77 @@
+import { createServer, type AddressInfo } from "node:net";
+import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
+import { LocalDaemonProvider, SandboxRouter } from "@formica/sandbox";
+import { afterEach, describe, expect, it } from "vitest";
+import { sh } from "../src/checks.ts";
+import { changesRig, triedMark, tryRig } from "../src/fixed-try.ts";
+
+const routers: SandboxRouter[] = [];
+afterEach(async () => {
+  for (const r of routers.splice(0)) await r.close(context);
+});
+
+const freePort = () =>
+  new Promise<number>((resolve) => {
+    const probe = createServer().listen(0, "127.0.0.1", () => {
+      const { port } = probe.address() as AddressInfo;
+      probe.close(() => resolve(port));
+    });
+  });
+
+describe("固定層の PR の rig を流す", { timeout: 60_000 }, () => {
+  it("製品の rig か playbook を変える PR だけを流す", () => {
+    expect(changesRig("acme/shop", [".formica/rigs/acme__shop.json"])).toBe(true);
+    expect(changesRig("acme/shop", [".formica/playbooks/acme__shop/manual/a.md"])).toBe(true);
+    expect(changesRig("acme/shop", [".formica/rigs/acme__other.json", ".formica/vision.md", "src/a.ts"])).toBe(false);
+  });
+
+  it("PR の head の .formica から rig と playbook の file を読んで流し、通ったものと落ちたものを書く", async () => {
+    const router = new SandboxRouter({ provider: new LocalDaemonProvider(), pool: "node", idleMs: 60_000 });
+    routers.push(router);
+    const { env } = await router.heavy(`fixed-${Math.random().toString(36).slice(2)}`);
+    const port = await freePort();
+    const rig = {
+      name: "shop",
+      pool: "node",
+      setup: ["echo set > setup.txt"],
+      env: { PORT: String(port) },
+      files: ["e2e/hello.sh"],
+      checks: [
+        { name: "unit", command: "test -f setup.txt" },
+        { name: "lint", command: "echo lint failed; exit 3" },
+      ],
+      launch: { command: `node -e 'require("http").createServer((q, r) => r.end("ok")).listen(Number(process.env.PORT))'`, ready: `curl -s -m 2 http://127.0.0.1:${port}/ | grep -q ok`, timeoutSeconds: 20 },
+      probes: [
+        { name: "api", kind: "http", baseUrl: `http://127.0.0.1:${port}` },
+        { name: "hello", kind: "exec", command: 'sh "$FORMICA_PLAYBOOK/e2e/hello.sh"' },
+      ],
+      playbook: [
+        { name: "health", probe: "api", args: ["/"], expect: { status: 200, contains: "ok" } },
+        { name: "hello", probe: "hello", expect: { exitCode: 0, contains: "hello from the playbook" } },
+        { name: "later", probe: "api", args: ["/"], expect: { status: 200 }, when: "test -f not-yet.txt" },
+      ],
+    };
+    const script = "echo hello from the playbook";
+    const written = [
+      await env.writeFile(`${env.cwd}/.formica/rigs/acme__shop.json`, JSON.stringify(rig), context),
+      await env.writeFile(`${env.cwd}/.formica/playbooks/acme__shop/e2e/hello.sh`, script, context),
+    ];
+    expect(written.every((w) => w.ok)).toBe(true);
+    const tried = await tryRig(env, "acme/shop", "a".repeat(40), context);
+    await sh(env, `pkill -f 'listen(Number(process.env.PORT))' || true`, context);
+    expect(tried.body.startsWith(triedMark("a".repeat(40)))).toBe(true);
+    expect(tried.passed).toBe(false);
+    expect(tried.body).toContain("- unit: passed (`test -f setup.txt`)");
+    expect(tried.body).toContain("- lint: failed with exit 3");
+    expect(tried.body).toContain("lint failed");
+    expect(tried.body).toContain("Playbook steps: 2 of 2 passed.");
+    expect(tried.body).toContain("playbook step later (when: test -f not-yet.txt)");
+  });
+
+  it("head に rig が無ければ、そう書いて投げる", async () => {
+    const router = new SandboxRouter({ provider: new LocalDaemonProvider(), pool: "node", idleMs: 60_000 });
+    routers.push(router);
+    const { env } = await router.heavy(`fixed-${Math.random().toString(36).slice(2)}`);
+    await expect(tryRig(env, "acme/shop", "b".repeat(40), context)).rejects.toThrow(".formica/rigs/acme__shop.json is missing");
+  });
+});

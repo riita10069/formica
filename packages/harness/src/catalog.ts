@@ -60,6 +60,7 @@ export const TOOL_CATALOG: readonly ToolDescriptor[] = [
   { name: "record_review", group: "judging", location: "harness", readsHoldout: true },
   // judge の役割の会話の道具。scenario は作業の session が読み、役割の会話は読まない。
   { name: "review_pull_request", group: "judging", location: "harness", readsHoldout: false },
+  { name: "try_fixed_layer", group: "judging", location: "harness", readsHoldout: false },
   // QA の道具。holdout には足すだけで、読み返すのは自分が書いたものの一覧だけ。
   { name: "append_scenario", group: "qa", location: "harness", readsHoldout: false },
   { name: "append_steps", group: "qa", location: "harness", readsHoldout: false },
