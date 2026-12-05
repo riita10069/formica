@@ -57,6 +57,8 @@ export const MARK_OWNERS: Readonly<Record<string, readonly Role[]>> = {
   "judge-limit": ["judge"],
   critique: ["judge"],
   "critique-end": ["judge"],
+  // 人の固定層の PR の rig を流した head の印。同じ head を流し直さないために judge が読む。
+  "fixed-layer-tried": ["judge"],
   // triage が formica 自身の不具合の Issue に付ける印。同じ不具合を二度立てないための指紋で、合図ではない。
   bug: ["triage"],
 };
