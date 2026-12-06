@@ -5,7 +5,6 @@ import type { Context } from "@earendil-works/chord/context";
 import { AstBuilder, GherkinClassicTokenMatcher, Parser } from "@cucumber/gherkin";
 import { IdGenerator } from "@cucumber/messages";
 import type { JsonValue } from "@earendil-works/chord/json";
-import type { Message } from "@earendil-works/pi-ai";
 import { defineDoc, defineExtension, defineTask, defineTool, GenerationTask, hook, type ToolExecutionApi } from "@earendil-works/pi-durable";
 import { restoreWorktree } from "@formica/sandbox";
 import { changesRig, triedMark, tryRig } from "../fixed-try.ts";
