@@ -143,7 +143,7 @@ export async function findSignals(github: IncidentGitHub, repo: string, ciApps: 
       });
     }
   } catch (error) {
-    unreadable.push(`Dependabot alerts (${String(error).slice(0, 120)})`);
+    unreadable.push(`Dependabot alerts (${String(error).slice(0, 400)})`);
   }
   try {
     for (const alert of await github.openCodeScanningAlerts(repo, branch)) {
@@ -153,7 +153,7 @@ export async function findSignals(github: IncidentGitHub, repo: string, ciApps: 
       });
     }
   } catch (error) {
-    unreadable.push(`code scanning alerts (${String(error).slice(0, 120)})`);
+    unreadable.push(`code scanning alerts (${String(error).slice(0, 400)})`);
   }
   const [head] = await github.recentCommits(repo, branch, 1);
   if (head !== undefined) {
