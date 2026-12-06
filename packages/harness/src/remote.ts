@@ -30,6 +30,9 @@ export interface SessionServices {
   readonly sessionCost?: (sessionId: string) => Promise<number>;
 }
 
+/** 別の session から届いた依頼を会話に置く entry の kind。 */
+export const REQUEST_ENTRY = "formica.request";
+
 /** 依頼のデータのうち、続ける依頼で前の結果を運ぶ鍵。会話の RequestDoc には入れず、ResultDoc の始まりにする。 */
 export const RESUME_RESULT = "resumeResult";
 
@@ -169,7 +172,7 @@ export async function sendRemote(
     content: request.content,
     replyTo: { sessionId: services.sessionId, taskId, key: request.key },
     ...(request.handoff === undefined ? {} : { handoff: request.handoff }),
-    ...(request.data === undefined ? {} : { entry: { kind: "formica.request", data: request.data } }),
+    ...(request.data === undefined ? {} : { entry: { kind: REQUEST_ENTRY, data: request.data } }),
   });
 }
 

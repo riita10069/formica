@@ -23,7 +23,7 @@ export { launchProduct, runProbe };
 import { createPatrol } from "../colleague.ts";
 import { createDeskTask, working } from "../desk.ts";
 import { RequestDoc, ResultDoc } from "../docs.ts";
-import { RESUME_RESULT } from "../remote.ts";
+import { REQUEST_ENTRY, RESUME_RESULT } from "../remote.ts";
 import { fetchBranch } from "../git-remote.ts";
 import type { RoleRuntime } from "../worker.ts";
 import { incidentKeys, MARKS, pushedByBuilder } from "../extensions/github.ts";
@@ -631,11 +631,10 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
               hooks: [
                 hook(GenerationTask, {
                   beforeRequest: async ({ messages }, api, ctx) => {
-                    // 数えるのは今の run の turn だけ。続きの run では、前の run の turn を会話がまだ持っている。
-                    const { items } = await api.entries({ order: "descending" }, JUDGE_MAX_TURNS + 50, undefined, ctx);
-                    const roles = items.map((entry) => (entry as { model?: Message[] }).model?.[0]?.role);
-                    const start = roles.indexOf("user");
-                    const turns = (start < 0 ? roles : roles.slice(0, start)).filter((role) => role === "assistant").length;
+                    // 数えるのは今の run の turn だけ。続きの run では、前の run の turn を会話がまだ持っている。run の始まりは依頼の
+                    // entry で見分ける。compaction の要約も user の message になるので、role では run の始まりにならない。
+                    const { items } = await api.entries({ order: "descending" }, 2 * JUDGE_MAX_TURNS + 50, undefined, ctx);
+                    const turns = judgeRunTurns(items);
                     const resumes = (await api.snapshot(RequestDoc, api.conversationId, ctx))?.data?.resumes;
                     const note = judgeTurnNote(turns, JUDGE_MAX_TURNS, JUDGE_WRAP_UP_TURNS, (typeof resumes === "number" ? resumes : 0) < JUDGE_RESUMES);
                     if (note === undefined) return undefined;
@@ -851,6 +850,16 @@ export function judgeTurnNote(turns: number, max = JUDGE_MAX_TURNS, wrapUp = JUD
     return `${head} Record now, with record_verdict and record_exploration, what you have already observed and not recorded yet. Do not record a charter you have not walked, and do not decide a scenario you have not observed yet: when this run reaches its limit, you continue once in a new run of this conversation with everything you recorded kept and the product still running in your sandbox.`;
   }
   return `${head} Stop exploring now. Record a verdict with record_verdict for every scenario you have not recorded yet, from what you already observed (use unobservable only when your sandbox truly had no way to set it up), record each charter you walked with record_exploration (leave a charter you did not walk unrecorded; it then shows as not explored, not as failed), then record_review. An evaluation that ends without its verdicts is thrown away and run again from the start.`;
+}
+
+/** 新しい順に並んだ entry から、今の run の assistant の turn を数える。run は最後の依頼の entry から始まる。 */
+export function judgeRunTurns(newestFirst: readonly { readonly kind?: string; readonly model?: readonly { readonly role?: string }[] }[]): number {
+  let turns = 0;
+  for (const entry of newestFirst) {
+    if (entry.kind === REQUEST_ENTRY) break;
+    if (entry.model?.[0]?.role === "assistant") turns++;
+  }
+  return turns;
 }
 
 /** 上限の turn で終わった採点の続きを頼む文。記録済みのものと、まだ記録の無い charter を書く。scenario の名前は書かない。 */
