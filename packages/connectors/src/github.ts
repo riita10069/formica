@@ -148,6 +148,49 @@ export class GitHubClient {
     return text;
   }
 
+  /** base から head への比べ。status が identical か behind なら、base は head の上にある。 */
+  compareCommits(repo: string, base: string, head: string) {
+    return this.#request<{ status: "identical" | "ahead" | "behind" | "diverged"; ahead_by: number; behind_by: number }>("GET", `/repos/${repo}/compare/${encodeURIComponent(base)}...${encodeURIComponent(head)}`);
+  }
+
+  /** リポジトリの既定のブランチの名前。 */
+  async defaultBranch(repo: string): Promise<string> {
+    return (await this.#request<{ default_branch: string }>("GET", `/repos/${repo}`)).default_branch;
+  }
+
+  /** branch の上の最近の commit。障害の始まりと突き合わせる。 */
+  recentCommits(repo: string, branch: string, count = 20) {
+    return this.#request<{ sha: string; commit: { message: string; author?: { date?: string } | null; committer?: { date?: string } | null }; author?: { login?: string } | null }[]>(
+      "GET",
+      `/repos/${repo}/commits?sha=${encodeURIComponent(branch)}&per_page=${Math.min(100, count)}`,
+    );
+  }
+
+  /** Dependabot の alert。読むには App に Dependabot alerts の読み取りが要る。 */
+  dependabotAlert(repo: string, number: number) {
+    return this.#request<Record<string, unknown>>("GET", `/repos/${repo}/dependabot/alerts/${number}`);
+  }
+
+  /** 開いている Dependabot の alert。見回りで、webhook を取りこぼした alert を拾う。 */
+  openDependabotAlerts(repo: string) {
+    return this.#request<{ number: number; state: string; security_advisory?: { severity?: string } }[]>("GET", `/repos/${repo}/dependabot/alerts?state=open&per_page=100`);
+  }
+
+  /** code scanning の alert。読むには App に code scanning alerts の読み取りが要る。 */
+  codeScanningAlert(repo: string, number: number) {
+    return this.#request<Record<string, unknown>>("GET", `/repos/${repo}/code-scanning/alerts/${number}`);
+  }
+
+  /** 既定のブランチで開いている code scanning の alert。 */
+  openCodeScanningAlerts(repo: string, ref: string) {
+    return this.#request<{ number: number; state: string; rule?: { security_severity_level?: string | null } }[]>("GET", `/repos/${repo}/code-scanning/alerts?state=open&ref=${encodeURIComponent(`refs/heads/${ref}`)}&per_page=100`);
+  }
+
+  /** 開いている PR。見回りで、Dependabot の PR を拾う。 */
+  openPullRequests(repo: string) {
+    return this.#request<{ number: number; title: string; user?: { login?: string; type?: string } | null; head: { sha: string; ref: string; repo?: { full_name?: string } | null } }[]>("GET", `/repos/${repo}/pulls?state=open&per_page=100`);
+  }
+
   /** commit の check suite。GitHub Actions は workflow ごとに一つ作るので、CI の結果は全部を見て決める。 */
   checkSuites(repo: string, sha: string) {
     return this.#request<{ check_suites: { app: { slug: string } | null; status: string; conclusion: string | null }[] }>(
@@ -524,6 +567,41 @@ export function securityAlertBody(name: string, payload: Record<string, unknown>
   ].filter((line) => line !== "").join("\n");
 }
 
+/** Dependabot の bot の login。GitHub が持つ名で、ほかの人や App は名乗れない。 */
+export const DEPENDABOT_LOGIN = "dependabot[bot]";
+
+/**
+ * Dependabot が同じリポジトリの branch から開いた PR なら、その題。fork の PR は、fork の持ち主が Dependabot を動かせるので受けない。
+ * 本文には上流のリリースノートが入り、上流の誰でも書けるので渡さない。題は Dependabot が package と版から作る。
+ */
+export function dependabotPullRequest(payload: Record<string, unknown>): { readonly title: string } | undefined {
+  const pr = payload.pull_request as { title?: string; user?: { login?: string; type?: string }; head?: { ref?: string; repo?: { full_name?: string } | null } } | undefined;
+  const repo = (payload.repository as { full_name?: string } | undefined)?.full_name;
+  if (pr?.user?.login !== DEPENDABOT_LOGIN || pr.user.type !== "Bot") return undefined;
+  if (repo === undefined || pr.head?.repo?.full_name !== repo || pr.head.ref?.startsWith("dependabot/") !== true) return undefined;
+  return { title: (pr.title ?? "").slice(0, 200) };
+}
+
+/** CI の失敗として数える check suite の conclusion。cancelled は後の run に置き換えられたものなので数えない。 */
+const CI_FAILURES = ["failure", "timed_out", "startup_failure", "action_required"];
+
+/** 既定のブランチの check suite が落ちたなら、その commit と branch。PR に結び付いた suite や、ほかの branch は undefined。 */
+export function defaultBranchFailure(payload: Record<string, unknown>): { readonly sha: string; readonly branch: string } | undefined {
+  const suite = payload.check_suite as { conclusion?: string | null; head_sha?: string; head_branch?: string | null; pull_requests?: unknown[] } | undefined;
+  const branch = (payload.repository as { default_branch?: string } | undefined)?.default_branch;
+  if (suite === undefined || branch === undefined || suite.head_branch !== branch || typeof suite.head_sha !== "string") return undefined;
+  if ((suite.pull_requests ?? []).length > 0 || !CI_FAILURES.includes(suite.conclusion ?? "")) return undefined;
+  return { sha: suite.head_sha, branch };
+}
+
+/** 既定のブランチの CI の失敗の本文。どの App の suite がどう落ちたかだけを書き、ログは triage が read_ci で読む。 */
+export function ciFailureBody(payload: Record<string, unknown>): string | undefined {
+  const failed = defaultBranchFailure(payload);
+  if (failed === undefined) return undefined;
+  const suite = payload.check_suite as { conclusion?: string; app?: { slug?: string }; url?: string };
+  return `CI failed on the default branch ${failed.branch} at ${failed.sha}: the check suite of ${suite.app?.slug ?? "an unknown App"} concluded ${suite.conclusion ?? "?"}. Read the logs with read_failed_ci.`;
+}
+
 export function normalizeGitHub(name: string, delivery: string, payload: Record<string, unknown>, now: string): FormicaEvent | undefined {
   const repo = (payload.repository as { full_name?: string } | undefined)?.full_name;
   const action = payload.action as string | undefined;
@@ -577,6 +655,17 @@ export function normalizeGitHub(name: string, delivery: string, payload: Record<
           refs: { ...(repo === undefined ? {} : { repo }), pullRequest: Number(reverted), revertPullRequest: pr.number },
         };
       }
+      const bump = dependabotPullRequest(payload);
+      if (bump !== undefined && (action === "opened" || action === "reopened")) {
+        // Dependabot が開いた version update の PR。judge が approve できるのは builder の PR だけなので、triage が Issue にし、
+        // builder が上げを自分の PR に取り込んで、壊れたところを直す。
+        return {
+          ...base,
+          type: "github.dependabot_pr.opened",
+          actor: { kind: "system", name: "dependabot" },
+          refs: { ...(repo === undefined ? {} : { repo }), pullRequest: pr.number, ...(pr.head?.sha === undefined ? {} : { commit: pr.head.sha }), incident: `dependabot-pr:${repo ?? "?"}#${pr.number}` },
+        };
+      }
       const kind = action === "closed" ? (pr.merged === true ? "merged" : "closed") : action;
       const reviewer = action === "review_requested" ? (payload.requested_reviewer as User | undefined)?.login : undefined;
       return {
@@ -625,6 +714,23 @@ export function normalizeGitHub(name: string, delivery: string, payload: Record<
       const suite = payload.check_suite as { conclusion?: string; head_sha?: string; head_branch?: string | null; pull_requests?: { number: number }[]; app?: { slug?: string } } | undefined;
       if (suite === undefined || action !== "completed") return undefined;
       const number = suite.pull_requests?.[0]?.number;
+      const failed = defaultBranchFailure(payload);
+      if (failed !== undefined) {
+        // 既定のブランチの CI の失敗は、PR の CI と違って持ち主の builder がいない。triage が障害として Issue にする。fork の PR の
+        // branch も main と名乗れるので、triage は Issue を立てる前に、その commit が既定のブランチの上にあるかを GitHub で確かめる。
+        return {
+          ...base,
+          type: "github.ci.failed",
+          actor: { kind: "system", name: "github-ci" },
+          refs: {
+            ...(repo === undefined ? {} : { repo }),
+            commit: failed.sha,
+            branch: failed.branch,
+            ...(suite.app?.slug === undefined ? {} : { ciApp: suite.app.slug }),
+            incident: `ci:${repo ?? "?"}@${failed.branch}`,
+          },
+        };
+      }
       return {
         ...base,
         type: `github.check_suite.${suite.conclusion ?? "neutral"}`,

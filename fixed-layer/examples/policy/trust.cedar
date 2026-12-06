@@ -8,7 +8,8 @@ permit (
   resource
 );
 
-// Sentry と CloudWatch と、GitHub 自身の security の alert はシステムなので、修正と調査の候補だけを作れる。
+// Sentry と CloudWatch と、GitHub 自身の security の alert、既定のブランチの CI の失敗、Dependabot の version update の PR は
+// システムなので、修正と調査の候補だけを作れる。
 @id("systems-create-fix-and-investigation")
 // GitHub の bot も System::"github" として届くが、候補は作れない。security の alert は connector が github-security と名乗る。
 permit (
@@ -17,7 +18,8 @@ permit (
   resource
 )
 when {
-  (principal == Formica::System::"sentry" || principal == Formica::System::"cloudwatch" || principal == Formica::System::"github-security") &&
+  (principal == Formica::System::"sentry" || principal == Formica::System::"cloudwatch" || principal == Formica::System::"github-security" ||
+   principal == Formica::System::"github-ci" || principal == Formica::System::"dependabot") &&
   [Formica::CandidateKind::"fix", Formica::CandidateKind::"investigation"].contains(resource)
 };
 

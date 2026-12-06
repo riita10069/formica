@@ -1,3 +1,4 @@
+import { quote } from "@formica/policy";
 import type { GitHubClient } from "@formica/connectors";
 
 /**
@@ -18,3 +19,34 @@ export async function ciConclusion(
   const passed = suites.every((s) => s.conclusion === "success" || s.conclusion === "skipped" || s.conclusion === "neutral");
   return passed && suites.some((s) => s.conclusion === "success") ? "success" : "failure";
 }
+
+/** read_ci が返す、commit の CI の結果。judge は PR の head を、triage は既定のブランチの落ちた commit を読む。job の log は終わりの行だけを、引用として返す。 */
+export async function ciReport(
+  github: Pick<GitHubClient, "checkRuns" | "workflowRuns" | "runArtifacts" | "jobLog">,
+  repo: string,
+  sha: string,
+): Promise<string> {
+  const lines: string[] = [];
+  const runs = (await github.checkRuns(repo, sha)).check_runs;
+  if (runs.length === 0) lines.push(`No check runs on ${sha.slice(0, 12)} yet.`);
+  for (const run of runs) {
+    const seconds = run.started_at && run.completed_at ? Math.round((Date.parse(run.completed_at) - Date.parse(run.started_at)) / 1000) : undefined;
+    lines.push(`- ${run.name} (${run.app?.slug ?? "?"}): ${run.status}${run.conclusion === null ? "" : `, ${run.conclusion}`}${seconds === undefined ? "" : `, ${seconds}s`}`);
+    const output = [run.output?.title, run.output?.summary, run.output?.text].filter((t): t is string => typeof t === "string" && t.trim() !== "").join("\n");
+    if (output !== "") lines.push(quote(output.slice(0, 3000)));
+  }
+  try {
+    for (const wf of (await github.workflowRuns(repo, sha)).workflow_runs) {
+      const artifacts = (await github.runArtifacts(repo, wf.id)).artifacts.map((a) => `${a.name} (${a.size_in_bytes} bytes${a.expired ? ", expired" : ""})`);
+      lines.push(`Workflow run ${wf.name ?? wf.id}: ${wf.status}${wf.conclusion === null ? "" : `, ${wf.conclusion}`}; artifacts: ${artifacts.length === 0 ? "none" : artifacts.join(", ")}`);
+    }
+    for (const run of runs.filter((r) => r.app?.slug === "github-actions" && r.status === "completed")) {
+      const log = await github.jobLog(repo, run.id);
+      lines.push(`Last lines of the log of ${run.name}:`, quote(log.split("\n").slice(-80).join("\n").slice(-6000)));
+    }
+  } catch (error) {
+    lines.push(`Actions runs, artifacts and job logs could not be read (${String(error).slice(0, 160)}); the GitHub App needs read access to Actions.`);
+  }
+  return lines.join("\n");
+}
+

@@ -6,8 +6,11 @@ export type Actor =
   | { readonly kind: "person"; readonly github?: string; readonly slack?: string }
   | {
       readonly kind: "system";
-      /** github-security は GitHub 自身が出す security の alert。App の書き込みと分け、信頼ポリシーで候補を作れる。 */
-      readonly name: "sentry" | "cloudwatch" | "github" | "github-security" | "outlook" | "slack";
+      /**
+       * github-security は GitHub 自身が出す security の alert。github-ci は既定のブランチの CI の失敗、dependabot は Dependabot が
+       * 開いた version update の PR。どれも App の書き込みと分け、信頼ポリシーで修正と調査の候補を作れる。
+       */
+      readonly name: "sentry" | "cloudwatch" | "github" | "github-security" | "github-ci" | "dependabot" | "outlook" | "slack";
       /** GitHub の App や bot の login。formica 自身の発言を落とすのに使う。信頼は与えない。 */
       readonly login?: string;
     };
