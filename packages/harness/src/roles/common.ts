@@ -1,4 +1,5 @@
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
+import type { Observe } from "../observe.ts";
 import type { ModelThinkingLevel, Models } from "@earendil-works/pi-ai";
 import {
   createRegistry,
@@ -87,6 +88,8 @@ export const DEFAULT_THINKING: Readonly<Record<Role, ModelThinkingLevel>> = {
 
 export interface RoleDeps {
   readonly models: Models;
+  /** triage が本番の障害と AWS のセキュリティの finding を読む口。無ければその道具は入らない。 */
+  readonly observe?: Observe;
   readonly model: ModelRef;
   /** web の検索とページの読み取り。本番は AgentCore Web Search と AgentCore Browser。 */
   readonly web?: { readonly search?: WebSearch; readonly fetch?: WebFetcher };

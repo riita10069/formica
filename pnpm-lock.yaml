@@ -198,7 +198,7 @@ importers:
         version: 1.6.0(ws@8.23.0)
       '@earendil-works/pi-ai':
         specifier: 1.6.0
-        version: 1.6.0(@aws-sdk/credential-provider-node@3.972.98)(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@7.29.0)(ws@8.23.0)
+        version: 1.6.0(@aws-sdk/credential-provider-node@3.972.98)(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1(supports-color@8.1.1))(supports-color@8.1.1)(undici@7.29.0)(ws@8.23.0)
       '@formica/adapters':
         specifier: workspace:*
         version: link:../packages/adapters
@@ -290,10 +290,22 @@ importers:
 
   packages/harness:
     dependencies:
+      '@aws-sdk/client-cloudwatch':
+        specifier: 3.1176.0
+        version: 3.1176.0
+      '@aws-sdk/client-cloudwatch-logs':
+        specifier: 3.1176.0
+        version: 3.1176.0
       '@aws-sdk/client-eventbridge':
         specifier: 3.1176.0
         version: 3.1176.0
+      '@aws-sdk/client-guardduty':
+        specifier: 3.1176.0
+        version: 3.1176.0
       '@aws-sdk/client-s3':
+        specifier: 3.1176.0
+        version: 3.1176.0
+      '@aws-sdk/client-securityhub':
         specifier: 3.1176.0
         version: 3.1176.0
       '@aws-sdk/client-sqs':
@@ -426,19 +438,19 @@ importers:
         version: 1.6.0(ws@8.23.0)
       '@earendil-works/pi-durable':
         specifier: 1.6.0
-        version: 1.6.0(@aws-sdk/credential-provider-node@3.972.98)(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@7.29.0)(ws@8.23.0)
+        version: 1.6.0(@aws-sdk/credential-provider-node@3.972.98)(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1(supports-color@8.1.1))(supports-color@8.1.1)(undici@7.29.0)(ws@8.23.0)
       '@earendil-works/pi-env':
         specifier: 1.6.0
-        version: 1.6.0(@aws-sdk/credential-provider-node@3.972.98)(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@7.29.0)(ws@8.23.0)
+        version: 1.6.0(@aws-sdk/credential-provider-node@3.972.98)(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1(supports-color@8.1.1))(supports-color@8.1.1)(undici@7.29.0)(ws@8.23.0)
       '@formica/core':
         specifier: workspace:*
         version: link:../core
       '@kubernetes/client-node':
         specifier: 2.0.2
-        version: 2.0.2(bare-buffer@3.7.3)
+        version: 2.0.2(bare-buffer@3.7.3)(supports-color@8.1.1)
       just-bash:
         specifier: 3.6.1
-        version: 3.6.1
+        version: 3.6.1(supports-color@8.1.1)
       playwright-core:
         specifier: 1.65.1
         version: 1.65.1
@@ -450,10 +462,10 @@ importers:
         version: 1.6.0(ws@8.23.0)
       '@earendil-works/pi-ai':
         specifier: 1.6.0
-        version: 1.6.0(@aws-sdk/credential-provider-node@3.972.98)(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@7.29.0)(ws@8.23.0)
+        version: 1.6.0(@aws-sdk/credential-provider-node@3.972.98)(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1(supports-color@8.1.1))(supports-color@8.1.1)(undici@7.29.0)(ws@8.23.0)
       '@earendil-works/pi-durable':
         specifier: 1.6.0
-        version: 1.6.0(@aws-sdk/credential-provider-node@3.972.98)(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@7.29.0)(ws@8.23.0)
+        version: 1.6.0(@aws-sdk/credential-provider-node@3.972.98)(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1(supports-color@8.1.1))(supports-color@8.1.1)(undici@7.29.0)(ws@8.23.0)
       '@formica/core':
         specifier: workspace:*
         version: link:../core
@@ -495,8 +507,20 @@ packages:
     resolution: {integrity: sha512-IDl/lrPb90aH+pZFHGNDmgH9nAUQj5PlZH1sJ3w7RikctyjHSnY3oNjZhrLoaBoQn/rNK0zsP6OHEqEhj2tdLA==}
     engines: {node: '>=20.0.0'}
 
+  '@aws-sdk/client-cloudwatch-logs@3.1176.0':
+    resolution: {integrity: sha512-oCyJTMmwWwNIJLHDoDRC76uzxn/9MXHSER/0d3Q3lCbxc8/NBNhy0UIzRgZumAgCCHn8qMJiyKoLeFmcGib6HA==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/client-cloudwatch@3.1176.0':
+    resolution: {integrity: sha512-ZBxKOlM3IyTcbUkAwIjW6E2LNhp/1xyBqWEjx+8zZ/R11k8qPiy8JriOYYcwsPrhcsuJ6x8NzmZ3nnKL3U0o4Q==}
+    engines: {node: '>=20.0.0'}
+
   '@aws-sdk/client-eventbridge@3.1176.0':
     resolution: {integrity: sha512-XNN3g1ZSKrNXV7Wv45F1PKkKewBJNW0tEP14j9Oxyh3u3laNC6cfoGzrY4DdtI4R7kcZil/F/cd9ug3+wrfG6A==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/client-guardduty@3.1176.0':
+    resolution: {integrity: sha512-PjFeR/ZawBdjELNFirAuMZ+T4eld+b8pAWbAUKnfA3GdHcX4kv1x0MGqSa2SDbEbTUtklrhCl9Ir5RSWN5K2kw==}
     engines: {node: '>=20.0.0'}
 
   '@aws-sdk/client-s3@3.1176.0':
@@ -505,6 +529,10 @@ packages:
 
   '@aws-sdk/client-secrets-manager@3.1176.0':
     resolution: {integrity: sha512-iHQmfFzl9FEooW3i54sEAbPouRFsDlIw8LH+5LnfJRCzl69/iWRlxZePY968pwiGtPHgKN6trleml0+L+2iu0g==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/client-securityhub@3.1176.0':
+    resolution: {integrity: sha512-edcLQJDcYTby/DASrY2J8gcJgmdWjjqNXPBA0T/mDYro/jZ685urzDw/rGSNoLcVlmyXrZOa+0swq+IruRLYwg==}
     engines: {node: '>=20.0.0'}
 
   '@aws-sdk/client-sqs@3.1176.0':
@@ -1082,6 +1110,10 @@ packages:
   '@smithy/is-array-buffer@2.2.0':
     resolution: {integrity: sha512-GGP3O9QFD24uGeAXYUjwSTXARoqpZykHadOmA8G5vfJPK0/DC67qa//0qvqrJzL1xc8WQWX7/yc7fwudjPHPhA==}
     engines: {node: '>=14.0.0'}
+
+  '@smithy/middleware-compression@4.6.2':
+    resolution: {integrity: sha512-Q9d+luiRjyHT6kCL/9NyGpdZJgodh4vtvfHC6H8SqoVKrV2k9RoyI9/IloVfdCYks3/2DIi7BsYYLcda5KZS0A==}
+    engines: {node: '>=18.0.0'}
 
   '@smithy/node-http-handler@4.12.1':
     resolution: {integrity: sha512-ThMkboGeONWXAelq9FvGsuJC4rOi+qyC4/zhUF58xYpxUg5sQKx2VXZYJmtNjr4dSuBJ1HeJXETQILCz3wOHvw==}
@@ -1806,6 +1838,9 @@ packages:
   fetch-blob@3.2.0:
     resolution: {integrity: sha512-7yAQpD2UMJzLi1Dqv7qFYnPbaPx7ZfFK6PiIxQ4PfkGPyNyl2Ugx+a/umUonmKqjhM4DnfbMvdX6otXq83soQQ==}
     engines: {node: ^12.20 || >= 14.13}
+
+  fflate@0.8.3:
+    resolution: {integrity: sha512-tbZNuJrLwGUp3zshBtdy4W+ORxZuIh8a5ilyIEQDC5rY1f3U20JMry0Ll3WBzU58EZKsEuJFXhb5gwv8CsPvgA==}
 
   file-entry-cache@11.1.5:
     resolution: {integrity: sha512-+PFTHITI08JIGhnNpGNI8T8inUpgZfk3GNEqfT9R2zZV2iFXg3CvqzSl/uEhs7TSGujYRELEANyDvS8Fj7+S7Q==}
@@ -3015,11 +3050,45 @@ snapshots:
       '@smithy/types': 4.20.0
       tslib: 2.9.1
 
+  '@aws-sdk/client-cloudwatch-logs@3.1176.0':
+    dependencies:
+      '@aws-sdk/core': 3.981.1
+      '@aws-sdk/credential-provider-node': 3.972.98
+      '@aws-sdk/types': 3.975.1
+      '@smithy/core': 3.41.0
+      '@smithy/fetch-http-handler': 5.8.1
+      '@smithy/node-http-handler': 4.14.2
+      '@smithy/types': 4.20.0
+      tslib: 2.9.1
+
+  '@aws-sdk/client-cloudwatch@3.1176.0':
+    dependencies:
+      '@aws-sdk/core': 3.981.1
+      '@aws-sdk/credential-provider-node': 3.972.98
+      '@aws-sdk/types': 3.975.1
+      '@smithy/core': 3.41.0
+      '@smithy/fetch-http-handler': 5.8.1
+      '@smithy/middleware-compression': 4.6.2
+      '@smithy/node-http-handler': 4.14.2
+      '@smithy/types': 4.20.0
+      tslib: 2.9.1
+
   '@aws-sdk/client-eventbridge@3.1176.0':
     dependencies:
       '@aws-sdk/core': 3.981.1
       '@aws-sdk/credential-provider-node': 3.972.98
       '@aws-sdk/signature-v4-multi-region': 3.996.52
+      '@aws-sdk/types': 3.975.1
+      '@smithy/core': 3.41.0
+      '@smithy/fetch-http-handler': 5.8.1
+      '@smithy/node-http-handler': 4.14.2
+      '@smithy/types': 4.20.0
+      tslib: 2.9.1
+
+  '@aws-sdk/client-guardduty@3.1176.0':
+    dependencies:
+      '@aws-sdk/core': 3.981.1
+      '@aws-sdk/credential-provider-node': 3.972.98
       '@aws-sdk/types': 3.975.1
       '@smithy/core': 3.41.0
       '@smithy/fetch-http-handler': 5.8.1
@@ -3042,6 +3111,17 @@ snapshots:
       tslib: 2.9.1
 
   '@aws-sdk/client-secrets-manager@3.1176.0':
+    dependencies:
+      '@aws-sdk/core': 3.981.1
+      '@aws-sdk/credential-provider-node': 3.972.98
+      '@aws-sdk/types': 3.975.1
+      '@smithy/core': 3.41.0
+      '@smithy/fetch-http-handler': 5.8.1
+      '@smithy/node-http-handler': 4.14.2
+      '@smithy/types': 4.20.0
+      tslib: 2.9.1
+
+  '@aws-sdk/client-securityhub@3.1176.0':
     dependencies:
       '@aws-sdk/core': 3.981.1
       '@aws-sdk/credential-provider-node': 3.972.98
@@ -3304,32 +3384,6 @@ snapshots:
       - ws
       - zod
 
-  '@earendil-works/pi-ai@1.6.0(@aws-sdk/credential-provider-node@3.972.98)(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@7.29.0)(ws@8.23.0)':
-    dependencies:
-      '@anthropic-ai/sdk': 0.129.0
-      '@aws-sdk/client-bedrock-runtime': 3.1127.0
-      '@earendil-works/pi-schema': 1.6.0
-      '@earendil-works/pi-telemetry': 1.6.0
-      '@google/genai': 2.32.0
-      '@smithy/node-http-handler': 4.12.1
-      http-proxy-agent: 9.1.0
-      https-proxy-agent: 9.1.0
-      openai: 7.59.0(@aws-sdk/credential-provider-node@3.972.98)(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@7.29.0)(ws@8.23.0)
-      partial-json: 0.1.7
-    transitivePeerDependencies:
-      - '@aws-sdk/credential-provider-node'
-      - '@modelcontextprotocol/sdk'
-      - '@smithy/hash-node'
-      - '@smithy/signature-v4'
-      - bufferutil
-      - google-auth-library
-      - kerberos
-      - supports-color
-      - undici
-      - utf-8-validate
-      - ws
-      - zod
-
   '@earendil-works/pi-codemode@1.6.0':
     dependencies:
       quickjs-wasi: 3.6.2
@@ -3359,55 +3413,10 @@ snapshots:
       - ws
       - zod
 
-  '@earendil-works/pi-durable@1.6.0(@aws-sdk/credential-provider-node@3.972.98)(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@7.29.0)(ws@8.23.0)':
-    dependencies:
-      '@earendil-works/chord': 1.6.0(ws@8.23.0)
-      '@earendil-works/pi-ai': 1.6.0(@aws-sdk/credential-provider-node@3.972.98)(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@7.29.0)(ws@8.23.0)
-      '@earendil-works/pi-codemode': 1.6.0
-      '@earendil-works/pi-schema': 1.6.0
-      '@earendil-works/pi-telemetry': 1.6.0
-      '@silvia-odwyer/photon': 0.3.3
-      diff: 8.0.4
-    transitivePeerDependencies:
-      - '@aws-sdk/credential-provider-node'
-      - '@modelcontextprotocol/sdk'
-      - '@smithy/hash-node'
-      - '@smithy/signature-v4'
-      - bufferutil
-      - esbuild
-      - google-auth-library
-      - kerberos
-      - react
-      - supports-color
-      - undici
-      - utf-8-validate
-      - ws
-      - zod
-
   '@earendil-works/pi-env@1.6.0(@aws-sdk/credential-provider-node@3.972.98)(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1(supports-color@8.1.1))(supports-color@8.1.1)(undici@7.29.0)(ws@8.23.0)':
     dependencies:
       '@earendil-works/chord': 1.6.0(ws@8.23.0)
       '@earendil-works/pi-durable': 1.6.0(@aws-sdk/credential-provider-node@3.972.98)(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1(supports-color@8.1.1))(supports-color@8.1.1)(undici@7.29.0)(ws@8.23.0)
-    transitivePeerDependencies:
-      - '@aws-sdk/credential-provider-node'
-      - '@modelcontextprotocol/sdk'
-      - '@smithy/hash-node'
-      - '@smithy/signature-v4'
-      - bufferutil
-      - esbuild
-      - google-auth-library
-      - kerberos
-      - react
-      - supports-color
-      - undici
-      - utf-8-validate
-      - ws
-      - zod
-
-  '@earendil-works/pi-env@1.6.0(@aws-sdk/credential-provider-node@3.972.98)(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@7.29.0)(ws@8.23.0)':
-    dependencies:
-      '@earendil-works/chord': 1.6.0(ws@8.23.0)
-      '@earendil-works/pi-durable': 1.6.0(@aws-sdk/credential-provider-node@3.972.98)(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@7.29.0)(ws@8.23.0)
     transitivePeerDependencies:
       - '@aws-sdk/credential-provider-node'
       - '@modelcontextprotocol/sdk'
@@ -3481,17 +3490,6 @@ snapshots:
     dependencies:
       '@eslint/core': 1.2.1
       levn: 0.4.1
-
-  '@google/genai@2.32.0':
-    dependencies:
-      google-auth-library: 10.9.1
-      p-retry: 4.6.2
-      protobufjs: 7.6.6
-      ws: 8.23.0
-    transitivePeerDependencies:
-      - bufferutil
-      - supports-color
-      - utf-8-validate
 
   '@google/genai@2.32.0(supports-color@8.1.1)':
     dependencies:
@@ -3699,32 +3697,6 @@ snapshots:
 
   '@keyv/serialize@1.1.1': {}
 
-  '@kubernetes/client-node@2.0.2(bare-buffer@3.7.3)':
-    dependencies:
-      '@types/js-yaml': 4.0.9
-      '@types/node': 26.6.6
-      '@types/stream-buffers': 3.0.8
-      form-data: 4.0.6
-      hpagent: 1.2.0
-      isomorphic-ws: 5.0.0(ws@8.23.0)
-      js-yaml: 5.5.0
-      jsonpath-plus: 10.4.0
-      openid-client: 6.9.1
-      rfc4648: 1.5.4
-      socks: 2.8.11
-      socks-proxy-agent: 10.1.0
-      stream-buffers: 3.0.3
-      tar-fs: 3.1.3(bare-buffer@3.7.3)
-      undici: 8.13.1
-      ws: 8.23.0
-    transitivePeerDependencies:
-      - bare-abort-controller
-      - bare-buffer
-      - bufferutil
-      - react-native-b4a
-      - supports-color
-      - utf-8-validate
-
   '@kubernetes/client-node@2.0.2(bare-buffer@3.7.3)(supports-color@8.1.1)':
     dependencies:
       '@types/js-yaml': 4.0.9
@@ -3865,6 +3837,13 @@ snapshots:
 
   '@smithy/is-array-buffer@2.2.0':
     dependencies:
+      tslib: 2.9.1
+
+  '@smithy/middleware-compression@4.6.2':
+    dependencies:
+      '@smithy/core': 3.41.0
+      '@smithy/types': 4.20.0
+      fflate: 0.8.3
       tslib: 2.9.1
 
   '@smithy/node-http-handler@4.12.1':
@@ -4062,9 +4041,9 @@ snapshots:
       nexus-rpc: 0.0.3
       protobufjs: 8.8.1
 
-  '@tokenizer/inflate@0.4.1':
+  '@tokenizer/inflate@0.4.1(supports-color@8.1.1)':
     dependencies:
-      debug: 4.4.3
+      debug: 4.4.3(supports-color@8.1.1)
       token-types: 6.2.0
     transitivePeerDependencies:
       - supports-color
@@ -4472,10 +4451,6 @@ snapshots:
 
   data-uri-to-buffer@4.0.1: {}
 
-  debug@4.4.3:
-    dependencies:
-      ms: 2.1.3
-
   debug@4.4.3(supports-color@8.1.1):
     dependencies:
       ms: 2.1.3
@@ -4660,13 +4635,15 @@ snapshots:
       node-domexception: 1.0.0
       web-streams-polyfill: 3.3.3
 
+  fflate@0.8.3: {}
+
   file-entry-cache@11.1.5:
     dependencies:
       flat-cache: 6.1.23
 
-  file-type@21.3.4:
+  file-type@21.3.4(supports-color@8.1.1):
     dependencies:
-      '@tokenizer/inflate': 0.4.1
+      '@tokenizer/inflate': 0.4.1(supports-color@8.1.1)
       strtok3: 10.8.0
       token-types: 6.2.0
       uint8array-extras: 1.6.0
@@ -4708,27 +4685,11 @@ snapshots:
 
   function-bind@1.1.2: {}
 
-  gaxios@7.3.1:
-    dependencies:
-      extend: 3.0.2
-      https-proxy-agent: 7.0.6
-      node-fetch: 3.3.2
-    transitivePeerDependencies:
-      - supports-color
-
   gaxios@7.3.1(supports-color@8.1.1):
     dependencies:
       extend: 3.0.2
       https-proxy-agent: 7.0.6(supports-color@8.1.1)
       node-fetch: 3.3.2
-    transitivePeerDependencies:
-      - supports-color
-
-  gcp-metadata@8.1.2:
-    dependencies:
-      gaxios: 7.3.1
-      google-logging-utils: 1.1.3
-      json-bigint: 1.0.0
     transitivePeerDependencies:
       - supports-color
 
@@ -4770,17 +4731,6 @@ snapshots:
   glob-to-regex.js@1.3.1(tslib@2.9.1):
     dependencies:
       tslib: 2.9.1
-
-  google-auth-library@10.9.1:
-    dependencies:
-      base64-js: 1.5.1
-      ecdsa-sig-formatter: 1.0.11
-      gaxios: 7.3.1
-      gcp-metadata: 8.1.2
-      google-logging-utils: 1.1.3
-      jws: 4.0.1
-    transitivePeerDependencies:
-      - supports-color
 
   google-auth-library@10.9.1(supports-color@8.1.1):
     dependencies:
@@ -4828,15 +4778,6 @@ snapshots:
 
   hpagent@1.2.0: {}
 
-  http-proxy-agent@9.1.0:
-    dependencies:
-      agent-base: 9.0.0
-      debug: 4.4.3
-      proxy-agent-negotiate: 1.1.0
-    transitivePeerDependencies:
-      - kerberos
-      - supports-color
-
   http-proxy-agent@9.1.0(supports-color@8.1.1):
     dependencies:
       agent-base: 9.0.0
@@ -4846,27 +4787,11 @@ snapshots:
       - kerberos
       - supports-color
 
-  https-proxy-agent@7.0.6:
-    dependencies:
-      agent-base: 7.1.4
-      debug: 4.4.3
-    transitivePeerDependencies:
-      - supports-color
-
   https-proxy-agent@7.0.6(supports-color@8.1.1):
     dependencies:
       agent-base: 7.1.4
       debug: 4.4.3(supports-color@8.1.1)
     transitivePeerDependencies:
-      - supports-color
-
-  https-proxy-agent@9.1.0:
-    dependencies:
-      agent-base: 9.0.0
-      debug: 4.4.3
-      proxy-agent-negotiate: 1.1.0
-    transitivePeerDependencies:
-      - kerberos
       - supports-color
 
   https-proxy-agent@9.1.0(supports-color@8.1.1):
@@ -4955,11 +4880,11 @@ snapshots:
       '@jsep-plugin/regex': 1.1.0(jsep@1.6.0)
       jsep: 1.6.0
 
-  just-bash@3.6.1:
+  just-bash@3.6.1(supports-color@8.1.1):
     dependencies:
       diff: 8.0.4
       fast-xml-parser: 5.12.1
-      file-type: 21.3.4
+      file-type: 21.3.4(supports-color@8.1.1)
       guarded-fetch: 0.1.3
       ini: 6.0.0
       modern-tar: 0.7.7
@@ -5177,14 +5102,6 @@ snapshots:
       '@aws-sdk/credential-provider-node': 3.972.98
       '@smithy/signature-v4': 5.7.5
       google-auth-library: 10.9.1(supports-color@8.1.1)
-      undici: 7.29.0
-      ws: 8.23.0
-
-  openai@7.59.0(@aws-sdk/credential-provider-node@3.972.98)(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@7.29.0)(ws@8.23.0):
-    optionalDependencies:
-      '@aws-sdk/credential-provider-node': 3.972.98
-      '@smithy/signature-v4': 5.7.5
-      google-auth-library: 10.9.1
       undici: 7.29.0
       ws: 8.23.0
 
@@ -5426,14 +5343,6 @@ snapshots:
   smart-buffer@4.2.0: {}
 
   smol-toml@1.9.1: {}
-
-  socks-proxy-agent@10.1.0:
-    dependencies:
-      agent-base: 9.0.0
-      debug: 4.4.3
-      socks: 2.8.11
-    transitivePeerDependencies:
-      - supports-color
 
   socks-proxy-agent@10.1.0(supports-color@8.1.1):
     dependencies:

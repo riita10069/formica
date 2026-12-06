@@ -23,6 +23,11 @@ export interface FixedLayerRules {
   /** alarm は KPI の metric を見る CloudWatch の alarm。状態が変わると PM が起きる。 */
   readonly kpi: readonly { readonly name: string; readonly target: number; readonly unit: string; readonly alarm?: string }[];
   readonly judge: { readonly threshold: number };
+  /**
+   * 障害の扱い。maxIssuesPerDay は triage が一日に立てる障害の Issue の上限、logGroups は triage が Logs Insights で読んでよい
+   * CloudWatch Logs の log group。IAM の role も同じ log group にしか読めない。
+   */
+  readonly incidents?: { readonly maxIssuesPerDay?: number; readonly logGroups?: readonly string[] };
   /** CI の結果として数える GitHub App の slug。 */
   readonly ci: { readonly apps: readonly string[] };
   readonly schedule: {

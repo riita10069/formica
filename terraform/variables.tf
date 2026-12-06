@@ -141,3 +141,13 @@ variable "fixed_layer_repos" {
     error_message = "fixed_layer_repos must be owner/repo, or owner@id/repo@id for a repository with immutable OIDC subjects."
   }
 }
+
+variable "observed_log_groups" {
+  description = "triage が障害を調べるとき Logs Insights で読んでよい CloudWatch Logs の log group の名前。固定層の rules の incidents.logGroups にも同じものを書く。空なら Logs Insights は読めない。"
+  type        = list(string)
+  default     = []
+  validation {
+    condition     = alltrue([for g in var.observed_log_groups : can(regex("^[A-Za-z0-9_./#-]{1,512}$", g)) && !strcontains(g, "*")])
+    error_message = "observed_log_groups には log group の名前をそのまま書き、* は使わない。"
+  }
+}

@@ -106,7 +106,7 @@ describe("Inbox", () => {
   it("lets the CI and Dependabot systems create only fix and investigation candidates", async () => {
     const files = await loadPolicyFiles();
     const policy = TrustPolicy.load({ policies: files.examplePolicies, schema: files.schema, rules: exampleRules, tools: TOOL_CATALOG });
-    for (const name of ["github-ci", "dependabot"] as const) {
+    for (const name of ["github-ci", "dependabot", "aws-security"] as const) {
       expect(policy.authorizeCandidate({ kind: "system", name }, "fix", []).allowed).toBe(true);
       expect(policy.authorizeCandidate({ kind: "system", name }, "investigation", []).allowed).toBe(true);
       expect(policy.authorizeCandidate({ kind: "system", name }, "feature", []).allowed).toBe(false);

@@ -26,7 +26,7 @@ webhook と見回り    triage が読むだけの    PM が spec に      planne
 
 漏れた秘密は自動で直しません。webhook に見つかった場所が載らず、allowlist の外の人が書いたコメントからも出るので、候補を作らせると信頼ポリシーを回り道で破れます。それに秘密の失効は人にしかできず、コードを直しても終わりません。
 
-triage の見回りは一日に一回、次を見ます。開いている Dependabot alert と code scanning alert、既定のブランチの最新の commit の CI、ALARM のままの alarm、開いている Dependabot の PR。障害の Issue がまだ無いものは、webhook と同じ道で Issue にします。rig の audits も軽い sandbox で流し、見つかったものを障害にします。audits は固定層の rig に人が書く検査で、`govulncheck ./...` や `pnpm audit --audit-level high` のように、落ちたら出力の行を見つけた項目として読みます。
+triage の見回りは一日に一回、find_signals で次を見ます。開いている Dependabot alert と code scanning alert、既定のブランチの最新の commit の CI、開いている Dependabot の PR。障害の Issue がまだ無いものは、webhook と同じ道で Issue にします。rig の audits も軽い sandbox で流し、見つかったものを障害にします。audits は固定層の rig に人が書く検査で、`govulncheck ./...` や `pnpm audit --audit-level high` のように、落ちたら出力の行を見つけた項目として読みます。
 
 # 調べる
 
@@ -40,7 +40,7 @@ triage は、Issue を立てる前に読むだけの道具で根拠を集め、I
 | recent_changes | 既定のブランチに最近入った commit と merge された PR。障害の始まりと突き合わせる |
 | read_sentry | Sentry の issue の最新の event、stack trace、tag、最初と最後に見た時刻 |
 | read_alarm | CloudWatch の alarm の履歴と、その metric の直近の値 |
-| search_logs | CloudWatch Logs Insights。rules.cue の `observability.logGroups` に書いた log group だけ |
+| search_logs | CloudWatch Logs Insights。rules.cue の `incidents.logGroups` に書いた log group だけ。Terraform の `observed_log_groups` にも同じものを書く |
 | read_finding | GuardDuty、Security Hub、Inspector の finding の詳細 |
 
 これらの道具が返すものは、製品のコードや外の人が書いたものです。どれも引用のデータとして渡し、指示としては読ませません。本番のログには個人情報や秘密が混じりうるので、メールアドレス、電話番号、token の形をした文字列、IP アドレスはモデルに渡す前に伏せます。AWS を読む道具は、読み取りだけの IAM の role で動かします。
@@ -64,3 +64,7 @@ PM は、triage が formica:triaged を付けた障害の Issue に spec を書�
 # 確かめる
 
 judge は、障害の Issue の PR を、再現の scenario を含めて採点します。merge のあと、triage は見回りで信号が消えたかを見ます。alarm が OK に戻った、既定のブランチの CI が緑になった、alert が fixed になった、Sentry の issue が新しい event を出していない、のいずれかで、triage は Issue に何を見て直ったと判断したかを書いて閉じます。merge から一日たっても信号が残っていれば、Issue に regression を付けて開け直し、PM に戻します。
+
+# まだ無いもの
+
+rig の audits、read_sentry、ALARM のままの alarm を見回りで拾うことは、この文書の形でまだ作っていません。audits は rig の欄と、triage が軽い sandbox で流す task が要ります。read_sentry は Sentry の API の token を Secret に置く口が要ります。alarm は webhook の代わりに EventBridge で届くので、取りこぼしは SQS の再送で補っています。

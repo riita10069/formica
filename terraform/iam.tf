@@ -159,6 +159,24 @@ locals {
     Resource = "arn:${data.aws_partition.current.partition}:bedrock-agentcore:${var.region}:aws:browser/aws.browser.v1"
   }
 
+  # triage が本番の障害と AWS のセキュリティの finding を調べる、読むだけの操作 (docs/incidents.md)。Logs Insights は
+  # observed_log_groups の log group にだけ問い合わせられ、固定層の rules の incidents.logGroups も同じものを書く。
+  # DescribeAlarms、GetMetricData、GuardDuty と Security Hub の読み取りは、資源の単位で絞れない。
+  observe = concat(
+    [
+      { Effect = "Allow", Action = ["cloudwatch:DescribeAlarms", "cloudwatch:DescribeAlarmHistory", "cloudwatch:GetMetricData"], Resource = ["*"] },
+      { Effect = "Allow", Action = ["guardduty:ListDetectors", "guardduty:GetFindings", "securityhub:GetFindings"], Resource = ["*"] },
+    ],
+    [for s in [
+      {
+        Effect   = "Allow"
+        Action   = ["logs:StartQuery"]
+        Resource = [for g in var.observed_log_groups : "arn:${data.aws_partition.current.partition}:logs:${var.region}:${data.aws_caller_identity.current.account_id}:log-group:${g}"]
+      },
+      { Effect = "Allow", Action = ["logs:GetQueryResults", "logs:StopQuery"], Resource = ["*"] },
+    ] : s if length(var.observed_log_groups) > 0],
+  )
+
   # Agent の CRD から operator が作る役割。この ServiceAccount と role の関連付けは、operator が ACK の PodIdentityAssociation で作る。
   agent_roles = ["triage", "pm", "qa", "planner", "builder", "judge", "outer", "meta"]
 
@@ -166,8 +184,8 @@ locals {
   pod_roles = {
     triage = {
       service_account = "formica-triage"
-      statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_read,
-      { Effect = "Allow", Action = ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:ChangeMessageVisibility"], Resource = aws_sqs_queue.inbox.arn }]
+      statements = concat([local.bedrock, local.kms_use, local.read_fixed, local.objects_read,
+      { Effect = "Allow", Action = ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:ChangeMessageVisibility"], Resource = aws_sqs_queue.inbox.arn }], local.observe)
     }
     pm      = { service_account = "formica-pm", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw] }
     qa      = { service_account = "formica-qa", statements = [local.bedrock, local.kms_use, local.read_fixed, local.append_holdout, local.list_holdout, local.read_missing_probes] }

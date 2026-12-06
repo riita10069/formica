@@ -49,3 +49,15 @@ describe("Dependabot の version update の PR", () => {
     expect(dependabotPullRequest(pr({ head: { sha, ref: "feature", repo: { full_name: "acme/shop" } } }))).toBeUndefined();
   });
 });
+
+describe("AWS のセキュリティの finding", () => {
+  it("GuardDuty と Security Hub の finding を、aws-security が名乗る障害のイベントにする", async () => {
+    const { normalizeFinding, findingBody } = await import("../src/cloudwatch.ts");
+    const guardduty = { id: "e1", "detail-type": "GuardDuty Finding", time: "2026-12-06T00:00:00Z", detail: { id: "gd-1", title: "EC2 instance is querying a domain used for crypto mining", severity: 8, description: "i-0abc queried pool.example", resource: { resourceType: "Instance", instanceDetails: { instanceId: "i-0abc" } } } };
+    expect(normalizeFinding(guardduty)).toMatchObject({ source: "aws", type: "aws.finding.guardduty", actor: { kind: "system", name: "aws-security" }, refs: { finding: "gd-1", findingSource: "guardduty", incident: "finding:gd-1" } });
+    expect(findingBody(guardduty)).toContain("severity 8");
+    const hub = { id: "e2", "detail-type": "Security Hub Findings - Imported", detail: { findings: [{ Id: "arn:aws:securityhub:x:finding/1", Title: "S3 bucket allows public read", Severity: { Label: "HIGH" }, Resources: [{ Type: "AwsS3Bucket", Id: "arn:aws:s3:::b" }] }] } };
+    expect(normalizeFinding(hub)?.refs.incident).toBe("finding:arn:aws:securityhub:x:finding/1");
+    expect(normalizeFinding({ id: "e3", "detail-type": "CloudWatch Alarm State Change", detail: {} })).toBeUndefined();
+  });
+});

@@ -99,8 +99,20 @@ resource "aws_sqs_queue" "alarms" {
 }
 
 resource "aws_cloudwatch_event_rule" "alarms" {
-  name          = "${var.name}-alarms"
-  event_pattern = jsonencode({ source = ["aws.cloudwatch"], "detail-type" = ["CloudWatch Alarm State Change"] })
+  name = "${var.name}-alarms"
+  # alarm の状態変化と、重さが 7 以上の GuardDuty の finding と、HIGH と CRITICAL の新しい Security Hub の finding を、同じ受け口に流す。
+  # connector がどれも障害のイベントにそろえる (docs/incidents.md)。
+  event_pattern = jsonencode({
+    "$or" = [
+      { source = ["aws.cloudwatch"], "detail-type" = ["CloudWatch Alarm State Change"] },
+      { source = ["aws.guardduty"], "detail-type" = ["GuardDuty Finding"], detail = { severity = [{ numeric = [">=", 7] }] } },
+      {
+        source        = ["aws.securityhub"]
+        "detail-type" = ["Security Hub Findings - Imported"]
+        detail        = { findings = { Severity = { Label = ["HIGH", "CRITICAL"] }, Workflow = { Status = ["NEW"] }, RecordState = ["ACTIVE"] } }
+      },
+    ]
+  })
 }
 
 resource "aws_cloudwatch_event_target" "alarms" {
