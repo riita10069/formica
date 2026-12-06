@@ -814,7 +814,16 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       }
       // この builder が前に受け持った Issue なら、自分の印が残っていても取り直す。plan を作り直したあとや、作業が途中で落ちた
       // あとに続けるため。受け持ったことの無い Issue に同じ App の印があれば、別の builder の Pod が持っているので取らない。
-      const resuming = (await api.snapshot(BuilderDoc, ctx))?.issues[issueKey(args.repo, args.number)] !== undefined;
+      const key = issueKey(args.repo, args.number);
+      const before = await api.snapshot(BuilderDoc, ctx);
+      const resuming = before?.issues[key] !== undefined || before?.claimed?.includes(key) === true;
+      // 印を付ける前に、付けに行ったことを残す。付けたあとで途切れても、次の start_issue が自分の印として取り直せる。
+      if (before?.claimed?.includes(key) !== true) {
+        await api.commit(async (tx) => {
+          const current = await tx.doc(BuilderDoc);
+          current.claimed = [...(current.claimed ?? []).filter((k) => k !== key), key].slice(-50);
+        }, ctx);
+      }
       const claim = await claimIssue(identity.github, args.repo, args.number, identity.login, resuming);
       if (!claim.took) return { output: text(claim.message), isError: true };
       // 人が答えて止めが解けたら、断られた push の進み具合が同じ plan のものなら、そこから続ける。

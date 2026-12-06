@@ -7,9 +7,12 @@ import { type ObjectStore, textOf } from "@formica/core";
  * Meta が自動で merge できる builder.ts の外に置く。builder.ts をほかの process が読み込むと、builder のコードがそこでも動いてしまう。
  */
 // running は、受け持っている Issue ごとの作業の task。固定層の wip.maxRunningTasks の数まで並べて進める。current は並べる前の記録。
+// claimed は、formica:held を付けに行った Issue。付けてから作業の task を作るまでに道具が途切れると issues に記録が残らず、自分の
+// 印を別の builder のものとみなして取り直せなくなる。slidev-spot の #63 は、deploy で途切れた start_issue のあと held のまま止まった。
 export const BuilderDoc = defineDoc<{
   current?: { key: string; task: number };
   running?: Record<string, number>;
+  claimed?: string[];
   issues: Record<string, { builds: number; tasks: number[]; attempt?: number; since?: number }>;
 }>({
   kind: "formica.builder",
