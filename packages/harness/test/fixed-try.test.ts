@@ -82,5 +82,29 @@ describe("judge の残りの turn", () => {
     expect(judgeTurnNote(100)).toBeUndefined();
     expect(judgeTurnNote(JUDGE_MAX_TURNS - 30)).toContain("30 are left");
     expect(judgeTurnNote(JUDGE_MAX_TURNS + 3)).toContain("0 are left");
+    expect(judgeTurnNote(JUDGE_MAX_TURNS - 30)).toContain("leave a charter you did not walk unrecorded");
+  });
+
+  it("続きの run がある間は、歩いていない charter と見ていない scenario を記録させない", async () => {
+    const { judgeTurnNote, JUDGE_MAX_TURNS, JUDGE_WRAP_UP_TURNS } = await import("../src/roles/judge.ts");
+    const note = judgeTurnNote(JUDGE_MAX_TURNS - 10, JUDGE_MAX_TURNS, JUDGE_WRAP_UP_TURNS, true);
+    expect(note).toContain("Do not record a charter you have not walked");
+    expect(note).not.toContain("record_review");
+  });
+
+  it("続きを頼む文は、記録の無い charter と、最終確認を流し直さないことを書く", async () => {
+    const { judgeResumeNote } = await import("../src/roles/judge.ts");
+    const note = judgeResumeNote({ charters: ["first-visit", "share-link", "permissions"], explored: { "first-visit": { verdict: "passed" } }, checksPassed: true, total: 20, satisfied: 17 });
+    expect(note).toContain("Charters not recorded yet: share-link, permissions.");
+    expect(note).toContain("do not run it again");
+    expect(note).toContain("17 satisfied of 20");
+    expect(judgeResumeNote({})).toContain("run_final_checks has not run yet");
+  });
+
+  it("採点の memo は、前の版の commit の文字列も読む", async () => {
+    const { reviewMemo } = await import("../src/roles/judge.ts");
+    expect(reviewMemo("abc", "def")).toEqual({ sha: "abc", resumes: 0 });
+    expect(reviewMemo({ sha: "abc", resumes: 1, data: { repo: "a/b" } }, "def")).toEqual({ sha: "abc", resumes: 1, data: { repo: "a/b" } });
+    expect(reviewMemo(null, "def")).toEqual({ sha: "def", resumes: 0 });
   });
 });

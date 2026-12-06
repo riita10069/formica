@@ -30,6 +30,11 @@ export interface SessionServices {
   readonly sessionCost?: (sessionId: string) => Promise<number>;
 }
 
+/** 依頼のデータのうち、続ける依頼で前の結果を運ぶ鍵。会話の RequestDoc には入れず、ResultDoc の始まりにする。 */
+export const RESUME_RESULT = "resumeResult";
+
+const isRecord = (value: JsonValue | undefined): value is { [key: string]: JsonValue } => value !== undefined && value !== null && typeof value === "object" && !Array.isArray(value);
+
 /** モデルの答えの entry から文章だけを取り出す。 */
 export function answerText(entry: EntryRecord | undefined): string | undefined {
   const message = entry?.model?.[0] as { role?: string; content?: unknown } | undefined;
@@ -92,11 +97,12 @@ export function createRemoteReplyTask(services: SessionServices, options: { read
             notify: { taskId: task.id, key: "settled" },
             ...(task.input.entry === undefined ? {} : { entry: task.input.entry }),
           });
-          // 前の依頼の結果が混ざらないよう、依頼を入れるのと同じ commit で空にし、付いてきたデータを置く。
-          (await tx.doc(ResultDoc, conversationId)).value = {};
+          // 前の依頼の結果が混ざらないよう、依頼を入れるのと同じ commit で空にし、付いてきたデータを置く。上限の turn で終わった
+          // 依頼を同じ会話で続けるときは、依頼した側が前の結果を RESUME_RESULT に入れて送り、それを結果の始まりにする。
           const data = task.input.entry?.data;
-          (await tx.doc(RequestDoc, conversationId)).data =
-            data !== undefined && data !== null && typeof data === "object" && !Array.isArray(data) ? (data) : {};
+          const { [RESUME_RESULT]: resume, ...request } = isRecord(data) ? data : {};
+          (await tx.doc(ResultDoc, conversationId)).value = isRecord(resume) ? resume : {};
+          (await tx.doc(RequestDoc, conversationId)).data = request;
           return { status: "sleeping", signals: [SubmissionSettled.key("settled")], checkpoint: { phase: "reply" } };
         }, context);
       },

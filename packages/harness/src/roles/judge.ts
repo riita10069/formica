@@ -23,6 +23,7 @@ export { launchProduct, runProbe };
 import { createPatrol } from "../colleague.ts";
 import { createDeskTask, working } from "../desk.ts";
 import { RequestDoc, ResultDoc } from "../docs.ts";
+import { RESUME_RESULT } from "../remote.ts";
 import { fetchBranch } from "../git-remote.ts";
 import type { RoleRuntime } from "../worker.ts";
 import { incidentKeys, MARKS, pushedByBuilder } from "../extensions/github.ts";
@@ -398,13 +399,15 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
 
       const readScenarios = defineTool({
         name: "read_scenarios",
-        description: "Read the holdout scenarios for this build.",
+        description: "Read the holdout scenarios for this build. A scenario you already recorded a verdict for is marked so.",
         parameters: obj({}),
         replay: "safe",
         execute: async (_args, api, ctx) => {
           const { scenarios } = await load(api, ctx);
+          const verdicts = (await api.snapshot(VerdictDoc, api.conversationId, ctx))?.verdicts ?? {};
+          const mark = (name: string) => (verdicts[name] === undefined ? "" : " (verdict recorded)");
           return {
-            output: [{ type: "text", text: scenarios.map((s) => `Scenario: ${s.name}\n${s.steps.map((t) => `  ${t}`).join("\n")}`).join("\n\n") || "No scenarios." }],
+            output: [{ type: "text", text: scenarios.map((s) => `Scenario: ${s.name}${mark(s.name)}\n${s.steps.map((t) => `  ${t}`).join("\n")}`).join("\n\n") || "No scenarios." }],
           };
         },
       });
@@ -628,9 +631,13 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
               hooks: [
                 hook(GenerationTask, {
                   beforeRequest: async ({ messages }, api, ctx) => {
+                    // 数えるのは今の run の turn だけ。続きの run では、前の run の turn を会話がまだ持っている。
                     const { items } = await api.entries({ order: "descending" }, JUDGE_MAX_TURNS + 50, undefined, ctx);
-                    const turns = items.filter((entry) => (entry as { model?: Message[] }).model?.[0]?.role === "assistant").length;
-                    const note = judgeTurnNote(turns);
+                    const roles = items.map((entry) => (entry as { model?: Message[] }).model?.[0]?.role);
+                    const start = roles.indexOf("user");
+                    const turns = (start < 0 ? roles : roles.slice(0, start)).filter((role) => role === "assistant").length;
+                    const resumes = (await api.snapshot(RequestDoc, api.conversationId, ctx))?.data?.resumes;
+                    const note = judgeTurnNote(turns, JUDGE_MAX_TURNS, JUDGE_WRAP_UP_TURNS, (typeof resumes === "number" ? resumes : 0) < JUDGE_RESUMES);
                     if (note === undefined) return undefined;
                     const last = messages.at(-1);
                     if (last?.role !== "toolResult") return undefined;
@@ -829,11 +836,36 @@ export const JUDGE_MAX_TURNS = 200;
 /** 上限まで残りがこの turn を切ったら、判定を書き切るよう知らせる。record_verdict と record_exploration と record_review を書くのに足りる数。 */
 export const JUDGE_WRAP_UP_TURNS = 30;
 
-/** 使った turn の数から、判定を書き切るよう知らせる文。まだ余裕があれば undefined。 */
-export function judgeTurnNote(turns: number, max = JUDGE_MAX_TURNS, wrapUp = JUDGE_WRAP_UP_TURNS): string | undefined {
+/**
+ * 上限の turn で終わった採点を、同じ会話と同じ sandbox で続ける回数。slidev-spot#62 は 20 の scenario で 170 turn ほどを使い、
+ * 6 本の charter を歩き切れずに上限に届いて、見回りのたびに一から採点し直し、一回 $11 ほどを四回捨てた。
+ */
+export const JUDGE_RESUMES = 1;
+
+/** 使った turn の数から、判定を書き切るよう知らせる文。まだ余裕があれば undefined。resumable なら、上限のあとに続きの run がある。 */
+export function judgeTurnNote(turns: number, max = JUDGE_MAX_TURNS, wrapUp = JUDGE_WRAP_UP_TURNS, resumable = false): string | undefined {
   const left = max - turns;
   if (left > wrapUp) return undefined;
-  return `[formica] You have used ${turns} of your ${max} turns; ${Math.max(0, left)} are left. Stop exploring now. Record a verdict with record_verdict for every scenario you have not recorded yet, from what you already observed (use unobservable only when your sandbox truly had no way to set it up), record each charter you walked with record_exploration, then record_review. An evaluation that ends without its verdicts is thrown away and run again from the start.`;
+  const head = `[formica] You have used ${turns} of your ${max} turns in this run; ${Math.max(0, left)} are left.`;
+  if (resumable) {
+    return `${head} Record now, with record_verdict and record_exploration, what you have already observed and not recorded yet. Do not record a charter you have not walked, and do not decide a scenario you have not observed yet: when this run reaches its limit, you continue once in a new run of this conversation with everything you recorded kept and the product still running in your sandbox.`;
+  }
+  return `${head} Stop exploring now. Record a verdict with record_verdict for every scenario you have not recorded yet, from what you already observed (use unobservable only when your sandbox truly had no way to set it up), record each charter you walked with record_exploration (leave a charter you did not walk unrecorded; it then shows as not explored, not as failed), then record_review. An evaluation that ends without its verdicts is thrown away and run again from the start.`;
+}
+
+/** 上限の turn で終わった採点の続きを頼む文。記録済みのものと、まだ記録の無い charter を書く。scenario の名前は書かない。 */
+export function judgeResumeNote(previous: Record<string, JsonValue>): string {
+  const charters = Array.isArray(previous.charters) ? previous.charters.filter((c): c is string => typeof c === "string") : [];
+  const explored = (previous.explored ?? {}) as Record<string, unknown>;
+  const left = charters.filter((c) => explored[c] === undefined);
+  const checks = typeof previous.checksPassed === "boolean" ? "run_final_checks already ran and its result is kept, so do not run it again." : "run_final_checks has not run yet; run it after the scenarios.";
+  return [
+    `Your last run in this conversation reached its turn limit before record_review. Continue the same evaluation of the same commit; this is your last run for it, with ${JUDGE_MAX_TURNS} turns.`,
+    `Every verdict and exploration you recorded is kept${typeof previous.total === "number" ? ` (verdicts so far count ${typeof previous.satisfied === "number" ? previous.satisfied : 0} satisfied of ${previous.total} scenarios)` : ""}. Do not call run_scenarios again and do not record again what you already recorded. Your sandbox and the data you set up are still there; if the browser says the product was started again, set up what you need again.`,
+    checks,
+    left.length === 0 ? "Every charter that applies is recorded." : `Charters not recorded yet: ${left.join(", ")}. Walk each and record it with record_exploration.`,
+    "Record a verdict for every scenario you have not decided yet (read_scenarios marks the ones already recorded), then record_review.",
+  ].join("\n\n");
 }
 
 export const CHANGES_MARK = "<!-- formica:changes-requested -->";
@@ -1183,6 +1215,18 @@ export async function stopAtReviewLimit(
   return true;
 }
 
+/** 採点の desk task の memo。前の版は採点した commit の文字列だけを持っていた。 */
+export function reviewMemo(memo: JsonValue, fallback: string): { sha: string; resumes: number; data?: Record<string, JsonValue> } {
+  if (typeof memo === "string") return { sha: memo, resumes: 0 };
+  if (memo === null || typeof memo !== "object" || Array.isArray(memo)) return { sha: fallback, resumes: 0 };
+  const data = memo.data;
+  return {
+    sha: typeof memo.sha === "string" ? memo.sha : fallback,
+    resumes: typeof memo.resumes === "number" ? memo.resumes : 0,
+    ...(data !== null && typeof data === "object" && !Array.isArray(data) ? { data } : {}),
+  };
+}
+
 const JudgeDoc = defineDoc<{ reviewing: Record<string, number> }>({
   kind: "formica.judge",
   version: 1,
@@ -1228,6 +1272,7 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
         // PR が変えたファイル。judge は、変更にかかわる charter だけを歩く。
         const changed = await identity.github.pullRequestFiles(input.repo, input.number);
         const scope = scopeDecisionsOf(await identity.github.issueComments(input.repo, input.issue), (login) => deps.policy().isTrusted({ kind: "person", github: login }));
+        const data: Record<string, JsonValue> = { rig: rig as unknown as JsonValue, base: head, changed: [...changed], scopeDecisions: scope, scenarioPrefix: taskPrefix(input.repo, issueKey(input.repo, input.issue), await planSpecDigest(identity.github, input.repo, input.issue, deps.colleagues?.planner)), incidents };
         return {
           ask: {
             sessionId: deskSession("judge", input.repo, input.number, taskId),
@@ -1236,22 +1281,35 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
             // で採点しない。digest の無い前の版の plan では、digest で分けない置き場を読む。
             // repo を渡すと、作業の session の system prompt には採点する製品の tenets だけが入る。渡さないと allowlist のすべての製品の
             // tenets が並び、ほかの製品の tenets に反するという理由で採点を落とせてしまう。
-            data: { repo: input.repo, rig: rig as unknown as JsonValue, base: head as unknown as JsonValue, changed: [...changed], scopeDecisions: scope, scenarioPrefix: taskPrefix(input.repo, issueKey(input.repo, input.issue), await planSpecDigest(identity.github, input.repo, input.issue, deps.colleagues?.planner)), incidents },
+            data: { repo: input.repo, ...data },
           },
-          memo: head.sha,
+          memo: { sha: head.sha, resumes: 0, data },
         };
       }
+      const asked = reviewMemo(memo, input.sha);
       const result = reply.reply?.status === "done" ? reply.reply.result : undefined;
+      // 上限の turn で終わったら、記録した判定と探索を持ったまま、同じ会話と sandbox で一度だけ続ける。一から採り直すと、
+      // 同じ scenario をまた 170 turn かけて確かめ、また charter の手前で上限に届く。
+      if (result === undefined && reply.reply?.status === "unanswered" && reply.reply.reason === "turn_limit" && asked.resumes < JUDGE_RESUMES && asked.data !== undefined) {
+        const moved = await headMoved(identity.github, input.repo, input.number, asked.sha);
+        if (moved !== undefined) return { done: moved };
+        const previous = reply.reply.result ?? {};
+        const resumes = asked.resumes + 1;
+        return {
+          ask: { sessionId: deskSession("judge", input.repo, input.number, taskId), content: judgeResumeNote(previous), data: { repo: input.repo, ...asked.data, resumes, [RESUME_RESULT]: previous } },
+          memo: { sha: asked.sha, resumes, data: asked.data },
+        };
+      }
       if (result === undefined) {
         // 判定が出なかったことを PR に残す。残さないと、PR は judge の status が無いまま止まり、見回りが同じ評価を黙って繰り返す。
         const why = reply.timedOut ? "did not finish in time" : "ended before it recorded a verdict";
         await identity.github
-          .createStatus(input.repo, typeof memo === "string" ? memo : input.sha, { state: "error", context: JUDGE_STATUS, description: `The judge's evaluation ${why}; it will try again on the next patrol.` })
+          .createStatus(input.repo, asked.sha, { state: "error", context: JUDGE_STATUS, description: `The judge's evaluation ${why}; it will try again on the next patrol.` })
           .catch(() => undefined);
         return { done: `The judge could not evaluate ${input.repo}#${input.number}: the evaluation ${why}; look again on the next patrol.` };
       }
       if (isStopped(deps.rules(), "inner")) return { done: `The Inner Loop is stopped; the review of #${input.number} was not submitted.` };
-      const sha = typeof memo === "string" ? memo : input.sha;
+      const sha = asked.sha;
       // やり直しで同じ commit に二つ目のレビューを出さない。
       const reviews = await identity.github.listReviews(input.repo, input.number);
       const digest = await rigDigest(deps.fixed, input.repo);
