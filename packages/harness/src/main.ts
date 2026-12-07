@@ -950,13 +950,17 @@ async function main(): Promise<void> {
     agent.role === "secretary"
       ? await (async () => {
           const { startSecretaryGateway, SECRETARY_AUDIENCE } = await import("./secretary-gateway.ts");
-          const { PostgresSessionDirectory } = await import("@formica/storage-postgres");
+          const { PostgresEventStore, PostgresSessionDirectory } = await import("@formica/storage-postgres");
           const namespace = process.env.FORMICA_NAMESPACE ?? readFileSync("/var/run/secrets/kubernetes.io/serviceaccount/namespace", "utf8").trim();
           return startSecretaryGateway({
             pool,
             schema: config.schema,
             directory: new PostgresSessionDirectory(pool, config.schema),
             rules: layer.rules,
+            // 話す人が yes と打った頼みは、入口が triage に送る。
+            objects,
+            events: new PostgresEventStore(pool, config.schema),
+            policy: layer.policy,
             verifier: new TokenReviewVerifier(undefined, SECRETARY_AUDIENCE),
             namespace,
             port: Number(process.env.FORMICA_SECRETARY_PORT ?? "8790"),

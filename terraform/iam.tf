@@ -202,9 +202,10 @@ locals {
     outer = { service_account = "formica-outer", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw] }
     meta  = { service_account = "formica-meta", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw] }
     # secretary が書けるのは、話す人が formica に頼んだ文章の本文だけ。triage はそれを読み、頼んだ人を確かめてから Issue にする。
+    # objects の bucket は読まない。secretary の会話は light の sandbox で動き、作業ツリーの bundle を objects から取らない。
     secretary = {
       service_account = "formica-secretary"
-      statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_read,
+      statements = [local.bedrock, local.kms_use, local.read_fixed,
       { Effect = "Allow", Action = "s3:PutObject", Resource = "${local.bucket_arn["objects"]}/events/secretary%3A*" }]
     }
     # web の proxy。AgentCore の検索とブラウザを呼べる唯一の role。

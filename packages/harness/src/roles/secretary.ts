@@ -2,13 +2,12 @@ import type { Context } from "@earendil-works/chord/context";
 import { isRetryableAssistantError } from "@earendil-works/pi-ai/utils/retry";
 import { defineDoc, defineExtension, defineTask, defineTool, type Harness } from "@earendil-works/pi-durable";
 import { int, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
-import { isStopped, type FormicaEvent } from "@formica/core";
-import { viewForAgent } from "@formica/policy";
+import { isStopped, type FixedLayerRules } from "@formica/core";
 import { createCompressor, openMemory, type Store } from "pi-optchat/core";
 import { optchat } from "pi-optchat/durable";
 import { withRetries } from "../phases.ts";
-import { colleagueSession } from "../colleague.ts";
-import type { RoleRuntime } from "../worker.ts";
+import type { PendingRequests } from "../secretary-store.ts";
+import { SessionHaltedError, type RoleRuntime } from "../worker.ts";
 import { asSession, openRole, type RoleDeps } from "./common.ts";
 
 /**
@@ -21,6 +20,8 @@ import { asSession, openRole, type RoleDeps } from "./common.ts";
 export const SECRETARY_PREFIX = "secretary:";
 export const secretarySession = (login: string): string => `${SECRETARY_PREFIX}${login}`;
 export const loginOfSecretary = (sessionId: string): string | undefined => (sessionId.startsWith(SECRETARY_PREFIX) ? sessionId.slice(SECRETARY_PREFIX.length) : undefined);
+/** 今の固定層の secretary.people にその login があるか。固定層は動いている間にも替わるので、何かをする前に毎回確かめる。 */
+export const isSecretaryPerson = (rules: FixedLayerRules, login: string): boolean => (rules.secretary?.people ?? []).some((p) => p.github === login);
 
 /** 一人が持てる有効な予定の数の既定。固定層の secretary.maxSchedules で替える。 */
 export const DEFAULT_MAX_SCHEDULES = 30;
@@ -31,18 +32,20 @@ type Schedule = { readonly at: number; readonly every?: keyof typeof EVERY; read
 type ReminderInput = { readonly text: string; readonly at: number; readonly every?: keyof typeof EVERY };
 type ReminderState = { phase: "wait"; at: number } | { phase: "fire"; at: number };
 
-/** 予定と、ask_formica で triage に渡した頼み。キーは予定の task の ID。 */
-export const SecretaryDoc = defineDoc<{ schedules: Record<string, Schedule>; requests: number }>({
+/** 予定。キーは予定の task の ID。 */
+export const SecretaryDoc = defineDoc<{ schedules: Record<string, Schedule> }>({
   kind: "formica.secretary",
   version: 1,
   scope: "session",
-  initial: () => ({ schedules: {}, requests: 0 }),
+  initial: () => ({ schedules: {} }),
   checkpointWhen: (_v, _o, info) => info.deltasSinceBase >= 16,
 });
 
 export interface SecretaryDeps extends RoleDeps {
   /** その人の OptChat の記憶の置き場。本番は PostgreSQL の secretary_* の表。 */
   readonly secretaryMemory: (sessionId: string) => Store;
+  /** ask_formica が置く、話す人の確かめを待つ頼み。本番は PostgreSQL の secretary_pending の表。 */
+  readonly secretaryPending: PendingRequests;
 }
 
 const text = (value: string) => [{ type: "text" as const, text: value }];
@@ -67,9 +70,11 @@ export function secretaryRole(deps: SecretaryDeps): RoleRuntime {
     role: "secretary",
     async open(session, context: Context) {
       const login = loginOfSecretary(session.sessionId);
-      // 固定層に名前の無い人の session は開かない。gateway が届けないので来ないはずだが、来ても記憶に触れさせない。
-      if (login === undefined || !(deps.rules().secretary?.people ?? []).some((p) => p.github === login)) throw new Error(`${session.sessionId} is not a person the fixed layer lets talk to the secretary`);
-      const events = deps.events;
+      // 固定層に名前の無い人の session は開かない。gateway が届けないので来ないはずだが、来ても記憶に触れさせない。固定層から
+      // 外された人の session も、予定の眠りが来ると配られる。停止スイッチと同じく投げ、Temporal は間を最大 5 分まで延ばしながら
+      // 試し直す。固定層に戻せば続きから開く。docs/secretary.md。
+      if (login === undefined || !isSecretaryPerson(deps.rules(), login)) throw new SessionHaltedError(session.sessionId, "the fixed layer does not let this person talk to the secretary");
+      const removed = () => !isSecretaryPerson(deps.rules(), login);
       const small = deps.smallModel ?? deps.model;
       const compress = createCompressor({
         model: () => {
@@ -104,8 +109,9 @@ export function secretaryRole(deps: SecretaryDeps): RoleRuntime {
               const at = task.state.checkpoint.at;
               const input = task.input;
               const next = input.every === undefined ? undefined : nextOccurrence(at, input.every, runtime.now());
-              // 止めている間の予定は会話に入れず、次の回を待つ。一度きりの予定は、止めた間に来たら知らせずに終える。
-              const stopped = isStopped(deps.rules(), "secretary");
+              // 止めている間の予定は会話に入れず、次の回を待つ。一度きりの予定は、止めた間に来たら知らせずに終える。固定層から
+              // 外された人の予定も会話に入れない。
+              const stopped = isStopped(deps.rules(), "secretary") || removed();
               const root = await runtime.conversation(runtime.conversationId, ctx);
               await runtime.commit(async (tx) => {
                 if (!stopped) {
@@ -139,6 +145,9 @@ export function secretaryRole(deps: SecretaryDeps): RoleRuntime {
                 delete doc.schedules[String(task.id)];
                 return { status: "terminal" as const, outcome: { status: "failed" as const, error: { message: "the reminder could not be delivered" } } };
               }
+              // list_schedules が次の回を見せるよう、fire と同じく時刻を進める。
+              const current = doc.schedules[String(task.id)];
+              if (current !== undefined) doc.schedules[String(task.id)] = { ...current, at: next };
               return { status: "running" as const, checkpoint: { phase: "wait" as const, at: next } };
             }, ctx);
           },
@@ -153,6 +162,7 @@ export function secretaryRole(deps: SecretaryDeps): RoleRuntime {
         parameters: obj({ when: str({ minLength: 1, maxLength: 64 }), text: str({ minLength: 1, maxLength: 2000 }), every: opt(oneOf(["daily", "weekly"] as const)) }),
         executionMode: "sequential",
         execute: async (args, api, ctx) => {
+          if (removed()) return { output: text(`${login} is no longer someone the fixed layer lets talk to the secretary.`), isError: true };
           const at = parseWhen(args.when);
           if (typeof at === "string") return { output: text(at), isError: true };
           if (args.every === undefined && at <= api.now()) return { output: text(`${args.when} is in the past.`), isError: true };
@@ -194,37 +204,20 @@ export function secretaryRole(deps: SecretaryDeps): RoleRuntime {
       const askFormica = defineTool({
         name: "ask_formica",
         description:
-          "Ask formica's development team to build, fix or investigate something in a product repository, on behalf of the person you are talking with. Triage reads it and opens an issue in their name when they are trusted; you hear back with a [formica] message.",
+          "Ask formica's development team to build, fix or investigate something in a product repository, on behalf of the person you are talking with. This only prepares the request and gives you a code: it is sent only when the person themselves types yes and the code. Triage reads it and opens an issue in their name when they are trusted; you hear back with a [formica] message.",
         parameters: obj({ repo: str({ minLength: 3, maxLength: 140 }), request: str({ minLength: 1, maxLength: 4000 }) }),
         executionMode: "sequential",
-        execute: async (args, api, ctx) => {
-          if (events === undefined) return { output: text("formica's event store is not available here."), isError: true };
+        execute: async (args) => {
+          if (removed()) return { output: text(`${login} is no longer someone the fixed layer lets talk to the secretary.`), isError: true };
           if (!deps.rules().allowlist.repos.includes(args.repo)) return { output: text(`${args.repo} is not one of formica's repositories: ${deps.rules().allowlist.repos.join(", ")}.`), isError: true };
-          const n = await api.commit(async (tx) => {
-            const doc = await tx.doc(SecretaryDoc);
-            doc.requests += 1;
-            return doc.requests;
-          }, ctx);
-          // 頼みは、話す場所で確かめた人の名のイベントにする。triage は信頼ポリシーでその人を確かめてから Issue にする。
-          const event: FormicaEvent = {
-            id: `secretary:${login}:${n}`,
-            source: "secretary",
-            type: "secretary.request",
-            occurredAt: new Date(api.now()).toISOString(),
-            actor: { kind: "person", github: login },
-            bodyRef: `events/${encodeURIComponent(`secretary:${login}:${n}`)}`,
-            refs: { repo: args.repo },
+          // ここでは送らない。モデルは Web のページや予定の文に書かれた指示にも動かされうるので、その人の名で頼みを出すのは、
+          // その人が話す場所に自分で打った yes <code> を受けた入口だけにする。
+          const code = await deps.secretaryPending.add(session.sessionId, args.repo, args.request);
+          return {
+            output: text(
+              `Not sent yet. Show ${login} the repository and the request word for word, and ask them to type exactly "yes ${code}" if they want it sent. Only their own message can send it; you cannot. The code expires in an hour.`,
+            ),
           };
-          await deps.objects.put(event.bodyRef!, args.request);
-          await events.put(event);
-          const view = viewForAgent(deps.policy(), event, args.request);
-          await session.services.directory.send(`event:${event.id}`, colleagueSession("triage"), {
-            kind: "submit",
-            requestId: event.id,
-            content: view.text,
-            entry: { kind: "formica.event", data: { id: event.id, source: event.source, type: event.type, exposure: view.exposure, refs: { repo: args.repo } } },
-          });
-          return { output: text(view.exposure === "counts" ? `Sent, but ${login} is not on formica's allowlist, so triage will not act on it.` : `Sent to triage as ${event.id}.`) };
         },
       });
 

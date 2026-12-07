@@ -3,12 +3,13 @@ import type { Context } from "@earendil-works/chord/context";
 import { defineDoc, defineExtension, defineTool } from "@earendil-works/pi-durable";
 import { arr, int, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import { CANDIDATE_KINDS, isStopped, looksLikeSecret, textOf, type FormicaEvent, type TaskCandidate } from "@formica/core";
-import { viewForAgent, type TrustPolicy } from "@formica/policy";
+import { screenOutside, viewForAgent, type TrustPolicy } from "@formica/policy";
 import { createPatrol } from "../colleague.ts";
 import { createContextExtension } from "../extensions/context.ts";
 import { carriesMark, commentOnce, INCIDENTS_MARK, LABELS, openIssueOnce, signal } from "../extensions/github.ts";
 import { findSignals, readAlert, readCi, readDependabotPr, recentChanges, verifyCiFailure } from "../incidents.ts";
 import { mask, queryRefusal } from "../observe.ts";
+import { SECRETARY_REQUEST_ID, secretaryBodyRef } from "../secretary-request.ts";
 
 /** モデルが書いた Issue の題と要約に、formica の印や、鍵の節に見える行が無いか。あれば理由を返す。 */
 export function forgedIssueText(title: string, summary: string): string | undefined {
@@ -474,9 +475,18 @@ export function triageRole(deps: RoleDeps): RoleRuntime {
           const login = event?.actor.kind === "person" ? event.actor.github : undefined;
           if (event === undefined || event.source !== "secretary" || login === undefined) return { output: text("That event is not a request from a secretary."), isError: true };
           if (event.refs.repo !== args.repo) return { output: text(`That request is about ${String(event.refs.repo)}, not ${args.repo}.`), isError: true };
+          // 話す人が yes と打った頼みだけを、secretary の入口が送る。入口の形の ID と、入口が置いた本文が無ければ、その道を
+          // 通っていないので Issue にしない。
+          const request = SECRETARY_REQUEST_ID.test(event.id) && event.bodyRef === secretaryBodyRef(event.id) ? textOf(await deps.objects.get(event.bodyRef)) : undefined;
+          if (request === undefined || request.trim() === "") return { output: text("That request has no body the person confirmed; it did not come through the secretary's confirmation."), isError: true };
+          const forgedRequest = forgedIssueText("", request);
+          if (forgedRequest !== undefined) return { output: text(`The person's request cannot go into an issue as it is: ${forgedRequest}`), isError: true };
           const candidate = candidateFrom(deps.policy(), [event], args);
           if (typeof candidate === "string") return { output: text(candidate), isError: true };
-          const created = await openIssueOnce(identity.github, args.repo, { title: args.title, body: `${args.summary}\n\nAsked by @${login} through their secretary.` }, `secretary:${event.id}`, identity.login);
+          // 要約は triage が書くので、頼んだ人の言葉もそのまま引いて並べる。読む人は、要約が頼みから外れていないかを確かめられる。
+          // 見えない文字を消し、貼り付けた秘密を伏せてから Issue に書く。
+          const quoted = screenOutside(request).text.split("\n").map((line) => `> ${line}`).join("\n");
+          const created = await openIssueOnce(identity.github, args.repo, { title: args.title, body: `${args.summary}\n\n@${login} asked through their secretary, in their words:\n\n${quoted}` }, `secretary:${event.id}`, identity.login);
           await label(args.repo, created.number, args.kind);
           await api.commit(async (tx) => {
             const doc = await tx.doc(TriageDoc);

@@ -44,6 +44,7 @@ export interface FixedLayerRules {
    * secretary と話せる人。github は話す人の GitHub の login で、その人の session の名前になる。CLI はその人の ServiceAccount
    * formica-secretary-<小文字の login> の token で名乗り、gateway が Kubernetes の TokenReview で確かめる。token を作れるのは、
    * Kubernetes の RBAC がその ServiceAccount の token を作ることを許した人だけ。maxSchedules は一人が持てる有効な予定の数。
+   * maxRequestsPerDay は、一人が本人の確かめを経て formica に送れる頼みの、24 時間あたりの数。
    */
   readonly secretary?: SecretaryRules;
   /**
@@ -165,6 +166,7 @@ export function modelLimitsFor(scaling: ScalingRules, budget: "production" | "ev
 export interface SecretaryRules {
   readonly people: readonly { readonly github: string }[];
   readonly maxSchedules?: number;
+  readonly maxRequestsPerDay?: number;
 }
 
 export type Loop = "inner" | "outer" | "meta" | "secretary";
@@ -250,6 +252,11 @@ export function parseFixedLayerRules(text: string): FixedLayerRules {
       // ServiceAccount の名前は小文字なので、大文字小文字だけが違う二人は同じ ServiceAccount になる。
       if (seen.has(person.github.toLowerCase())) throw new Error(`secretary.people names ${person.github} twice`);
       seen.add(person.github.toLowerCase());
+    }
+    // 上限の書き損じを読み流すと、NaN との比べがいつも偽になり、上限が効かない。
+    for (const key of ["maxSchedules", "maxRequestsPerDay"] as const) {
+      const value: unknown = rules.secretary[key];
+      if (value !== undefined && (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 200)) throw new Error(`secretary.${key} must be an integer from 1 to 200`);
     }
   }
   const scaling = rules.scaling;

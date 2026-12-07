@@ -34,7 +34,7 @@ import type { InnerResult } from "./roles/outer.ts";
 import { guardGitHub, type RoleDeps } from "./roles/common.ts";
 import { Worker, type RoleRuntime } from "./worker.ts";
 import { currentSession } from "./session-scope.ts";
-import { PostgresOptChatStore } from "./secretary-store.ts";
+import { PostgresOptChatStore, PostgresPendingRequests, type PendingRequests } from "./secretary-store.ts";
 
 /** 常駐する session の ID。GitHub で協働する役割は、どれも一つの会話を持つ。 */
 export const WELL_KNOWN_SESSIONS: Readonly<Record<(typeof COLLEAGUE_ROLES)[number], string>> = Object.fromEntries(COLLEAGUE_ROLES.map((role) => [role, colleagueSession(role)])) as never;
@@ -153,7 +153,7 @@ async function runtimeFor(
   given: RoleDeps,
   lsp: readonly LspServerConfig[] | undefined,
   loops: (FormicaOptions["loops"] & { readonly innerResults: () => Promise<readonly InnerResult[]>; readonly innerSession?: (key: string) => Promise<string> }) | undefined,
-  secretaryMemory?: (sessionId: string) => import("pi-optchat/core").Store,
+  secretary?: { readonly memory: (sessionId: string) => import("pi-optchat/core").Store; readonly pending: PendingRequests },
 ): Promise<RoleRuntime> {
   // LSP のサーバーは、lsp の extension を入れたどの役割にも渡す。
   const deps: RoleDeps = lsp === undefined ? given : { ...given, lsp };
@@ -177,8 +177,8 @@ async function runtimeFor(
       if (loops === undefined) throw new Error("meta needs the adoption policy and the evaluation jobs");
       return (await import("./roles/meta.ts")).metaRole({ ...deps, ...loops });
     case "secretary": {
-      if (secretaryMemory === undefined) throw new Error("secretary needs its memory store");
-      return (await import("./roles/secretary.ts")).secretaryRole({ ...deps, secretaryMemory });
+      if (secretary === undefined) throw new Error("secretary needs its memory store");
+      return (await import("./roles/secretary.ts")).secretaryRole({ ...deps, secretaryMemory: secretary.memory, secretaryPending: secretary.pending });
     }
   }
 }
@@ -297,7 +297,7 @@ export async function startFormica(options: FormicaOptions): Promise<Formica> {
       new Worker({
         pool: options.pool,
         schema: options.schema,
-        role: await runtimeFor(role, { ...deps, ...(options.identities?.[role] === undefined ? {} : { identity: { ...options.identities[role], github: guardGitHub(options.identities[role].github, role, deps.policy) } }) }, options.lsp, options.loops === undefined ? undefined : { ...options.loops, innerResults, innerSession }, (sessionId) => new PostgresOptChatStore(options.pool, options.schema, sessionId)),
+        role: await runtimeFor(role, { ...deps, ...(options.identities?.[role] === undefined ? {} : { identity: { ...options.identities[role], github: guardGitHub(options.identities[role].github, role, deps.policy) } }) }, options.lsp, options.loops === undefined ? undefined : { ...options.loops, innerResults, innerSession }, { memory: (sessionId) => new PostgresOptChatStore(options.pool, options.schema, sessionId), pending: new PostgresPendingRequests(options.pool, options.schema) }),
         holder: `${options.holder}/${role}`,
         ...(options.scopes?.[role] === undefined ? {} : { scope: options.scopes[role] }),
         // builder の役割のコードは Meta が自動で merge できるので、guard を入れるかどうかもそのコードが決める。停止スイッチは
@@ -305,6 +305,8 @@ export async function startFormica(options: FormicaOptions): Promise<Formica> {
         // triage も止める。guard がツールを拒むだけだと、止めている間に届いたイベントは候補にならないまま ack されて消える。
         // worker が開かなければ、依頼は mailbox に残り、外したあとで処理される。
         ...(role === "builder" || role === "triage" ? { halted: () => (isStopped(options.rules(), "inner") ? "the Inner Loop was stopped by the fixed layer" : undefined) } : {}),
+        // secretary も止める。guard が道具を断るだけだと、止めている間もモデルが話す人の発言に答え続ける。
+        ...(role === "secretary" ? { halted: () => (isStopped(options.rules(), "secretary") ? "the secretary was stopped by the fixed layer" : undefined) } : {}),
         // builder の作業の session は、担当を外された Issue と閉じた Issue のものなら止める。PM が止まった Issue の担当を外すと、
         // builder のコードが何をしても、その Issue の作業は続かない。
         ...(role === "builder" && options.identities?.builder !== undefined ? { released: releasedDesk(options.identities.builder, () => options.rules().allowlist.repos) } : {}),
