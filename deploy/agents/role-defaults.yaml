@@ -197,3 +197,19 @@ data:
   FORMICA_GITHUB_URL: "http://formica-credentials.formica.svc:8080/github"
   FORMICA_GIT_URL: "http://formica-credentials.formica.svc:8080/git"
   FORMICA_CREDENTIAL_TOKEN_FILE: "/var/run/secrets/formica-credentials/token"
+---
+# secretary は GitHub と Slack に名乗らない。開発の役割への頼みは triage の mailbox に書き、web は web の proxy を通す。
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: formica-role-secretary
+  namespace: formica
+data:
+  FORMICA_REPO: "${FORMICA_REPO}"
+  FORMICA_WEB_URL: "http://formica-web.formica.svc:8080"
+  FORMICA_CONFIGS_SCHEMA: "formica_configs"
+  FORMICA_SHARE_SCHEMA_WITH: "formica_outer"
+  FORMICA_CONFINE_BUILDER: "formica_builder"
+  FORMICA_OBJECTS: "s3://${OBJECTS_BUCKET}"
+  FORMICA_FIXED: "s3://${FIXED_BUCKET}"
+  FORMICA_GITHUB_LOGINS: "triage=${NAME}-triage[bot],pm=${NAME}-pm[bot],qa=${NAME}-qa[bot],planner=${NAME}-planner[bot],builder=${NAME}-builder[bot],judge=${NAME}-judge[bot],outer=${NAME}-outer[bot],meta=${NAME}-meta[bot]"

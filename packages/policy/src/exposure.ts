@@ -13,7 +13,7 @@ export interface AgentView {
   readonly text: string;
 }
 
-const SYSTEMS = new Set(["sentry", "cloudwatch", "github-security"]);
+const SYSTEMS = new Set(["sentry", "cloudwatch", "github-security", "github-ci", "dependabot", "aws-security"]);
 
 /** イベントの送信元を信頼してよいか。allowlist にない人の Issue も、allowlist の人がラベルを付ければ信頼する。 */
 export function exposureOf(policy: TrustPolicy, event: FormicaEvent): Exposure {

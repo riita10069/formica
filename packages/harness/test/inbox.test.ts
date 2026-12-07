@@ -88,6 +88,34 @@ describe("Inbox", () => {
     expect((f.sent[0]!.message as { content: string }).content).toContain("lodash");
   });
 
+  it("gives a failing CI on the default branch from a CI App, and Dependabot's pull requests, to triage; other Apps' suites go nowhere", async () => {
+    const files = await loadPolicyFiles();
+    const policy = TrustPolicy.load({ policies: files.examplePolicies, schema: files.schema, rules: exampleRules, tools: TOOL_CATALOG });
+    const bus = new MemoryBus();
+    const f = fakes();
+    const inbox = new Inbox({ bus, objects: new MemoryObjectStore(), directory: f.directory, ...f.stores, policy: () => policy, triageSessionId: "triage", pmSessionId: "pm", ciApps: () => ["github-actions"], logins: () => ({}) });
+    const at = "2026-12-06T00:00:00Z";
+    const sha = "c".repeat(40);
+    await bus.publish({ id: "ci", source: "github", type: "github.ci.failed", occurredAt: at, actor: { kind: "system", name: "github-ci" }, refs: { repo: "acme/shop", commit: sha, branch: "main", ciApp: "github-actions", incident: "ci:acme/shop@main" } });
+    await bus.publish({ id: "ci-other", source: "github", type: "github.ci.failed", occurredAt: at, actor: { kind: "system", name: "github-ci" }, refs: { repo: "acme/shop", commit: sha, branch: "main", ciApp: "someones-app", incident: "ci:acme/shop@main" } });
+    await bus.publish({ id: "bump", source: "github", type: "github.dependabot_pr.opened", occurredAt: at, actor: { kind: "system", name: "dependabot" }, refs: { repo: "acme/shop", pullRequest: 9, incident: "dependabot-pr:acme/shop#9" } });
+    expect(await inbox.pump(20)).toBe(3);
+    expect(f.sent.map((s) => [s.sessionId, (s.message as { requestId: string }).requestId])).toEqual([["triage", "ci"], ["triage", "bump"]]);
+    // ほかの App の suite は記録もしないので、triage が open_incident_issue に渡せない。
+    expect(await f.stores.events.get("ci-other")).toBeUndefined();
+    expect(await f.stores.events.get("ci")).toBeDefined();
+  });
+
+  it("lets the CI and Dependabot systems create only fix and investigation candidates", async () => {
+    const files = await loadPolicyFiles();
+    const policy = TrustPolicy.load({ policies: files.examplePolicies, schema: files.schema, rules: exampleRules, tools: TOOL_CATALOG });
+    for (const name of ["github-ci", "dependabot", "aws-security"] as const) {
+      expect(policy.authorizeCandidate({ kind: "system", name }, "fix", []).allowed).toBe(true);
+      expect(policy.authorizeCandidate({ kind: "system", name }, "investigation", []).allowed).toBe(true);
+      expect(policy.authorizeCandidate({ kind: "system", name }, "feature", []).allowed).toBe(false);
+    }
+  });
+
   it("hands back what it could not route and tells its caller to wait before the next round", async () => {
     const files = await loadPolicyFiles();
     const policy = TrustPolicy.load({ policies: files.examplePolicies, schema: files.schema, rules: exampleRules, tools: TOOL_CATALOG });

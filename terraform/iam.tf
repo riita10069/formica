@@ -159,15 +159,37 @@ locals {
     Resource = "arn:${data.aws_partition.current.partition}:bedrock-agentcore:${var.region}:aws:browser/aws.browser.v1"
   }
 
+  # triage が本番の障害と AWS のセキュリティの finding を調べる、読むだけの操作 (docs/incidents.md)。Logs Insights は
+  # observed_log_groups の log group にだけ問い合わせられ、固定層の rules の incidents.logGroups も同じものを書く。
+  # DescribeAlarms、GetMetricData、GuardDuty と Security Hub の読み取りは、資源の単位で絞れない。
+  observe = concat(
+    [
+      { Effect = "Allow", Action = ["cloudwatch:DescribeAlarms", "cloudwatch:DescribeAlarmHistory", "cloudwatch:GetMetricData"], Resource = ["*"] },
+      { Effect = "Allow", Action = ["guardduty:ListDetectors", "guardduty:GetFindings", "securityhub:GetFindings"], Resource = ["*"] },
+    ],
+    [for s in [
+      {
+        Effect = "Allow"
+        Action = ["logs:StartQuery"]
+        # StartQuery は log group の ARN を、末尾に :* の付く形で照らすことも付かない形で照らすこともあるので、両方を書く。
+        Resource = flatten([for g in var.observed_log_groups : [
+          "arn:${data.aws_partition.current.partition}:logs:${var.region}:${data.aws_caller_identity.current.account_id}:log-group:${g}",
+          "arn:${data.aws_partition.current.partition}:logs:${var.region}:${data.aws_caller_identity.current.account_id}:log-group:${g}:*",
+        ]])
+      },
+      { Effect = "Allow", Action = ["logs:GetQueryResults", "logs:StopQuery"], Resource = ["*"] },
+    ] : s if length(var.observed_log_groups) > 0],
+  )
+
   # Agent の CRD から operator が作る役割。この ServiceAccount と role の関連付けは、operator が ACK の PodIdentityAssociation で作る。
-  agent_roles = ["triage", "pm", "qa", "planner", "builder", "judge", "outer", "meta"]
+  agent_roles = ["triage", "pm", "qa", "planner", "builder", "judge", "outer", "meta", "secretary"]
 
   # 役割の ServiceAccount と、その役割に許す操作。
   pod_roles = {
     triage = {
       service_account = "formica-triage"
-      statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_read,
-      { Effect = "Allow", Action = ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:ChangeMessageVisibility"], Resource = aws_sqs_queue.inbox.arn }]
+      statements = concat([local.bedrock, local.kms_use, local.read_fixed, local.objects_read,
+      { Effect = "Allow", Action = ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:ChangeMessageVisibility"], Resource = aws_sqs_queue.inbox.arn }], local.observe)
     }
     pm      = { service_account = "formica-pm", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw] }
     qa      = { service_account = "formica-qa", statements = [local.bedrock, local.kms_use, local.read_fixed, local.append_holdout, local.list_holdout, local.read_missing_probes] }
@@ -179,6 +201,13 @@ locals {
     judge = { service_account = "formica-judge", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_read, local.read_holdout, local.judge_bases, local.judge_stopped] }
     outer = { service_account = "formica-outer", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw] }
     meta  = { service_account = "formica-meta", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw] }
+    # secretary が書けるのは、話す人が formica に頼んだ文章の本文だけ。triage はそれを読み、頼んだ人を確かめてから Issue にする。
+    # objects の bucket は読まない。secretary の会話は light の sandbox で動き、作業ツリーの bundle を objects から取らない。
+    secretary = {
+      service_account = "formica-secretary"
+      statements = [local.bedrock, local.kms_use, local.read_fixed,
+      { Effect = "Allow", Action = "s3:PutObject", Resource = "${local.bucket_arn["objects"]}/events/secretary%3A*" }]
+    }
     # web の proxy。AgentCore の検索とブラウザを呼べる唯一の role。
     web = { service_account = "formica-web", statements = [local.kms_use, local.read_fixed, local.web, local.browser] }
     # 認証の proxy は固定層の停止スイッチを読むだけ。GitHub と Slack の秘密は Secret で持ち、AWS の権限には頼らない。

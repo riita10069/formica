@@ -65,6 +65,7 @@ describe("the deploy manifests", () => {
     planner: ["formica-database"],
     builder: ["formica-database-builder"],
     judge: ["formica-database"],
+    secretary: ["formica-database"],
     outer: ["formica-database-outer"],
     meta: ["formica-database"],
   };
@@ -73,13 +74,14 @@ describe("the deploy manifests", () => {
     // 仕事が無ければ 0 まで縮める。bus の SQS を読む triage のほかに、min を書いて Pod を残す役割は置かない。
     for (const agent of all.filter((d) => d.kind === "Agent")) {
       const spec = agent.spec as { role: string; replicas?: { min?: number } };
-      if (spec.role !== "triage") expect(spec.replicas?.min ?? 0, spec.role).toBe(0);
+      // secretary は話す場所の入口を Pod に開くので、triage と同じく残す。
+      if (spec.role !== "triage" && spec.role !== "secretary") expect(spec.replicas?.min ?? 0, spec.role).toBe(0);
     }
   });
 
   it("let only the Outer improver own the configuration versions, and the builder write only its own sessions", () => {
     const agents = all.filter((d) => d.kind === "Agent");
-    expect(agents).toHaveLength(8);
+    expect(agents).toHaveLength(9);
     for (const agent of agents) {
       const spec = agent.spec as { role: string; secretNames?: string[]; env?: { name: string; value: string }[] };
       // Pod が読むのは、役割の既定の ConfigMap に Agent の env を重ねたもの。Secret は Agent が書かなければ operator の既定を使う。
@@ -578,7 +580,7 @@ describe("the deploy manifests", () => {
 
   it("define every role as an Agent the operator turns into a harness", () => {
     const roles = all.filter((d) => d.kind === "Agent").map((d) => (d.spec as { role: string }).role).sort();
-    expect(roles).toEqual(["builder", "judge", "meta", "outer", "planner", "pm", "qa", "triage"]);
+    expect(roles).toEqual(["builder", "judge", "meta", "outer", "planner", "pm", "qa", "secretary", "triage"]);
   });
 
   it("run every role on Opus 5.5, its reviews and subagents on Haiku 5.5, and keep the long-lived conversations folded with acp-kernel", () => {
@@ -655,7 +657,8 @@ describe("the deploy manifests", () => {
     const proxy = find("Deployment", "formica-credentials", "formica") as { spec: { template: { spec: { volumes: { name: string; projected?: { sources: { secret: { name: string } }[] } }[]; containers: { volumeMounts: { name: string; mountPath: string }[] }[] } } } };
     const volumes = proxy.spec.template.spec.volumes;
     const mounts = proxy.spec.template.spec.containers[0]!.volumeMounts;
-    for (const agent of all.filter((d) => d.kind === "Agent")) {
+    // secretary は GitHub と Slack に名乗らない。
+    for (const agent of all.filter((d) => d.kind === "Agent" && (d.spec as { role: string }).role !== "secretary")) {
       const spec = agent.spec as { role: string; secretNames?: string[] };
       // 役割の Pod には、GitHub と Slack の秘密をつながない。
       expect((spec.secretNames ?? defaultSecrets[spec.role] ?? []).filter((n) => n.startsWith("formica-github") || n === "formica-slack"), spec.role).toEqual([]);

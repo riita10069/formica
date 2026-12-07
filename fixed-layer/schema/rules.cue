@@ -38,6 +38,12 @@ package formica
 	// alarm は KPI の metric を見る CloudWatch の alarm の名前。状態が変わると PM が起きて計画を見直す。
 	kpi: [...{name: string & !="", target: number, unit: string, alarm?: string & !=""}]
 	judge: threshold: number & >0 & <=1
+	// 障害の扱い。maxIssuesPerDay は triage が一日に立てる障害の Issue の上限。logGroups は triage が Logs Insights で読んでよい
+	// log group で、Terraform の observed_log_groups と同じものを書く。
+	incidents?: {
+		maxIssuesPerDay?: int & >=1 & <=100
+		logGroups?: [...string & !=""]
+	}
 	// CI の結果として数える GitHub App の slug。ほかの App の check suite は、PR を merge へ進めない。
 	ci: apps: [string & !="", ...string & !=""]
 	schedule: {
@@ -52,6 +58,17 @@ package formica
 		inner: bool | *false
 		outer: bool | *false
 		meta:  bool | *false
+		// secretary は開発のループの外で人と話すので、別に止める。
+		secretary: bool | *false
+	}
+	// secretary と話せる人。github はその人の GitHub の login で、session の名前になる。CLI はその人の ServiceAccount
+	// formica-secretary-<小文字の login> の、audience が formica-secretary の token で名乗り、gateway が TokenReview で確かめる。
+	// maxSchedules は一人が持てる有効な予定の数。maxRequestsPerDay は、一人が本人の確かめを経て formica に送れる頼みの、
+	// 24 時間あたりの数。
+	secretary?: {
+		people: [...{github: string & =~"^[A-Za-z0-9-]+$"}]
+		maxSchedules?:      int & >=1 & <=200
+		maxRequestsPerDay?: int & >=1 & <=200
 	}
 	// 人間の Code Owner の承認が要るパス。judge はここに触る PR を確かめても approve せず、人間に回す。
 	// 製品のリポジトリの CODEOWNERS にも同じパスを書き、ruleset で Code Owner のレビューを求める。パスは CODEOWNERS と同じ

@@ -20,6 +20,12 @@ rules: {
 	ci: apps: ["github-actions"]
 	schedule: {pmMorningHourUtc: 0, progressWeekday: 5, outerHourUtc: 18, metaWeekday: 6}
 	stop: {}
+	// alice は手元の CLI で、ServiceAccount formica-secretary-alice の token を作って secretary と話す。
+	secretary: {
+		people: [{github: "alice"}]
+		maxSchedules:      30
+		maxRequestsPerDay: 10
+	}
 	// products.json はほかの店舗の取り込みが読み、.github は CI と merge の条件を決めるので、人間が確かめる。
 	humanReview: [{repo: "acme/shop", paths: ["products.json", ".github/**"]}]
 	// 製品が使う言語と道具の公式の文書だけを読ませる。ブログや掲示板は、書かれた指示に従わせる罠になりやすいので入れない。

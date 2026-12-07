@@ -370,6 +370,12 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
             if (task.state.checkpoint.phase !== "fire") return;
             // Inner Loop が止まっている間は、朝の計画も週の進捗も頼まない。道具は停止スイッチで拒まれるので、頼んでも費用だけが掛かる。
             if (isStopped(deps.rules(), "inner")) return void (await runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), ctx));
+            // Slack が無いか、許したチャンネルが無ければ、週の進捗は頼まない。頼むと PM は投稿先を探して断られ続け、人に聞きにくる
+            // (riita10069/formica#16)。
+            const channels = deps.rules().allowlist.channels;
+            if (task.input.kind === "weekly" && (deps.slack === undefined || channels.length === 0)) {
+              return void (await runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), ctx));
+            }
             const at = task.state.checkpoint.at;
             const root = await runtime.conversation(runtime.conversationId, ctx);
             await runtime.commit(async (tx) => {
@@ -378,7 +384,7 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
                 content:
                   task.input.kind === "morning"
                     ? "Morning planning: read the vision and KPIs, look at the open issues and pull requests, write specs for what comes next, and mark issues ready within the WIP limit."
-                    : "Weekly progress: post a short summary of what was merged, what is in progress and what was given up with slack_post.",
+                    : `Weekly progress: post a short summary of what was merged, what is in progress and what was given up with slack_post, purpose progress, to ${channels.join(" or ")}.`,
                 requestId: `${task.input.kind}:${at}`,
               });
               return { status: "running", checkpoint: { phase: "wait" } };
@@ -658,7 +664,7 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
 
       const slackPost = defineTool({
         name: "slack_post",
-        description: "Post to an allowlisted Slack channel: the weekly progress, a reply in a thread you started, or a new thread to consult people.",
+        description: `Post to an allowlisted Slack channel (${deps.rules().allowlist.channels.join(", ") || "none is allowlisted, so every post is refused"}): the weekly progress, a reply in a thread you started, or a new thread to consult people.`,
         parameters: obj({ channel: str(), text: str({ minLength: 1, maxLength: 4000 }), purpose: oneOf(["progress", "reply", "consultation"] as const), threadTs: opt(str()) }),
         execute: async (args, api, ctx) => {
           const record = (await api.snapshot(SlackDoc, ctx)) ?? { threads: [], lastProgressAt: 0 };

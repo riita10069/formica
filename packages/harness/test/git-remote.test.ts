@@ -100,3 +100,14 @@ describe("bringing main into a conflicting branch", () => {
     }
   });
 });
+
+describe("a push that could not connect", () => {
+  it("is told apart from a push that was refused", async () => {
+    const { transientPushError } = await import("../src/git-remote.ts");
+    expect(transientPushError("error: RPC failed; curl 7 Failed to connect to formica-credentials.formica.svc port 8080")).toBe(true);
+    expect(transientPushError("fatal: unable to access: The requested URL returned error: 502")).toBe(true);
+    expect(transientPushError("remote: error: GH013: Repository rule violations found")).toBe(false);
+    expect(transientPushError("! [rejected] (stale info)")).toBe(false);
+    expect(transientPushError("The requested URL returned error: 403")).toBe(false);
+  });
+});

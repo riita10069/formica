@@ -222,12 +222,29 @@ async function chartersGate(runtime: AnyRuntime, context: Context): Promise<bool
  * edit と write の道具の呼び出しで判断する。
  */
 /** 作業ツリーを harness が記録した最後に通った commit に戻す。戻した commit を返す。記録が無ければ戻さない。 */
+/**
+ * 書きかけの変更を残す置き場。作業ツリーを戻す前に、確かめていない変更をここに patch で置く。.git の下なので commit には入らない。
+ * 戻すだけだと、Pod の入れ替わりで止まった run の書きかけが消え、builder は同じ件を一から書き直した (formica#12)。
+ */
+export const UNFINISHED_PATCH = ".git/formica-unfinished.patch";
+
 async function resetToStart(runtime: AnyRuntime, env: ExecutionEnv, context: Context): Promise<string | undefined> {
   const target = await startOf(runtime, context);
   if (target === undefined) return undefined;
+  // 戻す前に、書きかけの変更 (新しいファイルも含む) を patch に残す。残せなくても戻す。
+  await sh(env, `git add -A >/dev/null 2>&1 && git diff --cached --binary ${target} > ${UNFINISHED_PATCH}.tmp && if [ -s ${UNFINISHED_PATCH}.tmp ]; then mv ${UNFINISHED_PATCH}.tmp ${UNFINISHED_PATCH}; else rm -f ${UNFINISHED_PATCH}.tmp ${UNFINISHED_PATCH}; fi`, context).catch(() => undefined);
   const done = await sh(env, `git reset -q --hard ${target} && git clean -qfd`, context);
   if (done.exitCode !== 0) throw new Error(`could not reset the worktree to ${target}: ${tail(done.output, 500)}`);
   return target;
+}
+
+/** 戻したことを builder に伝える一文。書きかけを残せていれば、その置き場と戻し方を添える。 */
+async function resetNote(env: ExecutionEnv | undefined, context: Context): Promise<string> {
+  if (env === undefined) return "";
+  const kept = await sh(env, `test -s ${UNFINISHED_PATCH} && echo kept`, context).catch(() => undefined);
+  return kept?.output.includes("kept") === true
+    ? ` The unfinished changes were kept as ${UNFINISHED_PATCH}. Read it; if the changes are still right, apply them with \`git apply --3way ${UNFINISHED_PATCH}\` and continue from there, then delete the file.`
+    : "";
 }
 
 /**
@@ -300,11 +317,13 @@ export function createRalphExtension(options: RalphOptions) {
         const run = (await runtime.snapshot(LiveDoc, runtime.conversationId, context))?.run?.first as number | undefined;
         const stored = await runtime.snapshot(RalphDoc, runtime.conversationId, context);
         let reset: string | undefined;
+        let note = "";
         // 前の run が基盤の故障で止まったなら、作業ツリーは同じ volume に残っている。戻さずに続けさせる。
         const resumed = run !== undefined && stored?.run !== run && stored?.open === true && stored.interrupted === true;
         if (run !== undefined && stored?.run !== run && stored?.open === true && !resumed) {
           const env = await runtime.env(context).catch(() => undefined);
           if (env !== undefined) reset = await resetToStart(runtime, env, context);
+          note = reset === undefined ? "" : await resetNote(env, context);
         }
         // 会話は commit の外で開く。commit の中で開くと、その会話の書き込みを待って止まる。
         const root = reset === undefined && !resumed ? undefined : await runtime.conversation(runtime.conversationId, context);
@@ -323,7 +342,7 @@ export function createRalphExtension(options: RalphOptions) {
           if (reset !== undefined) {
             await root?.submit(tx, {
               type: "input",
-              content: `The last run ended before formica could check it, so the working tree was reset to the last passing commit ${reset}. The changes from your first tool calls in this run were reset too; make them again.`,
+              content: `The last run ended before formica could check it, so the working tree was reset to the last passing commit ${reset}. The changes from your first tool calls in this run were reset too; make them again.${note}`,
               whenBusy: "steer",
             });
           }
@@ -356,6 +375,7 @@ export function createRalphExtension(options: RalphOptions) {
         // 戻し、やり直させる。
         if (fresh && stored.open === true && stored.interrupted !== true && env !== undefined && down === undefined) {
           const reset = await resetToStart(runtime, env, context);
+          const kept = reset === undefined ? "" : await resetNote(env, context);
           if (reset !== undefined) {
             await runtime.commit(async (tx) => {
               const doc = await tx.doc(RalphDoc, runtime.conversationId);
@@ -365,7 +385,7 @@ export function createRalphExtension(options: RalphOptions) {
               doc.signature = "";
               doc.repeats = 0;
               delete doc.seen;
-              const decision: YieldDecision = { continue: `The last run ended before formica could check it, so the working tree was reset to the last passing commit ${reset}. Do the work, then finish.` };
+              const decision: YieldDecision = { continue: `The last run ended before formica could check it, so the working tree was reset to the last passing commit ${reset}.${kept} Do the work, then finish.` };
               return { status: "terminal", outcome: { status: "completed", result: decision } };
             }, context);
             return;

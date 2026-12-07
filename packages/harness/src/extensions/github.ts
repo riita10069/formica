@@ -149,7 +149,8 @@ export async function heldByBuilder(github: Pick<GitHubClient, "labelers">, repo
  * Issue を名乗る。GitHub は App の bot を Issue に割り当てられないので、formica:held のラベルを付けて持つ。人が割り当てられて
  * いれば、その人が持っているので手を引く。builder の App がもう持っていれば、この builder がその Issue を受け持ったことの
  * ある (resuming) ときだけ取り直す。同じ App の別の builder の Pod が持っている Issue を、横から取らないため。builder のほかの
- * 人が付けたラベルは持つ印に数えず、外して付け直す。
+ * 人が付けたラベルは持つ印に数えず、外して付け直す。beforeHold は、自分の印が無いのを確かめたあと、付けに行く前に呼ぶ。付けた
+ * あとで途切れても、呼び手はそれを残しておけば、次に取り直すときに自分の付けた印だと分かる。
  */
 export async function claimIssue(
   github: Pick<GitHubClient, "getIssue" | "labelers" | "holdIssue" | "releaseIssue">,
@@ -157,6 +158,7 @@ export async function claimIssue(
   number: number,
   self: string,
   resuming = false,
+  beforeHold?: () => Promise<void>,
 ): Promise<{ readonly took: boolean; readonly message: string }> {
   const issue = await github.getIssue(repo, number);
   if ((issue.assignees ?? []).length > 0) return { took: false, message: `Someone else already took #${number}.` };
@@ -164,8 +166,9 @@ export async function claimIssue(
   if (labels.includes(LABELS.held)) {
     const by = (await github.labelers(repo, number))[LABELS.held];
     if (by === self) return resuming ? { took: true, message: `Took #${number} again.` } : { took: false, message: `Someone else already took #${number}.` };
+    await beforeHold?.();
     await github.releaseIssue(repo, number, LABELS.held);
-  }
+  } else await beforeHold?.();
   await github.holdIssue(repo, number, LABELS.held);
   return { took: true, message: `Took #${number}.` };
 }

@@ -5,6 +5,8 @@
 | allowlist の人。GitHub の login と Slack の user ID で指定する | 本文 | 機能、修正、調査、運用、文書、調整 |
 | Sentry と CloudWatch | 種類、件数、ID。エラーメッセージとスタックトレースは引用として渡す | 修正、調査 |
 | GitHub 自身の security の alert (github-security) | 種類、alert の ID。severity、package か rule、場所は引用として渡し、漏れた秘密の値は渡さない | 修正、調査 |
+| 既定のブランチの CI の失敗 (github-ci) | commit、branch、CI の App。job のログは triage が読むときに引用として渡す。triage は commit が既定のブランチの上にあると確かめてから Issue を立てる | 修正、調査 |
+| Dependabot が同じリポジトリから開いた version update の PR (dependabot) | PR の番号と題。上流のリリースノートの本文は渡さない | 修正、調査 |
 | それ以外の人 | 件数と ID だけ | なし |
 
 allowlist にない人の Issue も、allowlist の人がラベルを付けた時点で、信頼するイベントとして扱います。ラベルのイベントの送り手はラベルを付けた人で、信頼もその人で決めます。Issue と PR の題と本文は、書き込める人なら誰でも後から書き換えられ、webhook には書き換えた人が載らないので、作者の言葉として渡すのは立てたときだけです。開き直しや書き換えのイベントでは題と本文を渡しません。Sentry と CloudWatch はシステムなので候補を作れますが、エラーメッセージには利用者の入力が混ざることがあるので、指示ではなく引用として渡します。GitHub 自身が出す Dependabot、code scanning、secret scanning の alert も、connector が github-security というシステムとして名乗るので、修正と調査の候補を作れます。ただし、許可の外の人が書けるものから出た alert は受けません。code scanning は既定のブランチで見つかった alert だけを受け、fork の PR のコードから出た alert は捨てます。secret scanning は Issue や PR のコメントも調べ、そこには公開のリポジトリなら誰でも、非公開のリポジトリでも read の collaborator が書けます。webhook の alert には見つかった場所が載らないので、secret scanning の alert はどのリポジトリでも github のシステムとして届け、triage には種類と ID だけを渡して候補は作らせません。GitHub が管理者に知らせる alert を見て、人が Issue を立てます。GitHub の App や bot の書き込みは github のシステムとして届き、候補は作れません。Outer Loop が読む反応も、この表に従います。

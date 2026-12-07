@@ -21,6 +21,14 @@ export const TOOL_CATALOG: readonly ToolDescriptor[] = [
   { name: "github_label", group: "common", location: "harness", readsHoldout: false },
   { name: "github_assign_self", group: "common", location: "harness", readsHoldout: false },
   { name: "github_open_issue", group: "common", location: "harness", readsHoldout: false },
+  // secretary の道具。OptChat の記憶を辿る zoom、date、search と、予定と、formica への頼み。
+  { name: "zoom", group: "secretary", location: "harness", readsHoldout: false },
+  { name: "date", group: "secretary", location: "harness", readsHoldout: false },
+  { name: "search", group: "secretary", location: "harness", readsHoldout: false },
+  { name: "schedule", group: "secretary", location: "harness", readsHoldout: false },
+  { name: "list_schedules", group: "secretary", location: "harness", readsHoldout: false },
+  { name: "cancel_schedule", group: "secretary", location: "harness", readsHoldout: false },
+  { name: "ask_formica", group: "secretary", location: "harness", readsHoldout: false },
   // web の道具。検索は AgentCore Web Search、ページは固定層が許したサイトだけを AgentCore Browser で読む。
   { name: "web_search", group: "web", location: "harness", readsHoldout: false },
   { name: "web_fetch", group: "web", location: "harness", readsHoldout: false },
@@ -60,6 +68,7 @@ export const TOOL_CATALOG: readonly ToolDescriptor[] = [
   { name: "record_review", group: "judging", location: "harness", readsHoldout: true },
   // judge の役割の会話の道具。scenario は作業の session が読み、役割の会話は読まない。
   { name: "review_pull_request", group: "judging", location: "harness", readsHoldout: false },
+  { name: "try_fixed_layer", group: "judging", location: "harness", readsHoldout: false },
   // QA の道具。holdout には足すだけで、読み返すのは自分が書いたものの一覧だけ。
   { name: "append_scenario", group: "qa", location: "harness", readsHoldout: false },
   { name: "append_steps", group: "qa", location: "harness", readsHoldout: false },
@@ -73,9 +82,18 @@ export const TOOL_CATALOG: readonly ToolDescriptor[] = [
   { name: "mark_triaged", group: "triage", location: "harness", readsHoldout: false },
   { name: "read_notification", group: "triage", location: "harness", readsHoldout: false },
   { name: "open_incident_issue", group: "triage", location: "harness", readsHoldout: false },
+  { name: "read_failed_ci", group: "triage", location: "harness", readsHoldout: false },
+  { name: "read_alert", group: "triage", location: "harness", readsHoldout: false },
+  { name: "read_dependabot_pr", group: "triage", location: "harness", readsHoldout: false },
+  { name: "recent_changes", group: "triage", location: "harness", readsHoldout: false },
+  { name: "find_signals", group: "triage", location: "harness", readsHoldout: false },
+  { name: "read_alarm", group: "triage", location: "harness", readsHoldout: false },
+  { name: "search_logs", group: "triage", location: "harness", readsHoldout: false },
+  { name: "read_finding", group: "triage", location: "harness", readsHoldout: false },
   { name: "report_formica_bug", group: "triage", location: "harness", readsHoldout: false },
   { name: "open_issue_from_thread", group: "triage", location: "harness", readsHoldout: false },
   { name: "report_to_thread", group: "triage", location: "harness", readsHoldout: false },
+  { name: "open_issue_from_secretary", group: "triage", location: "harness", readsHoldout: false },
   { name: "slack_reply", group: "triage", location: "harness", readsHoldout: false },
   // PM の道具。scenario は読めない。
   { name: "write_spec", group: "pm", location: "harness", readsHoldout: false },

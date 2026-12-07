@@ -1,13 +1,17 @@
 /** formica が見る外部サービス。connector はどの送信元のイベントもこの形にそろえてからバスに流す。 */
-export type EventSource = "slack" | "github" | "sentry" | "outlook" | "cloudwatch";
+/** secretary は、secretary が話す場所で確かめた人の頼みを formica に渡すときの送信元。 */
+export type EventSource = "slack" | "github" | "sentry" | "outlook" | "cloudwatch" | "aws" | "secretary";
 
 /** イベントを起こした主体。人は GitHub の login か Slack の user ID で識別し、システムは名前だけを持つ。 */
 export type Actor =
   | { readonly kind: "person"; readonly github?: string; readonly slack?: string }
   | {
       readonly kind: "system";
-      /** github-security は GitHub 自身が出す security の alert。App の書き込みと分け、信頼ポリシーで候補を作れる。 */
-      readonly name: "sentry" | "cloudwatch" | "github" | "github-security" | "outlook" | "slack";
+      /**
+       * github-security は GitHub 自身が出す security の alert。github-ci は既定のブランチの CI の失敗、dependabot は Dependabot が
+       * 開いた version update の PR。どれも App の書き込みと分け、信頼ポリシーで修正と調査の候補を作れる。
+       */
+      readonly name: "sentry" | "cloudwatch" | "github" | "github-security" | "github-ci" | "dependabot" | "aws-security" | "outlook" | "slack";
       /** GitHub の App や bot の login。formica 自身の発言を落とすのに使う。信頼は与えない。 */
       readonly login?: string;
     };
@@ -49,6 +53,12 @@ export interface EventRefs {
   readonly branch?: string;
   /** check suite を出した GitHub App の slug。 */
   readonly ciApp?: string;
+  /** check suite の ID。Actions の suite なら、triage がこれで workflow の run を引き、何で走ったかを確かめる。 */
+  readonly checkSuite?: number;
+  /** AWS のセキュリティの finding の ID。GuardDuty の finding の ID か、Security Hub の finding の Id。 */
+  readonly finding?: string;
+  /** finding を出した AWS のサービス。guardduty か securityhub。 */
+  readonly findingSource?: string;
   /** 同じ障害を指すイベントに共通するキー。Sentry の fingerprint や alarm の名前から作る。 */
   readonly incident?: string;
   /** revert の知らせで、元の PR を戻した revert の PR の番号。revert した人は、戻した理由をこの PR の本文に書く。 */

@@ -1,4 +1,5 @@
 // formica の process の入口。役割の worker、connector、ベンチマークと再生の Job、読み取り専用の観察を起動する。
+import { awsObserve } from "./observe.ts";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
@@ -904,6 +905,8 @@ async function main(): Promise<void> {
     logins: config.githubLogins,
     ...(config.slackUrl === undefined ? {} : { slack: new SlackClient({ baseUrl: config.slackUrl, token: roleCredential(secrets, "slack-bot-token"), ...proxyHeaders }) }),
     ...(agent.role === "triage" ? { bus: (await bus(config))! } : {}),
+    // triage は本番の alarm、固定層が許した log group、AWS のセキュリティの finding を読むだけの道具で調べる。IAM の role も読むだけ。
+    ...(agent.role === "triage" && (process.env.AWS_REGION ?? "") !== "" ? { observe: awsObserve(process.env.AWS_REGION!) } : {}),
     ...(agent.lsp === undefined ? {} : { lsp: agent.lsp }),
     ...(agent.extensions === undefined ? {} : { selectedExtensions: agent.extensions }),
     // skill は起動するときに読み、読めなければ起動しない。宣言が無ければ役割の既定の skill を読む。
@@ -942,7 +945,31 @@ async function main(): Promise<void> {
     log,
   });
   log("formica started", { role: agent.role, holder: config.holder, policyVersion: layer.version() });
+  // secretary の process は、話す場所の入口を Pod の loopback に開く。CLI は kubectl port-forward で届く。
+  const gateway =
+    agent.role === "secretary"
+      ? await (async () => {
+          const { startSecretaryGateway, SECRETARY_AUDIENCE } = await import("./secretary-gateway.ts");
+          const { PostgresEventStore, PostgresSessionDirectory } = await import("@formica/storage-postgres");
+          const namespace = process.env.FORMICA_NAMESPACE ?? readFileSync("/var/run/secrets/kubernetes.io/serviceaccount/namespace", "utf8").trim();
+          return startSecretaryGateway({
+            pool,
+            schema: config.schema,
+            directory: new PostgresSessionDirectory(pool, config.schema),
+            rules: layer.rules,
+            // 話す人が yes と打った頼みは、入口が triage に送る。
+            objects,
+            events: new PostgresEventStore(pool, config.schema),
+            policy: layer.policy,
+            verifier: new TokenReviewVerifier(undefined, SECRETARY_AUDIENCE),
+            namespace,
+            port: Number(process.env.FORMICA_SECRETARY_PORT ?? "8790"),
+            log,
+          });
+        })()
+      : undefined;
   await formica.run(stop.signal);
+  gateway?.close();
   unwatchReadiness?.();
   await mcp?.close();
   await pool.end();

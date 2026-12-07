@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { SIGNAL_OWNERS } from "../src/extensions/github.ts";
+import { triedMark } from "../src/fixed-try.ts";
 import { forbiddenMarks, githubWriteRefusal, LABEL_OWNERS, MARK_OWNERS, pushedRefs, pushRefusal } from "../src/github-policy.ts";
 
 const pkt = (line: string) => `${(line.length + 4).toString(16).padStart(4, "0")}${line}`;
@@ -47,6 +48,9 @@ describe("what each role may write to GitHub when every role shares one App", ()
     // 同じコメントを二度書かないための once の印は、どの役割も書く。
     for (const role of ["triage", "pm", "planner", "qa", "builder", "judge"] as const) expect(forbiddenMarks(role, "done\n\n<!-- formica:once:x -->")).toEqual([]);
     expect(forbiddenMarks("triage", "<!-- formica:bug abc -->")).toEqual([]);
+    // judge が人の固定層の PR に残す、rig を流した head の印。ほかの役割には書かせない。
+    expect(forbiddenMarks("judge", triedMark("a".repeat(40)))).toEqual([]);
+    expect(forbiddenMarks("builder", triedMark("a".repeat(40)))).toEqual(["fixed-layer-tried"]);
     expect(forbiddenMarks("builder", "<!-- formica:bug abc -->")).toEqual(["bug"]);
   });
 

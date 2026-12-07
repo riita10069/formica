@@ -13,6 +13,7 @@ export const ROLES = [
   "judge",
   "outer",
   "meta",
+  "secretary",
 ] as const;
 export type Role = (typeof ROLES)[number];
 

@@ -91,3 +91,21 @@ describe("宣言した skill と Outer Loop の設定の版の skill", () => {
     expect(keys([{ name: "karpathy-guidelines", text: "tuned by the Outer Loop" }])).toEqual(["role", "skill-house-style", "skill-karpathy-guidelines"]);
   });
 });
+
+describe("compaction on long-context models", () => {
+  it("compacts a 1M-token model at about 400k tokens and leaves a 200k-token model's threshold alone", async () => {
+    const { compactionOverrides, harnessSettings, COMPACT_AT_TOKENS, BACKGROUND_COMPACT_TOKENS, HARNESS_SETTINGS } = await import("../src/roles/common.ts");
+    const models = [
+      { provider: "amazon-bedrock", id: "global.anthropic.claude-opus-5-5", contextWindow: 1_000_000 },
+      { provider: "amazon-bedrock", id: "global.anthropic.claude-haiku-5-5", contextWindow: 200_000 },
+    ];
+    const overrides = compactionOverrides(models, 8_192);
+    expect(Object.keys(overrides)).toEqual(["amazon-bedrock/global.anthropic.claude-opus-5-5"]);
+    const opus = overrides["amazon-bedrock/global.anthropic.claude-opus-5-5"]!;
+    expect(1_000_000 - opus.reserveTokens).toBe(COMPACT_AT_TOKENS - 8_192);
+    expect(opus.backgroundTokens).toBe(BACKGROUND_COMPACT_TOKENS);
+    const settings = harnessSettings(undefined, models) as { compaction: { reserveTokens: number; modelOverrides?: unknown } };
+    expect(settings.compaction.reserveTokens).toBe(HARNESS_SETTINGS.compaction.reserveTokens);
+    expect(settings.compaction.modelOverrides).toEqual(overrides);
+  });
+});

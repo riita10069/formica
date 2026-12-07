@@ -1,4 +1,5 @@
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
+import type { Observe } from "../observe.ts";
 import type { ModelThinkingLevel, Models } from "@earendil-works/pi-ai";
 import {
   createRegistry,
@@ -83,10 +84,13 @@ export const DEFAULT_THINKING: Readonly<Record<Role, ModelThinkingLevel>> = {
   judge: "high",
   outer: "high",
   meta: "high",
+  secretary: "medium",
 };
 
 export interface RoleDeps {
   readonly models: Models;
+  /** triage が本番の障害と AWS のセキュリティの finding を読む口。無ければその道具は入らない。 */
+  readonly observe?: Observe;
   readonly model: ModelRef;
   /** web の検索とページの読み取り。本番は AgentCore Web Search と AgentCore Browser。 */
   readonly web?: { readonly search?: WebSearch; readonly fetch?: WebFetcher };
@@ -180,6 +184,10 @@ export interface RoleSpec {
    * 設定の版の指示は作業の session で使う。
    */
   readonly instructions?: string;
+  /** false なら Pi Durable の compaction を切る。secretary は OptChat の要約で畳むので、Pi の compaction と重ねない。 */
+  readonly compaction?: false;
+  /** Harness を開いたあとで、会話につなぐもの。secretary の OptChat の記憶。返した関数は session を手放すときに呼ぶ。 */
+  readonly attach?: (harness: Harness, context: Context) => () => void;
 }
 
 /** Agent の YAML で選べる extension。harness.md の表の道具に当たる。 */
@@ -189,7 +197,7 @@ export const SELECTABLE_EXTENSIONS = ["coding", "lsp", "mcp", "subagent", "memor
  * web で調べる役割。計画を立て、コードを書き、改善を選ぶ役割は、今の文書や版を確かめる。triage は外の文章に最初に触れる役割なので
  * 渡さず、judge と QA は採点と scenario が外の情報で揺れないよう渡さない。
  */
-export const WEB_ROLES: readonly Role[] = ["pm", "planner", "builder", "outer", "meta"];
+export const WEB_ROLES: readonly Role[] = ["pm", "planner", "builder", "outer", "meta", "secretary"];
 
 /**
  * 役割のコードが、どれかの会話で入れる選べる extension。Agent の YAML で外せるのはこれで、prune、rules、mcp はどの役割にも入る。
@@ -204,6 +212,7 @@ export const ROLE_EXTENSIONS: Readonly<Record<Role, readonly string[]>> = {
   judge: ["browser"],
   outer: ["context"],
   meta: ["coding", "todo", "provision", "context", "review"],
+  secretary: [],
 };
 
 /**
@@ -225,6 +234,8 @@ const HEAVY_EXTENSIONS = ["provision", "browser"];
  */
 export function unsupportedExtensions(role: Role, selected: readonly string[] | undefined, heavySandbox = true): string[] {
   const allowed = new Set<string>([...ROLE_EXTENSIONS[role], ...ADDABLE_EXTENSIONS, ...EVERY_ROLE_EXTENSIONS, ...(WEB_ROLES.includes(role) ? ["web"] : [])]);
+  // secretary の会話は OptChat が畳むので、acp-kernel で畳む context は重ねられない。
+  if (role === "secretary") allowed.delete("context");
   return (selected ?? []).filter((name) => !allowed.has(name) || (!heavySandbox && HEAVY_EXTENSIONS.includes(name) && !ROLE_EXTENSIONS[role].includes(name)));
 }
 
@@ -297,6 +308,8 @@ export interface OpenedRole {
   readonly root: Conversation;
   readonly registry: Registry;
   readonly config: () => RoleConfig;
+  /** RoleSpec の attach が返した、つなぐのをやめる関数。 */
+  readonly detach?: () => void;
   refresh(context: Context): Promise<void>;
   /** session を手放すときの既定の後片付け。この Pod が持つ軽い sandbox を消し、重い sandbox は眠らせて手元から外す。 */
   close(context: Context): Promise<void>;
@@ -353,15 +366,41 @@ export interface HarnessOverrides {
   readonly cacheRetention?: "none" | "short" | "long";
 }
 
-/** Agent の YAML の上書きを、役割の既定の Harness の設定に重ねる。書かなかったものは既定のまま。 */
-export function harnessSettings(overrides: HarnessOverrides | undefined): typeof HARNESS_SETTINGS | Record<string, unknown> {
-  if (overrides === undefined) return HARNESS_SETTINGS;
+/**
+ * 長い context を持つモデルで、会話を畳み始める大きさ。Opus 5.5 は 1,000,000 token の context を持ち、Pi Durable の compaction は
+ * context の上限の手前でしか働かないので、見回りの会話は 60 万から 99 万 token まで伸び、一回の呼び出しが重く、古い思い込みが
+ * 残った (formica#13)。モデルごとの上書きにして、小さい context のモデルの閾値は変えない。
+ */
+export const COMPACT_AT_TOKENS = 400_000;
+/** 上の大きさに届く前に、背景で畳み始める幅。 */
+export const BACKGROUND_COMPACT_TOKENS = 150_000;
+
+/** context が COMPACT_AT_TOKENS より大きいモデルの、compaction の上書き。鍵は Pi Durable の `provider/modelId`。 */
+export function compactionOverrides(models: readonly { readonly provider: string; readonly id: string; readonly contextWindow: number }[], reserveTokens: number): Record<string, { reserveTokens: number; backgroundTokens: number }> {
+  const out: Record<string, { reserveTokens: number; backgroundTokens: number }> = {};
+  for (const model of models) {
+    if (!(model.contextWindow > COMPACT_AT_TOKENS)) continue;
+    out[`${model.provider}/${model.id}`] = { reserveTokens: model.contextWindow - COMPACT_AT_TOKENS + reserveTokens, backgroundTokens: BACKGROUND_COMPACT_TOKENS };
+  }
+  return out;
+}
+
+/** Agent の YAML の上書きを、役割の既定の Harness の設定に重ねる。書かなかったものは既定のまま。長い context のモデルは早めに畳む。 */
+export function harnessSettings(overrides: HarnessOverrides | undefined, models: readonly { readonly provider: string; readonly id: string; readonly contextWindow: number }[] = []): typeof HARNESS_SETTINGS | Record<string, unknown> {
+  const reserveTokens = overrides?.compactionReserveTokens ?? HARNESS_SETTINGS.compaction.reserveTokens;
+  const modelOverrides = compactionOverrides(models, reserveTokens);
+  if (overrides === undefined && Object.keys(modelOverrides).length === 0) return HARNESS_SETTINGS;
   return {
     ...HARNESS_SETTINGS,
-    retry: { ...HARNESS_SETTINGS.retry, ...(overrides.retries === undefined ? {} : { maxRetries: overrides.retries }) },
-    compaction: { ...HARNESS_SETTINGS.compaction, ...(overrides.compactionReserveTokens === undefined ? {} : { reserveTokens: overrides.compactionReserveTokens }) },
-    stream: { ...HARNESS_SETTINGS.stream, ...(overrides.cacheRetention === undefined ? {} : { cacheRetention: overrides.cacheRetention }) },
+    retry: { ...HARNESS_SETTINGS.retry, ...(overrides?.retries === undefined ? {} : { maxRetries: overrides.retries }) },
+    compaction: { ...HARNESS_SETTINGS.compaction, reserveTokens, ...(Object.keys(modelOverrides).length === 0 ? {} : { modelOverrides }) },
+    stream: { ...HARNESS_SETTINGS.stream, ...(overrides?.cacheRetention === undefined ? {} : { cacheRetention: overrides.cacheRetention }) },
   };
+}
+
+/** compaction を切った Harness の設定。 */
+function withoutCompaction(settings: typeof HARNESS_SETTINGS | Record<string, unknown>): Record<string, unknown> {
+  return { ...settings, compaction: { ...((settings as { compaction?: object }).compaction ?? {}), enabled: false } };
 }
 
 /**
@@ -473,7 +512,7 @@ export async function openRole(session: SessionContext, deps: RoleDeps, spec: Ro
         root: () => rootRef.id as never,
         ...(deps.log === undefined ? {} : { log: (m: string) => deps.log?.(m, { sessionId: session.sessionId }) }),
       }),
-      settings: harnessSettings(deps.harness),
+      settings: spec.compaction === false ? withoutCompaction(harnessSettings(deps.harness, deps.models.getModels())) : harnessSettings(deps.harness, deps.models.getModels()),
       ...(deps.now === undefined ? {} : { now: deps.now }),
       ...(deps.setTimer === undefined ? {} : { setTimer: deps.setTimer }),
     },
@@ -492,11 +531,13 @@ export async function openRole(session: SessionContext, deps: RoleDeps, spec: Ro
     await root.configure({ model, thinkingLevel, maxTurns: maxTurns ?? null }, context);
   }
   rootRef.id = root.id;
+  const detach = spec.attach?.(harness, context);
   let checkedAt = 0;
   return {
     harness,
     root,
     registry,
+    ...(detach === undefined ? {} : { detach }),
     config: () => config,
     close: () => deps.router.detach(session.sessionId, true),
     forget: () => deps.router.detach(session.sessionId, false),

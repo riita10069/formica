@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { exampleRules } from "../../core/test/rules.ts";
 import { TOOL_CATALOG } from "../src/catalog.ts";
 import { claimIssue, createGitHubExtension, heldByBuilder, exposureOfAuthor, LABELS, MARKS, pushedByBuilder, signaledBy } from "../src/extensions/github.ts";
+import { CLAIM_MS, claimsNote, dropClaim, KEPT_CLAIMS, liveClaims, recordClaim } from "../src/roles/builder-doc.ts";
 
 const port = (server: Server) => (server.address() as { port: number }).port;
 let github: MockGitHub;
@@ -175,6 +176,50 @@ describe("the GitHub tools every role reads the project with", () => {
     expect((await claimIssue(builder, "acme/shop", issue, self)).took).toBe(false);
     expect(await claimIssue(builder, "acme/shop", issue, self, true)).toEqual({ took: true, message: `Took #${issue} again.` });
     expect(await heldByBuilder(builder, "acme/shop", issue, [], self)).toBe(false);
+  });
+
+  it("counts a held label as this builder's own only when it recorded the claim after seeing the label absent", async () => {
+    const issue = await github.openIssue("acme/shop", { title: "Wishlist", body: "Save items.", user: "alice" });
+    const builder = new GitHubClient({ baseUrl: base, token: () => Promise.resolve("ghs_builder") });
+    const self = "formica-builder[bot]";
+    const key = `acme/shop#${issue}`;
+    // 同じ App の二つの builder の Pod。それぞれの BuilderDoc の取りかけの記録。
+    const a: { claims?: Record<string, number>; claimed?: string[] } = { claimed: [key] };
+    const b: { claims?: Record<string, number> } = {};
+    const start = async (doc: typeof a, now: number) => {
+      const claiming = liveClaims(doc, now).includes(key);
+      const claim = await claimIssue(builder, "acme/shop", issue, self, claiming, () => Promise.resolve(recordClaim(doc, key, now)));
+      if (!claim.took && claiming) dropClaim(doc, key);
+      return claim.took;
+    };
+    // A は印が無いのを確かめてから取りかけを残し、付けたあとで途切れる。d2d565d の版の記録は読まずに消す。
+    expect(await start(a, 1_000)).toBe(true);
+    expect(a).toEqual({ claims: { [key]: 1_000 } });
+    // 記録の無い B は、同じ App の印を A のものとみなして取らず、取りかけも残さない。
+    expect(await start(b, 2_000)).toBe(false);
+    expect(liveClaims(b, 2_000)).toEqual([]);
+    // 見回りは途切れた取りかけを言い、A はそれを自分の印として取り直す。
+    expect(claimsNote(a, 2_000)).toContain(key);
+    expect(await start(a, 2_000)).toBe(true);
+    // A が手放したあと B が取れば、A の古い取りかけは消えているので、A は横から取らない。
+    dropClaim(a, key);
+    await builder.releaseIssue("acme/shop", issue, LABELS.held);
+    expect(await start(b, 3_000)).toBe(true);
+    expect(await start(a, 4_000)).toBe(false);
+    // 手放したことを知らないまま残った取りかけも、期限を過ぎれば自分の印とみなさない。PM が誰も進めない held を外すのは 24 時間後。
+    const stale = { claims: { [key]: 0 } };
+    expect(await start(stale, CLAIM_MS)).toBe(false);
+    expect(claimsNote(stale, CLAIM_MS)).toBeUndefined();
+  });
+
+  it("keeps the newest claims within the cap and forgets expired ones", () => {
+    const doc: { claims?: Record<string, number> } = {};
+    for (let i = 0; i < KEPT_CLAIMS + 5; i++) recordClaim(doc, `acme/shop#${i}`, 10_000 + i);
+    const live = liveClaims(doc, 10_000 + KEPT_CLAIMS + 5);
+    expect(live).toHaveLength(KEPT_CLAIMS);
+    expect(live.at(-1)).toBe(`acme/shop#${KEPT_CLAIMS + 4}`);
+    recordClaim(doc, "acme/shop#new", 10_000 + CLAIM_MS + KEPT_CLAIMS + 5);
+    expect(Object.keys(doc.claims ?? {})).toEqual(["acme/shop#new"]);
   });
 
   it("names only formica's signal labels, since anyone who can write may invent a label", async () => {

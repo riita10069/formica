@@ -138,6 +138,10 @@ describe("triage and incidents", () => {
       ["sentry-x-2", { id: "sentry-x-2", source: "sentry", type: "sentry.issue.created", occurredAt: at, actor: { kind: "system", name: "sentry" }, refs: { incident: "sentry:x" } }],
       ["alert-s2", { id: "alert-s2", source: "github", type: "github.security_alert.dependabot", occurredAt: at, actor: { kind: "system", name: "github-security" }, refs: { repo: "acme/shop", alert: "dependabot#9", incident: "github-dependabot:acme/shop#9" } }],
       ["alert-w", { id: "alert-w", source: "github", type: "github.security_alert.dependabot", occurredAt: at, actor: { kind: "system", name: "github-security" }, refs: { repo: "acme/web", alert: "dependabot#2", incident: "github-dependabot:acme/web#2" } }],
+      ["alarm-pub", { id: "alarm-pub", source: "cloudwatch", type: "cloudwatch.alarm.alarm", occurredAt: at, actor: { kind: "system", name: "cloudwatch" }, refs: { incident: "alarm:pub" } }],
+      ["sentry-pii", { id: "sentry-pii", source: "sentry", type: "sentry.issue.created", occurredAt: at, actor: { kind: "system", name: "sentry" }, refs: { incident: "sentry:pii" } }],
+      ["sentry-crash", { id: "sentry-crash", source: "sentry", type: "sentry.issue.created", occurredAt: at, actor: { kind: "system", name: "sentry" }, refs: { incident: "sentry:crash" } }],
+      ["sentry-crash-2", { id: "sentry-crash-2", source: "sentry", type: "sentry.issue.created", occurredAt: at, actor: { kind: "system", name: "sentry" }, refs: { incident: "sentry:crash" } }],
     ]);
     const store = { put: () => Promise.resolve(), get: (id: string) => Promise.resolve(known.get(id)), record: () => Promise.resolve(), since: () => Promise.resolve([]), expect: () => Promise.resolve(), find: () => Promise.resolve(undefined) };
     const deps: RoleDeps = {
@@ -218,6 +222,33 @@ describe("triage and incidents", () => {
       faux.setResponses([again(), again(), fauxAssistantMessage("Filed.")]);
       await (await root.submit({ type: "input", content: "X is back." }, context)).wait(context);
       expect(github.issues("acme/web").filter((i) => i.title === "Web X fails again")).toHaveLength(1);
+      // 本番の alarm は、公開のリポジトリには立てない。
+      github.setVisibility("acme/web", "public");
+      faux.setResponses([fauxAssistantMessage(fauxToolCall("open_incident_issue", { ...incident, repo: "acme/web", title: "Public alarm", eventIds: ["alarm-pub"] }), { stopReason: "toolUse" }), fauxAssistantMessage("Tried.")]);
+      await (await root.submit({ type: "input", content: "The alarm fires." }, context)).wait(context);
+      expect(github.issues("acme/web").some((i) => i.title === "Public alarm")).toBe(false);
+      expect(JSON.stringify((await root.entries({ order: "ascending" }, 4000, undefined, context)).items)).toContain("acme/web is not a private repository");
+      github.setVisibility("acme/web", "private");
+      // 題と要約の個人情報と秘密は伏せてから書き、伏せても秘密に見えるものが残れば立てない。
+      faux.setResponses([
+        fauxAssistantMessage(fauxToolCall("open_incident_issue", { ...incident, title: "Login fails for alice@example.com", summary: "From 2001:db8::1 with token=abc123 and Cookie: sid=s3cr3t", eventIds: ["sentry-pii"] }), { stopReason: "toolUse" }),
+        fauxAssistantMessage(fauxToolCall("open_incident_issue", { ...incident, title: "Leaked key", summary: "The log printed Zx9Qk3PmT7vR2wLb8NcY4hJd6FgS1aKeUo5iXyBn0Mq", eventIds: ["sentry-pii"] }), { stopReason: "toolUse" }),
+        fauxAssistantMessage("Filed."),
+      ]);
+      await (await root.submit({ type: "input", content: "Login fails." }, context)).wait(context);
+      const pii = github.issues("acme/shop").find((i) => incidentKeys(i.body).includes("sentry:pii"))!;
+      expect(pii.title).toBe("Login fails for [email]");
+      for (const leaked of ["alice@example.com", "2001:db8::1", "abc123", "s3cr3t"]) expect(`${pii.title}\n${pii.body}`).not.toContain(leaked);
+      expect(github.issues("acme/shop").some((i) => i.title === "Leaked key")).toBe(false);
+      expect(JSON.stringify(github.issues("acme/shop"))).not.toContain("Zx9Qk3PmT7vR2wLb8NcY4hJd6FgS1aKeUo5iXyBn0Mq");
+      // Issue を立てたあとに結び付ける前で途切れても、同じ障害を別のイベントで呼び直せば、障害の鍵と日の印で同じ Issue を見つけ、
+      // 二つ目を立てない。途切れた回の Issue は、印だけを持って先に立っている。
+      const day = new Date().toISOString().slice(0, 10);
+      const app = new GitHubClient({ baseUrl: base, token: () => Promise.resolve("ghs_triage") });
+      const orphan = await app.createIssue("acme/shop", { title: "Crash", body: `Crash.\n\n<!-- formica:once:incident:sentry:crash:${day} -->` });
+      faux.setResponses([fauxAssistantMessage(fauxToolCall("open_incident_issue", { ...incident, title: "Crash", eventIds: ["sentry-crash-2"] }), { stopReason: "toolUse" }), fauxAssistantMessage("Filed.")]);
+      await (await root.submit({ type: "input", content: "It crashes." }, context)).wait(context);
+      expect(github.issues("acme/shop").filter((i) => i.title === "Crash").map((i) => i.number)).toEqual([orphan.number]);
     } finally {
       await opened.harness.close(context);
       await router.close(context);

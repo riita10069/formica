@@ -30,6 +30,14 @@ export interface SessionServices {
   readonly sessionCost?: (sessionId: string) => Promise<number>;
 }
 
+/** 別の session から届いた依頼を会話に置く entry の kind。 */
+export const REQUEST_ENTRY = "formica.request";
+
+/** 依頼のデータのうち、続ける依頼で前の結果を運ぶ鍵。会話の RequestDoc には入れず、ResultDoc の始まりにする。 */
+export const RESUME_RESULT = "resumeResult";
+
+const isRecord = (value: JsonValue | undefined): value is { [key: string]: JsonValue } => value !== undefined && value !== null && typeof value === "object" && !Array.isArray(value);
+
 /** モデルの答えの entry から文章だけを取り出す。 */
 export function answerText(entry: EntryRecord | undefined): string | undefined {
   const message = entry?.model?.[0] as { role?: string; content?: unknown } | undefined;
@@ -92,11 +100,15 @@ export function createRemoteReplyTask(services: SessionServices, options: { read
             notify: { taskId: task.id, key: "settled" },
             ...(task.input.entry === undefined ? {} : { entry: task.input.entry }),
           });
-          // 前の依頼の結果が混ざらないよう、依頼を入れるのと同じ commit で空にし、付いてきたデータを置く。
-          (await tx.doc(ResultDoc, conversationId)).value = {};
+          // 前の依頼の結果が混ざらないよう、依頼を入れるのと同じ commit で空にし、付いてきたデータを置く。上限の turn で終わった
+          // 依頼を同じ会話で続けるときは、依頼した側が前の結果を RESUME_RESULT に入れて送り、それを結果の始まりにする。
+          // 返事を待つ依頼を送れるのは、sendRemote で依頼した task だけで、ResultDoc はその task にだけ返る。評価では依頼する judge の
+          // 会話が評価される候補の process にあるが、候補は RESUME_RESULT が無くても依頼の文とデータを決め、返った結果で何を出すかも
+          // 決める。採点は ResultDoc ではなく、採点する process の run_scenarios が残す観察から数えるので、前の結果を偽っても点は動かない。
           const data = task.input.entry?.data;
-          (await tx.doc(RequestDoc, conversationId)).data =
-            data !== undefined && data !== null && typeof data === "object" && !Array.isArray(data) ? (data) : {};
+          const { [RESUME_RESULT]: resume, ...request } = isRecord(data) ? data : {};
+          (await tx.doc(ResultDoc, conversationId)).value = isRecord(resume) ? resume : {};
+          (await tx.doc(RequestDoc, conversationId)).data = request;
           return { status: "sleeping", signals: [SubmissionSettled.key("settled")], checkpoint: { phase: "reply" } };
         }, context);
       },
@@ -163,7 +175,7 @@ export async function sendRemote(
     content: request.content,
     replyTo: { sessionId: services.sessionId, taskId, key: request.key },
     ...(request.handoff === undefined ? {} : { handoff: request.handoff }),
-    ...(request.data === undefined ? {} : { entry: { kind: "formica.request", data: request.data } }),
+    ...(request.data === undefined ? {} : { entry: { kind: REQUEST_ENTRY, data: request.data } }),
   });
 }
 

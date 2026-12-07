@@ -1,4 +1,4 @@
-import { cloudWatchBody, normalizeCloudWatch } from "./cloudwatch.ts";
+import { cloudWatchBody, findingBody, normalizeCloudWatch, normalizeFinding } from "./cloudwatch.ts";
 import type { Connector } from "./connector.ts";
 
 /** alarm の状態変化を一通ずつ渡す受け口。done を呼ぶまで、受け口は同じものをもう一度渡してよい。 */
@@ -33,9 +33,12 @@ export class AlarmQueuePoller {
     let ingested = 0;
     for (const message of await this.#source.receive(waitSeconds)) {
       const raw = JSON.parse(message.body) as Record<string, unknown>;
-      const event = normalizeCloudWatch(raw);
+      // alarm の受け口には、同じ既定のバスのルールで GuardDuty と Security Hub の finding も流れてくる。
+      const alarm = normalizeCloudWatch(raw);
+      const finding = alarm === undefined ? normalizeFinding(raw) : undefined;
+      const event = alarm ?? finding;
       if (event !== undefined) {
-        await this.#connector.ingest(event, cloudWatchBody(raw));
+        await this.#connector.ingest(event, alarm !== undefined ? cloudWatchBody(raw) : findingBody(raw));
         ingested++;
       }
       await message.done();

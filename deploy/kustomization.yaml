@@ -28,6 +28,7 @@ resources:
   - mocks/mocks.yaml
   - agents/agents.yaml
   - agents/role-defaults.yaml
+  - secretary/secretary.yaml
   - temporal/temporal.yaml
   - dispatcher/dispatcher.yaml
 configMapGenerator:

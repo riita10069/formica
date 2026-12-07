@@ -17,7 +17,8 @@ import { FakeClock } from "./clock.ts";
 const HOUR = 60 * 60 * 1000;
 
 describe("PM の時間割", { timeout: 30_000 }, () => {
-  it("毎朝の計画と週に一度の進捗を、眠って待つ task が決まった時刻に頼む", async () => {
+  // Slack が無ければ、週の進捗は頼まない。頼むと PM は投稿先を探して断られ続ける (riita10069/formica#16)。
+  it.each([true, false])("毎朝の計画と週に一度の進捗を、眠って待つ task が決まった時刻に頼む (Slack あり: %s)", async (withSlack) => {
     const files = await loadPolicyFiles();
     const policy = TrustPolicy.load({ policies: files.examplePolicies, schema: files.schema, rules: exampleRules, tools: TOOL_CATALOG });
     // 2026-11-26 は木曜。例の決まりでは、朝の計画は毎日 0 時、進捗は金曜の 0 時。
@@ -47,6 +48,7 @@ describe("PM の時間割", { timeout: 30_000 }, () => {
       identity: { login: "formica-pm[bot]", github: new GitHubClient({ baseUrl: "http://127.0.0.1:9", token: () => Promise.resolve("t") }), git: { baseUrl: "http://127.0.0.1:9", token: () => Promise.resolve("t") } },
       now: clock.now,
       setTimer: clock.setTimer,
+      ...(withSlack ? { slack: { postMessage: () => Promise.resolve({ ts: "1.0" }) } } : {}),
     } as never);
     const opened = await role.open({ sessionId: "pm", storage: new MemoryStorage() as never, services, replyTask: createRemoteReplyTask(services), onWake: () => undefined }, context);
     const settle = async () => {
@@ -62,11 +64,11 @@ describe("PM の時間割", { timeout: 30_000 }, () => {
       // 金曜の 0 時を過ぎると、朝の計画と週の進捗がそれぞれ一度だけ届く。
       clock.advance(12 * HOUR + 60_000);
       await settle();
-      expect(asked.map((a) => a.text).sort()).toEqual(["Morning planning", "Weekly progress"]);
+      expect(asked.map((a) => a.text).sort()).toEqual(withSlack ? ["Morning planning", "Weekly progress"] : ["Morning planning"]);
       // 土曜の 0 時には朝の計画だけが届き、進捗は次の金曜まで来ない。
       clock.advance(24 * HOUR);
       await settle();
-      expect(asked.slice(2).map((a) => a.text)).toEqual(["Morning planning"]);
+      expect(asked.slice(withSlack ? 2 : 1).map((a) => a.text)).toEqual(["Morning planning"]);
       // 頼みは決まった時刻を過ぎてから届く。
       for (const a of asked) expect(new Date(a.at).getUTCHours()).toBe(0);
     } finally {

@@ -248,3 +248,32 @@ spec:
       memory: 512Mi
     limits:
       memory: 1Gi
+---
+# 一人の人と終わらない一つの会話を続ける秘書。記憶は OptChat の要約の木で、Pi の compaction と acp-kernel の context は使わない。
+# 要約は smallModel の Haiku が作る。話す場所の入口を Pod の loopback に開くので、Pod は 0 にしない。
+apiVersion: formica.dev/v1alpha1
+kind: Agent
+metadata:
+  name: secretary
+  namespace: formica
+spec:
+  role: secretary
+  image: ${IMAGE_HARNESS}
+  model:
+    provider: amazon-bedrock
+    modelId: global.anthropic.claude-opus-5-5
+  smallModel:
+    provider: amazon-bedrock
+    modelId: global.anthropic.claude-haiku-5-5
+  extensions:
+    - web
+    - prune
+  replicas:
+    min: 1
+    max: 1
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      memory: 2Gi

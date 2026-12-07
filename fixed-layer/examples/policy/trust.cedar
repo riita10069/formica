@@ -8,7 +8,8 @@ permit (
   resource
 );
 
-// Sentry と CloudWatch と、GitHub 自身の security の alert はシステムなので、修正と調査の候補だけを作れる。
+// Sentry と CloudWatch と、GitHub 自身の security の alert、既定のブランチの CI の失敗、Dependabot の version update の PR、
+// GuardDuty と Security Hub の finding はシステムなので、修正と調査の候補だけを作れる。
 @id("systems-create-fix-and-investigation")
 // GitHub の bot も System::"github" として届くが、候補は作れない。security の alert は connector が github-security と名乗る。
 permit (
@@ -17,7 +18,8 @@ permit (
   resource
 )
 when {
-  (principal == Formica::System::"sentry" || principal == Formica::System::"cloudwatch" || principal == Formica::System::"github-security") &&
+  (principal == Formica::System::"sentry" || principal == Formica::System::"cloudwatch" || principal == Formica::System::"github-security" ||
+   principal == Formica::System::"github-ci" || principal == Formica::System::"dependabot" || principal == Formica::System::"aws-security") &&
   [Formica::CandidateKind::"fix", Formica::CandidateKind::"investigation"].contains(resource)
 };
 
@@ -37,7 +39,15 @@ permit (
   action == Formica::Action::"call_tool",
   resource in Formica::ToolGroup::"web"
 )
-when { [Formica::Role::"pm", Formica::Role::"planner", Formica::Role::"builder", Formica::Role::"outer", Formica::Role::"meta"].contains(principal) };
+when { [Formica::Role::"pm", Formica::Role::"planner", Formica::Role::"builder", Formica::Role::"outer", Formica::Role::"meta", Formica::Role::"secretary"].contains(principal) };
+
+// secretary は、記憶を辿り、予定を置き、formica に頼む。開発の役割の道具は持たない。
+@id("secretary-tools")
+permit (
+  principal == Formica::Role::"secretary",
+  action == Formica::Action::"call_tool",
+  resource in Formica::ToolGroup::"secretary"
+);
 
 @id("builder-tools")
 permit (

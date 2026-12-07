@@ -56,7 +56,7 @@ spec:
             - { name: FORMICA_TEMPORAL_ADDRESS, value: "temporal-frontend.temporal.svc:7233" }
             - { name: FORMICA_TEMPORAL_NAMESPACE_PREFIX, value: formica }
             - { name: FORMICA_TEMPORAL_TOKEN_FILE, value: /var/run/secrets/formica-temporal/temporal-token }
-            - { name: FORMICA_DISPATCH_ROLES, value: "triage,pm,qa,planner,builder,judge,outer,meta" }
+            - { name: FORMICA_DISPATCH_ROLES, value: "triage,pm,qa,planner,builder,judge,outer,meta,secretary" }
             - { name: FORMICA_SCHEDULES_FILE, value: /etc/formica-schedules/schedules.json }
             - { name: HOME, value: /tmp }
           resources:

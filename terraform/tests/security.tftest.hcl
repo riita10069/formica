@@ -134,6 +134,27 @@ variables {
   fixed_layer_apply_principals = ["arn:aws:iam::000000000000:role/fixed-layer-ci"]
 }
 
+# triage の Logs Insights は、許した log group にだけ問い合わせられる。StartQuery は log group の ARN を :* の付く形でも付かない形でも
+# 照らすので、両方を許し、ほかの log group は許さない。
+run "triage_queries_only_the_observed_log_groups" {
+  command = apply
+
+  variables {
+    observed_log_groups = ["/aws/lambda/shop"]
+  }
+
+  assert {
+    condition = anytrue([
+      for st in jsondecode(aws_iam_role_policy.pod["triage"].policy).Statement :
+      contains(flatten([st.Action]), "logs:StartQuery") && toset(flatten([st.Resource])) == toset([
+        "arn:aws:logs:ap-northeast-1:000000000000:log-group:/aws/lambda/shop",
+        "arn:aws:logs:ap-northeast-1:000000000000:log-group:/aws/lambda/shop:*",
+      ])
+    ])
+    error_message = "triage's StartQuery must name each observed log group in both ARN forms, and no other log group"
+  }
+}
+
 run "nothing_is_public_by_default" {
   command = apply
 
@@ -635,7 +656,7 @@ run "ack_only_associates_the_agent_roles_and_only_the_web_proxy_reaches_agentcor
 
   # Agent の役割の関連付けは operator が ACK で作るので、Terraform は Agent ではない ServiceAccount だけを関連付ける。
   assert {
-    condition     = length(setintersection(keys(aws_eks_pod_identity_association.pod), ["triage", "pm", "qa", "planner", "builder", "judge", "outer", "meta"])) == 0
+    condition     = length(setintersection(keys(aws_eks_pod_identity_association.pod), ["triage", "pm", "qa", "planner", "builder", "judge", "outer", "meta", "secretary"])) == 0
     error_message = "the operator associates the agent roles through ACK"
   }
   # ACK の role は関連付けを作り、formica の役割の role を渡せるだけで、IAM の role や権限は作れない。
@@ -715,5 +736,18 @@ run "the_credential_proxy_only_reads_the_fixed_layer" {
       alltrue([for r in flatten([st.Resource]) : r == aws_kms_key.this.arn || startswith(r, aws_s3_bucket.this["fixed"].arn)])
     ])
     error_message = "the credential proxy may only read the fixed layer for its stop switch"
+  }
+}
+
+# secretary は objects の bucket を読まない。書けるのは、話す人が確かめた頼みの本文の置き場だけ。
+run "the_secretary_only_writes_request_bodies_to_the_objects_bucket" {
+  command = apply
+
+  assert {
+    condition = alltrue([
+      for st in jsondecode(aws_iam_role_policy.pod["secretary"].policy).Statement :
+      alltrue([for r in flatten([st.Resource]) : !startswith(r, aws_s3_bucket.this["objects"].arn) || (r == "${aws_s3_bucket.this["objects"].arn}/events/secretary%3A*" && flatten([st.Action]) == ["s3:PutObject"])])
+    ])
+    error_message = "the secretary may only put request bodies under events/secretary: in the objects bucket"
   }
 }

@@ -78,6 +78,30 @@ describe("the credential proxy", () => {
     expect(p.git.seen).toHaveLength(2);
   });
 
+  it("streams a large push to GitHub after checking only its commands, byte for byte", async () => {
+    // formica#15: 本文を丸ごと読むと、大きな push で proxy が memory の上限で落ちた。
+    const p = await proxy();
+    const basic = `Basic ${Buffer.from("x-access-token:builder-sa").toString("base64")}`;
+    const pack = Buffer.alloc(8 * 1024 * 1024, 7);
+    const push = Buffer.concat([Buffer.from(`${pkt(`${"0".repeat(40)} ${"a".repeat(40)} refs/heads/formica/issue-7\0report-status`)}0000`), pack]);
+    // 命令と pack を細かく分けて送り、頭を読む区切りが chunk の境目とずれても通ることを見る。
+    const pieces = [push.subarray(0, 10), push.subarray(10, 130), push.subarray(130)];
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        const next = pieces.shift();
+        if (next === undefined) controller.close();
+        else controller.enqueue(new Uint8Array(next));
+      },
+    });
+    const answer = await fetch(`${p.base}/git/acme/web.git/git-receive-pack`, { method: "POST", headers: { authorization: basic, "content-type": "application/x-git-receive-pack-request" }, body, duplex: "half" });
+    expect(answer.status).toBe(200);
+    expect(p.git.seen[0]!.body === push.toString("utf8")).toBe(true);
+    // 大きくても、main への push は命令を見て断る。
+    const main = Buffer.concat([Buffer.from(`${pkt(`${"0".repeat(40)} ${"a".repeat(40)} refs/heads/main\0report-status`)}0000`), pack]);
+    expect((await fetch(`${p.base}/git/acme/web.git/git-receive-pack`, { method: "POST", headers: { authorization: basic }, body: main })).status).toBe(403);
+    expect(p.git.seen).toHaveLength(1);
+  });
+
   it("refuses anyone who is not a formica role, and a role without the credential for that service", async () => {
     const p = await proxy();
     expect((await fetch(`${p.base}/github/user`)).status).toBe(401);
