@@ -75,13 +75,15 @@ formica の開発の役割には、secretary から直接は頼みません。as
 
 最初の話す場所は CLI です。`node tools/secretary/chat.mjs` を手元で動かすと、次の順で secretary の Pod につながります。
 
-1. 自分の ServiceAccount `formica-secretary-<小文字の login>` の token を、audience を `formica-secretary` にして一時間だけ作る (`kubectl create token`)。token を作れるのは、Kubernetes の RBAC がその ServiceAccount の token を作ることを許した人だけで、EKS の cluster の管理者はどれも作れます。
+1. 自分の ServiceAccount `formica-secretary-<小文字の login>` の token を、audience を `formica-secretary` にして一時間だけ作る (`kubectl create token`)。token を作れるのは、Kubernetes の RBAC がその ServiceAccount の token を作ることを許した人だけです。EKS の cluster の管理者はどれも作れます。
 2. `kubectl port-forward` で、secretary の Pod の 127.0.0.1:8790 の入口に、手元の 127.0.0.1 の空いた口からつなぐ。入口は Pod の loopback にだけ bind し、Service も Pod の外の口も作りません。
 3. 入口は token を Kubernetes の TokenReview で確かめ、audience が `formica-secretary` で、formica の namespace のその名の ServiceAccount で、固定層の `secretary.people` に login がある人のときだけ、その人の session に発言を届けます。どれかが欠ければ 401 を返し、記録にも mailbox にも触れません。
 
 返事は OptChat の記録から読みます。CLI は入口に、前に読んだ番号より後の発言を長く待って問い合わせ、secretary の発言を表示します。会話は一つなので、別の端末の CLI から話しても同じ記憶に届き、予定や formica からの知らせで secretary が自分から話したことも、次に開いた CLI に出ます。
 
-話す人の ServiceAccount は、instance の設定の `secretaryPeople` から tools/manifests/render.mjs が作ります。固定層の `secretary.people` と両方に書いた人だけが話せます。ServiceAccount は token を作るためだけのもので、Pod には使いません。
+話す人の ServiceAccount は、instance の設定の `secretaryPeople` から tools/manifests/render.mjs が作ります。固定層の `secretary.people` と両方に書いた人だけが話せます。ServiceAccount は token を作るためだけのもので、Pod には使いません。`secretaryPeople` が無いか空なら、render.mjs は secretary の Agent と TokenReview の権限を manifest から外します。
+
+render.mjs は人ごとに Role と RoleBinding `formica-secretary-<小文字の login>` も作ります。Role が許すのは、その人の ServiceAccount の token を作ること (resourceNames で一つに絞る)、`kubectl port-forward deploy/formica-secretary` に要る Deployment formica-secretary の get と Pod の get と list、`pods/portforward` の create だけです。RoleBinding の相手は Kubernetes の group `formica-secretary:<小文字の login>` です。運用者は、その人の IAM の principal を EKS の access entry に入れ、kubernetesGroups にこの group を書きます。group を書いた人のほかに、formica の namespace の `serviceaccounts/token` の create を namespace のどこにでも許す権限を渡してはいけません。それを持つ人は、だれの ServiceAccount の token も作れ、その人の名で secretary と話し、formica に頼みを送れます。`pods/portforward` は Pod の名前で絞れないので、group の人は formica の namespace のほかの Pod にも port-forward できます。ほかの Pod の loopback の口も、それぞれの認証で守る前提です。
 
 あとから足す場所は Slack の DM と secretary を名指した発言、Telegram の bot との一対一の会話です。どの場所でも、名乗った人を GitHub の login に結び付け、結び付いた人の session にだけ発言を届けます。
 
@@ -100,14 +102,28 @@ formica の開発の役割には、secretary から直接は頼みません。as
 
 # 段 1 で作ったもの
 
-予定は一つずつ Pi Durable の task になり、その時刻まで眠ってから `[Schedule]` の発言を会話に入れます。繰り返す予定は、過ぎた回を飛ばして次の回まで眠り直します。時刻は時差の付いた ISO 8601 だけを受け、一人の有効な予定は固定層の `secretary.maxSchedules` (既定 30) までです。固定層の `stop.secretary` か `stop.all` を入れると、guard がどの道具も断り、来た予定も会話に入れません。
+予定は一つずつ Pi Durable の task になり、その時刻まで眠ってから `[Schedule]` の発言を会話に入れます。繰り返す予定は、過ぎた回を飛ばして次の回まで眠り直します。時刻は時差の付いた ISO 8601 だけを受け、一人の有効な予定は固定層の `secretary.maxSchedules` (既定 30) までです。`[Schedule]` と `[formica]` で始まる発言は話す人の発言ではなく、secretary の prompt もそう扱い、CLI は note として出します。CLI は表示する前に、改行と tab のほかの C0 と C1 の制御文字を除きます。
 
-ask_formica は、頼みを `secretary.request` のイベントにして event store に置き、triage の mailbox に送ります。イベントの送り手は入口で確かめた人で、信頼ポリシーはその人が allowlist にいるときだけ本文を triage に見せ、triage の open_issue_from_secretary もその人が候補を作れるときだけ Issue を立てます。立てた Issue と閉じた Issue は `[formica]` の発言として secretary に返ります。
+formica への頼みは二段で送ります。secretary は web を読み、予定の文も自分で書くので、モデルが読んだページに書かれた指示に従って ask_formica を呼ぶことがありえます。そこで ask_formica は頼みを PostgreSQL の secretary_pending の表 (migration の 24 版) に置き、短い乱数の code を返すだけにします。secretary は話す人に頼みの中身と code を見せ、話す人が自分で `yes <code>` と打ったときだけ、入口がその頼みを送ります。入口に届くのは TokenReview で確かめた本人の発言だけで、モデルは入口に発言を書けないので、この確かめを装えません。`yes <code>` の発言は会話に入れず、入口は代わりに送ったかどうかを `[formica]` の知らせとして会話に入れます。code の形でない yes は、ふつうの発言として会話に入ります。code は一時間で切れ、一人が 24 時間に送れる頼みは固定層の `secretary.maxRequestsPerDay` (既定 10) までです。
 
-secretary の Pod の IAM の role が書けるのは、頼みの本文を置く `events/secretary:*` だけです。web は web の proxy を通し、Pod は 0 にしません。
+入口は、頼みを `secretary.request` のイベントにして event store に置き、本文を objects の `events/secretary:<login>:<乱数>` に置き、triage の mailbox に送ります。イベントの ID は乱数なので、前の頼みやほかの人の頼みの ID を当てられません。イベントの送り手は入口で確かめた人で、信頼ポリシーはその人が allowlist にいるときだけ本文を triage に見せ、triage の open_issue_from_secretary もその人が候補を作れるときだけ Issue を立てます。open_issue_from_secretary は、入口の形の ID と入口が置いた本文があるイベントだけを受け、triage の要約のあとに、頼んだ人の言葉を見えない文字と秘密を除いてそのまま引用します。立てた Issue と閉じた Issue は `[formica]` の発言として secretary に返ります。
+
+固定層の `stop.secretary` か `stop.all` を入れると、worker は secretary の session を開かず、開いている session も手放します。入口は発言の POST に 503 を返します。止めている間に時刻が来た予定は、外したあとに session が開いたときに遅れて会話に入ります。
+
+secretary と話せるかは、session を開くときのほかに、schedule と ask_formica の道具を呼ぶとき、予定の時刻が来たとき、入口が yes を受けたときにも、今の固定層で確かめます。固定層の `secretary.people` から外した人の予定は、会話に入れずに次の回を待ちます。外した人の session は、予定の眠りが来ると Temporal に配られ、開けずに停止スイッチと同じ扱いで試し直されます。試し直しの間は最大 5 分まで延び、固定層に戻せば続きから開きます。もう戻さない人の session は、運用者が Temporal の workflow を止めます。
+
+secretary の Pod の IAM の role が書けるのは、頼みの本文を置く `events/secretary:*` だけで、objects の bucket は読みません。web は web の proxy を通し、Pod は 0 にしません。
 
 # まだ無いもの
 
 secretary は、ほかの役割と同じ database の利用者 formica_app でつなぎます。triage や PM のコードも secretary の記録の表を読めます。メールとカレンダーをつなぐ段 3 の前に、secretary だけの利用者に分け、ほかの利用者から secretary_* の表と secretary の session の行を隠します。
 
 事実の表、裏の整理の仕事、記憶の書き出しと直し、承認のカード、メールとカレンダーはまだありません。作る順の段 2 から進めます。
+
+PostgresOptChatStore は session を開くときに一人分の発言と要約の本文をすべて memory に読み込みます。会話が長くなるほど Pod の memory を使い、上限を置いていません。道具の結果と画像の大きさにも上限が無く、大きな Web のページや画像がそのまま記録と secretary_images に入ります。
+
+要約の木の行と見え方は、後から書いた方で上書きします。rolling update で古い Pod と新しい Pod が同じ session を短い間に両方開くと、二つの compactor が同じ行に別の要約を書き、片方が消えることがあります。発言の記録は主キーが二度目を断るので消えません。
+
+formica への頼みの確かめは、話す人が中身を読んでから yes と打つことに頼っています。モデルが騙されて、頼みと違う説明を添えて code を見せると、話す人は違うものを確かめてしまいます。入口は送ったあとの知らせに頼みの頭の 500 文字を書きますが、送る前に中身を見せるのは secretary の発言だけです。CLI が code の頼みを入口から読んで見せる確かめは、まだありません。
+
+毎日と毎週の繰り返しは、24 時間と 7 日の決まった幅で進めます。夏時間のある時間帯では、切り替わりのあとに予定の時刻が一時間ずれます。

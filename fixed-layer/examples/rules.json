@@ -70,7 +70,8 @@
                 "github": "alice"
             }
         ],
-        "maxSchedules": 30
+        "maxSchedules": 30,
+        "maxRequestsPerDay": 10
     },
     "humanReview": [
         {

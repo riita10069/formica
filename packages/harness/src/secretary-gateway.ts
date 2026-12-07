@@ -1,9 +1,11 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import type { FixedLayerRules, SessionDirectory } from "@formica/core";
+import { isStopped, type EventStore, type FixedLayerRules, type ObjectStore, type SessionDirectory } from "@formica/core";
+import type { TrustPolicy } from "@formica/policy";
 import type { Pool } from "pg";
 import type { CallerVerifier } from "./mcp-proxy.ts";
-import { secretarySession } from "./roles/secretary.ts";
-import { chatSince, lastIndex } from "./secretary-store.ts";
+import { isSecretaryPerson, secretarySession } from "./roles/secretary.ts";
+import { DEFAULT_MAX_REQUESTS_PER_DAY, secretaryRequestId, sendSecretaryRequest } from "./secretary-request.ts";
+import { chatSince, CONFIRMATION, lastIndex, PostgresPendingRequests, type PendingRequests } from "./secretary-store.ts";
 
 /** CLI が作る ServiceAccount token の audience。API server やほかの proxy の token を、ここで使い回させない。 */
 export const SECRETARY_AUDIENCE = "formica-secretary";
@@ -52,13 +54,23 @@ function send(response: ServerResponse, status: number, body: unknown): void {
  * 発言を届ける。確かめられない要求はすべて拒む。formica は自分で認証の仕組みを作らない。
  *
  * POST /messages は発言を届け、そのときの記録の最後の番号を返す。GET /messages?after=N は、N より後の発言を待って返す。
- * 返すのは話す人と secretary の発言だけで、道具の呼び出しと結果は返さない。
+ * 返すのは話す人と secretary の発言と formica の知らせだけで、道具の呼び出しと結果は返さない。固定層の停止スイッチが入って
+ * いる間、POST は 503 を返す。
+ *
+ * formica への頼みは、話す人がここに yes <code> と打ったときだけ送る。secretary の ask_formica は頼みを置いて code を返すだけで、
+ * 送れない。Web のページや予定の文に書かれた指示にモデルが従っても、話す人が打たない限り、その人の名で頼みは出ない。yes の
+ * 発言は会話に入れず、代わりに送ったかどうかの [formica] の知らせを入れる。
  */
 export function startSecretaryGateway(options: {
   readonly pool: Pool;
   readonly schema: string;
   readonly directory: Pick<SessionDirectory, "create" | "send">;
   readonly rules: () => FixedLayerRules;
+  readonly objects: Pick<ObjectStore, "put">;
+  readonly events: Pick<EventStore, "put">;
+  readonly policy: () => TrustPolicy;
+  /** 確かめを待つ頼み。省けば PostgreSQL の secretary_pending の表。 */
+  readonly pending?: PendingRequests;
   readonly verifier: CallerVerifier;
   readonly namespace: string;
   readonly port: number;
@@ -75,6 +87,57 @@ export function startSecretaryGateway(options: {
     });
     return caller === undefined ? undefined : personOf(options.rules(), options.namespace, caller.username);
   };
+  const pending = options.pending ?? new PostgresPendingRequests(options.pool, options.schema);
+  /** 入口から会話に入れる知らせ。CLI が同じ id で送り直したときは、前の知らせがもう入っているので黙って済ませる。 */
+  const note = async (id: string, sessionId: string, content: string): Promise<void> => {
+    try {
+      await options.directory.send(id, sessionId, { kind: "submit", requestId: id, content: `[formica] ${content}` });
+    } catch (error) {
+      if ((error as Error).name !== "MailboxIdTakenError") throw error;
+    }
+  };
+  /** 話す人の yes を受けて、確かめを待つ頼みを送る。送ったかどうかを、会話への知らせにする。 */
+  const confirm = async (login: string, code: string, messageId: string): Promise<string> => {
+    const sessionId = secretarySession(login);
+    const rules = options.rules();
+    const id = `confirm:${messageId}`;
+    // 入口は今の固定層で名乗りを確かめたので、ここに来るのは今も secretary.people にいる人だけ。
+    if (!isSecretaryPerson(rules, login)) throw new Error(`${login} is not a person the fixed layer lets talk to the secretary`);
+    const eventId = secretaryRequestId(login);
+    const cap = rules.secretary?.maxRequestsPerDay ?? DEFAULT_MAX_REQUESTS_PER_DAY;
+    const claimed = await pending.claim(sessionId, code, eventId, cap);
+    if (claimed === "unknown") {
+      await note(id, sessionId, `${login} typed yes ${code}, but no request waits for that code, or it is more than an hour old. Nothing was sent; call ask_formica again if they still want it.`);
+      return "unknown";
+    }
+    if (claimed === "capped") {
+      await note(id, sessionId, `${login} confirmed ${code}, but they already sent ${cap} requests to formica in the last 24 hours, the most the fixed layer allows. Nothing was sent; the code still works until it is an hour old.`);
+      return "capped";
+    }
+    if (!rules.allowlist.repos.includes(claimed.repo)) {
+      await pending.release(sessionId, code, eventId);
+      await note(id, sessionId, `${login} confirmed ${code}, but ${claimed.repo} is no longer one of formica's repositories. Nothing was sent.`);
+      return "refused";
+    }
+    try {
+      const { event, exposure } = await sendSecretaryRequest({ objects: options.objects, events: options.events, policy: options.policy, directory: options.directory }, { login, repo: claimed.repo, text: claimed.request, id: eventId });
+      // 送った中身も知らせに書き、話す人が画面で確かめられるようにする。
+      const said = claimed.request.length > 500 ? `${claimed.request.slice(0, 500)} (cut)` : claimed.request;
+      await note(
+        id,
+        sessionId,
+        exposure === "counts"
+          ? `Request ${event.id} was sent to triage, but ${login} is not on formica's allowlist, so triage will not act on it. It said: ${said}`
+          : `Request ${event.id} was sent to triage for ${claimed.repo}. Triage tells you with a [formica] message when it opens an issue. It said: ${said}`,
+      );
+      options.log?.("secretary gateway sent a confirmed request", { sessionId, eventId: event.id });
+      return "sent";
+    } catch (error) {
+      // 送り切れなかった頼みは送っていないことに戻し、話す人がもう一度 yes と打てるようにする。
+      await pending.release(sessionId, code, eventId).catch(() => undefined);
+      throw error;
+    }
+  };
   const server = createServer((request, response) => {
     void (async () => {
       const url = new URL(request.url ?? "/", "http://gateway");
@@ -83,6 +146,7 @@ export function startSecretaryGateway(options: {
       if (login === undefined) return send(response, 401, { error: "a formica-secretary token of a person the fixed layer names is required" });
       const sessionId = secretarySession(login);
       if (request.method === "POST") {
+        if (isStopped(options.rules(), "secretary")) return send(response, 503, { error: "the fixed layer stopped the secretary" });
         let body: { text?: unknown; id?: unknown };
         try {
           body = (await readJson(request)) as typeof body;
@@ -92,6 +156,8 @@ export function startSecretaryGateway(options: {
         if (typeof body.text !== "string" || body.text.trim() === "" || typeof body.id !== "string" || !/^[A-Za-z0-9-]{8,64}$/.test(body.id)) return send(response, 400, { error: "text and an id of 8 to 64 letters, digits or dashes are required" });
         await options.directory.create({ sessionId, role: "secretary" });
         const after = await lastIndex(options.pool, options.schema, sessionId);
+        const confirmation = CONFIRMATION.exec(body.text.trim());
+        if (confirmation !== null) return send(response, 202, { after, confirmation: await confirm(login, confirmation[1]!.toLowerCase(), body.id) });
         // 同じ id の発言は一度しか届かない。CLI が送り直しても、会話に二度は入らない。
         await options.directory.send(`chat:${body.id}`, sessionId, { kind: "submit", requestId: `chat:${body.id}`, content: body.text });
         options.log?.("secretary gateway delivered a message", { sessionId });
@@ -99,9 +165,10 @@ export function startSecretaryGateway(options: {
       }
       if (request.method === "GET" && !url.searchParams.has("after")) {
         // 開いたばかりの画面に、最近の発言を見せる。
+        // next は読んだ行から決める。最後の番号を先に読むと、そのあと読むまでに足された発言を、次の GET が飛ばす。
         const last = await lastIndex(options.pool, options.schema, sessionId);
         const recent = await chatSince(options.pool, options.schema, sessionId, Math.max(-1, last - RECENT_ROWS), RECENT_ROWS + 1);
-        return send(response, 200, { messages: recent.messages.slice(-RECENT_MESSAGES), next: last });
+        return send(response, 200, { messages: recent.messages.slice(-RECENT_MESSAGES), next: recent.next });
       }
       if (request.method === "GET") {
         const after = Number(url.searchParams.get("after"));

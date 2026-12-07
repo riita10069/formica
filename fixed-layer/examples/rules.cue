@@ -23,7 +23,8 @@ rules: {
 	// alice は手元の CLI で、ServiceAccount formica-secretary-alice の token を作って secretary と話す。
 	secretary: {
 		people: [{github: "alice"}]
-		maxSchedules: 30
+		maxSchedules:      30
+		maxRequestsPerDay: 10
 	}
 	// products.json はほかの店舗の取り込みが読み、.github は CI と merge の条件を決めるので、人間が確かめる。
 	humanReview: [{repo: "acme/shop", paths: ["products.json", ".github/**"]}]

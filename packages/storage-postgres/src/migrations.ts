@@ -635,6 +635,14 @@ export const MIGRATIONS: readonly { readonly version: number; readonly statement
       `CREATE TABLE secretary_images (session_id text NOT NULL, name text NOT NULL, mime text NOT NULL, data bytea NOT NULL, PRIMARY KEY (session_id, name))`,
     ],
   },
+  {
+    // secretary が formica に送る前の頼み。ask_formica が置いて確かめの code を返し、話す人が入口に yes <code> と打ったときだけ
+    // 入口が triage に送る。sent は送ったイベントの ID で、送った数を人ごとに数える。
+    version: 24,
+    statements: [
+      `CREATE TABLE secretary_pending (session_id text NOT NULL, code text NOT NULL, repo text NOT NULL, request text NOT NULL, created timestamptz NOT NULL DEFAULT now(), sent text, sent_at timestamptz, PRIMARY KEY (session_id, code))`,
+    ],
+  },
 ];
 
 /**

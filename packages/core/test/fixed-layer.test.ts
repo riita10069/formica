@@ -20,6 +20,14 @@ describe("fixed layer schema", () => {
     expect(rules.stop).toEqual({ all: false, inner: false, outer: false, meta: false, secretary: false });
   });
 
+  it("refuses a secretary limit that is not a whole number from 1 to 200, so the cap cannot silently stop working", () => {
+    const committed = JSON.parse(readFileSync(`${root}examples/rules.json`, "utf8")) as { secretary: Record<string, unknown> };
+    const withSecretary = (extra: Record<string, unknown>) => JSON.stringify({ ...committed, secretary: { ...committed.secretary, ...extra } });
+    expect(parseFixedLayerRules(withSecretary({})).secretary?.maxRequestsPerDay).toBe(10);
+    for (const bad of ["10", 0, 1.5, 201]) expect(() => parseFixedLayerRules(withSecretary({ maxRequestsPerDay: bad }))).toThrow(/maxRequestsPerDay/);
+    expect(() => parseFixedLayerRules(withSecretary({ maxSchedules: "many" }))).toThrow(/maxSchedules/);
+  });
+
   it("rejects people without an identity, thresholds over 1 and unknown candidate kinds", async () => {
     const dir = mkdtempSync(join(tmpdir(), "cue-"));
     const base = readFileSync(`${root}examples/rules.cue`, "utf8");
