@@ -175,7 +175,7 @@ type HarnessSettings struct {
 type AgentSpec struct {
 	// 役割は作ったあとに変えられない。ServiceAccount、IAM の関連付け、Temporal の namespace は役割ごとに一つなので、変えると
 	// 前の役割の資源が古い設定のまま残り、同じ役割を待つ Agent が ServiceAccount を引き継げなくなる。変えるときは Agent を作り直す。
-	// +kubebuilder:validation:Enum=triage;pm;qa;planner;builder;judge;outer;meta
+	// +kubebuilder:validation:Enum=triage;pm;qa;planner;builder;judge;outer;meta;secretary
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="the role of an Agent cannot be changed; create a new Agent instead"
 	Role string `json:"role"`
 	// 役割の会話のモデル。省けば formica が役割ごとに選んだ既定のモデルを使う。

@@ -17,7 +17,7 @@ describe("fixed layer schema", () => {
     const committed = readFileSync(`${root}examples/rules.json`, "utf8");
     expect(JSON.parse(stdout)).toEqual(JSON.parse(committed));
     const rules = parseFixedLayerRules(committed);
-    expect(rules.stop).toEqual({ all: false, inner: false, outer: false, meta: false });
+    expect(rules.stop).toEqual({ all: false, inner: false, outer: false, meta: false, secretary: false });
   });
 
   it("rejects people without an identity, thresholds over 1 and unknown candidate kinds", async () => {

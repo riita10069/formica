@@ -377,6 +377,9 @@ importers:
       pg:
         specifier: ^8.23.1
         version: 8.23.1
+      pi-optchat:
+        specifier: 0.12.9
+        version: 0.12.9(@earendil-works/pi-ai@1.6.0(@aws-sdk/credential-provider-node@3.972.98)(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1(supports-color@8.1.1))(supports-color@8.1.1)(undici@7.29.0)(ws@8.23.0))(@earendil-works/pi-durable@1.6.0(@aws-sdk/credential-provider-node@3.972.98)(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1(supports-color@8.1.1))(supports-color@8.1.1)(undici@7.29.0)(ws@8.23.0))(typebox@1.4.7)
     devDependencies:
       '@types/pg':
         specifier: ^8.23.1
@@ -2449,6 +2452,28 @@ packages:
   pgpass@1.0.5:
     resolution: {integrity: sha512-FdW9r/jQZhSeohs1Z3sI1yxFQNFvMcnmfuj4WBMUTxOrAyLMaTcE1aAMBiTlbMNaXvBCQuVi0R7hd8udDSP7ug==}
 
+  pi-optchat@0.12.9:
+    resolution: {integrity: sha512-KgWewdGQOvoq1r8c7qajTY4rZgpV+HBru4VfU2DNiMW0DLxWBG0PZ89TtETxExJ233AitPHH6uNgChuahXb6Aw==}
+    engines: {node: '>=22.19.0'}
+    peerDependencies:
+      '@earendil-works/pi-agent-core': '>=1.2'
+      '@earendil-works/pi-ai': '>=1.2'
+      '@earendil-works/pi-coding-agent': '>=1.2'
+      '@earendil-works/pi-durable': ~1.5.0 || ~1.6.0
+      '@earendil-works/pi-tui': '>=1.2'
+      typebox: '*'
+    peerDependenciesMeta:
+      '@earendil-works/pi-agent-core':
+        optional: true
+      '@earendil-works/pi-ai':
+        optional: true
+      '@earendil-works/pi-coding-agent':
+        optional: true
+      '@earendil-works/pi-durable':
+        optional: true
+      '@earendil-works/pi-tui':
+        optional: true
+
   picocolors@1.1.1:
     resolution: {integrity: sha512-xceH2snhtb5M9liqDsmEw56le376mTZkEX/jEb/RxNFyegNul7eNslCXP9FDj/Lcu0X8KEyMceP2ntpaHrDEVA==}
 
@@ -2777,6 +2802,9 @@ packages:
   type-check@0.4.0:
     resolution: {integrity: sha512-XleUoc9uwGXqjWwXaUTZAmzMcFZ5858QA2vvx1Ur5xIcixXIP+8LnFDgRplU30us6teqdlskFfu+ae4K79Ooew==}
     engines: {node: '>= 0.8.0'}
+
+  typebox@1.4.7:
+    resolution: {integrity: sha512-KonYdBj3gOgG/rH96TlUs/f+eaEDqiKRW7KU4/LE/tEjEnRCcfpYLofBfHfNMBAiBosmY55e4YeCPuE+NXmJtg==}
 
   typescript-eslint@8.73.0:
     resolution: {integrity: sha512-+EnKy9rkYPun4l+kG2bDuYWQ6y1tGVgdR/tY1U9AC6h21CjEwOoc7gsjwe0FXB8uWFzk4QiCFbuRWgX758PiAg==}
@@ -5177,6 +5205,13 @@ snapshots:
     dependencies:
       split2: 4.2.0
 
+  pi-optchat@0.12.9(@earendil-works/pi-ai@1.6.0(@aws-sdk/credential-provider-node@3.972.98)(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1(supports-color@8.1.1))(supports-color@8.1.1)(undici@7.29.0)(ws@8.23.0))(@earendil-works/pi-durable@1.6.0(@aws-sdk/credential-provider-node@3.972.98)(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1(supports-color@8.1.1))(supports-color@8.1.1)(undici@7.29.0)(ws@8.23.0))(typebox@1.4.7):
+    dependencies:
+      typebox: 1.4.7
+    optionalDependencies:
+      '@earendil-works/pi-ai': 1.6.0(@aws-sdk/credential-provider-node@3.972.98)(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1(supports-color@8.1.1))(supports-color@8.1.1)(undici@7.29.0)(ws@8.23.0)
+      '@earendil-works/pi-durable': 1.6.0(@aws-sdk/credential-provider-node@3.972.98)(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1(supports-color@8.1.1))(supports-color@8.1.1)(undici@7.29.0)(ws@8.23.0)
+
   picocolors@1.1.1: {}
 
   picomatch@4.0.7: {}
@@ -5541,6 +5576,8 @@ snapshots:
   type-check@0.4.0:
     dependencies:
       prelude-ls: 1.2.1
+
+  typebox@1.4.7: {}
 
   typescript-eslint@8.73.0(eslint@10.15.0(supports-color@8.1.1))(supports-color@8.1.1)(typescript@6.0.3):
     dependencies:

@@ -39,7 +39,13 @@ export interface FixedLayerRules {
     readonly metaWeekday: number;
   };
   /** 停止スイッチ。止めたループは新しい仕事を始めず、動いているツール呼び出しも次から拒む。 */
-  readonly stop: { readonly all: boolean; readonly inner: boolean; readonly outer: boolean; readonly meta: boolean };
+  readonly stop: { readonly all: boolean; readonly inner: boolean; readonly outer: boolean; readonly meta: boolean; readonly secretary?: boolean };
+  /**
+   * secretary と話せる人。github は話す人の GitHub の login で、その人の session の名前になる。CLI はその人の ServiceAccount
+   * formica-secretary-<小文字の login> の token で名乗り、gateway が Kubernetes の TokenReview で確かめる。token を作れるのは、
+   * Kubernetes の RBAC がその ServiceAccount の token を作ることを許した人だけ。maxSchedules は一人が持てる有効な予定の数。
+   */
+  readonly secretary?: SecretaryRules;
   /**
    * 人間の Code Owner の承認が要るパス。認証、課金、ほかのシステムが読むデータの形のように、誤りが高くつき、安く確かめられない
    * ところに置く。judge はこのパスに触る PR を確かめても approve せず、人間に回す。Addy Osmani の Software Factories, Light and
@@ -156,7 +162,12 @@ export function modelLimitsFor(scaling: ScalingRules, budget: "production" | "ev
   );
 }
 
-export type Loop = "inner" | "outer" | "meta";
+export interface SecretaryRules {
+  readonly people: readonly { readonly github: string }[];
+  readonly maxSchedules?: number;
+}
+
+export type Loop = "inner" | "outer" | "meta" | "secretary";
 
 /** glob を正規表現にする。** は / をまたぎ、* と ? はまたがない。 */
 export function globPattern(glob: string): RegExp {
@@ -198,10 +209,10 @@ export function needsHumanReview(rules: FixedLayerRules, repo: string, files: re
   return files.filter((file) => patterns.some((p) => p.test(file)));
 }
 
-export const isStopped = (rules: FixedLayerRules, loop: Loop): boolean => rules.stop.all || rules.stop[loop];
+export const isStopped = (rules: FixedLayerRules, loop: Loop): boolean => rules.stop.all || rules.stop[loop] === true;
 
 /** 役割が動くループ。停止スイッチは、このループか all で止まる。 */
-export const loopOf = (role: string): Loop => (role === "outer" ? "outer" : role === "meta" ? "meta" : "inner");
+export const loopOf = (role: string): Loop => (role === "outer" ? "outer" : role === "meta" ? "meta" : role === "secretary" ? "secretary" : "inner");
 
 /**
  * 固定層の版の印。読んだ規則と信頼ポリシーの文字列の hash で、session と監査の記録に残す。rules.json の version は人が書く
@@ -228,6 +239,17 @@ export function parseFixedLayerRules(text: string): FixedLayerRules {
       if (list === undefined) continue;
       if (!Array.isArray(list)) throw new Error(`denylist.${key} must be a list`);
       for (const item of list) if (typeof item !== "string" || !pattern.test(item)) throw new Error(`denylist.${key} has a malformed entry ${String(item).slice(0, 80)}`);
+    }
+  }
+  // secretary に話せる人の書き損じを読み流すと、思っていない ServiceAccount がその人の記憶に届く。形の違う値があれば読まない。
+  if (rules.secretary !== undefined) {
+    if (!Array.isArray(rules.secretary.people)) throw new Error("secretary.people must be a list");
+    const seen = new Set<string>();
+    for (const person of rules.secretary.people as readonly { readonly github?: unknown }[]) {
+      if (typeof person?.github !== "string" || !/^[A-Za-z0-9-]+$/.test(person.github)) throw new Error("secretary.people has a malformed github login");
+      // ServiceAccount の名前は小文字なので、大文字小文字だけが違う二人は同じ ServiceAccount になる。
+      if (seen.has(person.github.toLowerCase())) throw new Error(`secretary.people names ${person.github} twice`);
+      seen.add(person.github.toLowerCase());
     }
   }
   const scaling = rules.scaling;

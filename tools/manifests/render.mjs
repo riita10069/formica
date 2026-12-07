@@ -220,8 +220,8 @@ spec:
   }
 }
 
-/** 止めてよい役割。仕事の流れの中心の役割を止めると Inner Loop が回らないので、改善のループの役割だけに限る。 */
-export const OPTIONAL_ROLES = ["meta", "outer"];
+/** 止めてよい役割。仕事の流れの中心の役割を止めると Inner Loop が回らないので、改善のループの役割と secretary だけに限る。 */
+export const OPTIONAL_ROLES = ["meta", "outer", "secretary"];
 
 /**
  * instance の disabledRoles に書いた役割の Agent を manifest から外す。operator は Agent の無い役割の Deployment も ScaledObject も
@@ -244,6 +244,22 @@ export function disableRoles(outDir, roles) {
   return list;
 }
 
+/**
+ * secretary と話す人の ServiceAccount を作る。CLI はこの ServiceAccount の、audience が formica-secretary の token で名乗る。
+ * token を作れるのは、Kubernetes の RBAC がその ServiceAccount の token を作ることを許した人だけで、話せる人は固定層の
+ * secretary.people が決める。名前は formica-secretary-<小文字の login>。
+ */
+export function addSecretaryAccounts(outDir, people) {
+  const list = people ?? [];
+  for (const login of list) if (typeof login !== "string" || !/^[A-Za-z0-9-]{1,39}$/.test(login)) throw new Error(`secretaryPeople must be GitHub logins, not ${login}`);
+  if (list.length === 0) return [];
+  const docs = list.map((login) => `apiVersion: v1\nkind: ServiceAccount\nmetadata:\n  name: formica-secretary-${login.toLowerCase()}\n  namespace: formica\n  labels:\n    formica.dev/secretary-person: "${login.toLowerCase()}"\n# token を作るためだけの ServiceAccount。Pod には使わない。\nautomountServiceAccountToken: false\n`);
+  writeFileSync(join(outDir, "secretary/people.yaml"), docs.join("---\n"));
+  const kustomization = join(outDir, "kustomization.yaml");
+  writeFileSync(kustomization, readFileSync(kustomization, "utf8").replace("  - secretary/secretary.yaml\n", "  - secretary/secretary.yaml\n  - secretary/people.yaml\n"));
+  return list;
+}
+
 // 同じファイルを symlink 越しに呼んでも動くよう、実際の path で比べる。
 if (process.argv[1] !== undefined && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   const [outputsPath, instancePath, outDir, rulesPath] = process.argv.slice(2);
@@ -259,4 +275,5 @@ if (process.argv[1] !== undefined && realpathSync(process.argv[1]) === realpathS
   const disabled = disableRoles(outDir, instance.disabledRoles);
   if (disabled.length > 0) process.stdout.write(`disabled ${disabled.join(", ")}\n`);
   else if (instance.github !== undefined && instance.github !== "mock") throw new Error(`github must be mock or real, not ${instance.github}`);
+  if (!disabled.includes("secretary")) addSecretaryAccounts(outDir, instance.secretaryPeople);
 }

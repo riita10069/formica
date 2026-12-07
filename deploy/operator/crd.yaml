@@ -499,6 +499,7 @@ spec:
                 - judge
                 - outer
                 - meta
+                - secretary
                 type: string
                 x-kubernetes-validations:
                 - message: the role of an Agent cannot be changed; create a new Agent

@@ -61,7 +61,16 @@
         "all": false,
         "inner": false,
         "outer": false,
-        "meta": false
+        "meta": false,
+        "secretary": false
+    },
+    "secretary": {
+        "people": [
+            {
+                "github": "alice"
+            }
+        ],
+        "maxSchedules": 30
     },
     "humanReview": [
         {

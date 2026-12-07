@@ -34,6 +34,7 @@ import type { InnerResult } from "./roles/outer.ts";
 import { guardGitHub, type RoleDeps } from "./roles/common.ts";
 import { Worker, type RoleRuntime } from "./worker.ts";
 import { currentSession } from "./session-scope.ts";
+import { PostgresOptChatStore } from "./secretary-store.ts";
 
 /** 常駐する session の ID。GitHub で協働する役割は、どれも一つの会話を持つ。 */
 export const WELL_KNOWN_SESSIONS: Readonly<Record<(typeof COLLEAGUE_ROLES)[number], string>> = Object.fromEntries(COLLEAGUE_ROLES.map((role) => [role, colleagueSession(role)])) as never;
@@ -152,6 +153,7 @@ async function runtimeFor(
   given: RoleDeps,
   lsp: readonly LspServerConfig[] | undefined,
   loops: (FormicaOptions["loops"] & { readonly innerResults: () => Promise<readonly InnerResult[]>; readonly innerSession?: (key: string) => Promise<string> }) | undefined,
+  secretaryMemory?: (sessionId: string) => import("pi-optchat/core").Store,
 ): Promise<RoleRuntime> {
   // LSP のサーバーは、lsp の extension を入れたどの役割にも渡す。
   const deps: RoleDeps = lsp === undefined ? given : { ...given, lsp };
@@ -174,6 +176,10 @@ async function runtimeFor(
     case "meta":
       if (loops === undefined) throw new Error("meta needs the adoption policy and the evaluation jobs");
       return (await import("./roles/meta.ts")).metaRole({ ...deps, ...loops });
+    case "secretary": {
+      if (secretaryMemory === undefined) throw new Error("secretary needs its memory store");
+      return (await import("./roles/secretary.ts")).secretaryRole({ ...deps, secretaryMemory });
+    }
   }
 }
 
@@ -291,7 +297,7 @@ export async function startFormica(options: FormicaOptions): Promise<Formica> {
       new Worker({
         pool: options.pool,
         schema: options.schema,
-        role: await runtimeFor(role, { ...deps, ...(options.identities?.[role] === undefined ? {} : { identity: { ...options.identities[role], github: guardGitHub(options.identities[role].github, role, deps.policy) } }) }, options.lsp, options.loops === undefined ? undefined : { ...options.loops, innerResults, innerSession }),
+        role: await runtimeFor(role, { ...deps, ...(options.identities?.[role] === undefined ? {} : { identity: { ...options.identities[role], github: guardGitHub(options.identities[role].github, role, deps.policy) } }) }, options.lsp, options.loops === undefined ? undefined : { ...options.loops, innerResults, innerSession }, (sessionId) => new PostgresOptChatStore(options.pool, options.schema, sessionId)),
         holder: `${options.holder}/${role}`,
         ...(options.scopes?.[role] === undefined ? {} : { scope: options.scopes[role] }),
         // builder の役割のコードは Meta が自動で merge できるので、guard を入れるかどうかもそのコードが決める。停止スイッチは

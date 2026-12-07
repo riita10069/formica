@@ -84,6 +84,7 @@ export const DEFAULT_THINKING: Readonly<Record<Role, ModelThinkingLevel>> = {
   judge: "high",
   outer: "high",
   meta: "high",
+  secretary: "medium",
 };
 
 export interface RoleDeps {
@@ -183,6 +184,10 @@ export interface RoleSpec {
    * 設定の版の指示は作業の session で使う。
    */
   readonly instructions?: string;
+  /** false なら Pi Durable の compaction を切る。secretary は OptChat の要約で畳むので、Pi の compaction と重ねない。 */
+  readonly compaction?: false;
+  /** Harness を開いたあとで、会話につなぐもの。secretary の OptChat の記憶。返した関数は session を手放すときに呼ぶ。 */
+  readonly attach?: (harness: Harness, context: Context) => () => void;
 }
 
 /** Agent の YAML で選べる extension。harness.md の表の道具に当たる。 */
@@ -192,7 +197,7 @@ export const SELECTABLE_EXTENSIONS = ["coding", "lsp", "mcp", "subagent", "memor
  * web で調べる役割。計画を立て、コードを書き、改善を選ぶ役割は、今の文書や版を確かめる。triage は外の文章に最初に触れる役割なので
  * 渡さず、judge と QA は採点と scenario が外の情報で揺れないよう渡さない。
  */
-export const WEB_ROLES: readonly Role[] = ["pm", "planner", "builder", "outer", "meta"];
+export const WEB_ROLES: readonly Role[] = ["pm", "planner", "builder", "outer", "meta", "secretary"];
 
 /**
  * 役割のコードが、どれかの会話で入れる選べる extension。Agent の YAML で外せるのはこれで、prune、rules、mcp はどの役割にも入る。
@@ -207,6 +212,7 @@ export const ROLE_EXTENSIONS: Readonly<Record<Role, readonly string[]>> = {
   judge: ["browser"],
   outer: ["context"],
   meta: ["coding", "todo", "provision", "context", "review"],
+  secretary: [],
 };
 
 /**
@@ -228,6 +234,8 @@ const HEAVY_EXTENSIONS = ["provision", "browser"];
  */
 export function unsupportedExtensions(role: Role, selected: readonly string[] | undefined, heavySandbox = true): string[] {
   const allowed = new Set<string>([...ROLE_EXTENSIONS[role], ...ADDABLE_EXTENSIONS, ...EVERY_ROLE_EXTENSIONS, ...(WEB_ROLES.includes(role) ? ["web"] : [])]);
+  // secretary の会話は OptChat が畳むので、acp-kernel で畳む context は重ねられない。
+  if (role === "secretary") allowed.delete("context");
   return (selected ?? []).filter((name) => !allowed.has(name) || (!heavySandbox && HEAVY_EXTENSIONS.includes(name) && !ROLE_EXTENSIONS[role].includes(name)));
 }
 
@@ -300,6 +308,8 @@ export interface OpenedRole {
   readonly root: Conversation;
   readonly registry: Registry;
   readonly config: () => RoleConfig;
+  /** RoleSpec の attach が返した、つなぐのをやめる関数。 */
+  readonly detach?: () => void;
   refresh(context: Context): Promise<void>;
   /** session を手放すときの既定の後片付け。この Pod が持つ軽い sandbox を消し、重い sandbox は眠らせて手元から外す。 */
   close(context: Context): Promise<void>;
@@ -386,6 +396,11 @@ export function harnessSettings(overrides: HarnessOverrides | undefined, models:
     compaction: { ...HARNESS_SETTINGS.compaction, reserveTokens, ...(Object.keys(modelOverrides).length === 0 ? {} : { modelOverrides }) },
     stream: { ...HARNESS_SETTINGS.stream, ...(overrides?.cacheRetention === undefined ? {} : { cacheRetention: overrides.cacheRetention }) },
   };
+}
+
+/** compaction を切った Harness の設定。 */
+function withoutCompaction(settings: typeof HARNESS_SETTINGS | Record<string, unknown>): Record<string, unknown> {
+  return { ...settings, compaction: { ...((settings as { compaction?: object }).compaction ?? {}), enabled: false } };
 }
 
 /**
@@ -497,7 +512,7 @@ export async function openRole(session: SessionContext, deps: RoleDeps, spec: Ro
         root: () => rootRef.id as never,
         ...(deps.log === undefined ? {} : { log: (m: string) => deps.log?.(m, { sessionId: session.sessionId }) }),
       }),
-      settings: harnessSettings(deps.harness, deps.models.getModels()),
+      settings: spec.compaction === false ? withoutCompaction(harnessSettings(deps.harness, deps.models.getModels())) : harnessSettings(deps.harness, deps.models.getModels()),
       ...(deps.now === undefined ? {} : { now: deps.now }),
       ...(deps.setTimer === undefined ? {} : { setTimer: deps.setTimer }),
     },
@@ -516,11 +531,13 @@ export async function openRole(session: SessionContext, deps: RoleDeps, spec: Ro
     await root.configure({ model, thinkingLevel, maxTurns: maxTurns ?? null }, context);
   }
   rootRef.id = root.id;
+  const detach = spec.attach?.(harness, context);
   let checkedAt = 0;
   return {
     harness,
     root,
     registry,
+    ...(detach === undefined ? {} : { detach }),
     config: () => config,
     close: () => deps.router.detach(session.sessionId, true),
     forget: () => deps.router.detach(session.sessionId, false),

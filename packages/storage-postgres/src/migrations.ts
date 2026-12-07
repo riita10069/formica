@@ -624,6 +624,17 @@ export const MIGRATIONS: readonly { readonly version: number; readonly statement
     version: 22,
     statements: AUDIT_V22,
   },
+  {
+    // secretary の OptChat の記憶。発言の記録、要約の木、見え方、画像を、話す人の session ごとに持つ。本文は JSON の文字列で
+    // 置き、対になっていない surrogate も崩さない。同じ番号の発言は二度書けず、最後に読んだ store だけが書ける。
+    version: 23,
+    statements: [
+      `CREATE TABLE secretary_log (session_id text NOT NULL, i integer NOT NULL CHECK (i >= 0), meta text NOT NULL, text text NOT NULL, at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (session_id, i))`,
+      `CREATE TABLE secretary_tree (session_id text NOT NULL, l integer NOT NULL, i integer NOT NULL, size integer NOT NULL, text text NOT NULL, PRIMARY KEY (session_id, l, i))`,
+      `CREATE TABLE secretary_view (session_id text PRIMARY KEY, json text NOT NULL)`,
+      `CREATE TABLE secretary_images (session_id text NOT NULL, name text NOT NULL, mime text NOT NULL, data bytea NOT NULL, PRIMARY KEY (session_id, name))`,
+    ],
+  },
 ];
 
 /**

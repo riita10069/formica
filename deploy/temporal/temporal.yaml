@@ -132,7 +132,7 @@ spec:
           args:
             - >-
               set -u; missing=0;
-              for role in triage pm qa planner builder judge outer meta; do
+              for role in triage pm qa planner builder judge outer meta secretary; do
               for name in FormicaRole FormicaSession FormicaState FormicaRepo; do
               temporal operator search-attribute create --address temporal-internal-frontend:7236 --namespace "formica-$role" --name "$name" --type Keyword >/dev/null 2>&1 || true;
               done;

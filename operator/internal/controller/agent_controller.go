@@ -65,11 +65,11 @@ const readyFile = "/tmp/formica-ready"
 const resyncEvery = 5 * time.Minute
 
 // rolesUsingWeb は web の道具を持つ役割。web の proxy に名乗る、その proxy 専用の audience の token をつなぐ。
-var rolesUsingWeb = []string{"pm", "planner", "builder", "outer", "meta"}
+var rolesUsingWeb = []string{"pm", "planner", "builder", "outer", "meta", "secretary"}
 
-// rolesUsingKubernetes は Kubernetes の API を使う役割。重い sandbox を SandboxClaim で取る役割と、Job を作る改善のループ。
-// ほかの役割の Pod には ServiceAccount のトークンをつながない。
-var rolesUsingKubernetes = []string{"builder", "judge", "outer", "meta"}
+// rolesUsingKubernetes は Kubernetes の API を使う役割。重い sandbox を SandboxClaim で取る役割と、Job を作る改善のループと、
+// 話す人の token を TokenReview で確かめる secretary。ほかの役割の Pod には ServiceAccount のトークンをつながない。
+var rolesUsingKubernetes = []string{"builder", "judge", "outer", "meta", "secretary"}
 
 // 一つの Pod が開く Aurora の接続の数。harness の pool の上限と同じにする。
 const connectionsPerPod = 20
@@ -92,8 +92,9 @@ func modelOf(agent *formicav1alpha1.Agent) formicav1alpha1.ModelRef {
 
 // residentRoles は、Pod を 0 にしない役割。triage は bus の SQS を読んで外の知らせを役割の mailbox に配る。KEDA は Aurora の
 // session と mailbox しか数えないので、triage を 0 にすると SQS に溜まった知らせを見回りの間隔まで誰も読まない。ほかの役割に
-// 届く知らせは triage が mailbox に書き、KEDA がそれを数えて起こすので、仕事が無ければ 0 にする。
-var residentRoles = []string{"triage"}
+// 届く知らせは triage が mailbox に書き、KEDA がそれを数えて起こすので、仕事が無ければ 0 にする。secretary は話す場所の入口を
+// Pod の loopback に開き、CLI は kubectl port-forward でそこに届くので、0 にすると話せない。
+var residentRoles = []string{"triage", "secretary"}
 
 // replicasOf は、役割の Pod の数の幅。Agent が書かなければ役割の既定を使う。
 func replicasOf(agent *formicav1alpha1.Agent) formicav1alpha1.ReplicaSpec {

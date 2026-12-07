@@ -36,7 +36,8 @@
     "@temporalio/client": "1.27.0",
     "@temporalio/common": "1.27.0",
     "acp-kernel": "0.0.101",
-    "pg": "^8.23.1"
+    "pg": "^8.23.1",
+    "pi-optchat": "0.12.9"
   },
   "devDependencies": {
     "@types/pg": "^8.23.1"

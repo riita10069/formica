@@ -178,7 +178,7 @@ locals {
   )
 
   # Agent の CRD から operator が作る役割。この ServiceAccount と role の関連付けは、operator が ACK の PodIdentityAssociation で作る。
-  agent_roles = ["triage", "pm", "qa", "planner", "builder", "judge", "outer", "meta"]
+  agent_roles = ["triage", "pm", "qa", "planner", "builder", "judge", "outer", "meta", "secretary"]
 
   # 役割の ServiceAccount と、その役割に許す操作。
   pod_roles = {
@@ -197,6 +197,12 @@ locals {
     judge = { service_account = "formica-judge", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_read, local.read_holdout, local.judge_bases, local.judge_stopped] }
     outer = { service_account = "formica-outer", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw] }
     meta  = { service_account = "formica-meta", statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_rw] }
+    # secretary が書けるのは、話す人が formica に頼んだ文章の本文だけ。triage はそれを読み、頼んだ人を確かめてから Issue にする。
+    secretary = {
+      service_account = "formica-secretary"
+      statements = [local.bedrock, local.kms_use, local.read_fixed, local.objects_read,
+      { Effect = "Allow", Action = "s3:PutObject", Resource = "${local.bucket_arn["objects"]}/events/secretary%3A*" }]
+    }
     # web の proxy。AgentCore の検索とブラウザを呼べる唯一の role。
     web = { service_account = "formica-web", statements = [local.kms_use, local.read_fixed, local.web, local.browser] }
     # 認証の proxy は固定層の停止スイッチを読むだけ。GitHub と Slack の秘密は Secret で持ち、AWS の権限には頼らない。

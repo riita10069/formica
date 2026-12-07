@@ -115,7 +115,14 @@ export const sweptIncident = (incident: string, repo: string): boolean =>
 export const DEFAULT_INCIDENT_ISSUES_PER_DAY = 10;
 
 /** triage が立てた障害の Issue と、報告をくれた Slack のスレッドの Issue。同じ障害で Issue を二つ立てず、閉じたらスレッドに返す。 */
-const TriageDoc = defineDoc<{ incidents: Record<string, string>; threads: Record<string, { channel: string; ts: string; reported?: boolean }>; swept?: Record<string, string>; opened?: Record<string, number> }>({
+const TriageDoc = defineDoc<{
+  incidents: Record<string, string>;
+  threads: Record<string, { channel: string; ts: string; reported?: boolean }>;
+  swept?: Record<string, string>;
+  opened?: Record<string, number>;
+  /** secretary の頼みから立てた Issue と、頼んだ人の secretary の session。閉じたらその session に知らせる。 */
+  secretary?: Record<string, { session: string; reported?: boolean }>;
+}>({
   kind: "formica.triage",
   version: 1,
   scope: "session",
@@ -380,6 +387,35 @@ export function triageRole(deps: RoleDeps): RoleRuntime {
         },
       });
 
+      // secretary が話す場所で確かめた人の頼み。頼んだ人が信頼ポリシーで候補を作れるときだけ Issue にし、閉じたら secretary に返す。
+      const fromSecretary = defineTool({
+        name: "open_issue_from_secretary",
+        executionMode: "sequential",
+        description: "Open an issue for what a trusted person asked formica through their secretary, label it formica:triaged, and remember it so you can report back to the secretary when the issue closes.",
+        parameters: obj({ repo: str(), kind: oneOf(CANDIDATE_KINDS), title: str({ minLength: 1, maxLength: 200 }), summary: str({ minLength: 1, maxLength: 4000 }), eventId: str() }),
+        execute: async (args, api, ctx) => {
+          const refusal = productAllowed(args.repo);
+          if (refusal !== undefined) return { output: text(refusal), isError: true };
+          const forged = forgedIssueText(args.title, args.summary);
+          if (forged !== undefined) return { output: text(forged), isError: true };
+          const event = await events.get(args.eventId);
+          const login = event?.actor.kind === "person" ? event.actor.github : undefined;
+          if (event === undefined || event.source !== "secretary" || login === undefined) return { output: text("That event is not a request from a secretary."), isError: true };
+          if (event.refs.repo !== args.repo) return { output: text(`That request is about ${String(event.refs.repo)}, not ${args.repo}.`), isError: true };
+          const candidate = candidateFrom(deps.policy(), [event], args);
+          if (typeof candidate === "string") return { output: text(candidate), isError: true };
+          const created = await openIssueOnce(identity.github, args.repo, { title: args.title, body: `${args.summary}\n\nAsked by @${login} through their secretary.` }, `secretary:${event.id}`, identity.login);
+          await label(args.repo, created.number, args.kind);
+          await api.commit(async (tx) => {
+            const doc = await tx.doc(TriageDoc);
+            doc.secretary = { ...(doc.secretary ?? {}), [issueKey(args.repo, created.number)]: { session: `secretary:${login}` } };
+          }, ctx);
+          // 頼んだ secretary に、立てた Issue を知らせる。
+          await session.services.directory.send(`secretary-opened:${event.id}`, `secretary:${login}`, { kind: "submit", requestId: `secretary-opened:${event.id}`, content: `[formica] Triage opened ${args.repo}#${created.number} for your request ${event.id}: ${args.title}` });
+          return { output: text(`Opened #${created.number} and told the secretary.`) };
+        },
+      });
+
       const slackPost = async (channel: string, threadTs: string, message: string) => {
         if (deps.slack === undefined) return "Slack is not configured";
         // 信頼する人が formica を名指したスレッドだけを、formica が関わったスレッドとして扱う。
@@ -406,12 +442,25 @@ export function triageRole(deps: RoleDeps): RoleRuntime {
 
       const report = defineTool({
         name: "report_to_thread",
-        description: "When an issue you opened from a Slack thread is closed, tell that thread once.",
+        description: "When an issue you opened from a Slack thread or a secretary request is closed, tell that thread or secretary once.",
         parameters: obj({ repo: str(), number: int({ minimum: 1 }) }),
         execute: async (args, api, ctx) => {
           const key = issueKey(args.repo, args.number);
-          const thread = (await api.snapshot(TriageDoc, ctx))?.threads[key];
-          if (thread === undefined) return { output: text(`${key} did not come from a Slack thread.`), isError: true };
+          const doc = await api.snapshot(TriageDoc, ctx);
+          const asked = doc?.secretary?.[key];
+          if (asked !== undefined) {
+            if (asked.reported === true) return { output: text(`The secretary already heard about ${key}.`) };
+            const issue = await identity.github.getIssue(args.repo, args.number);
+            if (issue.state !== "closed") return { output: text(`${key} is still open.`), isError: true };
+            await api.commit(async (tx) => {
+              const current = await tx.doc(TriageDoc);
+              current.secretary = { ...(current.secretary ?? {}), [key]: { ...asked, reported: true } };
+            }, ctx);
+            await session.services.directory.send(`secretary-closed:${key}`, asked.session, { kind: "submit", requestId: `secretary-closed:${key}`, content: `[formica] ${key} was closed.` });
+            return { output: text("Reported to the secretary.") };
+          }
+          const thread = doc?.threads[key];
+          if (thread === undefined) return { output: text(`${key} did not come from a Slack thread or a secretary.`), isError: true };
           if (thread.reported === true) return { output: text(`The thread already heard about ${key}.`) };
           const issue = await identity.github.getIssue(args.repo, args.number);
           if (issue.state !== "closed") return { output: text(`${key} is still open.`), isError: true };
@@ -570,7 +619,7 @@ export function triageRole(deps: RoleDeps): RoleRuntime {
           defaultMode: "light",
           extensions: [
             githubExtension(deps, "triage", ["comment"]),
-            defineExtension({ name: "formica.triage", tools: [markTriaged, readNotification, openIncident, readCiTool, readAlertTool, readDependabotPrTool, recentChangesTool, findSignalsTool, ...awsTools, reportBug, fromThread, reply, report] }),
+            defineExtension({ name: "formica.triage", tools: [markTriaged, readNotification, openIncident, readCiTool, readAlertTool, readDependabotPrTool, recentChangesTool, findSignalsTool, ...awsTools, reportBug, fromThread, fromSecretary, reply, report] }),
             patrol.extension,
             createContextExtension({ contextWindow: deps.contextWindow ?? 200_000 }),
           ],

@@ -635,7 +635,7 @@ run "ack_only_associates_the_agent_roles_and_only_the_web_proxy_reaches_agentcor
 
   # Agent の役割の関連付けは operator が ACK で作るので、Terraform は Agent ではない ServiceAccount だけを関連付ける。
   assert {
-    condition     = length(setintersection(keys(aws_eks_pod_identity_association.pod), ["triage", "pm", "qa", "planner", "builder", "judge", "outer", "meta"])) == 0
+    condition     = length(setintersection(keys(aws_eks_pod_identity_association.pod), ["triage", "pm", "qa", "planner", "builder", "judge", "outer", "meta", "secretary"])) == 0
     error_message = "the operator associates the agent roles through ACK"
   }
   # ACK の role は関連付けを作り、formica の役割の role を渡せるだけで、IAM の role や権限は作れない。

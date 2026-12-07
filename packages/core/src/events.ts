@@ -1,5 +1,6 @@
 /** formica が見る外部サービス。connector はどの送信元のイベントもこの形にそろえてからバスに流す。 */
-export type EventSource = "slack" | "github" | "sentry" | "outlook" | "cloudwatch" | "aws";
+/** secretary は、secretary が話す場所で確かめた人の頼みを formica に渡すときの送信元。 */
+export type EventSource = "slack" | "github" | "sentry" | "outlook" | "cloudwatch" | "aws" | "secretary";
 
 /** イベントを起こした主体。人は GitHub の login か Slack の user ID で識別し、システムは名前だけを持つ。 */
 export type Actor =

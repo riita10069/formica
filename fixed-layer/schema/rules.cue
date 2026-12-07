@@ -58,6 +58,15 @@ package formica
 		inner: bool | *false
 		outer: bool | *false
 		meta:  bool | *false
+		// secretary は開発のループの外で人と話すので、別に止める。
+		secretary: bool | *false
+	}
+	// secretary と話せる人。github はその人の GitHub の login で、session の名前になる。CLI はその人の ServiceAccount
+	// formica-secretary-<小文字の login> の、audience が formica-secretary の token で名乗り、gateway が TokenReview で確かめる。
+	// maxSchedules は一人が持てる有効な予定の数。
+	secretary?: {
+		people: [...{github: string & =~"^[A-Za-z0-9-]+$"}]
+		maxSchedules?: int & >=1 & <=200
 	}
 	// 人間の Code Owner の承認が要るパス。judge はここに触る PR を確かめても approve せず、人間に回す。
 	// 製品のリポジトリの CODEOWNERS にも同じパスを書き、ruleset で Code Owner のレビューを求める。パスは CODEOWNERS と同じ

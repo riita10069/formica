@@ -57,7 +57,7 @@ spec:
             - { name: FORMICA_FIXED, value: "s3://${FIXED_BUCKET}" }
             - { name: FORMICA_AGENTCORE_REGION, value: "${AWS_REGION}" }
             - name: FORMICA_WEB_CALLERS
-              value: "system:serviceaccount:formica:formica-pm,system:serviceaccount:formica:formica-planner,system:serviceaccount:formica:formica-builder,system:serviceaccount:formica:formica-outer,system:serviceaccount:formica:formica-meta"
+              value: "system:serviceaccount:formica:formica-pm,system:serviceaccount:formica:formica-planner,system:serviceaccount:formica:formica-builder,system:serviceaccount:formica:formica-outer,system:serviceaccount:formica:formica-meta,system:serviceaccount:formica:formica-secretary"
             - { name: HOME, value: /tmp }
           ports:
             - containerPort: 8080
@@ -104,6 +104,6 @@ spec:
         - podSelector:
             matchExpressions:
               - { key: app.kubernetes.io/component, operator: In, values: [harness] }
-              - { key: formica.dev/role, operator: In, values: [pm, planner, builder, outer, meta] }
+              - { key: formica.dev/role, operator: In, values: [pm, planner, builder, outer, meta, secretary] }
       ports:
         - { protocol: TCP, port: 8080 }

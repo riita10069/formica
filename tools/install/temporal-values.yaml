@@ -78,6 +78,7 @@ server:
         - { name: formica-judge, retention: 7d }
         - { name: formica-outer, retention: 7d }
         - { name: formica-meta, retention: 7d }
+        - { name: formica-secretary, retention: 7d }
   dynamicConfig:
     # 作業の session はリポジトリごとに公平に配る。
     matching.enableFairness:

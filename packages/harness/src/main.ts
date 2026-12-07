@@ -945,7 +945,27 @@ async function main(): Promise<void> {
     log,
   });
   log("formica started", { role: agent.role, holder: config.holder, policyVersion: layer.version() });
+  // secretary の process は、話す場所の入口を Pod の loopback に開く。CLI は kubectl port-forward で届く。
+  const gateway =
+    agent.role === "secretary"
+      ? await (async () => {
+          const { startSecretaryGateway, SECRETARY_AUDIENCE } = await import("./secretary-gateway.ts");
+          const { PostgresSessionDirectory } = await import("@formica/storage-postgres");
+          const namespace = process.env.FORMICA_NAMESPACE ?? readFileSync("/var/run/secrets/kubernetes.io/serviceaccount/namespace", "utf8").trim();
+          return startSecretaryGateway({
+            pool,
+            schema: config.schema,
+            directory: new PostgresSessionDirectory(pool, config.schema),
+            rules: layer.rules,
+            verifier: new TokenReviewVerifier(undefined, SECRETARY_AUDIENCE),
+            namespace,
+            port: Number(process.env.FORMICA_SECRETARY_PORT ?? "8790"),
+            log,
+          });
+        })()
+      : undefined;
   await formica.run(stop.signal);
+  gateway?.close();
   unwatchReadiness?.();
   await mcp?.close();
   await pool.end();

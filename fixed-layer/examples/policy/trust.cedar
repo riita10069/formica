@@ -39,7 +39,15 @@ permit (
   action == Formica::Action::"call_tool",
   resource in Formica::ToolGroup::"web"
 )
-when { [Formica::Role::"pm", Formica::Role::"planner", Formica::Role::"builder", Formica::Role::"outer", Formica::Role::"meta"].contains(principal) };
+when { [Formica::Role::"pm", Formica::Role::"planner", Formica::Role::"builder", Formica::Role::"outer", Formica::Role::"meta", Formica::Role::"secretary"].contains(principal) };
+
+// secretary は、記憶を辿り、予定を置き、formica に頼む。開発の役割の道具は持たない。
+@id("secretary-tools")
+permit (
+  principal == Formica::Role::"secretary",
+  action == Formica::Action::"call_tool",
+  resource in Formica::ToolGroup::"secretary"
+);
 
 @id("builder-tools")
 permit (
