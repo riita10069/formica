@@ -873,7 +873,7 @@ export function judgeResumeNote(previous: Record<string, JsonValue>, ended: "tur
   const left = charters.filter((c) => explored[c] === undefined);
   const checks = typeof previous.checksPassed === "boolean" ? "run_final_checks already ran and its result is kept, so do not run it again." : "run_final_checks has not run yet; run it after the scenarios.";
   return [
-    `${ended === "turn_limit" ? "Your last run in this conversation reached its turn limit before record_review." : "Your last run in this conversation ended before you recorded a verdict for every scenario."} Continue the same evaluation of the same commit; this is your last run for it, with ${JUDGE_MAX_TURNS} turns.`,
+    `${ended === "turn_limit" ? "Your last run in this conversation reached its turn limit before record_review." : "Your last run in this conversation ended before you recorded a verdict for every scenario and every charter."} Continue the same evaluation of the same commit; this is your last run for it, with ${JUDGE_MAX_TURNS} turns.`,
     `Every verdict and exploration you recorded is kept${typeof previous.total === "number" ? ` (verdicts so far count ${typeof previous.satisfied === "number" ? previous.satisfied : 0} satisfied of ${previous.total} scenarios)` : ""}. Do not call run_scenarios again and do not record again what you already recorded. Your sandbox and the data you set up are still there; if the browser says the product was started again, set up what you need again.`,
     checks,
     left.length === 0 ? "Every charter that applies is recorded." : `Charters not recorded yet: ${left.join(", ")}. Walk each and record it with record_exploration.`,
@@ -1267,7 +1267,13 @@ export function reviewMemo(memo: JsonValue, fallback: string): { sha: string; re
  * 出すと、builder は歩かれてもいない scenario のために製品を直しに行く。scenario を一度も流さずに終わった run も含める。
  */
 export function unfinishedEvaluation(result: Readonly<Record<string, JsonValue | undefined>>): boolean {
-  return typeof result.total !== "number" || Number(result.unrecorded ?? 0) > 0;
+  if (typeof result.total !== "number" || Number(result.unrecorded ?? 0) > 0) return true;
+  // 記録の無い charter も、judge が歩き終えなかった印で、build の誤りではない。歩いて落ちた charter とは分けて、続きで歩かせる。
+  // 分けないと、judge が歩かなかっただけの charter で builder に直しを頼み、slidev-spot の #81 は 12 の scenario がすべて満たされた
+  // まま changes requested になった。
+  const charters = Array.isArray(result.charters) ? result.charters.filter((c): c is string => typeof c === "string") : [];
+  const explored = (result.explored ?? {}) as Record<string, unknown>;
+  return charters.some((c) => explored[c] === undefined);
 }
 
 /**
@@ -1381,7 +1387,7 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       }
       if (result === undefined) {
         // 判定が出なかったことを PR に残す。残さないと、PR は judge の status が無いまま止まり、見回りが同じ評価を黙って繰り返す。
-        const why = reply.timedOut ? "did not finish in time" : unfinished ? "ended before it recorded a verdict for every scenario" : "ended before it recorded a verdict";
+        const why = reply.timedOut ? "did not finish in time" : unfinished ? "ended before it recorded a verdict for every scenario and charter" : "ended before it recorded a verdict";
         const again = (input.attempt ?? 1) < HEAD_ATTEMPTS ? "it will try again on the next patrol" : "it will not try this commit again";
         await identity.github
           .createStatus(input.repo, asked.sha, { state: "error", context: JUDGE_STATUS, description: `The judge's evaluation ${why}; ${again}.` })
