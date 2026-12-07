@@ -101,6 +101,9 @@ describe("Inbox", () => {
     await bus.publish({ id: "bump", source: "github", type: "github.dependabot_pr.opened", occurredAt: at, actor: { kind: "system", name: "dependabot" }, refs: { repo: "acme/shop", pullRequest: 9, incident: "dependabot-pr:acme/shop#9" } });
     expect(await inbox.pump(20)).toBe(3);
     expect(f.sent.map((s) => [s.sessionId, (s.message as { requestId: string }).requestId])).toEqual([["triage", "ci"], ["triage", "bump"]]);
+    // ほかの App の suite は記録もしないので、triage が open_incident_issue に渡せない。
+    expect(await f.stores.events.get("ci-other")).toBeUndefined();
+    expect(await f.stores.events.get("ci")).toBeDefined();
   });
 
   it("lets the CI and Dependabot systems create only fix and investigation candidates", async () => {

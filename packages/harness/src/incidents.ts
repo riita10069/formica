@@ -1,4 +1,4 @@
-import { DEPENDABOT_LOGIN, type GitHubClient } from "@formica/connectors";
+import { CI_FAILURES, CI_TRIGGERS, ciIncidentKey, DEPENDABOT_LOGIN, dependabotPrKey, type GitHubClient, type WorkflowRun } from "@formica/connectors";
 import type { FormicaEvent } from "@formica/core";
 import { quote } from "@formica/policy";
 import { ciReport } from "./ci.ts";
@@ -12,6 +12,7 @@ type IncidentGitHub = Pick<
   GitHubClient,
   | "checkRuns"
   | "workflowRuns"
+  | "workflowRunsOfSuite"
   | "runArtifacts"
   | "jobLog"
   | "checkSuites"
@@ -114,18 +115,73 @@ export async function recentChanges(github: IncidentGitHub, repo: string, count 
 /** 見回りで見つけた信号。webhook と同じ形のイベントにして、open_incident_issue に同じ道で渡す。 */
 export type FoundSignal = { readonly event: FormicaEvent; readonly what: string };
 
-const CI_FAILURES = ["failure", "timed_out", "startup_failure", "action_required"];
+/** GitHub Actions の App の slug。Actions の check suite は workflow の run を一つ持つ。 */
+const ACTIONS = "github-actions";
+
+/** run が既定のブランチに入った変更で、同じリポジトリのコードから走ったなら undefined、違えば断る理由。 */
+export function ciRunRefusal(run: WorkflowRun, repo: string, branch: string, sha: string): string | undefined {
+  const name = run.path ?? run.name ?? String(run.id);
+  if (!CI_TRIGGERS.includes(run.event ?? "")) return `The workflow run ${name} was started by ${run.event ?? "an unknown event"}, not by a push to ${branch}; anyone who can comment or schedule can start such runs on ${branch}.`;
+  if (run.head_repository?.full_name !== repo) return `The workflow run ${name} ran code from ${run.head_repository?.full_name ?? "an unknown repository"}, not from ${repo}.`;
+  if (run.head_branch !== branch || run.head_sha !== sha) return `The workflow run ${name} ran on ${run.head_branch ?? "?"} at ${(run.head_sha ?? "?").slice(0, 12)}, not on ${branch} at ${sha.slice(0, 12)}.`;
+  return undefined;
+}
+
+/** run の workflow。名前は workflow のファイルの中で変えられるので、ファイルの path を先に使う。 */
+const workflowOf = (run: WorkflowRun): string => run.path ?? run.name ?? String(run.workflow_id ?? run.id);
+
+/**
+ * 既定のブランチの CI の失敗のイベントを Issue にしてよいかを GitHub で確かめ、workflow ごとの障害の鍵を返す。だめなら理由を返す。
+ * CI として数える App は固定層の rules.ci.apps のものだけで、commit は既定のブランチの上になければならない。Actions の suite は、
+ * webhook が何で走ったかを載せないので、check suite の ID から workflow の run を引き、push か merge_group で同じリポジトリの
+ * コードから走って落ちたものだけを受ける。Actions のほかの App は run を持たず、何で走ったかを GitHub から読めない。固定層が
+ * rules.ci.apps に書いた App は、既定のブランチへの push でだけ走るものとして信じ、App ごとの鍵にする。
+ */
+export async function verifyCiFailure(
+  github: Pick<GitHubClient, "defaultBranch" | "compareCommits" | "workflowRunsOfSuite">,
+  event: FormicaEvent,
+  ciApps: readonly string[],
+): Promise<{ readonly incident: string } | string> {
+  const repo = String(event.refs.repo);
+  const sha = String(event.refs.commit);
+  const app = String(event.refs.ciApp);
+  if (!ciApps.includes(app)) return `${app} is not a CI App the fixed layer counts (rules.ci.apps).`;
+  const off = await notOnDefaultBranch(github, repo, sha);
+  if (off !== undefined) return off;
+  const branch = await github.defaultBranch(repo);
+  if (event.refs.branch !== branch) return `The check suite ran on ${String(event.refs.branch)}, not on ${repo}'s default branch ${branch}.`;
+  if (app !== ACTIONS) return { incident: ciIncidentKey(repo, branch, app) };
+  const suite = event.refs.checkSuite;
+  if (suite === undefined) return "The event names no check suite, so formica cannot tell what started the run.";
+  const run = (await github.workflowRunsOfSuite(repo, suite)).workflow_runs.find((r) => r.check_suite_id === suite);
+  if (run === undefined) return `No workflow run belongs to the check suite ${suite}.`;
+  const refused = ciRunRefusal(run, repo, branch, sha);
+  if (refused !== undefined) return refused;
+  if (run.status !== "completed" || !CI_FAILURES.includes(run.conclusion ?? "")) return `The workflow run ${workflowOf(run)} did not fail; it is ${run.status}${run.conclusion === null ? "" : `, ${run.conclusion}`}.`;
+  return { incident: ciIncidentKey(repo, branch, workflowOf(run)) };
+}
+
+/**
+ * 見回りの結果。unknown は、読めなかったか読み切れなかったので、Issue を持つ障害の信号が消えたかを決められない鍵の頭。passing は、
+ * 既定のブランチの最新の commit で通った CI の障害の鍵。CI の障害は passing にあるときだけ消えたとみなす。走っていない workflow や
+ * 終わっていない workflow は、通ったとも落ちたとも分からない。
+ */
+export type Sweep = { readonly signals: FoundSignal[]; readonly unreadable: string[]; readonly unknown: string[]; readonly passing: string[] };
 
 /**
  * 見回りで、webhook を取りこぼした信号と、webhook の無い信号を GitHub から拾う。開いている Dependabot と code scanning の alert、
  * 既定のブランチの最新の commit の CI、開いている Dependabot の PR。イベントの id は日と信号から決めるので、同じ日に何度見回っても
- * 同じイベントになる。CI は固定層の rules.ci.apps の App の suite だけを数える。
+ * 同じイベントになる。CI は固定層の rules.ci.apps の App の suite だけを数え、Actions の suite は push か merge_group で同じ
+ * リポジトリのコードから走った run のものだけを数える。Dependabot の PR は、同じ package の alert が開いていれば拾わない。alert の
+ * 障害の Issue がその package を上げるので、PR も Issue にすると同じ上げに Issue が二つ立つ。
  */
-export async function findSignals(github: IncidentGitHub, repo: string, ciApps: readonly string[], now: Date): Promise<{ readonly signals: FoundSignal[]; readonly unreadable: string[] }> {
+export async function findSignals(github: IncidentGitHub, repo: string, ciApps: readonly string[], now: Date): Promise<Sweep> {
   const day = now.toISOString().slice(0, 10);
   const at = now.toISOString();
   const signals: FoundSignal[] = [];
   const unreadable: string[] = [];
+  const unknown: string[] = [];
+  const passing: string[] = [];
   const event = (id: string, type: string, name: FormicaEvent["actor"] & { kind: "system" }, refs: FormicaEvent["refs"]): FormicaEvent => ({
     id: `sweep:${day}:${id}`,
     source: "github",
@@ -135,8 +191,13 @@ export async function findSignals(github: IncidentGitHub, repo: string, ciApps: 
     refs,
   });
   const branch = await github.defaultBranch(repo);
+  const alerted = new Set<string>();
   try {
-    for (const alert of await github.openDependabotAlerts(repo)) {
+    const alerts = await github.openDependabotAlerts(repo);
+    // 頁を読み切れなければ、載らなかった alert を消えたと数えない。
+    if (!alerts.complete) unknown.push(`github-dependabot:${repo}#`);
+    for (const alert of alerts.items) {
+      if (alert.dependency?.package?.name !== undefined) alerted.add(alert.dependency.package.name);
       signals.push({
         event: event(`${repo}:dependabot#${alert.number}`, "github.security_alert.dependabot", { kind: "system", name: "github-security" }, { repo, alert: `dependabot#${alert.number}`, incident: `github-dependabot:${repo}#${alert.number}` }),
         what: `open Dependabot alert #${alert.number} (${alert.security_advisory?.severity ?? "?"})`,
@@ -144,9 +205,12 @@ export async function findSignals(github: IncidentGitHub, repo: string, ciApps: 
     }
   } catch (error) {
     unreadable.push(`Dependabot alerts (${String(error).slice(0, 400)})`);
+    unknown.push(`github-dependabot:${repo}#`);
   }
   try {
-    for (const alert of await github.openCodeScanningAlerts(repo, branch)) {
+    const alerts = await github.openCodeScanningAlerts(repo, branch);
+    if (!alerts.complete) unknown.push(`github-code_scanning:${repo}#`);
+    for (const alert of alerts.items) {
       signals.push({
         event: event(`${repo}:code_scanning#${alert.number}`, "github.security_alert.code_scanning", { kind: "system", name: "github-security" }, { repo, alert: `code_scanning#${alert.number}`, incident: `github-code_scanning:${repo}#${alert.number}` }),
         what: `open code scanning alert #${alert.number} (${alert.rule?.security_severity_level ?? "no security severity"})`,
@@ -154,23 +218,53 @@ export async function findSignals(github: IncidentGitHub, repo: string, ciApps: 
     }
   } catch (error) {
     unreadable.push(`code scanning alerts (${String(error).slice(0, 400)})`);
+    unknown.push(`github-code_scanning:${repo}#`);
   }
-  const [head] = await github.recentCommits(repo, branch, 1);
-  if (head !== undefined) {
-    const failing = (await github.checkSuites(repo, head.sha)).check_suites.filter((s) => s.app !== null && ciApps.includes(s.app.slug) && s.status === "completed" && CI_FAILURES.includes(s.conclusion ?? ""));
-    for (const suite of failing) {
+  try {
+    const [head] = await github.recentCommits(repo, branch, 1);
+    const suites = head === undefined ? [] : (await github.checkSuites(repo, head.sha)).check_suites.filter((s) => s.app !== null && ciApps.includes(s.app.slug));
+    // 最新の commit の CI が一つも走っていないか、終わっていなければ、CI の障害が消えたかは分からない。
+    if (head === undefined || suites.length === 0 || suites.some((s) => s.status !== "completed")) unknown.push(`ci:${repo}@`);
+    const runs = head === undefined || !suites.some((s) => s.app?.slug === ACTIONS) ? [] : (await github.workflowRuns(repo, head.sha)).workflow_runs;
+    for (const suite of suites) {
+      if (head === undefined || suite.status !== "completed") continue;
+      const app = suite.app!.slug;
+      const run = app === ACTIONS ? runs.find((r) => r.check_suite_id !== undefined && r.check_suite_id === suite.id) : undefined;
+      // Actions の suite は、push か merge_group で同じリポジトリのコードから走った run のものだけを数える。
+      if (app === ACTIONS && (run === undefined || ciRunRefusal(run, repo, branch, head.sha) !== undefined)) continue;
+      const incident = ciIncidentKey(repo, branch, run === undefined ? app : workflowOf(run));
+      if (!CI_FAILURES.includes(suite.conclusion ?? "")) {
+        if (suite.conclusion === "success") passing.push(incident);
+        continue;
+      }
       signals.push({
-        event: event(`${repo}:ci@${head.sha}:${suite.app!.slug}`, "github.ci.failed", { kind: "system", name: "github-ci" }, { repo, commit: head.sha, branch, ciApp: suite.app!.slug, incident: `ci:${repo}@${branch}` }),
-        what: `CI of ${suite.app!.slug} ${suite.conclusion ?? "?"} on the head ${head.sha.slice(0, 12)} of ${branch}`,
+        event: event(`${repo}:ci@${head.sha}:${suite.id ?? app}`, "github.ci.failed", { kind: "system", name: "github-ci" }, { repo, commit: head.sha, branch, ciApp: app, ...(suite.id === undefined ? {} : { checkSuite: suite.id }), incident }),
+        what: `CI ${run === undefined ? `of ${app}` : `workflow ${workflowOf(run)}`} ${suite.conclusion ?? "?"} on the head ${head.sha.slice(0, 12)} of ${branch}`,
       });
     }
+  } catch (error) {
+    unreadable.push(`the CI of ${branch} (${String(error).slice(0, 400)})`);
+    unknown.push(`ci:${repo}@`);
   }
-  for (const pr of await github.openPullRequests(repo)) {
-    if (pr.user?.login !== DEPENDABOT_LOGIN || pr.user?.type !== "Bot" || pr.head.repo?.full_name !== repo || !pr.head.ref.startsWith("dependabot/")) continue;
-    signals.push({
-      event: event(`${repo}:dependabot-pr#${pr.number}`, "github.dependabot_pr.opened", { kind: "system", name: "dependabot" }, { repo, pullRequest: pr.number, commit: pr.head.sha, incident: `dependabot-pr:${repo}#${pr.number}` }),
-      what: `open Dependabot pull request #${pr.number}`,
-    });
+  try {
+    const prs = await github.openPullRequests(repo);
+    if (!prs.complete) unknown.push(`dependabot-pr:${repo}#`);
+    const seen = new Set<string>();
+    for (const pr of prs.items) {
+      if (pr.user?.login !== DEPENDABOT_LOGIN || pr.user?.type !== "Bot" || pr.head.repo?.full_name !== repo || !pr.head.ref.startsWith("dependabot/")) continue;
+      const incident = dependabotPrKey(repo, pr.title, pr.head.ref);
+      const name = incident.slice(incident.indexOf("/", `dependabot-pr:${repo}#`.length) + 1);
+      // 同じ package の alert が開いていれば、alert の障害が上げる。同じ package を上げ直した PR は、一つの障害の一つのイベントにする。
+      if (alerted.has(name) || seen.has(incident)) continue;
+      seen.add(incident);
+      signals.push({
+        event: event(`${repo}:dependabot-pr#${pr.number}`, "github.dependabot_pr.opened", { kind: "system", name: "dependabot" }, { repo, pullRequest: pr.number, commit: pr.head.sha, incident }),
+        what: `open Dependabot pull request #${pr.number}`,
+      });
+    }
+  } catch (error) {
+    unreadable.push(`pull requests (${String(error).slice(0, 400)})`);
+    unknown.push(`dependabot-pr:${repo}#`);
   }
-  return { signals, unreadable };
+  return { signals, unreadable, unknown, passing };
 }

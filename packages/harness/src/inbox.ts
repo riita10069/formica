@@ -77,6 +77,9 @@ export class Inbox {
       await this.#notify(event);
       return;
     }
+    // CI として数えるのは固定層が決めた App の suite だけ。ほかの App の check suite は、誰でも App を作って入れられる。記録する前に
+    // 落とし、triage が open_incident_issue にそのイベントを渡せないようにする。
+    if (event.type === "github.ci.failed" && !(this.#options.ciApps?.() ?? []).includes(String(event.refs.ciApp))) return;
     await this.#options.events.put(event);
     const logins = this.#options.logins?.() ?? {};
     // 役割の発言は、Outer Loop が読む人の反応に数えない。
@@ -84,8 +87,6 @@ export class Inbox {
     // GitHub の security の alert、既定のブランチの CI の失敗、Dependabot の version update の PR は、Sentry の障害と同じく triage が
     // 最初に読み、Issue にする。ほかの GitHub の動きは知らせにする。
     if (event.source === "github" && !TRIAGED_GITHUB.some((prefix) => event.type.startsWith(prefix))) return this.#notify(event);
-    // CI として数えるのは固定層が決めた App の suite だけ。ほかの App の check suite は、誰でも App を作って入れられる。
-    if (event.type === "github.ci.failed" && !(this.#options.ciApps?.() ?? []).includes(String(event.refs.ciApp))) return;
     const kpi = event.source === "cloudwatch" && event.refs.alarm !== undefined ? this.#options.kpis?.().find((k) => k.alarm === event.refs.alarm) : undefined;
     if (kpi !== undefined && this.#options.pmSessionId !== undefined) {
       // KPI の変化は障害ではないので triage に回さず、PM を起こして計画を見直させる。渡すのは alarm の状態だけで、文章は渡さない。

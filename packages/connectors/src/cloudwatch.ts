@@ -53,8 +53,12 @@ function findingOf(event: Record<string, unknown>): Finding | undefined {
     if (typeof d.id !== "string") return undefined;
     return { id: d.id, source: "guardduty", title: d.title ?? "", severity: String(d.severity ?? "?"), resource: [d.resource?.resourceType, d.resource?.instanceDetails?.instanceId].filter(Boolean).join(" "), description: d.description ?? "" };
   }
-  const f = ((detail as { findings?: unknown[] }).findings ?? [])[0] as { Id?: string; Title?: string; Description?: string; Severity?: { Label?: string }; Resources?: { Type?: string; Id?: string }[] } | undefined;
+  const f = ((detail as { findings?: unknown[] }).findings ?? [])[0] as
+    | { Id?: string; ProductName?: string; ProductArn?: string; Title?: string; Description?: string; Severity?: { Label?: string }; Resources?: { Type?: string; Id?: string }[] }
+    | undefined;
   if (typeof f?.Id !== "string") return undefined;
+  // GuardDuty の finding は Security Hub にも写り、別の Id で届く。GuardDuty からじかに届く方だけを受け、一つの finding を一つの障害にする。
+  if (f.ProductName === "GuardDuty" || /[:/]product\/aws\/guardduty$/.test(f.ProductArn ?? "")) return undefined;
   return { id: f.Id, source: "securityhub", title: f.Title ?? "", severity: f.Severity?.Label ?? "?", resource: (f.Resources ?? []).slice(0, 3).map((r) => `${r.Type ?? "?"} ${r.Id ?? "?"}`).join(", "), description: f.Description ?? "" };
 }
 
