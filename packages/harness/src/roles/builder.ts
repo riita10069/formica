@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
-import { defineExtension, defineTool, type ToolExecutionApi } from "@earendil-works/pi-durable";
+import { defineExtension, defineTool, type Harness, type ToolExecutionApi } from "@earendil-works/pi-durable";
 import { int, obj, str } from "@earendil-works/pi-schema";
 import { type FixedLayerRules, isStopped, type ObjectStore, type PlaybookStep, type RigManifest, textOf } from "@formica/core";
 import type { GitHubClient } from "@formica/connectors";
@@ -12,7 +12,7 @@ import { createDeskTask, working, type DeskReply, type DeskStep } from "../desk.
 import { CodingExtension } from "../extensions/coding.ts";
 import { createTodoExtension } from "../extensions/todo.ts";
 import { createContextExtension } from "../extensions/context.ts";
-import { carriesMark, claimIssue, commentOnce, heldByBuilder, exposureOfAuthor, isUrgent, pushedByBuilder, LABELS, latestMarked, MARKS, quoteFor, signaledBy } from "../extensions/github.ts";
+import { carriesMark, claimIssue, commentOnce, heldByBuilder, exposureOfAuthor, isUrgent, pmStopped, pushedByBuilder, LABELS, latestMarked, MARKS, quoteFor, signaledBy } from "../extensions/github.ts";
 import { createLspExtension, type LspServerConfig } from "../extensions/lsp.ts";
 import { createMemoryExtension } from "../extensions/memory.ts";
 import { createRalphExtension } from "../extensions/ralph.ts";
@@ -955,6 +955,7 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
     },
   });
 
+  const harnessRef: { current?: Harness } = {};
   const release = defineTool({
     name: "release_issue",
     description: "Stop working on an issue you hold: remove your formica:held label and say why on the issue, so the PM can split or reassign it.",
@@ -963,7 +964,14 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       const doc = await api.snapshot(BuilderDoc, ctx);
       const key = issueKey(args.repo, args.number);
       const task = doc?.running?.[key] ?? (doc?.current?.key === key ? doc.current.task : undefined);
-      if (task !== undefined && (await working(api, task, ctx))) return { output: text(`The work on ${key} is still running; wait for it to end.`), isError: true };
+      if (task !== undefined && (await working(api, task, ctx))) {
+        // PM が止める合図を付けた Issue の作業は、ここで止めてから手放す。待たせると、worker が机を閉じたあとも作業の task が
+        // 期限まで眠り、builder は見回りのたびに断られる。合図は startRefusal と同じく PM の App が付けたものだけを数える。
+        const labels = (await identity.github.getIssue(args.repo, args.number)).labels.map((l) => l.name);
+        const harness = harnessRef.current;
+        if (harness === undefined || !(await pmStopped(identity.github, args.repo, args.number, labels, deps.colleagues?.pm))) return { output: text(`The work on ${key} is still running; wait for it to end.`), isError: true };
+        await harness.abortTask(task as never, ctx);
+      }
       const refusal = allowed(args.repo);
       if (refusal !== undefined) return { output: text(refusal), isError: true };
       // 理由はコメントになるので、formica の印を紛れ込ませて push の合図を装わせない。PR には書かない。
@@ -1002,6 +1010,12 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       instructions: COLLEAGUE,
       tasks: [Work],
       extensions: [githubExtension(deps, "builder", ["comment"]), defineExtension({ name: "formica.builder-work", tools: [startIssue, revise, release] }), patrol.extension, createContextExtension({ contextWindow: deps.contextWindow ?? 200_000 })],
+      attach: (harness) => {
+        harnessRef.current = harness;
+        return () => {
+          harnessRef.current = undefined;
+        };
+      },
       maxTurns: 30,
     },
     context,

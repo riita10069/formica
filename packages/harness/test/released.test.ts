@@ -57,7 +57,7 @@ describe("stopping the builder's work outside the builder's code", () => {
       expect(await released(`builder-acme-shop-${issue}-4`)).toBeUndefined();
       await github.unlabel("acme/shop", issue, "formica:gave-up", "mallory");
       await github.label("acme/shop", issue, "formica:gave-up", "formica-pm[bot]");
-      expect(await released(`builder-acme-shop-${issue}-4`)).toMatch(/formica:gave-up/);
+      expect(await released(`builder-acme-shop-${issue}-4`)).toMatch(/given up or blocked/);
     } finally {
       await github.close();
     }

@@ -25,7 +25,7 @@ import { Inbox } from "./inbox.ts";
 import { readSession } from "./loops/costs.ts";
 import type { Evaluations } from "./loops/evaluation.ts";
 import { COLLEAGUE_ROLES, colleagueSession } from "./colleague.ts";
-import { heldByBuilder, LABELS, signaledBy } from "./extensions/github.ts";
+import { heldByBuilder, LABELS, pmStopped } from "./extensions/github.ts";
 import { digestSession } from "./loops/inner-log.ts";
 import type { RoleLogins } from "./notices.ts";
 import { BuilderDoc } from "./roles/builder-doc.ts";
@@ -426,11 +426,7 @@ export function releasedDesk(identity: NonNullable<RoleDeps["identity"]>, repos:
     const labels = issue.labels.map((l) => l.name);
     if (!(await heldByBuilder(identity.github, desk.repo, desk.issue, labels, identity.login))) return `${desk.repo}#${desk.issue} is no longer held by the builder`;
     // PM の App が付けた合図だけを数える。startRefusal と同じく、ほかの人が付けた gave-up で作業を止めさせない。
-    if (pm !== undefined) {
-      for (const stop of [LABELS.gaveUp, LABELS.blocked]) {
-        if (labels.includes(stop) && (await signaledBy(identity.github, desk.repo, desk.issue, stop, pm))) return `the PM marked ${desk.repo}#${desk.issue} ${stop}`;
-      }
-    }
+    if (await pmStopped(identity.github, desk.repo, desk.issue, labels, pm)) return `the PM marked ${desk.repo}#${desk.issue} given up or blocked`;
     return undefined;
   };
 }

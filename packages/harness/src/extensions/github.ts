@@ -117,6 +117,12 @@ export async function signaledBy(github: Pick<GitHubClient, "labelers">, repo: s
   return login !== undefined && (await github.labelers(repo, number))[label] === login;
 }
 
+/** PM の App が formica:gave-up か formica:blocked を付けたか。ほかの人が付けた合図では作業を止めない。 */
+export async function pmStopped(github: Pick<GitHubClient, "labelers">, repo: string, number: number, labels: readonly string[], pm: string | undefined): Promise<boolean> {
+  for (const stop of [LABELS.blocked, LABELS.gaveUp]) if (labels.includes(stop) && (await signaledBy(github, repo, number, stop, pm))) return true;
+  return false;
+}
+
 /**
  * 合図のラベルを付ける。同じラベルをほかの人が先に付けていれば、外してから付け直す。付いているラベルを足しても GitHub は
  * labeled のイベントを出さず、signaledBy は先に付けた人を見続けるので、信頼しない協力者が先に付けると仕事が黙って止まる。
