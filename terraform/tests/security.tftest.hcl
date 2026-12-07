@@ -134,6 +134,27 @@ variables {
   fixed_layer_apply_principals = ["arn:aws:iam::000000000000:role/fixed-layer-ci"]
 }
 
+# triage の Logs Insights は、許した log group にだけ問い合わせられる。StartQuery は log group の ARN を :* の付く形でも付かない形でも
+# 照らすので、両方を許し、ほかの log group は許さない。
+run "triage_queries_only_the_observed_log_groups" {
+  command = apply
+
+  variables {
+    observed_log_groups = ["/aws/lambda/shop"]
+  }
+
+  assert {
+    condition = anytrue([
+      for st in jsondecode(aws_iam_role_policy.pod["triage"].policy).Statement :
+      contains(flatten([st.Action]), "logs:StartQuery") && toset(flatten([st.Resource])) == toset([
+        "arn:aws:logs:ap-northeast-1:000000000000:log-group:/aws/lambda/shop",
+        "arn:aws:logs:ap-northeast-1:000000000000:log-group:/aws/lambda/shop:*",
+      ])
+    ])
+    error_message = "triage's StartQuery must name each observed log group in both ARN forms, and no other log group"
+  }
+}
+
 run "nothing_is_public_by_default" {
   command = apply
 

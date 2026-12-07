@@ -169,9 +169,13 @@ locals {
     ],
     [for s in [
       {
-        Effect   = "Allow"
-        Action   = ["logs:StartQuery"]
-        Resource = [for g in var.observed_log_groups : "arn:${data.aws_partition.current.partition}:logs:${var.region}:${data.aws_caller_identity.current.account_id}:log-group:${g}"]
+        Effect = "Allow"
+        Action = ["logs:StartQuery"]
+        # StartQuery は log group の ARN を、末尾に :* の付く形で照らすことも付かない形で照らすこともあるので、両方を書く。
+        Resource = flatten([for g in var.observed_log_groups : [
+          "arn:${data.aws_partition.current.partition}:logs:${var.region}:${data.aws_caller_identity.current.account_id}:log-group:${g}",
+          "arn:${data.aws_partition.current.partition}:logs:${var.region}:${data.aws_caller_identity.current.account_id}:log-group:${g}:*",
+        ]])
       },
       { Effect = "Allow", Action = ["logs:GetQueryResults", "logs:StopQuery"], Resource = ["*"] },
     ] : s if length(var.observed_log_groups) > 0],
