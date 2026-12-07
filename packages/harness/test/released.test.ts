@@ -40,4 +40,26 @@ describe("stopping the builder's work outside the builder's code", () => {
       await github.close();
     }
   });
+
+  it("releases a desk once the PM marks its held issue given up or blocked, and not when someone else does", async () => {
+    const github = new MockGitHub({ token: "ghs_app", adminToken: "admin", webhookSecret: "whsec", appLogin: "formica[bot]", apps: { ghs_builder: "formica-builder[bot]", ghs_pm: "formica-pm[bot]" } });
+    const seed = mkdtempSync(join(tmpdir(), "seed-"));
+    writeFileSync(join(seed, "README.md"), "shop\n");
+    github.createRepo("acme/shop", seed);
+    const server = await github.listen(0);
+    const as = (token: string) => new GitHubClient({ baseUrl: `http://127.0.0.1:${port(server)}`, token: () => Promise.resolve(token) });
+    const identity = { login: "formica-builder[bot]", github: as("ghs_builder"), git: { baseUrl: "", token: () => Promise.resolve("") } };
+    const released = releasedDesk(identity, () => ["acme/shop"], "formica-pm[bot]");
+    try {
+      const issue = await github.openIssue("acme/shop", { title: "Search", body: "", user: "alice" });
+      await as("ghs_builder").holdIssue("acme/shop", issue, "formica:held");
+      await github.label("acme/shop", issue, "formica:gave-up", "mallory");
+      expect(await released(`builder-acme-shop-${issue}-4`)).toBeUndefined();
+      await github.unlabel("acme/shop", issue, "formica:gave-up", "mallory");
+      await github.label("acme/shop", issue, "formica:gave-up", "formica-pm[bot]");
+      expect(await released(`builder-acme-shop-${issue}-4`)).toMatch(/formica:gave-up/);
+    } finally {
+      await github.close();
+    }
+  });
 });

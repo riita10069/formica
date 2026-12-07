@@ -25,7 +25,7 @@ import { Inbox } from "./inbox.ts";
 import { readSession } from "./loops/costs.ts";
 import type { Evaluations } from "./loops/evaluation.ts";
 import { COLLEAGUE_ROLES, colleagueSession } from "./colleague.ts";
-import { heldByBuilder, LABELS } from "./extensions/github.ts";
+import { heldByBuilder, LABELS, signaledBy } from "./extensions/github.ts";
 import { digestSession } from "./loops/inner-log.ts";
 import type { RoleLogins } from "./notices.ts";
 import { BuilderDoc } from "./roles/builder-doc.ts";
@@ -309,7 +309,7 @@ export async function startFormica(options: FormicaOptions): Promise<Formica> {
         ...(role === "secretary" ? { halted: () => (isStopped(options.rules(), "secretary") ? "the secretary was stopped by the fixed layer" : undefined) } : {}),
         // builder の作業の session は、担当を外された Issue と閉じた Issue のものなら止める。PM が止まった Issue の担当を外すと、
         // builder のコードが何をしても、その Issue の作業は続かない。
-        ...(role === "builder" && options.identities?.builder !== undefined ? { released: releasedDesk(options.identities.builder, () => options.rules().allowlist.repos) } : {}),
+        ...(role === "builder" && options.identities?.builder !== undefined ? { released: releasedDesk(options.identities.builder, () => options.rules().allowlist.repos, options.logins?.pm) } : {}),
         ...(options.capacity === undefined ? {} : { capacity: options.capacity }),
         ...(options.policyVersion === undefined ? {} : { policyVersion: options.policyVersion }),
         ...(options.pollMs === undefined ? {} : { pollMs: options.pollMs }),
@@ -412,16 +412,25 @@ export async function startFormica(options: FormicaOptions): Promise<Formica> {
 
 /**
  * builder の作業の session が、もう続けてはいけないかを GitHub で確かめる関数。session の名前の Issue が閉じたか、builder の担当が
- * 外れていれば理由を返す。名前が作業の session の形でなければ何も返さない。
+ * 外れたか、PM の App が formica:gave-up か formica:blocked を付けていれば理由を返す。名前が作業の session の形でなければ何も返さない。
+ * PM の止める合図を見ないと、builder は担当を外せない。release_issue は作業が走っている間は断るので、slidev-spot の #77 では、PM が
+ * gave-up を付けたあとも、捨てられた plan の項目を回し続けた。
  */
-export function releasedDesk(identity: NonNullable<RoleDeps["identity"]>, repos: () => readonly string[]) {
+export function releasedDesk(identity: NonNullable<RoleDeps["identity"]>, repos: () => readonly string[], pm?: string) {
   return async (sessionId: string): Promise<string | undefined> => {
     if (!sessionId.startsWith("builder-")) return undefined;
     const desk = repoOfDesk(sessionId, repos());
     if (desk === undefined) return undefined;
     const issue = await identity.github.getIssue(desk.repo, desk.issue);
     if (issue.state === "closed") return `${desk.repo}#${desk.issue} was closed`;
-    if (!(await heldByBuilder(identity.github, desk.repo, desk.issue, issue.labels.map((l) => l.name), identity.login))) return `${desk.repo}#${desk.issue} is no longer held by the builder`;
+    const labels = issue.labels.map((l) => l.name);
+    if (!(await heldByBuilder(identity.github, desk.repo, desk.issue, labels, identity.login))) return `${desk.repo}#${desk.issue} is no longer held by the builder`;
+    // PM の App が付けた合図だけを数える。startRefusal と同じく、ほかの人が付けた gave-up で作業を止めさせない。
+    if (pm !== undefined) {
+      for (const stop of [LABELS.gaveUp, LABELS.blocked]) {
+        if (labels.includes(stop) && (await signaledBy(identity.github, desk.repo, desk.issue, stop, pm))) return `the PM marked ${desk.repo}#${desk.issue} ${stop}`;
+      }
+    }
     return undefined;
   };
 }
