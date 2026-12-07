@@ -450,7 +450,7 @@ export async function stoppedPlanRefusal(
 
 export function unfinishedReason(reply: DeskReply["reply"]): string {
   if (reply === undefined) return "the run did not finish the item: it gave no answer";
-  if (reply.status !== "done") return `the run did not finish the item: the conversation ended without an answer (${String(reply.reason ?? reply.status).slice(0, 200)})`;
+  if (reply.status !== "done") return `the run did not finish the item: the conversation ended without an answer (${String(reply.reason ?? reply.status).slice(0, 200)}${reply.detail === undefined ? "" : `: ${reply.detail.slice(0, 300)}`})`;
   const answer = (reply.answer ?? "").replace(/\s+/g, " ").trim().slice(0, 400);
   return `the run did not finish the item: the model stopped before the rig's checks passed${answer === "" ? "" : `, saying: ${answer}`}`;
 }
@@ -1049,8 +1049,8 @@ export function onlyUnobservable(body: string): boolean {
 export const PROVIDER_BACKOFF_MS = 2 * 60_000;
 
 /** 机の返事が、モデルの提供元が一時的に答えられなかったことで終わったものなら、その理由。 */
-export function providerUnavailable(reply: { readonly status?: string; readonly reason?: string } | undefined): string | undefined {
+export function providerUnavailable(reply: { readonly status?: string; readonly reason?: string; readonly detail?: string } | undefined): string | undefined {
   if (reply === undefined || reply.status === "done" || reply.status === "aborted") return undefined;
-  const reason = reply.reason ?? "";
+  const reason = `${reply.reason ?? ""}${reply.detail === undefined ? "" : `: ${reply.detail}`}`;
   return /service unavailable|serviceunavailable|throttl|too many requests|overloaded|internalserverexception|modelnotready|\b5(?:00|02|03|29)\b/i.test(reason) ? reason.slice(0, 300) : undefined;
 }

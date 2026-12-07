@@ -126,6 +126,9 @@ describe("a run that ended because the model was unavailable", () => {
     expect(providerUnavailable({ status: "unanswered", reason: "Service unavailable: Bedrock is unable to process your request." })).toMatch(/Service unavailable/);
     expect(providerUnavailable({ status: "unanswered", reason: "ThrottlingException: Too many tokens" })).toBeDefined();
     expect(providerUnavailable({ status: "unanswered", reason: "no answer" })).toBeUndefined();
+    // Pi Durable は model_error の文を detail に置く。#78 は reason だけを見て、Bedrock の停止を plan の失敗に数えた。
+    expect(providerUnavailable({ status: "unanswered", reason: "model_error", detail: "Service unavailable: Bedrock is unable to process your request." })).toMatch(/Service unavailable/);
+    expect(providerUnavailable({ status: "unanswered", reason: "model_error", detail: "ValidationException: prompt is too long" })).toBeUndefined();
     expect(providerUnavailable({ status: "done", reason: "Service unavailable" })).toBeUndefined();
     expect(providerUnavailable(undefined)).toBeUndefined();
   });

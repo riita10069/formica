@@ -56,6 +56,8 @@ export type RemoteReply = {
   status: "done" | "unanswered" | "aborted";
   answer?: string;
   reason?: string;
+  /** reason の中身。model_error ならモデルの呼び出しの誤りの文。 */
+  detail?: string;
   result?: Record<string, JsonValue>;
 };
 
@@ -123,8 +125,12 @@ export function createRemoteReplyTask(services: SessionServices, options: { read
           const answer = options.withholdAnswer === true ? undefined : answerText(await runtime.entry(settled.answer, context));
           await reply(task.input, task.id, { status: "done", ...(answer === undefined ? {} : { answer }), result });
         } else {
+          // 理由の種類だけでは、モデルの呼び出しの失敗が Bedrock の一時の停止なのかが分からない。Pi Durable は model_error の文を
+          // detail に置くので、それも返す。slidev-spot の #78 は、Bedrock の Service unavailable を model_error とだけ受け、plan の
+          // 失敗に三回数えて止めた。
+          const detail = settled !== undefined && "detail" in settled && settled.detail !== undefined ? (typeof settled.detail === "string" ? settled.detail : JSON.stringify(settled.detail)) : undefined;
           const reason = settled !== undefined && "reason" in settled ? String(settled.reason) : "no answer";
-          await reply(task.input, task.id, { status: "unanswered", reason, result });
+          await reply(task.input, task.id, { status: "unanswered", reason, ...(detail === undefined ? {} : { detail: detail.slice(0, 500) }), result });
         }
         await runtime.commit(() => ({ status: "terminal", outcome: { status: "completed", result: null } }), context);
       },
