@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 // @ts-expect-error 素の JavaScript の道具で、型の宣言を持たない。
-import { addPools, disableRoles, render, substitute, useRealGitHub, values } from "./render.mjs";
+import { addPools, addSecretaryAccounts, disableRoles, dropSecretary, render, rolesToDisable, substitute, useRealGitHub, values } from "./render.mjs";
+import { parseAllDocuments } from "yaml";
 
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 const outputs = JSON.parse(readFileSync(here("./terraform-output.example.json"), "utf8")) as Record<string, unknown>;
@@ -132,5 +133,52 @@ describe("render", () => {
     expect(admission.match(/expression: "\[[^\]]*\]"/g)).toEqual([`expression: "['node', 'web']"`]);
     expect(() => (addPools as (o: string, p: unknown) => string[])(out, { web: "acme/web:latest" })).toThrow(/fixed tag/);
     expect(() => (addPools as (o: string, p: unknown) => string[])(out, { node: "acme/web:1" })).toThrow(/other than node/);
+  });
+
+  it("lets only the person's own group make their secretary token and reach the secretary's Pod", () => {
+    const out = mkdtempSync(join(tmpdir(), "render-"));
+    (render as (d: string, t: Table, o: string) => number)(here("../../deploy"), table, out);
+    (addSecretaryAccounts as (o: string, p: string[]) => string[])(out, ["Alice-X", "bob"]);
+    const docs = parseAllDocuments(readFileSync(join(out, "secretary/people.yaml"), "utf8")).map((d) => d.toJS() as { kind: string; metadata: { name: string; namespace: string }; rules?: { apiGroups: string[]; resources: string[]; resourceNames?: string[]; verbs: string[] }[]; roleRef?: { kind: string; name: string }; subjects?: { kind: string; name: string }[] });
+    expect(docs.map((d) => `${d.kind}/${d.metadata.name}`)).toEqual([
+      "ServiceAccount/formica-secretary-alice-x",
+      "Role/formica-secretary-alice-x",
+      "RoleBinding/formica-secretary-alice-x",
+      "ServiceAccount/formica-secretary-bob",
+      "Role/formica-secretary-bob",
+      "RoleBinding/formica-secretary-bob",
+    ]);
+    const role = docs.find((d) => d.kind === "Role" && d.metadata.name === "formica-secretary-alice-x")!;
+    expect(role.metadata.namespace).toBe("formica");
+    // token はその人の ServiceAccount のものだけ。Deployment も secretary のものだけを読める。
+    expect(role.rules).toContainEqual({ apiGroups: [""], resources: ["serviceaccounts/token"], resourceNames: ["formica-secretary-alice-x"], verbs: ["create"] });
+    expect(role.rules).toContainEqual({ apiGroups: ["apps"], resources: ["deployments"], resourceNames: ["formica-secretary"], verbs: ["get"] });
+    expect(role.rules).toContainEqual({ apiGroups: [""], resources: ["pods/portforward"], verbs: ["create"] });
+    for (const rule of role.rules!) {
+      expect(rule.verbs.every((v) => ["get", "list", "create"].includes(v)), JSON.stringify(rule)).toBe(true);
+      if (rule.resources.includes("serviceaccounts/token")) expect(rule.resourceNames).toEqual(["formica-secretary-alice-x"]);
+      expect(rule.resources).not.toContain("serviceaccounts");
+      expect(rule.resources).not.toContain("secrets");
+    }
+    const binding = docs.find((d) => d.kind === "RoleBinding" && d.metadata.name === "formica-secretary-alice-x")!;
+    expect(binding.roleRef).toMatchObject({ kind: "Role", name: "formica-secretary-alice-x" });
+    expect(binding.subjects).toEqual([{ apiGroup: "rbac.authorization.k8s.io", kind: "Group", name: "formica-secretary:alice-x" }]);
+    expect(readFileSync(join(out, "kustomization.yaml"), "utf8")).toContain("  - secretary/people.yaml\n");
+    expect(() => (addSecretaryAccounts as (o: string, p: string[]) => string[])(out, ["alice", "Alice"])).toThrow(/twice/);
+  });
+
+  it("leaves the secretary out when the instance names nobody to talk to it", () => {
+    const toDisable = rolesToDisable as (i: unknown) => string[];
+    expect(toDisable({})).toEqual(["secretary"]);
+    expect(toDisable({ secretaryPeople: [], disabledRoles: ["meta"] })).toEqual(["meta", "secretary"]);
+    expect(toDisable({ secretaryPeople: ["alice"] })).toEqual([]);
+    expect(toDisable({ secretaryPeople: ["alice"], disabledRoles: ["secretary"] })).toEqual(["secretary"]);
+    const out = mkdtempSync(join(tmpdir(), "render-"));
+    (render as (d: string, t: Table, o: string) => number)(here("../../deploy"), table, out);
+    (disableRoles as (o: string, r: string[]) => string[])(out, toDisable({}));
+    (dropSecretary as (o: string) => void)(out);
+    expect(readFileSync(join(out, "agents/agents.yaml"), "utf8")).not.toMatch(/^ {2}role: secretary$/m);
+    expect(readFileSync(join(out, "dispatcher/dispatcher.yaml"), "utf8")).toContain('FORMICA_DISPATCH_ROLES, value: "triage,pm,qa,planner,builder,judge,outer,meta" }');
+    expect(readFileSync(join(out, "kustomization.yaml"), "utf8")).not.toContain("secretary/");
   });
 });

@@ -245,19 +245,48 @@ export function disableRoles(outDir, roles) {
 }
 
 /**
- * secretary と話す人の ServiceAccount を作る。CLI はこの ServiceAccount の、audience が formica-secretary の token で名乗る。
- * token を作れるのは、Kubernetes の RBAC がその ServiceAccount の token を作ることを許した人だけで、話せる人は固定層の
- * secretary.people が決める。名前は formica-secretary-<小文字の login>。
+ * secretary と話す人の ServiceAccount と、その token を作れる人を決める RBAC を作る。CLI はこの ServiceAccount の、audience が
+ * formica-secretary の token で名乗る。名前は formica-secretary-<小文字の login>。
+ *
+ * token を作れるのは、Kubernetes の group formica-secretary:<小文字の login> にいる人だけにする。運用者は EKS の access entry の
+ * kubernetesGroups で、その人の IAM の principal をこの group に結び付ける。Role はその人の ServiceAccount の token を作ることと、
+ * kubectl port-forward deploy/formica-secretary に要る、Deployment と Pod を読むことと port-forward だけを許す。ほかの人に
+ * namespace のどの ServiceAccount の token も作れる権限を渡すと、その人はだれの名でも secretary と話せる。docs/secretary.md。
  */
 export function addSecretaryAccounts(outDir, people) {
   const list = people ?? [];
   for (const login of list) if (typeof login !== "string" || !/^[A-Za-z0-9-]{1,39}$/.test(login)) throw new Error(`secretaryPeople must be GitHub logins, not ${login}`);
+  if (new Set(list.map((login) => login.toLowerCase())).size !== list.length) throw new Error("secretaryPeople names someone twice");
   if (list.length === 0) return [];
-  const docs = list.map((login) => `apiVersion: v1\nkind: ServiceAccount\nmetadata:\n  name: formica-secretary-${login.toLowerCase()}\n  namespace: formica\n  labels:\n    formica.dev/secretary-person: "${login.toLowerCase()}"\n# token を作るためだけの ServiceAccount。Pod には使わない。\nautomountServiceAccountToken: false\n`);
+  const docs = list.flatMap((login) => {
+    const lc = login.toLowerCase();
+    const name = `formica-secretary-${lc}`;
+    return [
+      `apiVersion: v1\nkind: ServiceAccount\nmetadata:\n  name: ${name}\n  namespace: formica\n  labels:\n    formica.dev/secretary-person: "${lc}"\n# token を作るためだけの ServiceAccount。Pod には使わない。\nautomountServiceAccountToken: false\n`,
+      `# ${login} が自分の ServiceAccount の token を作り、secretary の Pod に port-forward するための権限。\napiVersion: rbac.authorization.k8s.io/v1\nkind: Role\nmetadata:\n  name: ${name}\n  namespace: formica\n  labels:\n    formica.dev/secretary-person: "${lc}"\nrules:\n  - apiGroups: [""]\n    resources: ["serviceaccounts/token"]\n    resourceNames: ["${name}"]\n    verbs: ["create"]\n  - apiGroups: ["apps"]\n    resources: ["deployments"]\n    resourceNames: ["formica-secretary"]\n    verbs: ["get"]\n  - apiGroups: [""]\n    resources: ["pods"]\n    verbs: ["get", "list"]\n  - apiGroups: [""]\n    resources: ["pods/portforward"]\n    verbs: ["create"]\n`,
+      `apiVersion: rbac.authorization.k8s.io/v1\nkind: RoleBinding\nmetadata:\n  name: ${name}\n  namespace: formica\n  labels:\n    formica.dev/secretary-person: "${lc}"\nroleRef:\n  apiGroup: rbac.authorization.k8s.io\n  kind: Role\n  name: ${name}\nsubjects:\n  - apiGroup: rbac.authorization.k8s.io\n    kind: Group\n    name: formica-secretary:${lc}\n`,
+    ];
+  });
   writeFileSync(join(outDir, "secretary/people.yaml"), docs.join("---\n"));
   const kustomization = join(outDir, "kustomization.yaml");
   writeFileSync(kustomization, readFileSync(kustomization, "utf8").replace("  - secretary/secretary.yaml\n", "  - secretary/secretary.yaml\n  - secretary/people.yaml\n"));
   return list;
+}
+
+/**
+ * instance の設定から、外す役割を決める。secretaryPeople が無いか空なら、話せる人がいないので secretary も外す。Pod は 0 に
+ * しない役割なので、残すと誰も話さない Pod が動き続ける。
+ */
+export function rolesToDisable(instance) {
+  const roles = [...(instance.disabledRoles ?? [])];
+  if ((instance.secretaryPeople ?? []).length === 0 && !roles.includes("secretary")) roles.push("secretary");
+  return roles;
+}
+
+/** 外した secretary の、TokenReview の権限も manifest から外す。 */
+export function dropSecretary(outDir) {
+  const kustomization = join(outDir, "kustomization.yaml");
+  writeFileSync(kustomization, readFileSync(kustomization, "utf8").replace("  - secretary/secretary.yaml\n", ""));
 }
 
 // 同じファイルを symlink 越しに呼んでも動くよう、実際の path で比べる。
@@ -272,8 +301,9 @@ if (process.argv[1] !== undefined && realpathSync(process.argv[1]) === realpathS
   if (pools.length > 0) process.stdout.write(`${pools.length} pool manifests\n`);
   if (instance.github === "real") useRealGitHub(outDir, table, instance.githubApp, instance.githubRepositories);
   else if (instance.githubApp !== undefined) throw new Error("githubApp needs github set to real; the mock gives every role its own App");
-  const disabled = disableRoles(outDir, instance.disabledRoles);
+  if (instance.github !== undefined && instance.github !== "mock" && instance.github !== "real") throw new Error(`github must be mock or real, not ${instance.github}`);
+  const disabled = disableRoles(outDir, rolesToDisable(instance));
   if (disabled.length > 0) process.stdout.write(`disabled ${disabled.join(", ")}\n`);
-  else if (instance.github !== undefined && instance.github !== "mock") throw new Error(`github must be mock or real, not ${instance.github}`);
-  if (!disabled.includes("secretary")) addSecretaryAccounts(outDir, instance.secretaryPeople);
+  if (disabled.includes("secretary")) dropSecretary(outDir);
+  else addSecretaryAccounts(outDir, instance.secretaryPeople);
 }

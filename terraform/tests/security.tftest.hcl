@@ -717,3 +717,16 @@ run "the_credential_proxy_only_reads_the_fixed_layer" {
     error_message = "the credential proxy may only read the fixed layer for its stop switch"
   }
 }
+
+# secretary は objects の bucket を読まない。書けるのは、話す人が確かめた頼みの本文の置き場だけ。
+run "the_secretary_only_writes_request_bodies_to_the_objects_bucket" {
+  command = apply
+
+  assert {
+    condition = alltrue([
+      for st in jsondecode(aws_iam_role_policy.pod["secretary"].policy).Statement :
+      alltrue([for r in flatten([st.Resource]) : !startswith(r, aws_s3_bucket.this["objects"].arn) || (r == "${aws_s3_bucket.this["objects"].arn}/events/secretary%3A*" && flatten([st.Action]) == ["s3:PutObject"])])
+    ])
+    error_message = "the secretary may only put request bodies under events/secretary: in the objects bucket"
+  }
+}
