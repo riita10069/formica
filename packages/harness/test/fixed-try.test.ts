@@ -109,6 +109,55 @@ describe("judge の残りの turn", () => {
     expect(judgeRunTurns(undefined)).toBe(0);
   });
 
+  it("判定の無い scenario を残して答えた run は、判定を書き終えていないとみなす", async () => {
+    const { judgeResumeNote, unfinishedEvaluation } = await import("../src/roles/judge.ts");
+    expect(unfinishedEvaluation({ total: 20, satisfied: 12, unrecorded: 8 })).toBe(true);
+    // scenario を一度も流さずに答えた run も、書き終えていない。
+    expect(unfinishedEvaluation({ checksPassed: true })).toBe(true);
+    expect(unfinishedEvaluation({ total: 20, satisfied: 12, unrecorded: 0 })).toBe(false);
+    // unrecorded を書く前の版の結果は、書き終えたものとして読む。
+    expect(unfinishedEvaluation({ total: 20, satisfied: 20 })).toBe(false);
+    expect(judgeResumeNote({}, "unfinished")).toContain("ended before you recorded a verdict for every scenario");
+    expect(judgeResumeNote({})).toContain("reached its turn limit");
+  });
+
+  it("同じ head に始めた回数を数え、古い head から落とす", async () => {
+    const { HEAD_ATTEMPTS, withAttempt } = await import("../src/roles/judge.ts");
+    let attempts = withAttempt(undefined, "fixed:acme/shop#4@a");
+    attempts = withAttempt(attempts, "fixed:acme/shop#4@a");
+    expect(attempts["fixed:acme/shop#4@a"]).toBe(HEAD_ATTEMPTS);
+    for (let i = 0; i < 120; i++) attempts = withAttempt(attempts, `review:acme/shop#${i}@b`);
+    expect(Object.keys(attempts)).toHaveLength(100);
+    expect(attempts["fixed:acme/shop#4@a"]).toBeUndefined();
+    expect(attempts["review:acme/shop#119@b"]).toBe(1);
+  });
+
+  it("諦めた head の知らせは、judge が書いたまま誰も書き換えていない印があれば書き直さない", async () => {
+    const { GAVE_UP_MARK, noteGaveUp } = await import("../src/roles/judge.ts");
+    const judge = "formica-judge[bot]";
+    const posted: { body: string; commitId?: string }[] = [];
+    const reviews: { user: { login: string }; commit_id: string; state: string; body: string; edited?: boolean }[] = [];
+    const github = {
+      listReviews: () => Promise.resolve(reviews),
+      createReview: (_repo: string, _number: number, review: { body: string; commitId?: string }) => {
+        posted.push(review);
+        reviews.push({ user: { login: judge }, commit_id: review.commitId ?? "", state: "COMMENTED", body: review.body });
+        return Promise.resolve({});
+      },
+    };
+    const note = () => noteGaveUp(github as never, judge, "acme/shop", 7, "a".repeat(40), GAVE_UP_MARK, "stopped", true);
+    await note();
+    await note();
+    expect(posted).toEqual([{ event: "COMMENT", body: `${GAVE_UP_MARK}\nstopped`, commitId: "a".repeat(40) }]);
+    // 書き込める人が書き換えた印は数えず、書き直す。
+    reviews[0]!.edited = true;
+    await note();
+    expect(posted).toHaveLength(2);
+    // 信頼ポリシーが書き込みを断るなら、書かない。
+    await noteGaveUp(github as never, judge, "acme/shop", 7, "b".repeat(40), GAVE_UP_MARK, "stopped", false);
+    expect(posted).toHaveLength(2);
+  });
+
   it("採点の memo は、前の版の commit の文字列も読む", async () => {
     const { reviewMemo } = await import("../src/roles/judge.ts");
     expect(reviewMemo("abc", "def")).toEqual({ sha: "abc", resumes: 0 });

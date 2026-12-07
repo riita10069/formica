@@ -102,6 +102,9 @@ export function createRemoteReplyTask(services: SessionServices, options: { read
           });
           // 前の依頼の結果が混ざらないよう、依頼を入れるのと同じ commit で空にし、付いてきたデータを置く。上限の turn で終わった
           // 依頼を同じ会話で続けるときは、依頼した側が前の結果を RESUME_RESULT に入れて送り、それを結果の始まりにする。
+          // 返事を待つ依頼を送れるのは、sendRemote で依頼した task だけで、ResultDoc はその task にだけ返る。評価では依頼する judge の
+          // 会話が評価される候補の process にあるが、候補は RESUME_RESULT が無くても依頼の文とデータを決め、返った結果で何を出すかも
+          // 決める。採点は ResultDoc ではなく、採点する process の run_scenarios が残す観察から数えるので、前の結果を偽っても点は動かない。
           const data = task.input.entry?.data;
           const { [RESUME_RESULT]: resume, ...request } = isRecord(data) ? data : {};
           (await tx.doc(ResultDoc, conversationId)).value = isRecord(resume) ? resume : {};
