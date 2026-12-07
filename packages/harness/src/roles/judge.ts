@@ -5,7 +5,7 @@ import type { Context } from "@earendil-works/chord/context";
 import { AstBuilder, GherkinClassicTokenMatcher, Parser } from "@cucumber/gherkin";
 import { IdGenerator } from "@cucumber/messages";
 import type { JsonValue } from "@earendil-works/chord/json";
-import { defineDoc, defineExtension, defineTask, defineTool, GenerationTask, hook, type ToolExecutionApi } from "@earendil-works/pi-durable";
+import { defineDoc, defineExtension, defineTask, defineTool, GenerationTask, hook, LiveDoc, type ToolExecutionApi } from "@earendil-works/pi-durable";
 import { restoreWorktree } from "@formica/sandbox";
 import { changesRig, triedMark, tryRig } from "../fixed-try.ts";
 import { withRetries } from "../phases.ts";
@@ -23,7 +23,7 @@ export { launchProduct, runProbe };
 import { createPatrol } from "../colleague.ts";
 import { createDeskTask, working } from "../desk.ts";
 import { RequestDoc, ResultDoc } from "../docs.ts";
-import { REQUEST_ENTRY, RESUME_RESULT } from "../remote.ts";
+import { RESUME_RESULT } from "../remote.ts";
 import { fetchBranch } from "../git-remote.ts";
 import type { RoleRuntime } from "../worker.ts";
 import { incidentKeys, MARKS, pushedByBuilder } from "../extensions/github.ts";
@@ -631,10 +631,10 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
               hooks: [
                 hook(GenerationTask, {
                   beforeRequest: async ({ messages }, api, ctx) => {
-                    // 数えるのは今の run の turn だけ。続きの run では、前の run の turn を会話がまだ持っている。run の始まりは依頼の
-                    // entry で見分ける。compaction の要約も user の message になるので、role では run の始まりにならない。
-                    const { items } = await api.entries({ order: "descending" }, 2 * JUDGE_MAX_TURNS + 50, undefined, ctx);
-                    const turns = judgeRunTurns(items);
+                    // 数えるのは今の run の turn だけで、上限で止める runtime と同じ数を読む。前の版は新しい entry の 450 件から
+                    // 依頼の entry まで assistant の message を数えていたが、一つの turn に道具の結果が幾つも付くと依頼の entry に
+                    // 届かず、少なく数えて知らせが出なかった。
+                    const turns = judgeRunTurns(await api.snapshot(LiveDoc, api.conversationId, ctx));
                     const resumes = (await api.snapshot(RequestDoc, api.conversationId, ctx))?.data?.resumes;
                     const note = judgeTurnNote(turns, JUDGE_MAX_TURNS, JUDGE_WRAP_UP_TURNS, (typeof resumes === "number" ? resumes : 0) < JUDGE_RESUMES);
                     if (note === undefined) return undefined;
@@ -852,14 +852,13 @@ export function judgeTurnNote(turns: number, max = JUDGE_MAX_TURNS, wrapUp = JUD
   return `${head} Stop exploring now. Record a verdict with record_verdict for every scenario you have not recorded yet, from what you already observed (use unobservable only when your sandbox truly had no way to set it up), record each charter you walked with record_exploration (leave a charter you did not walk unrecorded; it then shows as not explored, not as failed), then record_review. An evaluation that ends without its verdicts is thrown away and run again from the start.`;
 }
 
-/** 新しい順に並んだ entry から、今の run の assistant の turn を数える。run は最後の依頼の entry から始まる。 */
-export function judgeRunTurns(newestFirst: readonly { readonly kind?: string; readonly model?: readonly { readonly role?: string }[] }[]): number {
-  let turns = 0;
-  for (const entry of newestFirst) {
-    if (entry.kind === REQUEST_ENTRY) break;
-    if (entry.model?.[0]?.role === "assistant") turns++;
-  }
-  return turns;
+/**
+ * 今の run が使った turn。Pi Durable は道具を呼んだ一回の答えを一 turn と数え、run を始めるたびに 0 から数え直し、maxTurns に
+ * 届いたら turn_limit で止める。同じ数を読むので、compaction の要約や続きの run をまたいでも、上限との差がずれない。
+ */
+export function judgeRunTurns(live: { readonly run?: { readonly turns?: number } } | undefined): number {
+  const turns = live?.run?.turns;
+  return typeof turns === "number" ? turns : 0;
 }
 
 /** 上限の turn で終わった採点の続きを頼む文。記録済みのものと、まだ記録の無い charter を書く。scenario の名前は書かない。 */

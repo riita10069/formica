@@ -101,13 +101,12 @@ describe("judge の残りの turn", () => {
     expect(judgeResumeNote({})).toContain("run_final_checks has not run yet");
   });
 
-  it("今の run の turn は、compaction の要約をまたいで、最後の依頼から数える", async () => {
+  it("今の run の turn は、上限で止める runtime の数を読む", async () => {
     const { judgeRunTurns } = await import("../src/roles/judge.ts");
-    const a = { kind: "pi.assistant", model: [{ role: "assistant" }] };
-    const summary = { kind: "pi.compaction", model: [{ role: "user" }] };
-    const request = { kind: "formica.request", model: [{ role: "user" }] };
-    expect(judgeRunTurns([a, a, summary, a, request, a, a, a])).toBe(3);
-    expect(judgeRunTurns([a, a])).toBe(2);
+    // 一つの turn に道具の結果が幾つも付いても、entry の数ではなく runtime の turn の数を読む。
+    expect(judgeRunTurns({ run: { turns: 185 } })).toBe(185);
+    expect(judgeRunTurns({})).toBe(0);
+    expect(judgeRunTurns(undefined)).toBe(0);
   });
 
   it("採点の memo は、前の版の commit の文字列も読む", async () => {
