@@ -417,6 +417,44 @@ export async function startRefusal(
  * builder の作業の session の来歴。モデル、固定層の規則と信頼ポリシーの hash、rig の pool の sandbox のイメージを、その時に
  * 読んだ値で返す。信頼ポリシーの文を持たない試験の偽物では、規則だけで数える。
  */
+/**
+ * 項目の run が結果を残さずに終わったときの理由。確かめまで届かずに終わった run は、会話が上限の turn で止まったか、モデルが
+ * 終えたと答えただけかのどちらかで、理由が無いと builder も PM も項目の割り方を推し量るしかない。slidev-spot の #77 では、
+ * 項目 7 が三回この形で落ち、builder は項目が大きすぎるのか、ファイルを変えない項目だからかを当てずっぽうで書いた。
+ */
+/** 進まずに止まった plan の印。after は止めたときの Issue の最後のコメントの ID。 */
+export type StoppedPlan = { readonly reason: string; readonly after: number };
+
+/** harness が直ったと知らせるコメントの印。pm.ts の HARNESS_IMPROVED_MARK と同じ。pm.ts は builder.ts を読むので、ここに写す。 */
+const HARNESS_IMPROVED = "<!-- formica:harness-improved -->";
+
+/**
+ * 同じ plan が止まったあとで取り直してよいか。plan が変わったか、止めたあとで信頼する人が書いたか、harness が直ったと知らされた
+ * ときだけ取る。builder と PM が同じ App で書く場では、App のコメントは取り直す理由に数えない。
+ */
+export async function stoppedPlanRefusal(
+  objects: RoleDeps["objects"],
+  github: Pick<GitHubClient, "issueComments">,
+  repo: string,
+  number: number,
+  digest: string,
+  trusted: (login: string) => boolean,
+): Promise<string | undefined> {
+  const kept = await readProgress(objects, repo, number).catch(() => undefined);
+  const stopped = kept?.stopped;
+  if (kept === undefined || stopped === undefined || kept.plan !== digest) return undefined;
+  const moved = (await github.issueComments(repo, number)).some((c) => c.id > stopped.after && (trusted(c.login) || c.body.startsWith(HARNESS_IMPROVED)));
+  if (moved) return undefined;
+  return `#${number}'s plan already stopped (${stopped.reason}). Leave it until the PM splits the issue or gives it up, the planner writes a new plan, or a person or the improvement loop says on the issue what changed.`;
+}
+
+export function unfinishedReason(reply: DeskReply["reply"]): string {
+  if (reply === undefined) return "the run did not finish the item: it gave no answer";
+  if (reply.status !== "done") return `the run did not finish the item: the conversation ended without an answer (${String(reply.reason ?? reply.status).slice(0, 200)})`;
+  const answer = (reply.answer ?? "").replace(/\s+/g, " ").trim().slice(0, 400);
+  return `the run did not finish the item: the model stopped before the rig's checks passed${answer === "" ? "" : `, saying: ${answer}`}`;
+}
+
 export function builderProvenance(deps: Pick<RoleDeps, "model" | "rules" | "policy" | "sandboxImages">, session: string, pool: string): Omit<Provenance, "issue"> {
   const rules = deps.rules();
   const policy = (() => {
@@ -550,9 +588,9 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
   });
 
   // 止まった作業の通した件を残す。何も通していなければ残さない。書けなくても止まる。
-  const keep = async (input: WorkInput, progress: WorkMemo) => {
-    if (progress.last === undefined || progress.index === 0) return;
-    await deps.objects.put(progressKey(input.repo, input.number), JSON.stringify({ plan: planDigest(input.items), progress: { ...progress, summaries: [...(progress.summaries ?? [])] } })).catch((error: unknown) => deps.log?.("could not keep the progress", { repo: input.repo, issue: input.number, error: String(error) }));
+  const keep = async (input: WorkInput, progress: WorkMemo, stopped?: StoppedPlan) => {
+    if ((progress.last === undefined || progress.index === 0) && stopped === undefined) return;
+    await deps.objects.put(progressKey(input.repo, input.number), JSON.stringify({ plan: planDigest(input.items), progress: { ...progress, summaries: [...(progress.summaries ?? [])] }, ...(stopped === undefined ? {} : { stopped }) })).catch((error: unknown) => deps.log?.("could not keep the progress", { repo: input.repo, issue: input.number, error: String(error) }));
   };
 
   const block = async (input: WorkInput, error: unknown, kept: { readonly progress: WorkMemo; readonly items: number }) => {
@@ -589,7 +627,7 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
         const result = unavailable === undefined ? (reply.reply?.result ?? {}) : { status: "failed", infra: true, reason: `the model was unavailable: ${unavailable}` };
         const step = unavailable === undefined ? afterBuild(progress, result) : { progress: { ...progress, cost: Math.max(progress.cost, Number(reply.reply?.result?.cost ?? 0)) } };
         await ran(step.progress.builds);
-        const failure = result.status === "done" ? undefined : typeof result.reason === "string" ? result.reason : "the run did not finish the item";
+        const failure = result.status === "done" ? undefined : typeof result.reason === "string" ? result.reason : unfinishedReason(reply.reply);
         // workpad も Issue へのコメントなので、ほかの書き込みと同じく停止スイッチと信頼ポリシーの出力の決まりを通す。
         const pad = async (state: string, p: WorkMemo) => {
           if (isStopped(deps.rules(), "inner") || outputRefusal(deps, "builder", "github_comment", input.repo) !== undefined) return;
@@ -601,7 +639,8 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
           return { done: `Stopped working on ${input.repo}#${input.number}: ${step.infra}. This is a fault in formica's sandbox, not in the plan or the spec. Release the issue and say so on it, quoting the reason, so the operators fix the sandbox before anyone splits the issue.` };
         }
         if (step.replan !== undefined) {
-          await keep(input, step.progress);
+          const after = Math.max(0, ...(await identity.github.issueComments(input.repo, input.number)).map((c) => c.id));
+          await keep(input, step.progress, { reason: step.replan, after });
           await pad(`stopped, ${step.replan}`, step.progress);
           return { done: `Stopped working on ${input.repo}#${input.number}: ${step.replan}. The last run failed with: ${(failure ?? "").slice(0, 600)}. Release the issue so the PM can split it, and quote that failure.` };
         }
@@ -803,6 +842,10 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       if (planText?.includes("\nConfidence: low.") === true) return { output: text(`The latest plan on #${args.number} has low confidence; wait for the planner to plan it again.`), isError: true };
       const waiting = await openDependency(identity.github, args.repo, args.number, spec);
       if (waiting !== undefined) return { output: text(waiting), isError: true };
+      // 同じ plan が進まずに止まったなら、PM が割るか planner が立て直すか、harness が直ったと知らされるまで取らない。#77 では、
+      // 止めて手放した直後の見回りが同じ plan で取り直し、止まった項目にもう三回の run を使った。
+      const stoppedRefusal = await stoppedPlanRefusal(deps.objects, identity.github, args.repo, args.number, planDigest(plan), (login) => deps.policy().isTrusted({ kind: "person", github: login }));
+      if (stoppedRefusal !== undefined) return { output: text(stoppedRefusal), isError: true };
       // 名乗ってから読み直し、同じ時にほかの誰かが名乗っていれば手を引く。
       const assignRefusal = outputRefusal(deps, "builder", "github_assign", args.repo);
       if (assignRefusal !== undefined) return { output: text(assignRefusal), isError: true };
