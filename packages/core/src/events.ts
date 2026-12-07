@@ -53,6 +53,8 @@ export interface EventRefs {
   readonly branch?: string;
   /** check suite を出した GitHub App の slug。 */
   readonly ciApp?: string;
+  /** check suite の ID。Actions の suite なら、triage がこれで workflow の run を引き、何で走ったかを確かめる。 */
+  readonly checkSuite?: number;
   /** AWS のセキュリティの finding の ID。GuardDuty の finding の ID か、Security Hub の finding の Id。 */
   readonly finding?: string;
   /** finding を出した AWS のサービス。guardduty か securityhub。 */

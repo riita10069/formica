@@ -1192,6 +1192,28 @@ export async function incidentsOfIssue(github: Pick<GitHubClient, "getIssue" | "
   return [...new Set([...incidentKeys(issue.body ?? ""), ...later])];
 }
 
+/** Dependabot から来た障害の鍵。Dependabot の version update の PR と、Dependabot alert。 */
+export const DEPENDENCY_INCIDENT = /^(?:dependabot-pr|github-dependabot):/;
+
+/**
+ * triage が Dependabot の PR か alert から立てた Issue か。そうなら、その Issue の PR は judge が approve せず、すべてのファイルを人の
+ * Code Owner に回す。上げる版は上流の誰かが出したもので、その中身は scenario では確かめられない。approve すると、人が一度も見ずに
+ * 上流のコードが既定のブランチに入る。採点用の鍵と違い、書き換えられたコメントの鍵も数える。人に回す向きにしか働かないので、
+ * 足されても害が無い。triage の Issue の本文を triage のほかの人が書き換えていれば、鍵を消されたかもしれないので、人に回す。
+ */
+export async function fromDependabot(github: Pick<GitHubClient, "getIssue" | "contentEdits" | "issueComments">, repo: string, number: number, triage: string | undefined): Promise<boolean> {
+  if (triage === undefined) return false;
+  const issue = await github.getIssue(repo, number);
+  if (issue.user?.login !== triage) return false;
+  const edits = await github.contentEdits(repo, number);
+  if (edits.bodyEdited && edits.bodyEditor !== triage) return true;
+  const comments = (await github.issueComments(repo, number)).filter((c) => c.login === triage).flatMap((c) => incidentKeys(c.body));
+  return [...incidentKeys(issue.body ?? ""), ...comments].some((key) => DEPENDENCY_INCIDENT.test(key));
+}
+
+/** 人の Code Owner に回すパス。Dependabot から来た Issue の PR は、どのファイルも人に回す。 */
+export const humanPaths = (askFirst: readonly string[], dependency: boolean): readonly string[] => (dependency ? [...askFirst, ...EVERY_FILE] : askFirst);
+
 /**
  * judge の最終確認の落ちを、builder に届く講評の文と、判定の記録にだけ残す起動の記録に分ける。講評の文は rig の名前と決まった
  * 文だけで作る。起動の記録は builder の作った製品が書くので、scenario の値を符号にして運べる。
@@ -1386,7 +1408,9 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       if (moved !== undefined) return { done: moved };
       const askFirst = await askFirstOf(identity.github, input.repo, input.issue, deps.colleagues?.pm, deps.colleagues?.planner);
       if (askFirst === undefined) return { done: `The latest spec of ${input.repo}#${input.issue} was edited; wait for the PM to write it again before reviewing #${input.number}.` };
-      const decision = reviewDecision(result, deps.rules(), input.repo, files, sha, previous, await readCodeOwners(identity.github, input.repo), askFirst, digest);
+      // Dependabot から来た Issue の PR は、確かめが通っても approve せず、すべてのファイルを人の Code Owner に回す。
+      const dependency = await fromDependabot(identity.github, input.repo, input.issue, deps.colleagues?.triage);
+      const decision = reviewDecision(result, deps.rules(), input.repo, files, sha, previous, await readCodeOwners(identity.github, input.repo), humanPaths(askFirst, dependency), digest);
       assertOutput(deps, "judge", "github_review", input.repo);
       // 一つの App ですべての役割を動かすと、PR の作者は judge と同じ名になり、GitHub は approve と変更の依頼を断る。そのときは
       // 判定を印にした COMMENT で書き、merge の条件は下の status にする。
@@ -1436,7 +1460,9 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       // 人に回すパスを読めない spec のままなら、採点を始めない。評価を流してから気づくと、その費用を見回りのたびに捨てる。
       const askFirst = await askFirstOf(identity.github, args.repo, issue, deps.colleagues?.pm, deps.colleagues?.planner);
       if (askFirst === undefined) return { output: text(`The spec #${issue} was planned from was edited or removed; wait for the PM to write it again.`), isError: true };
-      const needsHuman = stoppedForOwners ? humanFiles(rules, args.repo, await identity.github.pullRequestFiles(args.repo, args.number), askFirst) : [];
+      const needsHuman = stoppedForOwners
+        ? humanFiles(rules, args.repo, await identity.github.pullRequestFiles(args.repo, args.number), humanPaths(askFirst, await fromDependabot(identity.github, args.repo, issue, deps.colleagues?.triage)))
+        : [];
       if (stoppedForOwners && needsHuman.length > 0) {
         // ファイルの一覧は PR の今の head のもの。一覧を取る間に head が動いていれば、止めた commit に別の commit のファイルで
         // 決めた status を付けてしまうので、何も出さずに次の見回りに任せる。

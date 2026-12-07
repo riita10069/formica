@@ -18,13 +18,34 @@ export interface Observe {
 
 const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
 const IPV4 = /\b(?:\d{1,3}\.){3}\d{1,3}\b/g;
-const IPV6 = /\b(?:[0-9a-fA-F]{1,4}:){4,7}[0-9a-fA-F]{1,4}\b/g;
+// IPv6 は :: で 0 の並びを縮めた形 (2001:db8::1、::1) も伏せる。候補を広く取り、縮めた印が一つまでで、縮めていなければ八つの
+// 組で、数字を含むものだけを伏せる。時刻の 10:30:00 や C++ の std::vector は残す。
+const IPV6 = /(?<![0-9A-Za-z:.])(?:[0-9a-fA-F]{0,4}:){2,7}[0-9a-fA-F]{0,4}(?![0-9A-Za-z:])/g;
+const ipv6Like = (candidate: string): boolean => {
+  const compressed = candidate.split("::").length - 1;
+  if (compressed > 1 || !/[0-9]/.test(candidate)) return false;
+  const groups = candidate.split(":");
+  return compressed === 1 || (groups.length === 8 && groups.every((group) => group !== ""));
+};
 const PHONE = /(?<![\w-])\+?\d[\d -]{8,}\d(?![\w-])/g;
 const BEARER = /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi;
+// 名前の付いた秘密の値。redactSecrets は値が乱数らしいときだけ消すが、本番のログの session の ID や短い token も、利用者に
+// なりすます手がかりになるので、名前で伏せる。token=、api_key=、"session": "..." のような形。
+const KEYED = /(?<![A-Za-z0-9])([A-Za-z0-9_-]{0,32}(?:token|api[_-]?key|apikey|session(?:[_-]?id)?|sessid|sid|secret|password|passwd)"?\s*[=:]\s*"?)[^\s"'&;,}]+/gi;
+// Cookie と Set-Cookie の頭は、行の終わりまでを伏せる。どの名前の cookie が session かは製品ごとに違う。
+const COOKIE = /\b((?:set-)?cookie"?\s*[=:]\s*)[^\n]*/gi;
 
-/** 個人情報と秘密に見える値を伏せる。メールアドレス、IP アドレス、電話番号、Authorization の値、秘密の形の文字列。 */
+/** 個人情報と秘密に見える値を伏せる。メールアドレス、IP アドレス、電話番号、Authorization と Cookie の値、名前の付いた秘密、秘密の形の文字列。 */
 export function mask(text: string): string {
-  const masked = text.replace(EMAIL, "[email]").replace(BEARER, "$1 [redacted]").replace(IPV6, "[ip]").replace(IPV4, "[ip]").replace(PHONE, "[phone]");
+  const masked = text
+    .replace(EMAIL, "[email]")
+    .replace(BEARER, "$1 [redacted]")
+    .replace(COOKIE, "$1[redacted]")
+    .replace(KEYED, "$1[redacted]")
+    // IPv4 を先に伏せ、::ffff:203.0.113.7 のように IPv6 に埋めた IPv4 も残さない。
+    .replace(IPV4, "[ip]")
+    .replace(IPV6, (candidate) => (ipv6Like(candidate) ? "[ip]" : candidate))
+    .replace(PHONE, "[phone]");
   return redactSecrets(masked).text;
 }
 

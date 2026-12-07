@@ -103,6 +103,7 @@ export class MockGitHub {
   readonly #root: string;
   #saving: NodeJS.Timeout | undefined;
   readonly #issues = new Map<string, Issue[]>();
+  readonly #visibility = new Map<string, "public" | "private" | "internal">();
   recorded: Recorded[] = [];
   readonly #delivered: { event: string; delivery: string; status: number }[] = [];
   #server: Server | undefined;
@@ -281,6 +282,11 @@ export class MockGitHub {
   }
 
   // ---- テストとデモのための差し込み ----
+
+  /** リポジトリを公開か非公開にする。既定は非公開。 */
+  setVisibility(repo: string, visibility: "public" | "private" | "internal"): void {
+    this.#visibility.set(repo, visibility);
+  }
 
   /** 人が Issue を立てる。再生では、記録した Issue と同じ番号で立て直せる。 */
   async openIssue(repo: string, issue: { title: string; body: string; user: string; number?: number }): Promise<number> {
@@ -533,6 +539,12 @@ export class MockGitHub {
         void this.#webhook("pull_request", { action: "opened", pull_request: { number, title: pr.title, user: app, head: { sha, ref: body.head } }, sender: app, repository: this.#repoPayload(repo) });
         void this.#ci(repo, number, sha);
         return { status: 201, body: { number, node_id: `PR_${repo.replace("/", "__")}_${number}`, html_url: `http://mock-github/${repo}/pull/${number}`, head: { sha } } };
+      }))
+      // リポジトリの既定のブランチと、誰が読めるか。mock のリポジトリは既定で非公開にする。
+      .on("GET", "/repos/:owner/:repo", write((_r, p) => {
+        const repo = `${p.owner}/${p.repo}`;
+        const visibility = this.#visibility.get(repo) ?? "private";
+        return { status: 200, body: { ...this.#repoPayload(repo), default_branch: "main", private: visibility !== "public", visibility } };
       }))
       // 本物の GitHub は持ち主の誤りをここで返す。mock は誤りの無い CODEOWNERS として空を返す。
       .on("GET", "/repos/:owner/:repo/codeowners/errors", write(() => ({ status: 200, body: { errors: [] } })))

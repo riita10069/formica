@@ -212,6 +212,34 @@ describe("the signals the roles leave each other on GitHub", () => {
     expect(reviewDecision(good, rules, "acme/other", ["docs/TENETS.md"], sha).event).toBe("COMMENT");
     expect(reviewDecision({ ...good, checksPassed: false }, rules, "acme/shop", ["products.json"], sha)).toMatchObject({ event: "REQUEST_CHANGES", status: "failure" });
   });
+
+  it("hand every file of a pull request for an issue triage opened from Dependabot to a human Code Owner", async () => {
+    const { INCIDENTS_MARK } = await import("../src/extensions/github.ts");
+    const { fromDependabot, humanPaths } = await import("../src/roles/judge.ts");
+    const triage = "formica-triage[bot]";
+    const issue = (key: string, author = triage, edits: { bodyEdited: boolean; bodyEditor?: string } = { bodyEdited: false }, comments: { login: string; body: string; edited: boolean }[] = []) => ({
+      getIssue: () => Promise.resolve({ user: { login: author }, body: `Bump vite.\n\n${INCIDENTS_MARK}\nIncident: ${key}` }),
+      contentEdits: () => Promise.resolve(edits),
+      issueComments: () => Promise.resolve(comments),
+    });
+    expect(await fromDependabot(issue("dependabot-pr:acme/shop#npm_and_yarn/vite") as never, "acme/shop", 1, triage)).toBe(true);
+    expect(await fromDependabot(issue("github-dependabot:acme/shop#3") as never, "acme/shop", 1, triage)).toBe(true);
+    expect(await fromDependabot(issue("sentry:42") as never, "acme/shop", 1, triage)).toBe(false);
+    expect(await fromDependabot(issue("dependabot-pr:acme/shop#npm_and_yarn/vite", "alice") as never, "acme/shop", 1, triage)).toBe(false);
+    // 本文をほかの人が書き換えていれば、鍵を消されたかもしれないので人に回す。あとから triage がまとめた鍵も数える。
+    expect(await fromDependabot(issue("sentry:42", triage, { bodyEdited: true, bodyEditor: "mallory" }) as never, "acme/shop", 1, triage)).toBe(true);
+    expect(await fromDependabot(issue("sentry:42", triage, { bodyEdited: false }, [{ login: triage, body: `seen again\n\n${INCIDENTS_MARK}\nIncident: github-dependabot:acme/shop#3`, edited: true }]) as never, "acme/shop", 1, triage)).toBe(true);
+    const good = { total: 2, satisfaction: 1, checksPassed: true, checksFailed: [], tenets: "upheld", tenetsReasons: [] };
+    const sha = "a".repeat(40);
+    const files = ["web/package.json", "web/pnpm-lock.yaml"];
+    expect(reviewDecision(good, exampleRules, "acme/shop", files, sha, undefined, "* @acme/maintainers\n", humanPaths([], false)).event).toBe("APPROVE");
+    const bump = reviewDecision(good, exampleRules, "acme/shop", files, sha, undefined, "* @acme/maintainers\n", humanPaths([], true));
+    expect(bump).toMatchObject({ event: "COMMENT", status: "success" });
+    expect(bump.body.startsWith(NEEDS_HUMAN_MARK)).toBe(true);
+    expect(bump.body).toContain("- web/pnpm-lock.yaml");
+    // CODEOWNERS がファイルを覆っていなければ、書き込める誰かの approve で merge されないよう status を失敗にする。
+    expect(reviewDecision(good, exampleRules, "acme/shop", files, sha, undefined, "/docs/ @acme/docs\n", humanPaths([], true))).toMatchObject({ event: "COMMENT", status: "failure" });
+  });
 });
 
 describe("incident keys on an issue", () => {

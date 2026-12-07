@@ -7,14 +7,25 @@ import { viewForAgent, type TrustPolicy } from "@formica/policy";
 import { createPatrol } from "../colleague.ts";
 import { createContextExtension } from "../extensions/context.ts";
 import { carriesMark, commentOnce, INCIDENTS_MARK, LABELS, openIssueOnce, signal } from "../extensions/github.ts";
-import { findSignals, notOnDefaultBranch, readAlert, readCi, readDependabotPr, recentChanges } from "../incidents.ts";
-import { queryRefusal } from "../observe.ts";
+import { findSignals, readAlert, readCi, readDependabotPr, recentChanges, verifyCiFailure } from "../incidents.ts";
+import { mask, queryRefusal } from "../observe.ts";
 
 /** モデルが書いた Issue の題と要約に、formica の印や、鍵の節に見える行が無いか。あれば理由を返す。 */
 export function forgedIssueText(title: string, summary: string): string | undefined {
   if (carriesMark(title, summary)) return "The title and summary may not carry formica's marks.";
   if (/^\s*(Incident|Events):/im.test(summary)) return "The summary may not contain Incident: or Events: lines; formica writes them itself.";
   return undefined;
+}
+
+/**
+ * 障害の Issue の題と要約から、個人情報と秘密に見える値を伏せる。伏せたあとも秘密に見えるものが残れば、理由を返す。伏せた印の
+ * [redacted] は、token=[redacted] のように秘密の代入の形に見えるので、確かめる前に短い文字に替える。
+ */
+export function scrubIssueText(title: string, summary: string): { readonly title: string; readonly summary: string } | string {
+  const masked = { title: mask(title), summary: mask(summary) };
+  const residue = (t: string) => t.replace(/\[redacted[^\]]*\]/g, "x");
+  if (looksLikeSecret(residue(masked.title)) || looksLikeSecret(residue(masked.summary))) return "The title or summary still looks like it holds a secret or a token after masking; remove it and call again.";
+  return masked;
 }
 import type { RoleRuntime } from "../worker.ts";
 import { asSession, githubExtension, issueKey, openRole, outputRefusal, type RoleDeps } from "./common.ts";
@@ -111,6 +122,31 @@ export function triageDecision(
 export const sweptIncident = (incident: string, repo: string): boolean =>
   [`github-dependabot:${repo}#`, `github-code_scanning:${repo}#`, `ci:${repo}@`, `dependabot-pr:${repo}#`].some((prefix) => incident.startsWith(prefix));
 
+/**
+ * 見回りで、Issue を持つ障害の信号が消えたと言えるか。読めなかったか読み切れなかった源の障害は、載らなくても消えたとは言えない。
+ * CI の障害は、既定のブランチの最新の commit でその workflow が通ったときだけ消えたとする。まだ走っている、走らなかった workflow は
+ * 分からない。
+ */
+export function signalCleared(incident: string, repo: string, current: ReadonlySet<string>, sweep: { readonly unknown: readonly string[]; readonly passing: readonly string[] }): boolean {
+  if (!sweptIncident(incident, repo) || current.has(incident)) return false;
+  if (sweep.unknown.some((prefix) => incident.startsWith(prefix))) return false;
+  if (incident.startsWith(`ci:${repo}@`)) return sweep.passing.includes(incident);
+  // 前の版は Dependabot の PR を番号で鍵にした。今の見回りは package で鍵にするので、番号の鍵は載らなくても消えたとは言えない。
+  if (/^dependabot-pr:.+#\d+$/.test(incident)) return false;
+  return true;
+}
+
+/**
+ * 非公開のリポジトリにだけ Issue を立てる障害のイベントの源。CloudWatch の alarm と AWS のセキュリティの finding は、本番の資源の
+ * 名前やアカウントの ID、攻撃の手がかりを含み、伏せても残る。公開のリポジトリでは ID だけを書く手もあるが、ID だけの Issue からは
+ * PM も builder も直せないので、立てずに人に任せる。
+ */
+export const PRIVATE_ONLY_SOURCES: readonly string[] = ["cloudwatch", "aws"];
+
+/** リポジトリを読めるのが、読む権限を与えられた人だけか。internal は enterprise の誰でも読めるので数えない。 */
+export const isPrivate = (repository: { readonly private?: boolean; readonly visibility?: string }): boolean =>
+  repository.visibility === undefined ? repository.private === true : repository.visibility === "private";
+
 /** 固定層が rules の incidents.maxIssuesPerDay を書かないときの、一日に立てる障害の Issue の上限。 */
 export const DEFAULT_INCIDENT_ISSUES_PER_DAY = 10;
 
@@ -120,6 +156,8 @@ const TriageDoc = defineDoc<{
   threads: Record<string, { channel: string; ts: string; reported?: boolean }>;
   swept?: Record<string, string>;
   opened?: Record<string, number>;
+  /** 数えて、まだ結び付けていない障害の Issue。障害の鍵ごとの一度きりの印。立てたあとで途切れても、同じ印で見つけて結び付ける。 */
+  pending?: Record<string, string>;
   /** secretary の頼みから立てた Issue と、頼んだ人の secretary の session。閉じたらその session に知らせる。 */
   secretary?: Record<string, { session: string; reported?: boolean }>;
 }>({
@@ -217,15 +255,34 @@ export function triageRole(deps: RoleDeps): RoleRuntime {
           if (refusal !== undefined) return { output: text(refusal), isError: true };
           const forged = forgedIssueText(args.title, args.summary);
           if (forged !== undefined) return { output: text(forged), isError: true };
-          const found = await fromEvents(args.eventIds);
-          if (typeof found === "string") return { output: text(found), isError: true };
-          const candidate = candidateFrom(deps.policy(), found, args);
+          // 題と要約には、モデルが読んだ本番のログや finding や CI のログが写りうる。Issue は製品のリポジトリを読める人のすべてに
+          // 見えるので、report_formica_bug と同じく秘密を確かめ、そのうえで本番を読む道具と同じく個人情報と秘密に見える値を伏せる。
+          const scrubbed = scrubIssueText(args.title, args.summary);
+          if (typeof scrubbed === "string") return { output: text(scrubbed), isError: true };
+          const { title, summary } = scrubbed;
+          const read = await fromEvents(args.eventIds);
+          if (typeof read === "string") return { output: text(read), isError: true };
+          // 既定のブランチの CI の失敗は、fork の PR の branch も main と名乗れ、コメントや schedule で走る workflow も main の commit で
+          // 走るので、Issue にする前に GitHub で確かめ、障害の鍵を workflow ごとに分け直す。CI の App も固定層の rules.ci.apps と
+          // 突き合わせ直す。inbox が落とすが、見回りのイベントは inbox を通らない。
+          const found: FormicaEvent[] = [];
+          for (const e of read) {
+            if (e.type !== "github.ci.failed") {
+              found.push(e);
+              continue;
+            }
+            const verified = await verifyCiFailure(identity.github, e, deps.rules().ci.apps);
+            if (typeof verified === "string") return { output: text(verified), isError: true };
+            found.push({ ...e, refs: { ...e.refs, incident: verified.incident } });
+          }
+          const candidate = candidateFrom(deps.policy(), found, { ...args, title, summary });
           if (typeof candidate === "string") return { output: text(candidate), isError: true };
           if (candidate.incident === undefined) return { output: text("These events name no incident; use mark_triaged for issues and open_issue_from_thread for Slack."), isError: true };
-          // 既定のブランチの CI の失敗は、fork の PR の branch も main と名乗れるので、その commit が既定のブランチの上にあるかを確かめる。
-          for (const e of found.filter((f) => f.type === "github.ci.failed")) {
-            const off = await notOnDefaultBranch(identity.github, String(e.refs.repo), String(e.refs.commit));
-            if (off !== undefined) return { output: text(off), isError: true };
+          // 本番の alarm と AWS のセキュリティの finding は、公開のリポジトリには Issue もコメントも書かない。伏せても、資源の名前や
+          // アカウントの ID、攻撃の手がかりが残り、直す前に誰でも読める。
+          if (found.some((e) => PRIVATE_ONLY_SOURCES.includes(e.source))) {
+            const repository = await identity.github.repository(args.repo);
+            if (!isPrivate(repository)) return { output: text(`${args.repo} is not a private repository, so formica does not write production alarms or AWS security findings there; a human handles this incident.`), isError: true };
           }
           // イベントがリポジトリを名指すなら、その Issue はそのリポジトリに立てる。別の製品に立てると、直す作業が別の製品に入り、
           // 採点も alert のリポジトリの仕事として探すので見つからない。
@@ -278,19 +335,34 @@ export function triageRole(deps: RoleDeps): RoleRuntime {
           const fresh = await keysFor();
           if (fresh.length === 0) return { output: text("Every incident in these events already has an open issue; comment there instead."), isError: true };
           // 一日に立てる障害の Issue に上限を置く。信号が一度にあふれても、Issue と PM と builder の予算を埋めない。
+          // 立てに行く前に、数えたことと、どの一度きりの印で立てるかを残す。立てたあとで途切れても、次の呼び出しは同じ印で同じ
+          // Issue を見つけて結び付け、数え直さない。印は障害の鍵と日で決める。イベントの組で決めると、同じ障害の別のイベントで
+          // 呼び直したときに、結び付ける前の Issue を見つけられずにもう一つ立てる。
           const day = new Date().toISOString().slice(0, 10);
           const before = await api.snapshot(TriageDoc, ctx);
-          const limit = deps.rules().incidents?.maxIssuesPerDay ?? DEFAULT_INCIDENT_ISSUES_PER_DAY;
-          if ((before?.opened?.[day] ?? 0) >= limit) return { output: text(`Already opened ${limit} incident issues today, the fixed layer's limit; comment on an open incident issue instead, or wait until tomorrow.`), isError: true };
+          const reserved = before?.pending?.[candidate.key];
+          const once = reserved ?? `incident:${candidate.key}:${day}`;
+          if (reserved === undefined) {
+            const limit = deps.rules().incidents?.maxIssuesPerDay ?? DEFAULT_INCIDENT_ISSUES_PER_DAY;
+            if ((before?.opened?.[day] ?? 0) >= limit) return { output: text(`Already opened ${limit} incident issues today, the fixed layer's limit; the signal stays recorded, so call find_signals or open_incident_issue again tomorrow if it still signals.`), isError: true };
+            await api.commit(async (tx) => {
+              const d = await tx.doc(TriageDoc);
+              d.opened = { [day]: (d.opened?.[day] ?? 0) + 1 };
+              d.pending = { ...(d.pending ?? {}), [candidate.key]: once };
+            }, ctx);
+          }
           // 前に直して閉じた Issue の障害がまた出たなら、新しい Issue にその Issue を書き、直し方が足りなかったと分かるようにする。
           const previous = [...new Set(fresh.flatMap((i) => (before?.incidents[i] === undefined ? [] : [before.incidents[i]])))];
           const again = previous.length === 0 ? "" : `\n\nThis incident came back after ${previous.join(", ")} was closed.`;
-          const created = await openIssueOnce(identity.github, args.repo, { title: args.title, body: `${args.summary}${again}\n\n${INCIDENTS_MARK}\n${fresh.map((i) => `Incident: ${i}`).join("\n")}\nEvents: ${args.eventIds.join(", ")}` }, `incident:${candidate.key}:${digest}`, identity.login);
+          const issue = { title, body: `${summary}${again}\n\n${INCIDENTS_MARK}\n${fresh.map((i) => `Incident: ${i}`).join("\n")}\nEvents: ${args.eventIds.join(", ")}` };
+          // 同じ日に直して閉じた障害がまた出たら、閉じた Issue を返さずに新しい Issue を立てる。閉じた Issue の番号を印に足す。
+          let created = await openIssueOnce(identity.github, args.repo, issue, once, identity.login);
+          for (let tries = 0; tries < 5 && created.state === "closed"; tries++) created = await openIssueOnce(identity.github, args.repo, issue, `${once}:after-${created.number}`, identity.login);
           await label(args.repo, created.number, args.kind);
-          await bind(issueKey(args.repo, created.number), fresh);
           await api.commit(async (tx) => {
             const d = await tx.doc(TriageDoc);
-            d.opened = { [day]: (d.opened?.[day] ?? 0) + 1 };
+            for (const incident of fresh) d.incidents[incident] = issueKey(args.repo, created.number);
+            d.pending = Object.fromEntries(Object.entries(d.pending ?? {}).filter(([key]) => key !== candidate.key));
           }, ctx);
           return { output: text(`Opened #${created.number} for ${candidate.key}.`) };
         },
@@ -537,7 +609,7 @@ export function triageRole(deps: RoleDeps): RoleRuntime {
           const day = now.toISOString().slice(0, 10);
           const doc = await api.snapshot(TriageDoc, ctx);
           if (doc?.swept?.[args.repo] === day) return { output: text(`${args.repo} was already swept today; look again tomorrow.`) };
-          const { signals, unreadable } = await findSignals(identity.github, args.repo, deps.rules().ci.apps, now);
+          const { signals, unreadable, unknown, passing } = await findSignals(identity.github, args.repo, deps.rules().ci.apps, now);
           for (const found of signals) await events.put(found.event);
           await api.commit(async (tx) => {
             const d = await tx.doc(TriageDoc);
@@ -551,7 +623,7 @@ export function triageRole(deps: RoleDeps): RoleRuntime {
           const current = new Set(signals.map((f) => String(f.event.refs.incident)));
           const cleared: string[] = [];
           for (const [incident, issue] of Object.entries(doc?.incidents ?? {})) {
-            if (!sweptIncident(incident, args.repo) || current.has(incident) || !issue.startsWith(`${args.repo}#`)) continue;
+            if (!signalCleared(incident, args.repo, current, { unknown, passing }) || !issue.startsWith(`${args.repo}#`)) continue;
             const open = await identity.github.getIssue(args.repo, Number(issue.slice(args.repo.length + 1))).then((i) => i.state === "open").catch(() => false);
             if (open) cleared.push(`- ${incident} no longer signals; its issue ${issue} is still open`);
           }
