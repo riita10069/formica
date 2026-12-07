@@ -1,5 +1,5 @@
 import type { Context } from "@earendil-works/chord/context";
-import { defineDoc, defineExtension, defineTask, type Harness } from "@earendil-works/pi-durable";
+import { defineDoc, defineExtension, defineTask, type Harness, type JsonObject, type SessionDocToken } from "@earendil-works/pi-durable";
 import { isStopped, type FixedLayerRules, type Loop, type Role } from "@formica/core";
 import { withRetries } from "./phases.ts";
 
@@ -30,7 +30,16 @@ type PatrolState = { phase: "wait" } | { phase: "look"; at: number };
  * 見回りの extension。決まった間隔で、自分の役割の仕事が GitHub に無いかを見直すよう、自分の会話に頼む。人間が通知を
  * 見落としても Issue の一覧を見直すのと同じで、知らせが落ちても仕事が止まらない。停止スイッチの間は頼まない。
  */
-export function createPatrol(options: { readonly role: ColleagueRole; readonly loop: Loop; readonly rules: () => FixedLayerRules; readonly prompt: string; readonly everyMs?: number; readonly log?: (message: string, fields?: Record<string, unknown>) => void }) {
+export function createPatrol(options: {
+  readonly role: ColleagueRole;
+  readonly loop: Loop;
+  readonly rules: () => FixedLayerRules;
+  readonly prompt: string;
+  /** 見回りの頼みに、その時の記録から足す一言。足すことが無ければ undefined。 */
+  readonly note?: (snapshot: <T extends JsonObject>(token: SessionDocToken<T>) => Promise<Readonly<T> | undefined>, context: Context) => Promise<string | undefined>;
+  readonly everyMs?: number;
+  readonly log?: (message: string, fields?: Record<string, unknown>) => void;
+}) {
   const every = options.everyMs ?? PATROL_MS;
   const Patrol = withRetries(defineTask<null, PatrolState, null>({
     name: `formica.patrol-${options.role}`,
@@ -46,8 +55,9 @@ export function createPatrol(options: { readonly role: ColleagueRole; readonly l
         const at = task.state.checkpoint.at;
         if (isStopped(options.rules(), options.loop)) return void (await runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), ctx));
         const root = await runtime.conversation(runtime.conversationId, ctx);
+        const note = await options.note?.((token) => runtime.snapshot(token, ctx), ctx);
         await runtime.commit(async (tx) => {
-          await root?.submit(tx, { type: "input", content: options.prompt, requestId: `patrol:${at}` });
+          await root?.submit(tx, { type: "input", content: note === undefined ? options.prompt : `${options.prompt}\n\n${note}`, requestId: `patrol:${at}` });
           return { status: "running", checkpoint: { phase: "wait" } };
         }, ctx);
       },

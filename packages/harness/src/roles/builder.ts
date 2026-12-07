@@ -26,7 +26,7 @@ import { ProvisionExtension } from "../sandbox-env.ts";
 import { createBrowserExtension } from "../extensions/browser.ts";
 import { keepScreenshots } from "../evidence.ts";
 import type { RoleRuntime } from "../worker.ts";
-import { answeredSince, attemptRecord, blockedKey, budgetedTasks, BuilderDoc, legacyRunsKey, progressKey, readBlocked, readProgress, readRuns, runsKey, withTask } from "./builder-doc.ts";
+import { answeredSince, attemptRecord, blockedKey, budgetedTasks, BuilderDoc, claimsNote, dropClaim, legacyRunsKey, liveClaims, progressKey, readBlocked, readProgress, readRuns, recordClaim, runsKey, withTask } from "./builder-doc.ts";
 import { permanentFailure } from "../phases.ts";
 import { attemptOf } from "./pm.ts";
 import { asSession, assertOutput, githubExtension, issueKey, openRole, outputRefusal, releaseStopped, rigFor, type RoleDeps } from "./common.ts";
@@ -759,6 +759,8 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       const task = await tx.createTask(Work, { ...input, spentBefore: spent, buildsBefore: record.builds }, { ownership: { kind: "conversation" }, conversationId: api.conversationId, background: true });
       current.current = { key, task };
       current.running = { ...(current.running ?? {}), [key]: task };
+      // 作業の task を作れば issues に記録が残るので、取りかけの印は要らない。
+      dropClaim(current, key);
       // 回数は始めるたびに plan の件数だけ見込んで足す。作業が途中で終わっても、同じ Issue に使える回数は増えない。
       current.issues[key] = withTask(record, task, left, attempt);
     }, ctx);
@@ -816,16 +818,16 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       // あとに続けるため。受け持ったことの無い Issue に同じ App の印があれば、別の builder の Pod が持っているので取らない。
       const key = issueKey(args.repo, args.number);
       const before = await api.snapshot(BuilderDoc, ctx);
-      const resuming = before?.issues[key] !== undefined || before?.claimed?.includes(key) === true;
-      // 印を付ける前に、付けに行ったことを残す。付けたあとで途切れても、次の start_issue が自分の印として取り直せる。
-      if (before?.claimed?.includes(key) !== true) {
-        await api.commit(async (tx) => {
-          const current = await tx.doc(BuilderDoc);
-          current.claimed = [...(current.claimed ?? []).filter((k) => k !== key), key].slice(-50);
-        }, ctx);
+      const claiming = liveClaims(before, Date.now()).includes(key);
+      const resuming = before?.issues[key] !== undefined || claiming;
+      const forget = () => api.commit(async (tx) => dropClaim(await tx.doc(BuilderDoc), key), ctx);
+      // 印が無いのを確かめてから、付けに行く前に、付けに行ったことを残す。付けたあとで途切れても、次の start_issue が自分の印と
+      // して取り直せる。確かめる前に残すと、同じ App の別の Pod が付けた印まで、次の start_issue が自分のものとみなす。
+      const claim = await claimIssue(identity.github, args.repo, args.number, identity.login, resuming, () => api.commit(async (tx) => recordClaim(await tx.doc(BuilderDoc), key, Date.now()), ctx));
+      if (!claim.took) {
+        if (claiming) await forget();
+        return { output: text(claim.message), isError: true };
       }
-      const claim = await claimIssue(identity.github, args.repo, args.number, identity.login, resuming);
-      if (!claim.took) return { output: text(claim.message), isError: true };
       // 人が答えて止めが解けたら、断られた push の進み具合が同じ plan のものなら、そこから続ける。
       const kept = from.sha === undefined ? await readProgress(deps.objects, args.repo, args.number).catch(() => undefined) : undefined;
       const resume =
@@ -838,6 +840,7 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       if (started !== undefined) {
         // 名乗ったあとで始められなくなったら、持つ印を外して手を引く。
         await identity.github.releaseIssue(args.repo, args.number, LABELS.held);
+        await forget();
         return { output: text(started), isError: true };
       }
       return { output: text(`Took #${args.number} and started on its ${plan.length}-item plan.`) };
@@ -926,6 +929,7 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       const assignRefusal = outputRefusal(deps, "builder", "github_assign", args.repo);
       if (assignRefusal !== undefined) return { output: text(assignRefusal), isError: true };
       await identity.github.releaseIssue(args.repo, args.number, LABELS.held);
+      await api.commit(async (tx) => dropClaim(await tx.doc(BuilderDoc), key), ctx);
       // 手放した Issue の branch には、もう push させない。
       await endPush({ repo: args.repo, branch: `formica/issue-${args.number}`, number: args.number }).catch((error: unknown) => deps.log?.("could not end the push grant", { repo: args.repo, issue: args.number, error: String(error) }));
       if (outputRefusal(deps, "builder", "github_comment", args.repo) === undefined) {
@@ -942,6 +946,7 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
     // 受け持つ Issue は WIP の上限まで並べる。「持っていなければ一つ取る」と言うと、上限を上げても一つずつしか取らなかった。
     prompt:
       "Patrol: check your open pull requests for requested changes, failed CI or a conflict with main (revise_pull_request handles all three, also on an issue you released), then take open issues that carry formica:ready, formica:planned and formica:scenarios and have no formica:held label and no assignee, one start_issue call each, until start_issue says you are at the WIP limit. Take an issue labeled formica:urgent first. Call start_issue for every such issue even when an earlier patrol or comment said it was over budget, blocked or waiting for a person, and even when nothing looks changed since the last patrol. start_issue checks the budget, the WIP limit and what is blocking the issue itself, and those change without any label changing: a person can grant a fresh budget or answer a blocker in a comment.",
+    note: async (snapshot) => claimsNote(await snapshot(BuilderDoc), Date.now()),
     ...(deps.log === undefined ? {} : { log: deps.log }),
   });
   const opened = await openRole(

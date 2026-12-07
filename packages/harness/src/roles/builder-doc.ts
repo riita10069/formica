@@ -7,12 +7,16 @@ import { type ObjectStore, textOf } from "@formica/core";
  * Meta が自動で merge できる builder.ts の外に置く。builder.ts をほかの process が読み込むと、builder のコードがそこでも動いてしまう。
  */
 // running は、受け持っている Issue ごとの作業の task。固定層の wip.maxRunningTasks の数まで並べて進める。current は並べる前の記録。
-// claimed は、formica:held を付けに行った Issue。付けてから作業の task を作るまでに道具が途切れると issues に記録が残らず、自分の
-// 印を別の builder のものとみなして取り直せなくなる。slidev-spot の #63 は、deploy で途切れた start_issue のあと held のまま止まった。
+// claims は、formica:held が付いていないのを確かめて付けに行った Issue と、その時刻。付けてから作業の task を作るまでに道具が
+// 途切れると issues に記録が残らず、自分の印を別の builder のものとみなして取り直せなくなる。slidev-spot の #63 は、deploy で
+// 途切れた start_issue のあと held のまま止まった。作業の task を作るか手放せば消すので、残るのは途切れた取りかけだけ。
+// claimed は d2d565d の版の記録。付ける前に確かめずに残し、消さなかったので、同じ App の別の builder の Pod が持つ Issue まで
+// 自分の印とみなしうる。読まずに消す。
 export const BuilderDoc = defineDoc<{
   current?: { key: string; task: number };
   running?: Record<string, number>;
   claimed?: string[];
+  claims?: Record<string, number>;
   issues: Record<string, { builds: number; tasks: number[]; attempt?: number; since?: number }>;
 }>({
   kind: "formica.builder",
@@ -21,6 +25,51 @@ export const BuilderDoc = defineDoc<{
   initial: () => ({ issues: {} }),
   checkpointWhen: () => false,
 });
+
+/**
+ * 取りかけを自分の印とみなす長さ。途切れた取りかけは次の見回りで取り直すので、15 分の見回りの数回分あれば足りる。PM は誰も
+ * 進めない held を 24 時間で外し、そのあと同じ App の別の Pod が付けた印を、古い取りかけで横から取らない。
+ */
+export const CLAIM_MS = 60 * 60_000;
+
+/** 覚えておく取りかけの数。作業を始めるか手放せば消えるので、ふつうは WIP の上限より少ない。 */
+export const KEPT_CLAIMS = 50;
+
+type Claims = { claimed?: string[]; claims?: Record<string, number> };
+
+/** 期限の内の取りかけの Issue。古い順。 */
+export function liveClaims(doc: Readonly<Claims> | undefined, now: number): string[] {
+  return Object.entries(doc?.claims ?? {})
+    .filter(([, at]) => now - at < CLAIM_MS)
+    .sort((a, b) => a[1] - b[1])
+    .map(([key]) => key);
+}
+
+/** 取りかけを残す。期限を過ぎたものと d2d565d の版の記録を消し、数の上限を越えたら古いものから落とす。 */
+export function recordClaim(doc: Claims, key: string, now: number): void {
+  const kept = liveClaims(doc, now).filter((k) => k !== key).slice(-(KEPT_CLAIMS - 1));
+  doc.claims = Object.fromEntries([...kept.map((k) => [k, doc.claims![k]!] as const), [key, now] as const]);
+  delete doc.claimed;
+}
+
+/**
+ * 見回りの頼みに足す、途切れた取りかけの一言。見回りの頼みは formica:held の付いた Issue を飛ばさせるので、言わないと、自分が
+ * 付けた印の Issue を誰も取り直さず、PM が 24 時間で外すまで止まる。無ければ undefined。
+ */
+export function claimsNote(doc: Readonly<Claims> | undefined, now: number): string | undefined {
+  const keys = liveClaims(doc, now);
+  if (keys.length === 0) return undefined;
+  return `start_issue was cut off after it marked these issues formica:held and before their work started: ${keys.join(", ")}. Call start_issue on each of them first, even though they carry formica:held: it takes them again as yours.`;
+}
+
+/** 取りかけを消す。作業の task を作ったか、取れなかったか、手放したとき。 */
+export function dropClaim(doc: Claims, key: string): void {
+  if (doc.claims !== undefined && key in doc.claims) {
+    const { [key]: _dropped, ...rest } = doc.claims;
+    doc.claims = rest;
+  }
+  delete doc.claimed;
+}
 
 export type IssueRecord = { builds: number; tasks: number[]; attempt?: number; since?: number };
 
