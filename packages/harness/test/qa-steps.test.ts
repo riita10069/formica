@@ -32,6 +32,9 @@ describe("QA の step definition と rig の probe", () => {
     expect(describeProbe(rig.probes[0]!)).toContain("node cli.js search {0}");
     expect(describeProbe(rig.probes[0]!)).toContain("needs 1 argument");
     expect(describeProbe(rig.probes[4]!)).toContain("browser");
+    // rig の書き手の説明が付けば、それも見せる。
+    const described = { name: "cli", kind: "exec", command: "node cli.js {*}", description: "Runs the CLI with an OAuth access token." } as const;
+    expect(describeProbe(described)).toMatch(/node cli\.js \{\*\}.*\. Runs the CLI with an OAuth access token\.$/);
     // 作業の QA と採点する QA は同じ一覧を読む。
     expect(probeList(rig).split("\n").slice(1)).toEqual(rig.probes.map((p) => `- ${describeProbe(p)}`));
   });
