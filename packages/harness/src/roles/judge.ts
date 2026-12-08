@@ -26,7 +26,7 @@ import { RequestDoc, ResultDoc } from "../docs.ts";
 import { RESUME_RESULT } from "../remote.ts";
 import { fetchBranch } from "../git-remote.ts";
 import type { RoleRuntime } from "../worker.ts";
-import { incidentKeys, MARKS, pushedByBuilder } from "../extensions/github.ts";
+import { incidentKeys, MARKS, pmChangesOn, pushedByBuilder } from "../extensions/github.ts";
 import { askFirstPathsOf, SPEC_DIGEST_LINE, specDigest } from "./spec.ts";
 import { productTenetsKey, TENETS_FILE } from "../extensions/tenets.ts";
 import { asSession, assertOutput, githubExtension, issueKey, loadRig, openRole, outputRefusal, releaseStopped, rigFor, type RoleDeps } from "./common.ts";
@@ -1414,6 +1414,8 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       if (moved !== undefined) return { done: moved };
       const askFirst = await askFirstOf(identity.github, input.repo, input.issue, deps.colleagues?.pm, deps.colleagues?.planner);
       if (askFirst === undefined) return { done: `The latest spec of ${input.repo}#${input.issue} was edited; wait for the PM to write it again before reviewing #${input.number}.` };
+      // 採点の間に PM がこの head に直しを頼んでいれば、approve も講評も出さない。builder が直した head を次に採点する。
+      if ((await pmChangesOn(identity.github, input.repo, input.number, deps.colleagues?.pm, sha)) !== undefined) return { done: `The PM asked for changes on ${input.repo}#${input.number} at ${sha.slice(0, 12)}; the builder revises it, and its new head is reviewed then.` };
       // Dependabot から来た Issue の PR は、確かめが通っても approve せず、すべてのファイルを人の Code Owner に回す。
       const dependency = await fromDependabot(identity.github, input.repo, input.issue, deps.colleagues?.triage);
       const decision = reviewDecision(result, deps.rules(), input.repo, files, sha, previous, await readCodeOwners(identity.github, input.repo), humanPaths(askFirst, dependency), digest);
@@ -1447,6 +1449,7 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       // 採点するのは、builder の App が push したと印を残した commit だけ。書き込める協力者が branch に commit を積んでも、その
       // コードを judge の approve で merge させない。
       if (!(await pushedByBuilder(identity.github, args.repo, args.number, deps.colleagues?.builder, pr.head.sha))) return { output: text(`The head of #${args.number} was not pushed by the builder.`), isError: true };
+      if ((await pmChangesOn(identity.github, args.repo, args.number, deps.colleagues?.pm, pr.head.sha)) !== undefined) return { output: text(`The PM asked for changes on the head of #${args.number}; wait for the builder's revision.`), isError: true };
       // judge のレビューとして数えるのは、approve と changes requested と、人に回した記録。Review の task と同じ決まりにする。
       // 人に回した記録を数えないと、人が見るまで見回りのたびに sandbox を取り直して採点をやり直し、最後に済んでいたと分かる。
       const reviews = (await identity.github.listReviews(args.repo, args.number)).filter((r) => r.user?.login === identity.login && countsAsReview(r));

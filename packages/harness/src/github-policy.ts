@@ -40,6 +40,7 @@ const REMOVERS: Readonly<Record<string, readonly Role[]>> = {
 export const MARK_OWNERS: Readonly<Record<string, readonly Role[]>> = {
   spec: ["pm"],
   "waiting-harness": ["pm"],
+  "pm-changes": ["pm"],
   plan: ["planner"],
   scenarios: ["qa"],
   pushed: ["builder"],

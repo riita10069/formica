@@ -72,6 +72,7 @@ export const MARKS = {
   workpad: "<!-- formica:workpad -->",
   verified: "<!-- formica:verified -->",
   evidence: "<!-- formica:evidence -->",
+  pmChanges: "<!-- formica:pm-changes -->",
 } as const;
 
 /**
@@ -135,6 +136,17 @@ export async function signal(github: Pick<GitHubClient, "labelers" | "addLabels"
 
 /** 文章に formica の印が紛れていないか。役割の道具は、モデルの書いた文章をコメントにするとき、印を含むものを拒む。 */
 export const carriesMark = (...texts: readonly (string | undefined)[]): boolean => texts.some((t) => t !== undefined && t.includes("<!-- formica:"));
+
+/**
+ * PM が PR の今の head に頼んだ直し。PM の App が request_pr_changes で書いた最後の印が今の head を指していれば、その本文の直しを
+ * 返す。PM の裁きをただのコメントで書くと、builder は直しの頼みとして受けず、judge はその前に始めた採点で approve し、auto-merge
+ * が裁きの入らないまま merge する。slidev-spot の #86 は、PM が直しを頼んだ九分後に、そのまま merge された。
+ */
+export async function pmChangesOn(github: Pick<GitHubClient, "issueComments">, repo: string, number: number, pm: string | undefined, head: string): Promise<string | undefined> {
+  const marked = await latestMarked(github, repo, number, pm, MARKS.pmChanges);
+  const header = `${MARKS.pmChanges}\nOn ${head}.\n`;
+  return marked !== undefined && marked.startsWith(header) ? marked.slice(header.length).replace(/<!-- formica:once:[^>]*-->\s*$/, "").trim() : undefined;
+}
 
 /** PR の head が、builder の App が push したと印を残した最後の commit か。書き換えた印は数えない。 */
 export async function pushedByBuilder(github: Pick<GitHubClient, "issueComments">, repo: string, number: number, builder: string | undefined, head: string): Promise<boolean> {
