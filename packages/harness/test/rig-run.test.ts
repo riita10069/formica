@@ -188,3 +188,35 @@ describe("a step that expects a refusal", () => {
     }
   });
 });
+
+describe("steps that carry a value or restart the product", () => {
+  it("shares $FORMICA_SCENARIO within a scenario, empties it for the next, and relaunches before a relaunch step", async () => {
+    // slidev-spot の #79 の QA は publish した deck を id で消す step を、#85 の QA は old-data のあとで製品を起こし直す step を書けなかった。
+    const { runDefinedSteps } = await import("../src/roles/judge.ts");
+    const router = new SandboxRouter({ provider: new LocalDaemonProvider(), pool: "node", idleMs: 60_000 });
+    routers.push(router);
+    const { env } = await router.heavy(`rig-${Math.random().toString(36).slice(2)}`);
+    const starts = `${env.cwd}/starts.txt`;
+    const rig = {
+      launch: { command: `echo start >> ${starts}; exec sleep 300` },
+      probes: [
+        { name: "keep", kind: "exec", command: 'echo {0} > "$FORMICA_SCENARIO/id"' },
+        { name: "read", kind: "exec", command: 'cat "$FORMICA_SCENARIO/id" 2>/dev/null || echo none' },
+        { name: "starts", kind: "exec", command: `wc -l < ${starts}` },
+      ],
+    } as never;
+    const steps = [
+      { pattern: "^keep (\\w+)$", probe: "keep" },
+      { pattern: "^read (\\w+)$", probe: "read", args: [], expect: { contains: "$1" } },
+      { pattern: "^restarted$", probe: "starts", args: [], expect: { contains: "2" }, relaunch: true },
+    ];
+    await launchProduct(env, rig, context);
+    const scenarios = [
+      { name: "carries", steps: ["keep abc", "read abc"] },
+      { name: "fresh", steps: ["read none"] },
+      { name: "relaunch", steps: ["restarted"] },
+    ];
+    const outcomes = await runDefinedSteps(env, rig, scenarios, steps, context);
+    expect(outcomes.map((o) => `${o.scenario}:${o.result}:${o.reason}`)).toEqual(["carries:passed:", "fresh:passed:", "relaunch:passed:"]);
+  });
+});

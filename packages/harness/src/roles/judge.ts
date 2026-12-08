@@ -17,7 +17,7 @@ import { tail } from "../checks.ts";
 import { ciReport } from "../ci.ts";
 import { evaluateLint, type LintFinding, type LintResult } from "../lint.ts";
 import { findTool, grepTool, readTool } from "../extensions/coding.ts";
-import { ensureProduct, launchProduct, runProbe, verifyRig } from "../rig-run.ts";
+import { ensureProduct, freshScenario, launchProduct, runProbe, startProduct, verifyRig } from "../rig-run.ts";
 
 export { launchProduct, runProbe };
 import { createPatrol } from "../colleague.ts";
@@ -166,6 +166,8 @@ export async function runDefinedSteps(
   for (const scenario of scenarios) {
     let undecided = false;
     let failure: string | undefined;
+    // 置き場は、その scenario で最初に exec の probe を走らせるときに空にして作る。
+    let scenarioRig: RigManifest | undefined;
     for (const text of scenario.steps) {
       // 同じ置き場の定義だけを当てる。回帰の置き場は PR ごとに階層を分け、QA は holdout を読めないので、前の PR と同じ pattern
       // を別の args で書ける。置き場をまたいで最初に合った定義を使うと、辞書順で先の PR の定義で正しい製品が落ちる。
@@ -182,7 +184,18 @@ export async function runDefinedSteps(
       const captured = new RegExp(definition.pattern).exec(text)!.slice(1);
       const fill = (value: string) => value.replace(/\$(\d+)/g, (_m, i: string) => captured[Number(i) - 1] ?? "");
       const args = (definition.args ?? captured.map((_, i) => `$${i + 1}`)).map(fill);
-      const observed = await runProbe(env, probe, args, context, rig);
+      if (definition.relaunch === true) {
+        const relaunched = await startProduct(env, rig, true, context).then(
+          () => undefined,
+          (error: unknown) => (error as Error).message,
+        );
+        if (relaunched !== undefined) {
+          failure = `the product did not start again for "${text}": ${tail(relaunched, 300)}`;
+          break;
+        }
+      }
+      if (probe.kind === "exec") scenarioRig ??= await freshScenario(env, rig, context);
+      const observed = await runProbe(env, probe, args, context, scenarioRig ?? rig);
       const expect = definition.expect ?? {};
       const exitOk =
         expect.exitCode !== undefined ? observed.exitCode === expect.exitCode : expect.failed === true ? observed.exitCode !== 0 : probe.kind !== "exec" || observed.exitCode === 0;
@@ -533,8 +546,8 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
       const probeTool = defineTool({
         name: "probe",
         description:
-          'Observe the launched product with one of the rig\'s probes. Call it with name "list" first: it lists every probe with what it runs and its arguments. Some probes set up what a scenario needs (data, accounts); the playbook README at $FORMICA_PLAYBOOK/README.md says how.',
-        parameters: obj({ name: str(), args: opt(arr(str())) }),
+          'Observe the launched product with one of the rig\'s probes. Call it with name "list" first: it lists every probe with what it runs and its arguments. Some probes set up what a scenario needs (data, accounts); the playbook README at $FORMICA_PLAYBOOK/README.md says how. Pass relaunch: true to restart the product before the probe, after a probe that put data in place for the next start (such as old-data). Probes you call one after another share $FORMICA_SCENARIO, so a value one probe records there (a deck id) is there for the next.',
+        parameters: obj({ name: str(), args: opt(arr(str())), relaunch: opt(bool()) }),
         execute: async (args, api, ctx) => {
           if (api.env === undefined) return { output: [{ type: "text", text: "No sandbox" }], isError: true };
           const { rig } = await load(api, ctx);
@@ -544,7 +557,9 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
           const probe = rig.probes.find((p) => p.name === args.name);
           if (probe === undefined) return { output: [{ type: "text", text: `No probe ${args.name}. The rig's probes:\n${listed}` }], isError: true };
           await ensureLaunched(api.env, rig, ctx);
-          const observed = await runProbe(api.env, probe, args.args ?? [], ctx, rig);
+          if (args.relaunch === true) await startProduct(api.env, rig, true, ctx);
+          // 道具から一つずつ呼ぶ probe は、続けて呼ぶ probe と $FORMICA_SCENARIO を分け合う。空にするのは run_scenarios だけ。
+          const observed = await runProbe(api.env, probe, args.args ?? [], ctx, await freshScenario(api.env, rig, ctx, false));
           return { output: [{ type: "text", text: `exit ${observed.exitCode}${observed.status === undefined ? "" : ` status ${observed.status}`}\n${tail(observed.output, 3000)}` }] };
         },
       });

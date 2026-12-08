@@ -67,6 +67,20 @@ export async function runProbe(
 }
 
 /**
+ * 一つの scenario の step が値を受け渡す置き場。exec の probe には FORMICA_SCENARIO として渡り、前の step の probe が書いたもの
+ * (上げた deck の id など) を後の step の probe が読める。slidev-spot の #79 の QA は、publish した deck をその id で消す step を
+ * 書けなかった。どの probe も決まった一つのコマンドしか走らせず、step の間で値を持ち越せなかったからだ。
+ */
+export const scenarioDir = (env: Pick<ExecutionEnv, "cwd">): string => `${runDir(env)}/scenario`;
+
+/** scenario の置き場を空にして作り直し、置き場を FORMICA_SCENARIO として足した rig を返す。前の scenario の値を持ち越さない。 */
+export async function freshScenario<R extends Pick<RigManifest, "env">>(env: ExecutionEnv, rig: R, ctx: Context, reset = true): Promise<R> {
+  const dir = scenarioDir(env);
+  await sh(env, `${reset ? `rm -rf ${quote(dir)} && ` : ""}mkdir -p ${quote(dir)}`, ctx, undefined, 30);
+  return { ...rig, env: { ...(rig.env ?? {}), FORMICA_SCENARIO: dir } };
+}
+
+/**
  * sandbox の中で動かし続ける process の pid と log の置き場。名前ごとに一つで、同じ名前の前の process を見つけて止められる。作業ツリーの
  * 外に置いて commit に混ぜず、作業ツリーごとに分けて、同じ /tmp を使うほかの作業ツリーの process と取り違えない。
  */
