@@ -5,6 +5,8 @@ package formica
 	name: string & =~"^[a-z][a-z0-9_-]*$"
 	// 一回の上限。書かなければ三十秒。E2E の script のように長く流れる probe は長くする。
 	timeoutSeconds?: int & >0 & <=1800
+	// 何を見て何を用意するかの説明。QA と judge が読む probe の一覧に、コマンドと並べて載る。
+	description?: string & !=""
 	kind: "exec" | "http" | "browser"
 	if kind == "exec" {
 		command: string & !=""
