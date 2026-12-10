@@ -604,6 +604,24 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
         },
       });
 
+      // 裁きをコメントで書くだけでは、merge は止まらない。builder の PR の今の head に印を付けて直しを頼み、builder は
+      // revise_pull_request でそれを受け、judge はその head を approve しない。slidev-spot の #86 は、PM の裁きの九分後に、judge が
+      // その前に始めた採点の approve で merge された。
+      const requestPrChanges = defineTool({
+        name: "request_pr_changes",
+        description: "Ask for changes on the current head of one of the builder's open pull requests, when a ruling of yours has to be in before it merges. The builder revises the pull request with them, and the judge does not approve that head. A plain comment does not stop the merge.",
+        parameters: obj({ repo: str(), number: int({ minimum: 1 }), changes: str({ minLength: 1, maxLength: 4000 }) }),
+        execute: async (args) => {
+          const refusal = allowed(args.repo);
+          if (refusal !== undefined) return { output: text(refusal), isError: true };
+          if (carriesMark(args.changes)) return { output: text("The changes may not carry formica's marks."), isError: true };
+          const pr = await identity.github.getPullRequest(args.repo, args.number);
+          if (pr.state !== "open" || pr.user?.login !== deps.colleagues?.builder || issueOfBranch(pr.head.ref) === undefined) return { output: text(`#${args.number} is not an open pull request of the builder.`), isError: true };
+          await commentOnce(identity.github, args.repo, args.number, `${MARKS.pmChanges}\nOn ${pr.head.sha}.\n\n${args.changes}`, `pm-changes:${pr.head.sha}:${createHash("sha256").update(args.changes).digest("hex").slice(0, 16)}`, identity.login);
+          return { output: text(`Asked for changes on #${args.number} at ${pr.head.sha.slice(0, 12)}; the builder revises it and the judge does not approve that head.`) };
+        },
+      });
+
       const { waitForHarness, resume, retryGaveUp } = harnessWaitTools(deps, identity, allowed);
       const { waitForHuman, stopWaiting } = humanWaitTools(deps, allowed);
 
@@ -715,7 +733,7 @@ export function pmRole(deps: RoleDeps): RoleRuntime {
           tasks: [Wake],
           extensions: [
             githubExtension(deps, "pm", ["comment", "label", "open_issue"]),
-            defineExtension({ name: "formica.pm", tools: [writeSpec, markReady, unmarkReady, waitForHarness, resume, retryGaveUp, waitForHuman, stopWaiting, checkProgress, slackPost, recentSignals] }),
+            defineExtension({ name: "formica.pm", tools: [writeSpec, markReady, unmarkReady, requestPrChanges, waitForHarness, resume, retryGaveUp, waitForHuman, stopWaiting, checkProgress, slackPost, recentSignals] }),
             defineExtension({
               name: "formica.pm-context",
               // 固定層の vision と constitution と KPI を読む。書き換える道具は持たない。

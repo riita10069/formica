@@ -6,7 +6,7 @@ import { isStopped, type FixedLayerRules } from "@formica/core";
 import { createCompressor, openMemory, type Store } from "pi-optchat/core";
 import { optchat } from "pi-optchat/durable";
 import { withRetries } from "../phases.ts";
-import type { PendingRequests } from "../secretary-store.ts";
+import { PENDING_TTL_MS, type PendingRequests } from "../secretary-store.ts";
 import { SessionHaltedError, type RoleRuntime } from "../worker.ts";
 import { asSession, openRole, type RoleDeps } from "./common.ts";
 
@@ -207,7 +207,7 @@ export function secretaryRole(deps: SecretaryDeps): RoleRuntime {
           "Ask formica's development team to build, fix or investigate something in a product repository, on behalf of the person you are talking with. This only prepares the request and gives you a code: it is sent only when the person themselves types yes and the code. Triage reads it and opens an issue in their name when they are trusted; you hear back with a [formica] message.",
         parameters: obj({ repo: str({ minLength: 3, maxLength: 140 }), request: str({ minLength: 1, maxLength: 4000 }) }),
         executionMode: "sequential",
-        execute: async (args) => {
+        execute: async (args, api) => {
           if (removed()) return { output: text(`${login} is no longer someone the fixed layer lets talk to the secretary.`), isError: true };
           if (!deps.rules().allowlist.repos.includes(args.repo)) return { output: text(`${args.repo} is not one of formica's repositories: ${deps.rules().allowlist.repos.join(", ")}.`), isError: true };
           // ここでは送らない。モデルは Web のページや予定の文に書かれた指示にも動かされうるので、その人の名で頼みを出すのは、
@@ -215,7 +215,7 @@ export function secretaryRole(deps: SecretaryDeps): RoleRuntime {
           const code = await deps.secretaryPending.add(session.sessionId, args.repo, args.request);
           return {
             output: text(
-              `Not sent yet. Show ${login} the repository and the request word for word, and ask them to type exactly "yes ${code}" if they want it sent. Only their own message can send it; you cannot. The code expires in an hour.`,
+              `Not sent yet. Show ${login} the repository and the request word for word, and ask them to type exactly "yes ${code}" if they want it sent. Only their own message can send it; you cannot. The code expires at ${new Date(api.now() + PENDING_TTL_MS).toISOString()}; after that, do not offer it again: call ask_formica again for a new code.`,
             ),
           };
         },

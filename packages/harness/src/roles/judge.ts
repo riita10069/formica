@@ -17,7 +17,7 @@ import { tail } from "../checks.ts";
 import { ciReport } from "../ci.ts";
 import { evaluateLint, type LintFinding, type LintResult } from "../lint.ts";
 import { findTool, grepTool, readTool } from "../extensions/coding.ts";
-import { ensureProduct, launchProduct, runProbe, verifyRig } from "../rig-run.ts";
+import { ensureProduct, freshScenario, launchProduct, runProbe, startProduct, verifyRig } from "../rig-run.ts";
 
 export { launchProduct, runProbe };
 import { createPatrol } from "../colleague.ts";
@@ -26,7 +26,7 @@ import { RequestDoc, ResultDoc } from "../docs.ts";
 import { RESUME_RESULT } from "../remote.ts";
 import { fetchBranch } from "../git-remote.ts";
 import type { RoleRuntime } from "../worker.ts";
-import { incidentKeys, MARKS, pushedByBuilder } from "../extensions/github.ts";
+import { incidentKeys, MARKS, pmChangesOn, pushedByBuilder } from "../extensions/github.ts";
 import { askFirstPathsOf, SPEC_DIGEST_LINE, specDigest } from "./spec.ts";
 import { productTenetsKey, TENETS_FILE } from "../extensions/tenets.ts";
 import { asSession, assertOutput, githubExtension, issueKey, loadRig, openRole, outputRefusal, releaseStopped, rigFor, type RoleDeps } from "./common.ts";
@@ -166,6 +166,8 @@ export async function runDefinedSteps(
   for (const scenario of scenarios) {
     let undecided = false;
     let failure: string | undefined;
+    // 置き場は、その scenario で最初に exec の probe を走らせるときに空にして作る。
+    let scenarioRig: RigManifest | undefined;
     for (const text of scenario.steps) {
       // 同じ置き場の定義だけを当てる。回帰の置き場は PR ごとに階層を分け、QA は holdout を読めないので、前の PR と同じ pattern
       // を別の args で書ける。置き場をまたいで最初に合った定義を使うと、辞書順で先の PR の定義で正しい製品が落ちる。
@@ -182,7 +184,18 @@ export async function runDefinedSteps(
       const captured = new RegExp(definition.pattern).exec(text)!.slice(1);
       const fill = (value: string) => value.replace(/\$(\d+)/g, (_m, i: string) => captured[Number(i) - 1] ?? "");
       const args = (definition.args ?? captured.map((_, i) => `$${i + 1}`)).map(fill);
-      const observed = await runProbe(env, probe, args, context, rig);
+      if (definition.relaunch === true) {
+        const relaunched = await startProduct(env, rig, true, context).then(
+          () => undefined,
+          (error: unknown) => (error as Error).message,
+        );
+        if (relaunched !== undefined) {
+          failure = `the product did not start again for "${text}": ${tail(relaunched, 300)}`;
+          break;
+        }
+      }
+      if (probe.kind === "exec") scenarioRig ??= await freshScenario(env, rig, context);
+      const observed = await runProbe(env, probe, args, context, scenarioRig ?? rig);
       const expect = definition.expect ?? {};
       const exitOk =
         expect.exitCode !== undefined ? observed.exitCode === expect.exitCode : expect.failed === true ? observed.exitCode !== 0 : probe.kind !== "exec" || observed.exitCode === 0;
@@ -533,8 +546,8 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
       const probeTool = defineTool({
         name: "probe",
         description:
-          'Observe the launched product with one of the rig\'s probes. Call it with name "list" first: it lists every probe with what it runs and its arguments. Some probes set up what a scenario needs (data, accounts); the playbook README at $FORMICA_PLAYBOOK/README.md says how.',
-        parameters: obj({ name: str(), args: opt(arr(str())) }),
+          'Observe the launched product with one of the rig\'s probes. Call it with name "list" first: it lists every probe with what it runs and its arguments. Some probes set up what a scenario needs (data, accounts); the playbook README at $FORMICA_PLAYBOOK/README.md says how. Pass relaunch: true to restart the product before the probe, after a probe that put data in place for the next start (such as old-data). Probes you call one after another share $FORMICA_SCENARIO, so a value one probe records there (a deck id) is there for the next.',
+        parameters: obj({ name: str(), args: opt(arr(str())), relaunch: opt(bool()) }),
         execute: async (args, api, ctx) => {
           if (api.env === undefined) return { output: [{ type: "text", text: "No sandbox" }], isError: true };
           const { rig } = await load(api, ctx);
@@ -544,7 +557,9 @@ export function judgeRole(deps: RoleDeps): RoleRuntime {
           const probe = rig.probes.find((p) => p.name === args.name);
           if (probe === undefined) return { output: [{ type: "text", text: `No probe ${args.name}. The rig's probes:\n${listed}` }], isError: true };
           await ensureLaunched(api.env, rig, ctx);
-          const observed = await runProbe(api.env, probe, args.args ?? [], ctx, rig);
+          if (args.relaunch === true) await startProduct(api.env, rig, true, ctx);
+          // 道具から一つずつ呼ぶ probe は、続けて呼ぶ probe と $FORMICA_SCENARIO を分け合う。空にするのは run_scenarios だけ。
+          const observed = await runProbe(api.env, probe, args.args ?? [], ctx, await freshScenario(api.env, rig, ctx, false));
           return { output: [{ type: "text", text: `exit ${observed.exitCode}${observed.status === undefined ? "" : ` status ${observed.status}`}\n${tail(observed.output, 3000)}` }] };
         },
       });
@@ -873,7 +888,7 @@ export function judgeResumeNote(previous: Record<string, JsonValue>, ended: "tur
   const left = charters.filter((c) => explored[c] === undefined);
   const checks = typeof previous.checksPassed === "boolean" ? "run_final_checks already ran and its result is kept, so do not run it again." : "run_final_checks has not run yet; run it after the scenarios.";
   return [
-    `${ended === "turn_limit" ? "Your last run in this conversation reached its turn limit before record_review." : "Your last run in this conversation ended before you recorded a verdict for every scenario."} Continue the same evaluation of the same commit; this is your last run for it, with ${JUDGE_MAX_TURNS} turns.`,
+    `${ended === "turn_limit" ? "Your last run in this conversation reached its turn limit before record_review." : "Your last run in this conversation ended before you recorded a verdict for every scenario and every charter."} Continue the same evaluation of the same commit; this is your last run for it, with ${JUDGE_MAX_TURNS} turns.`,
     `Every verdict and exploration you recorded is kept${typeof previous.total === "number" ? ` (verdicts so far count ${typeof previous.satisfied === "number" ? previous.satisfied : 0} satisfied of ${previous.total} scenarios)` : ""}. Do not call run_scenarios again and do not record again what you already recorded. Your sandbox and the data you set up are still there; if the browser says the product was started again, set up what you need again.`,
     checks,
     left.length === 0 ? "Every charter that applies is recorded." : `Charters not recorded yet: ${left.join(", ")}. Walk each and record it with record_exploration.`,
@@ -1267,7 +1282,13 @@ export function reviewMemo(memo: JsonValue, fallback: string): { sha: string; re
  * 出すと、builder は歩かれてもいない scenario のために製品を直しに行く。scenario を一度も流さずに終わった run も含める。
  */
 export function unfinishedEvaluation(result: Readonly<Record<string, JsonValue | undefined>>): boolean {
-  return typeof result.total !== "number" || Number(result.unrecorded ?? 0) > 0;
+  if (typeof result.total !== "number" || Number(result.unrecorded ?? 0) > 0) return true;
+  // 記録の無い charter も、judge が歩き終えなかった印で、build の誤りではない。歩いて落ちた charter とは分けて、続きで歩かせる。
+  // 分けないと、judge が歩かなかっただけの charter で builder に直しを頼み、slidev-spot の #81 は 12 の scenario がすべて満たされた
+  // まま changes requested になった。
+  const charters = Array.isArray(result.charters) ? result.charters.filter((c): c is string => typeof c === "string") : [];
+  const explored = (result.explored ?? {}) as Record<string, unknown>;
+  return charters.some((c) => explored[c] === undefined);
 }
 
 /**
@@ -1381,7 +1402,7 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       }
       if (result === undefined) {
         // 判定が出なかったことを PR に残す。残さないと、PR は judge の status が無いまま止まり、見回りが同じ評価を黙って繰り返す。
-        const why = reply.timedOut ? "did not finish in time" : unfinished ? "ended before it recorded a verdict for every scenario" : "ended before it recorded a verdict";
+        const why = reply.timedOut ? "did not finish in time" : unfinished ? "ended before it recorded a verdict for every scenario and charter" : "ended before it recorded a verdict";
         const again = (input.attempt ?? 1) < HEAD_ATTEMPTS ? "it will try again on the next patrol" : "it will not try this commit again";
         await identity.github
           .createStatus(input.repo, asked.sha, { state: "error", context: JUDGE_STATUS, description: `The judge's evaluation ${why}; ${again}.` })
@@ -1408,6 +1429,8 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       if (moved !== undefined) return { done: moved };
       const askFirst = await askFirstOf(identity.github, input.repo, input.issue, deps.colleagues?.pm, deps.colleagues?.planner);
       if (askFirst === undefined) return { done: `The latest spec of ${input.repo}#${input.issue} was edited; wait for the PM to write it again before reviewing #${input.number}.` };
+      // 採点の間に PM がこの head に直しを頼んでいれば、approve も講評も出さない。builder が直した head を次に採点する。
+      if ((await pmChangesOn(identity.github, input.repo, input.number, deps.colleagues?.pm, sha)) !== undefined) return { done: `The PM asked for changes on ${input.repo}#${input.number} at ${sha.slice(0, 12)}; the builder revises it, and its new head is reviewed then.` };
       // Dependabot から来た Issue の PR は、確かめが通っても approve せず、すべてのファイルを人の Code Owner に回す。
       const dependency = await fromDependabot(identity.github, input.repo, input.issue, deps.colleagues?.triage);
       const decision = reviewDecision(result, deps.rules(), input.repo, files, sha, previous, await readCodeOwners(identity.github, input.repo), humanPaths(askFirst, dependency), digest);
@@ -1441,6 +1464,7 @@ async function openColleague(session: Parameters<RoleRuntime["open"]>[0], deps: 
       // 採点するのは、builder の App が push したと印を残した commit だけ。書き込める協力者が branch に commit を積んでも、その
       // コードを judge の approve で merge させない。
       if (!(await pushedByBuilder(identity.github, args.repo, args.number, deps.colleagues?.builder, pr.head.sha))) return { output: text(`The head of #${args.number} was not pushed by the builder.`), isError: true };
+      if ((await pmChangesOn(identity.github, args.repo, args.number, deps.colleagues?.pm, pr.head.sha)) !== undefined) return { output: text(`The PM asked for changes on the head of #${args.number}; wait for the builder's revision.`), isError: true };
       // judge のレビューとして数えるのは、approve と changes requested と、人に回した記録。Review の task と同じ決まりにする。
       // 人に回した記録を数えないと、人が見るまで見回りのたびに sandbox を取り直して採点をやり直し、最後に済んでいたと分かる。
       const reviews = (await identity.github.listReviews(args.repo, args.number)).filter((r) => r.user?.login === identity.login && countsAsReview(r));

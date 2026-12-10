@@ -117,6 +117,9 @@ describe("judge の残りの turn", () => {
     expect(unfinishedEvaluation({ total: 20, satisfied: 12, unrecorded: 0 })).toBe(false);
     // unrecorded を書く前の版の結果は、書き終えたものとして読む。
     expect(unfinishedEvaluation({ total: 20, satisfied: 20 })).toBe(false);
+    // judge が歩かなかった charter は、build の誤りとして builder に返さず、続きで歩かせる。歩いて落ちた charter は済とする。
+    expect(unfinishedEvaluation({ total: 12, satisfied: 12, unrecorded: 0, charters: ["share-link", "design-dark-ja"], explored: { "share-link": { verdict: "passed" } } })).toBe(true);
+    expect(unfinishedEvaluation({ total: 12, satisfied: 12, unrecorded: 0, charters: ["share-link", "design-dark-ja"], explored: { "share-link": { verdict: "passed" }, "design-dark-ja": { verdict: "failed" } } })).toBe(false);
     expect(judgeResumeNote({}, "unfinished")).toContain("ended before you recorded a verdict for every scenario");
     expect(judgeResumeNote({})).toContain("reached its turn limit");
   });

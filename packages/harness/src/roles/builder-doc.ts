@@ -161,12 +161,18 @@ export function answeredSince(blocked: Blocked, comments: readonly { readonly id
  */
 export const progressKey = (repo: string, number: number) => `bundles/builder-progress/${repo}/${number}.json`;
 
-export async function readProgress(objects: ObjectStore, repo: string, number: number): Promise<{ readonly plan: string; readonly progress: unknown } | undefined> {
+export async function readProgress(
+  objects: ObjectStore,
+  repo: string,
+  number: number,
+): Promise<{ readonly plan: string; readonly progress: unknown; readonly stopped?: { readonly reason: string; readonly after: number } } | undefined> {
   try {
     const body = textOf(await objects.get(progressKey(repo, number)));
     if (body === undefined) return undefined;
-    const parsed = JSON.parse(body) as { plan?: unknown; progress?: unknown };
-    return typeof parsed.plan === "string" ? { plan: parsed.plan, progress: parsed.progress } : undefined;
+    const parsed = JSON.parse(body) as { plan?: unknown; progress?: unknown; stopped?: { reason?: unknown; after?: unknown } };
+    if (typeof parsed.plan !== "string") return undefined;
+    const stopped = typeof parsed.stopped?.reason === "string" && typeof parsed.stopped.after === "number" ? { reason: parsed.stopped.reason, after: parsed.stopped.after } : undefined;
+    return { plan: parsed.plan, progress: parsed.progress, ...(stopped === undefined ? {} : { stopped }) };
   } catch (error) {
     if ((error as { name?: string }).name === "AccessDenied" || (error as { name?: string }).name === "NoSuchKey") return undefined;
     throw error;

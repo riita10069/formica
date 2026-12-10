@@ -135,7 +135,11 @@ export interface PlaybookStep extends Applies {
 }
 
 /** probe の一回の上限の秒数。書かなければ三十秒。E2E の script のように長く流れる probe は長くする。 */
-type ProbeLimit = { readonly timeoutSeconds?: number };
+/**
+ * description は、probe が何を見て何を用意するかの人の言葉。QA と judge は probe の一覧でコマンドしか見られず、slidev-spot の
+ * #79 の QA は、OAuth の token で CLI を走らせる cli の probe を、そうでないものと読み違えた。
+ */
+type ProbeLimit = { readonly timeoutSeconds?: number; readonly description?: string };
 
 export type Probe = ProbeLimit &
   (
@@ -168,6 +172,11 @@ export function probeArity(probe: Probe): { readonly min: number; readonly max: 
  * probe は固定層の rig にあり、scenario の値を含まないので、command をそのまま見せてよい。
  */
 export function describeProbe(probe: Probe): string {
+  const described = describeProbeShape(probe);
+  return typeof probe.description === "string" && probe.description.trim() !== "" ? `${described}. ${probe.description.trim()}` : described;
+}
+
+function describeProbeShape(probe: Probe): string {
   if (probe.kind === "http") return `${probe.name} (http): sends a request to the launched product at ${probe.baseUrl}; args are [path, method, body], method defaults to GET`;
   if (probe.kind === "browser") return `${probe.name} (browser): opens the launched product at ${probe.baseUrl} in a browser; args are [path]`;
   const { min, max } = probeArity(probe);
@@ -299,6 +308,7 @@ export function parseRigManifest(value: unknown): RigManifest {
   for (const probe of rig.probes as readonly Probe[]) {
     const t = probe.timeoutSeconds;
     if (t !== undefined && !(Number.isInteger(t) && t > 0 && t <= 1800)) throw new Error(`rig probe ${probe.name} needs a timeoutSeconds from 1 to 1800`);
+    if (probe.description !== undefined && typeof probe.description !== "string") throw new Error(`rig probe ${probe.name} needs a description that is text`);
   }
   for (const step of rig.playbook ?? []) {
     for (const action of step.actions ?? []) {

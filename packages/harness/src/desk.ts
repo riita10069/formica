@@ -58,6 +58,11 @@ export function createDeskTask<I extends JsonValue>(options: {
       ...(step.ask.handoff === undefined ? {} : { handoff: step.ask.handoff }),
       ...(step.ask.data === undefined ? {} : { data: step.ask.data }),
     });
+    // 机が閉じていれば、頼みは誰にも読まれず、期限まで眠ったまま次の仕事を塞ぐ。worker は机を一分ごとに確かめて閉じるので、
+    // 閉じた直後に次の件を頼むことがある。slidev-spot の #77 は、PM の gave-up で机が閉じた二秒後に次の件を頼み、六時間眠った。
+    if ((await options.services().directory.get(step.ask.sessionId))?.status === "closed") {
+      return void (await runtime.commit(() => ({ status: "running", checkpoint: { phase: "note", summary: `The ${options.name} work ${task.id} was stopped: its desk ${step.ask.sessionId} was closed.` } }), context));
+    }
     await runtime.commit(() => ({ status: "sleeping", signals: [RemoteSettled.key(key)], until: runtime.now() + timeout, checkpoint: { phase: "wait", round, memo: step.memo } }), context);
   };
   return withRetries(defineTask<I, DeskState, null>({

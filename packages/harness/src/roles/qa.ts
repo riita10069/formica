@@ -47,6 +47,8 @@ export interface StepDefinition {
   readonly probe: string;
   readonly args?: readonly string[];
   readonly expect?: { readonly contains?: string; readonly status?: number; readonly exitCode?: number; readonly failed?: boolean };
+  /** probe の前に製品を今のコードで起動し直す。old-data のように、前の step が置いたデータで製品を起こし直す step に使う。 */
+  readonly relaunch?: boolean;
 }
 
 /**
@@ -97,7 +99,7 @@ export function appendStepsTool(holdout: ObjectStore, scoring: boolean) {
   return defineTool({
     name: "append_steps",
     description:
-      "Add step definitions that map step text to a rig probe and the expected observation. An exec probe must exit 0 unless you set exitCode, or set failed for any non-zero exit (a refusal or an error the spec asks for). contains is matched against the probe's whole output, stdout and stderr together.",
+      "Add step definitions that map step text to a rig probe and the expected observation. An exec probe must exit 0 unless you set exitCode, or set failed for any non-zero exit (a refusal or an error the spec asks for). contains is matched against the probe's whole output, stdout and stderr together. Set relaunch on a step to restart the product before its probe runs, for a step that must see data an earlier step put in place (such as old-data). Within one scenario, exec probes share the directory $FORMICA_SCENARIO, which starts empty for each scenario, so a probe that records a value there (a deck id, a count) lets a later step use it; the probe list says which probes do.",
     parameters: obj({
       name: str({ minLength: 1 }),
       steps: arr(
@@ -106,6 +108,7 @@ export function appendStepsTool(holdout: ObjectStore, scoring: boolean) {
           probe: str(),
           args: opt(arr(str())),
           expect: opt(obj({ contains: opt(str()), status: opt(int({ minimum: 100, maximum: 599 })), exitCode: opt(int({ minimum: 0, maximum: 255 })), failed: opt(bool()) })),
+          relaunch: opt(bool()),
         }),
         { minItems: 1 },
       ),
@@ -122,6 +125,7 @@ export function appendStepsTool(holdout: ObjectStore, scoring: boolean) {
         pattern: s.pattern,
         probe: s.probe,
         ...(s.args === undefined ? {} : { args: s.args }),
+        ...(s.relaunch === true ? { relaunch: true } : {}),
         ...(s.expect === undefined
           ? {}
           : {
